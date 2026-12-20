@@ -1,0 +1,8 @@
+RC filter driven by a 1 kHz sine
+* golden-tol: 1e-4
+V1 in 0 SIN(0 1 1k)
+R1 in out 1k
+C1 out 0 100n
+I1 0 out DC 0.1m
+.tran 2u 3m 0 2u
+.end

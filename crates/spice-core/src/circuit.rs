@@ -1,0 +1,214 @@
+use crate::error::{Result, SpiceError};
+use crate::waveform::Waveform;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Hard limits that keep hostile input from exhausting memory.
+pub const MAX_ELEMENTS: usize = 100_000;
+pub const MAX_NODES: usize = 100_000;
+pub const MAX_NAME_LEN: usize = 64;
+
+/// Index of a circuit node. `NodeId(0)` is always ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NodeId(pub usize);
+
+impl NodeId {
+    pub const GROUND: NodeId = NodeId(0);
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ElementKind {
+    Resistor { ohms: f64 },
+    Capacitor { farads: f64 },
+    Inductor { henries: f64 },
+    VoltageSource { wave: Waveform },
+    CurrentSource { wave: Waveform },
+}
+
+impl ElementKind {
+    /// Whether this element introduces an MNA branch-current unknown.
+    pub fn has_branch(&self) -> bool {
+        matches!(self, Self::VoltageSource { .. } | Self::Inductor { .. })
+    }
+
+    fn validate(&self) -> std::result::Result<(), String> {
+        let positive = |v: f64, what: &str| {
+            if v.is_finite() && v > 0.0 {
+                Ok(())
+            } else {
+                Err(format!("{what} must be positive and finite, got {v}"))
+            }
+        };
+        match self {
+            Self::Resistor { ohms } => positive(*ohms, "resistance"),
+            Self::Capacitor { farads } => positive(*farads, "capacitance"),
+            Self::Inductor { henries } => positive(*henries, "inductance"),
+            Self::VoltageSource { wave } | Self::CurrentSource { wave } => {
+                if wave.params().iter().all(|v| v.is_finite()) {
+                    if let Waveform::Pulse {
+                        rise,
+                        fall,
+                        width,
+                        period,
+                        delay,
+                        ..
+                    } = wave
+                        && [*rise, *fall, *width, *period, *delay]
+                            .iter()
+                            .any(|v| *v < 0.0)
+                    {
+                        return Err("pulse timing parameters must be non-negative".into());
+                    }
+                    Ok(())
+                } else {
+                    Err("source parameters must be finite".into())
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Element {
+    pub name: String,
+    pub kind: ElementKind,
+    /// `(positive, negative)` terminals.
+    pub nodes: (NodeId, NodeId),
+}
+
+/// A flat circuit: named nodes and two-terminal elements.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Circuit {
+    node_names: Vec<String>,
+    lookup: BTreeMap<String, NodeId>,
+    elements: Vec<Element>,
+}
+
+impl Default for Circuit {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn normalize(name: &str) -> std::result::Result<String, String> {
+    let n = name.trim().to_ascii_lowercase();
+    if n.is_empty() {
+        return Err("name must not be empty".into());
+    }
+    if n.len() > MAX_NAME_LEN {
+        return Err(format!("name longer than {MAX_NAME_LEN} characters"));
+    }
+    if !n
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+' | '#'))
+    {
+        return Err(format!("name {name:?} contains unsupported characters"));
+    }
+    Ok(n)
+}
+
+impl Circuit {
+    pub fn new() -> Self {
+        let mut lookup = BTreeMap::new();
+        lookup.insert("0".to_owned(), NodeId::GROUND);
+        lookup.insert("gnd".to_owned(), NodeId::GROUND);
+        Self {
+            node_names: vec!["0".to_owned()],
+            lookup,
+            elements: Vec::new(),
+        }
+    }
+
+    /// Returns the node with this (case-insensitive) name, creating it if needed.
+    /// `0` and `gnd` are ground.
+    pub fn node(&mut self, name: &str) -> Result<NodeId> {
+        let n = normalize(name).map_err(SpiceError::InvalidCircuit)?;
+        if let Some(id) = self.lookup.get(&n) {
+            return Ok(*id);
+        }
+        if self.node_names.len() >= MAX_NODES {
+            return Err(SpiceError::Limit(format!("more than {MAX_NODES} nodes")));
+        }
+        let id = NodeId(self.node_names.len());
+        self.node_names.push(n.clone());
+        self.lookup.insert(n, id);
+        Ok(id)
+    }
+
+    pub fn find_node(&self, name: &str) -> Option<NodeId> {
+        normalize(name)
+            .ok()
+            .and_then(|n| self.lookup.get(&n).copied())
+    }
+
+    pub fn add(&mut self, name: &str, kind: ElementKind, pos: NodeId, neg: NodeId) -> Result<()> {
+        let name = normalize(name).map_err(SpiceError::InvalidCircuit)?;
+        if self.elements.len() >= MAX_ELEMENTS {
+            return Err(SpiceError::Limit(format!(
+                "more than {MAX_ELEMENTS} elements"
+            )));
+        }
+        if self.elements.iter().any(|e| e.name == name) {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "duplicate element name {name}"
+            )));
+        }
+        for n in [pos, neg] {
+            if n.0 >= self.node_names.len() {
+                return Err(SpiceError::InvalidCircuit(format!(
+                    "element {name} references unknown node {}",
+                    n.0
+                )));
+            }
+        }
+        kind.validate()
+            .map_err(|m| SpiceError::InvalidCircuit(format!("{name}: {m}")))?;
+        self.elements.push(Element {
+            name,
+            kind,
+            nodes: (pos, neg),
+        });
+        Ok(())
+    }
+
+    /// Convenience: add an element by node names.
+    pub fn add_between(
+        &mut self,
+        name: &str,
+        kind: ElementKind,
+        pos: &str,
+        neg: &str,
+    ) -> Result<()> {
+        let p = self.node(pos)?;
+        let n = self.node(neg)?;
+        self.add(name, kind, p, n)
+    }
+
+    pub fn elements(&self) -> &[Element] {
+        &self.elements
+    }
+
+    pub fn element(&self, name: &str) -> Option<&Element> {
+        let n = name.trim().to_ascii_lowercase();
+        self.elements.iter().find(|e| e.name == n)
+    }
+
+    pub fn element_mut(&mut self, name: &str) -> Option<&mut Element> {
+        let n = name.trim().to_ascii_lowercase();
+        self.elements.iter_mut().find(|e| e.name == n)
+    }
+
+    /// Number of nodes including ground.
+    pub fn node_count(&self) -> usize {
+        self.node_names.len()
+    }
+
+    pub fn node_name(&self, id: NodeId) -> Option<&str> {
+        self.node_names.get(id.0).map(String::as_str)
+    }
+
+    pub fn node_names(&self) -> &[String] {
+        &self.node_names
+    }
+}

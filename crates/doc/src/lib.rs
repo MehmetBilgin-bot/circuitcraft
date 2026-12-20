@@ -1,0 +1,88 @@
+//! Layer 2: the document model. It knows about components, connections, nets,
+//! boards and history — and nothing about commands, simulation or UI.
+#![forbid(unsafe_code)]
+
+pub mod history;
+pub mod schematic;
+
+use cc_pcb_geom::board::Board;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use thiserror::Error;
+
+pub use schematic::{Component, ComponentKind, Connection, Net, PinRef, Schematic, SourceWave};
+
+/// Current on-disk format version.
+pub const FORMAT_VERSION: u32 = 1;
+/// Largest document file accepted by [`Document::from_json`].
+pub const MAX_DOC_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum DocError {
+    #[error("invalid document: {0}")]
+    Invalid(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("unsupported document format version {0} (expected {FORMAT_VERSION})")]
+    Version(u32),
+    #[error("limit exceeded: {0}")]
+    Limit(String),
+}
+
+pub type Result<T> = std::result::Result<T, DocError>;
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Document {
+    pub format_version: u32,
+    pub title: String,
+    pub schematic: Schematic,
+    pub board: Board,
+    /// Free-form design parameters (e.g. `VCC = 5`).
+    pub parameters: BTreeMap<String, String>,
+}
+
+impl Document {
+    pub fn new(title: &str) -> Self {
+        Self {
+            format_version: FORMAT_VERSION,
+            title: title.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String> {
+        serde_json::to_string_pretty(self).map_err(|e| DocError::Invalid(e.to_string()))
+    }
+
+    pub fn from_json(text: &str) -> Result<Self> {
+        if text.len() > MAX_DOC_BYTES {
+            return Err(DocError::Limit(format!(
+                "document larger than {MAX_DOC_BYTES} bytes"
+            )));
+        }
+        let doc: Self = serde_json::from_str(text).map_err(|e| DocError::Invalid(e.to_string()))?;
+        if doc.format_version != FORMAT_VERSION {
+            return Err(DocError::Version(doc.format_version));
+        }
+        doc.schematic.validate()?;
+        Ok(doc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_round_trip_and_hostile_input() {
+        let mut d = Document::new("t");
+        d.schematic
+            .add_component(ComponentKind::Resistor, Some("R1"), Some("1k".into()), None)
+            .unwrap();
+        let back = Document::from_json(&d.to_json().unwrap()).unwrap();
+        assert_eq!(d, back);
+        assert!(Document::from_json("{").is_err());
+        assert!(Document::from_json("{\"format_version\": 99}").is_err());
+        assert!(Document::from_json("[]").is_err());
+    }
+}

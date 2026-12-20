@@ -1,0 +1,7 @@
+RC low-pass step response (tau = 1 ms)
+* golden-tol: 1e-3
+V1 in 0 PULSE(0 5 0.1m 1u 1u 10m 0)
+R1 in out 1k
+C1 out 0 1u
+.tran 5u 5m 0 5u
+.end

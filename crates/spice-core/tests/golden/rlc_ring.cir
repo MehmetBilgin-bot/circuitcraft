@@ -1,0 +1,8 @@
+Series RLC ringing (underdamped)
+* golden-tol: 1e-3
+V1 in 0 PULSE(0 1 0 1u 1u 1 0)
+R1 in a 10
+L1 a b 1m
+C1 b 0 1u
+.tran 0.5u 1m 0 0.5u
+.end

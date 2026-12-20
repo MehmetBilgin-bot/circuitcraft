@@ -1,0 +1,16 @@
+[package]
+name = "circuitcraft-pcb-geom"
+description = "Symbols, footprints, copper geometry, stackups, DRC/ERC and fabrication export for CircuitCraft."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cc-math.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

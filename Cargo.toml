@@ -1,0 +1,73 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/math",
+    "crates/spice-core",
+    "crates/mcu-vsm",
+    "crates/pcb-geom",
+    "crates/doc",
+    "crates/engine",
+    "crates/mcp",
+    "crates/ui-egui",
+    "apps/circuitcraft",
+    "apps/circuitcraft-cli",
+    "apps/circuitcraft-web",
+    "xtask",
+]
+default-members = [
+    "crates/math",
+    "crates/spice-core",
+    "crates/mcu-vsm",
+    "crates/pcb-geom",
+    "crates/doc",
+    "crates/engine",
+    "crates/mcp",
+    "apps/circuitcraft-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/circuitcraft/circuitcraft"
+publish = false
+
+[workspace.dependencies]
+cc-math = { path = "crates/math", package = "circuitcraft-math" }
+cc-spice-core = { path = "crates/spice-core", package = "circuitcraft-spice-core" }
+cc-mcu-vsm = { path = "crates/mcu-vsm", package = "circuitcraft-mcu-vsm" }
+cc-pcb-geom = { path = "crates/pcb-geom", package = "circuitcraft-pcb-geom" }
+cc-doc = { path = "crates/doc", package = "circuitcraft-doc" }
+cc-engine = { path = "crates/engine", package = "circuitcraft-engine" }
+cc-mcp = { path = "crates/mcp", package = "circuitcraft-mcp" }
+cc-ui-egui = { path = "crates/ui-egui", package = "circuitcraft-ui-egui" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+clap = { version = "4.6", features = ["derive"] }
+png = "0.18"
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+egui = "0.38"
+wasm-bindgen-futures = "0.4"
+web-sys = "0.3"
+log = "0.4"
+base64 = "0.23"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Never-crash policy (AGENTS.md rule 3). Tests are exempted via clippy.toml.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+exit = "deny"
+
+[profile.dev.package."*"]
+opt-level = 2

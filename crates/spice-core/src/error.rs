@@ -1,0 +1,18 @@
+use cc_math::MathError;
+use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum SpiceError {
+    #[error("invalid circuit: {0}")]
+    InvalidCircuit(String),
+    #[error("not yet supported: {0}")]
+    Unsupported(String),
+    #[error("netlist line {line}: {message}")]
+    Parse { line: usize, message: String },
+    #[error("limit exceeded: {0}")]
+    Limit(String),
+    #[error("numerical failure: {0}")]
+    Math(#[from] MathError),
+}
+
+pub type Result<T> = std::result::Result<T, SpiceError>;

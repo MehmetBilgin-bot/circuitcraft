@@ -1,0 +1,163 @@
+use super::{no_params, to_json};
+use crate::registry::CommandSpec;
+use crate::{EngineError, Result, Session};
+use cc_doc::ComponentKind;
+use cc_pcb_geom::drc::{DrcRules, run_drc};
+use cc_pcb_geom::erc::{ErcNet, ErcPin, PinKind, run_erc};
+use serde_json::{Value, json};
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec {
+            id: "design.inspect",
+            category: "design",
+            summary: "Summarise the document: components, nets, revision, undo history and cached results.",
+            mutates: false,
+            input_schema: no_params(),
+            output_schema: json!({ "type": "object" }),
+            handler: inspect,
+        },
+        CommandSpec {
+            id: "design.net_topology",
+            category: "design",
+            summary: "List nets with their member pins (exact connectivity), optionally for one net.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "properties": { "net": { "type": "string", "maxLength": 32 } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "nets": { "type": "array" }, "unconnected": { "type": "array" } } }),
+            handler: net_topology,
+        },
+        CommandSpec {
+            id: "verify.erc",
+            category: "verification",
+            summary: "Electrical rule check on the schematic netlist (unconnected pins, missing ground, ...).",
+            mutates: false,
+            input_schema: no_params(),
+            output_schema: json!({ "type": "object", "properties": { "findings": { "type": "array" } } }),
+            handler: erc,
+        },
+        CommandSpec {
+            id: "verify.drc",
+            category: "verification",
+            summary: "Design rule check on the board (trace width and copper clearance).",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "min_clearance_mm": { "type": "number", "exclusiveMinimum": 0 },
+                    "min_trace_width_mm": { "type": "number", "exclusiveMinimum": 0 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "violations": { "type": "array" } } }),
+            handler: drc,
+        },
+    ]
+}
+
+fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
+    let comps: Vec<Value> = s
+        .doc
+        .schematic
+        .components
+        .values()
+        .map(|c| json!({ "ref": c.reference, "kind": c.kind.as_str(), "value": c.value, "source": c.source }))
+        .collect();
+    let nets: Vec<Value> = s
+        .doc
+        .schematic
+        .nets()
+        .iter()
+        .map(|n| json!({ "name": n.name, "pins": n.pins.iter().map(ToString::to_string).collect::<Vec<_>>() }))
+        .collect();
+    Ok(json!({
+        "title": s.doc.title,
+        "revision": s.revision,
+        "components": comps,
+        "nets": nets,
+        "board": { "traces": s.doc.board.traces.len(), "placements": s.doc.board.placements.len() },
+        "undo": s.history.undo_labels(),
+        "can_redo": s.history.can_redo(),
+        "cached_results": { "op": s.last_op.is_some(), "tran": s.last_tran.is_some() },
+    }))
+}
+
+fn net_topology(s: &mut Session, p: &Value) -> Result<Value> {
+    let want = p.get("net").and_then(Value::as_str);
+    let nets: Vec<Value> = s
+        .doc
+        .schematic
+        .nets()
+        .into_iter()
+        .filter(|n| want.is_none_or(|w| w.eq_ignore_ascii_case(&n.name)))
+        .map(|n| json!({ "name": n.name, "pins": n.pins.iter().map(ToString::to_string).collect::<Vec<_>>() }))
+        .collect();
+    if let (Some(w), true) = (want, nets.is_empty()) {
+        return Err(EngineError::InvalidParams(format!("no net named {w:?}")));
+    }
+    let unconnected: Vec<String> = s
+        .doc
+        .schematic
+        .unconnected_pins()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    Ok(json!({ "nets": nets, "unconnected": unconnected }))
+}
+
+fn erc(s: &mut Session, _p: &Value) -> Result<Value> {
+    let sch = &s.doc.schematic;
+    let nets: Vec<ErcNet> = sch
+        .nets()
+        .into_iter()
+        .map(|n| ErcNet {
+            name: n.name,
+            pins: n
+                .pins
+                .into_iter()
+                .map(|p| {
+                    let kind = match sch.components.get(&p.component).map(|c| c.kind) {
+                        Some(ComponentKind::Ground) => PinKind::Ground,
+                        _ => PinKind::Passive,
+                    };
+                    ErcPin {
+                        component: p.component,
+                        pin: p.pin,
+                        kind,
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    let unconnected: Vec<String> = sch
+        .unconnected_pins()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let findings = run_erc(&nets, &unconnected);
+    Ok(
+        json!({ "passed": findings.iter().all(|f| f.severity != "error"), "findings": to_json(&findings)? }),
+    )
+}
+
+fn drc(s: &mut Session, p: &Value) -> Result<Value> {
+    let mut rules = DrcRules::default();
+    let mm = |k: &str| {
+        p.get(k)
+            .and_then(Value::as_f64)
+            .map(cc_math::units::Nm::from_mm)
+            .transpose()
+    };
+    let to_err = |e: cc_math::MathError| EngineError::InvalidParams(e.to_string());
+    if let Some(v) = mm("min_clearance_mm").map_err(to_err)? {
+        rules.min_clearance = v;
+    }
+    if let Some(v) = mm("min_trace_width_mm").map_err(to_err)? {
+        rules.min_trace_width = v;
+    }
+    let violations = run_drc(&s.doc.board, &rules);
+    Ok(json!({ "passed": violations.is_empty(), "violations": to_json(&violations)? }))
+}

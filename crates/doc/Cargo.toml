@@ -1,0 +1,18 @@
+[package]
+name = "circuitcraft-doc"
+description = "CircuitCraft document model: schematic sheets, connectivity, board and history."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cc-math.workspace = true
+cc-pcb-geom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

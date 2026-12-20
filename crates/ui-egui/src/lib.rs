@@ -1,0 +1,12 @@
+//! Layer 5: the replaceable egui + wgpu user interface.
+//!
+//! The UI owns no logic: every button issues an engine command through the
+//! same registry the CLI and MCP server use. Nothing below this crate may
+//! depend on egui or wgpu (enforced by `cargo xtask layers`).
+#![forbid(unsafe_code)]
+
+mod app;
+pub mod icons;
+pub mod theme;
+
+pub use app::CircuitCraftApp;

@@ -1,0 +1,19 @@
+[package]
+name = "circuitcraft-ui-egui"
+description = "Replaceable egui + wgpu user interface for CircuitCraft (desktop and web)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cc-engine.workspace = true
+cc-mcp.workspace = true
+cc-pcb-geom.workspace = true
+egui.workspace = true
+eframe.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

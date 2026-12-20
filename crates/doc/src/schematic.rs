@@ -1,0 +1,465 @@
+//! Schematic: components with pins, explicit pin-to-pin connections and the
+//! nets derived from them (exact connectivity, never inferred from drawings).
+
+use crate::{DocError, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const MAX_COMPONENTS: usize = 50_000;
+pub const MAX_CONNECTIONS: usize = 200_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentKind {
+    Resistor,
+    Capacitor,
+    Inductor,
+    VoltageSource,
+    CurrentSource,
+    Ground,
+}
+
+impl ComponentKind {
+    pub const ALL: [ComponentKind; 6] = [
+        Self::Resistor,
+        Self::Capacitor,
+        Self::Inductor,
+        Self::VoltageSource,
+        Self::CurrentSource,
+        Self::Ground,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Resistor => "resistor",
+            Self::Capacitor => "capacitor",
+            Self::Inductor => "inductor",
+            Self::VoltageSource => "voltage_source",
+            Self::CurrentSource => "current_source",
+            Self::Ground => "ground",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+
+    /// Reference designator prefix.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Resistor => "R",
+            Self::Capacitor => "C",
+            Self::Inductor => "L",
+            Self::VoltageSource => "V",
+            Self::CurrentSource => "I",
+            Self::Ground => "GND",
+        }
+    }
+
+    /// Pin names. For two-terminal parts pin `1` is the positive terminal.
+    pub fn pins(self) -> &'static [&'static str] {
+        match self {
+            Self::Ground => &["1"],
+            _ => &["1", "2"],
+        }
+    }
+
+    pub fn needs_value(self) -> bool {
+        matches!(self, Self::Resistor | Self::Capacitor | Self::Inductor)
+    }
+
+    pub fn is_source(self) -> bool {
+        matches!(self, Self::VoltageSource | Self::CurrentSource)
+    }
+}
+
+/// Source waveform as stored in the document (independent of the simulator).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SourceWave {
+    Dc {
+        value: f64,
+    },
+    Pulse {
+        v1: f64,
+        v2: f64,
+        delay: f64,
+        rise: f64,
+        fall: f64,
+        width: f64,
+        period: f64,
+    },
+    Sine {
+        offset: f64,
+        amplitude: f64,
+        freq: f64,
+        delay: f64,
+        damping: f64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Component {
+    pub reference: String,
+    pub kind: ComponentKind,
+    /// Engineering value string such as `4.7k` (passives).
+    pub value: Option<String>,
+    /// Waveform (sources).
+    pub source: Option<SourceWave>,
+    /// Placement in schematic grid units.
+    pub position: (f32, f32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PinRef {
+    pub component: String,
+    pub pin: String,
+}
+
+impl PinRef {
+    pub fn parse(s: &str) -> Option<Self> {
+        let (c, p) = s.rsplit_once('.')?;
+        (!c.is_empty() && !p.is_empty()).then(|| Self {
+            component: c.to_owned(),
+            pin: p.to_owned(),
+        })
+    }
+}
+
+impl std::fmt::Display for PinRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.component, self.pin)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Connection {
+    pub a: PinRef,
+    pub b: PinRef,
+    /// Optional net label applied to the resulting net.
+    pub net: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Net {
+    pub name: String,
+    pub pins: Vec<PinRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Schematic {
+    pub components: BTreeMap<String, Component>,
+    pub connections: Vec<Connection>,
+}
+
+fn valid_ident(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+impl Schematic {
+    /// Adds a component, auto-assigning a reference designator if `reference`
+    /// is `None`. Returns the reference used.
+    pub fn add_component(
+        &mut self,
+        kind: ComponentKind,
+        reference: Option<&str>,
+        value: Option<String>,
+        source: Option<SourceWave>,
+    ) -> Result<String> {
+        if self.components.len() >= MAX_COMPONENTS {
+            return Err(DocError::Limit(format!(
+                "more than {MAX_COMPONENTS} components"
+            )));
+        }
+        let reference = match reference {
+            Some(r) => {
+                if !valid_ident(r) {
+                    return Err(DocError::Invalid(format!(
+                        "reference {r:?} must be 1-32 ASCII letters/digits/_"
+                    )));
+                }
+                if self.components.keys().any(|k| k.eq_ignore_ascii_case(r)) {
+                    return Err(DocError::Invalid(format!("reference {r} already exists")));
+                }
+                r.to_owned()
+            }
+            None => self.next_reference(kind),
+        };
+        if kind.needs_value() && value.as_deref().is_none_or(|v| v.trim().is_empty()) {
+            return Err(DocError::Invalid(format!(
+                "{} needs a value",
+                kind.as_str()
+            )));
+        }
+        if value.as_ref().is_some_and(|v| v.len() > 64) {
+            return Err(DocError::Invalid("value longer than 64 characters".into()));
+        }
+        let n = self.components.len() as f32;
+        let position = ((n % 8.0) * 8.0, (n / 8.0).floor() * 10.0);
+        self.components.insert(
+            reference.clone(),
+            Component {
+                reference: reference.clone(),
+                kind,
+                value,
+                source,
+                position,
+            },
+        );
+        Ok(reference)
+    }
+
+    fn next_reference(&self, kind: ComponentKind) -> String {
+        let prefix = kind.prefix();
+        (1..)
+            .map(|i| format!("{prefix}{i}"))
+            .find(|r| !self.components.contains_key(r))
+            .unwrap_or_else(|| prefix.to_owned())
+    }
+
+    pub fn remove_component(&mut self, reference: &str) -> Result<Component> {
+        let c = self
+            .components
+            .remove(reference)
+            .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
+        self.connections
+            .retain(|k| k.a.component != reference && k.b.component != reference);
+        Ok(c)
+    }
+
+    fn check_pin(&self, p: &PinRef) -> Result<()> {
+        let c = self
+            .components
+            .get(&p.component)
+            .ok_or_else(|| DocError::NotFound(format!("component {}", p.component)))?;
+        if !c.kind.pins().contains(&p.pin.as_str()) {
+            return Err(DocError::Invalid(format!(
+                "{} has no pin {:?} (pins: {})",
+                p.component,
+                p.pin,
+                c.kind.pins().join(", ")
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn connect(&mut self, a: PinRef, b: PinRef, net: Option<String>) -> Result<()> {
+        self.check_pin(&a)?;
+        self.check_pin(&b)?;
+        if let Some(n) = &net
+            && !valid_ident(n)
+        {
+            return Err(DocError::Invalid(format!(
+                "net label {n:?} must be 1-32 ASCII letters/digits/_"
+            )));
+        }
+        if self.connections.len() >= MAX_CONNECTIONS {
+            return Err(DocError::Limit(format!(
+                "more than {MAX_CONNECTIONS} connections"
+            )));
+        }
+        self.connections.push(Connection { a, b, net });
+        Ok(())
+    }
+
+    /// Re-checks invariants after deserialisation.
+    pub fn validate(&self) -> Result<()> {
+        for (k, c) in &self.components {
+            if *k != c.reference || !valid_ident(k) {
+                return Err(DocError::Invalid(format!(
+                    "component key {k:?} mismatches reference"
+                )));
+            }
+        }
+        for c in &self.connections {
+            self.check_pin(&c.a)?;
+            self.check_pin(&c.b)?;
+        }
+        Ok(())
+    }
+
+    /// All pins in deterministic order.
+    pub fn all_pins(&self) -> Vec<PinRef> {
+        self.components
+            .values()
+            .flat_map(|c| {
+                c.kind.pins().iter().map(|p| PinRef {
+                    component: c.reference.clone(),
+                    pin: (*p).to_owned(),
+                })
+            })
+            .collect()
+    }
+
+    /// Derives nets with union-find. Ground pins form net `0`; labelled nets
+    /// take their label; others are named `N<k>` in deterministic order.
+    /// Pins that touch no connection (and are not ground) are omitted.
+    pub fn nets(&self) -> Vec<Net> {
+        let pins = self.all_pins();
+        let index: BTreeMap<&PinRef, usize> =
+            pins.iter().enumerate().map(|(i, p)| (p, i)).collect();
+        let mut parent: Vec<usize> = (0..pins.len()).collect();
+        fn find(parent: &mut [usize], mut x: usize) -> usize {
+            while let Some(&p) = parent.get(x) {
+                if p == x {
+                    break;
+                }
+                let gp = parent.get(p).copied().unwrap_or(p);
+                if let Some(slot) = parent.get_mut(x) {
+                    *slot = gp;
+                }
+                x = p;
+            }
+            x
+        }
+        let mut connected = vec![false; pins.len()];
+        for c in &self.connections {
+            let (Some(&a), Some(&b)) = (index.get(&c.a), index.get(&c.b)) else {
+                continue;
+            };
+            for i in [a, b] {
+                if let Some(s) = connected.get_mut(i) {
+                    *s = true;
+                }
+            }
+            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            if let Some(slot) = parent.get_mut(ra.max(rb)) {
+                *slot = ra.min(rb);
+            }
+        }
+        // Union all ground pins together.
+        let grounds: Vec<usize> = pins
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                self.components
+                    .get(&p.component)
+                    .is_some_and(|c| c.kind == ComponentKind::Ground)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if let Some((&first, rest)) = grounds.split_first() {
+            for &g in rest {
+                let (ra, rb) = (find(&mut parent, first), find(&mut parent, g));
+                if let Some(slot) = parent.get_mut(ra.max(rb)) {
+                    *slot = ra.min(rb);
+                }
+            }
+            for &g in &grounds {
+                if let Some(s) = connected.get_mut(g) {
+                    *s = true;
+                }
+            }
+        }
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for i in 0..pins.len() {
+            if connected.get(i).copied().unwrap_or(false) {
+                let r = find(&mut parent, i);
+                groups.entry(r).or_default().push(i);
+            }
+        }
+        let mut labels: BTreeMap<usize, String> = BTreeMap::new();
+        for c in &self.connections {
+            if let (Some(n), Some(&a)) = (&c.net, index.get(&c.a)) {
+                labels
+                    .entry(find(&mut parent, a))
+                    .or_insert_with(|| n.clone());
+            }
+        }
+        let ground_root = grounds.first().map(|&g| find(&mut parent, g));
+        let mut auto = 0;
+        groups
+            .into_iter()
+            .map(|(root, members)| {
+                let name = if Some(root) == ground_root {
+                    "0".to_owned()
+                } else if let Some(l) = labels.get(&root) {
+                    l.clone()
+                } else {
+                    auto += 1;
+                    format!("N{auto}")
+                };
+                Net {
+                    name,
+                    pins: members
+                        .into_iter()
+                        .filter_map(|i| pins.get(i).cloned())
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+
+    /// Pins of non-ground components that belong to no net.
+    pub fn unconnected_pins(&self) -> Vec<PinRef> {
+        let nets = self.nets();
+        self.all_pins()
+            .into_iter()
+            .filter(|p| !nets.iter().any(|n| n.pins.contains(p)))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pr(s: &str) -> PinRef {
+        PinRef::parse(s).unwrap()
+    }
+
+    #[test]
+    fn derives_nets() {
+        let mut s = Schematic::default();
+        s.add_component(
+            ComponentKind::VoltageSource,
+            None,
+            None,
+            Some(SourceWave::Dc { value: 5.0 }),
+        )
+        .unwrap();
+        s.add_component(ComponentKind::Resistor, None, Some("1k".into()), None)
+            .unwrap();
+        s.add_component(ComponentKind::Ground, None, None, None)
+            .unwrap();
+        s.add_component(ComponentKind::Ground, None, None, None)
+            .unwrap();
+        s.connect(pr("V1.1"), pr("R1.1"), Some("vin".into()))
+            .unwrap();
+        s.connect(pr("R1.2"), pr("GND1.1"), None).unwrap();
+        s.connect(pr("V1.2"), pr("GND2.1"), None).unwrap();
+        let nets = s.nets();
+        assert_eq!(nets.len(), 2);
+        assert!(nets.iter().any(|n| n.name == "0" && n.pins.len() == 4));
+        assert!(nets.iter().any(|n| n.name == "vin" && n.pins.len() == 2));
+        assert!(s.unconnected_pins().is_empty());
+    }
+
+    #[test]
+    fn rejects_bad_edits() {
+        let mut s = Schematic::default();
+        assert!(
+            s.add_component(ComponentKind::Resistor, None, None, None)
+                .is_err()
+        );
+        s.add_component(ComponentKind::Resistor, Some("R1"), Some("1k".into()), None)
+            .unwrap();
+        assert!(
+            s.add_component(ComponentKind::Resistor, Some("r1"), Some("1k".into()), None)
+                .is_err()
+        );
+        assert!(
+            s.add_component(
+                ComponentKind::Resistor,
+                Some("bad name"),
+                Some("1k".into()),
+                None
+            )
+            .is_err()
+        );
+        assert!(s.connect(pr("R1.1"), pr("R1.3"), None).is_err());
+        assert!(s.connect(pr("R1.1"), pr("X9.1"), None).is_err());
+        assert!(PinRef::parse("nodot").is_none());
+        assert!(s.remove_component("R9").is_err());
+    }
+}

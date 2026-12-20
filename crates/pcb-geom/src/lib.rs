@@ -1,0 +1,27 @@
+//! Layer 1: exact geometry for schematics and boards.
+//!
+//! All checks (DRC, ERC) run on exact fixed-point geometry and explicit
+//! connectivity, never on rendered meshes or rasters.
+#![forbid(unsafe_code)]
+
+pub mod board;
+pub mod drc;
+pub mod erc;
+pub mod export;
+pub mod footprint;
+pub mod stackup;
+pub mod symbol;
+
+use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum GeomError {
+    #[error("not yet supported: {0}")]
+    Unsupported(String),
+    #[error("invalid geometry: {0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Math(#[from] cc_math::MathError),
+}
+
+pub type Result<T> = std::result::Result<T, GeomError>;
