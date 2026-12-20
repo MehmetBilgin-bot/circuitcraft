@@ -1,0 +1,7 @@
+RC low-pass frequency response (fc = 1.59 kHz)
+* golden-tol: 1e-6
+V1 in 0 DC 0 AC 1
+R1 in out 1k
+C1 out 0 100n
+.ac dec 20 10 1meg
+.end

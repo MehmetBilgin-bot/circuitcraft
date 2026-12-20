@@ -95,6 +95,7 @@ pub fn rc_lowpass_doc() -> Result<Document> {
         period: 0.0,
     };
     sch.add_component(ComponentKind::VoltageSource, Some("V1"), None, Some(step))?;
+    sch.set_param("V1", "ac_mag", Some(1.0))?;
     sch.add_component(ComponentKind::Resistor, Some("R1"), Some("1k".into()), None)?;
     sch.add_component(
         ComponentKind::Capacitor,
@@ -163,8 +164,7 @@ fn undo(s: &mut Session, _p: &Value) -> Result<Value> {
         .ok_or_else(|| EngineError::InvalidParams("nothing to undo".into()))?;
     s.doc = prev;
     s.revision += 1;
-    s.last_op = None;
-    s.last_tran = None;
+    s.clear_results();
     Ok(json!({ "undone": label }))
 }
 
@@ -176,7 +176,6 @@ fn redo(s: &mut Session, _p: &Value) -> Result<Value> {
         .ok_or_else(|| EngineError::InvalidParams("nothing to redo".into()))?;
     s.doc = next;
     s.revision += 1;
-    s.last_op = None;
-    s.last_tran = None;
+    s.clear_results();
     Ok(json!({ "redone": label }))
 }

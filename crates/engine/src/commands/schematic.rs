@@ -23,6 +23,29 @@ pub fn source_schema() -> Value {
     })
 }
 
+pub fn params_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "Numeric parameters: diode {is (A), n}; sources {ac_mag, ac_phase (deg)} for sim.run_ac",
+        "properties": {
+            "is": { "type": "number", "exclusiveMinimum": 0 },
+            "n": { "type": "number", "minimum": 0.1, "maximum": 100 },
+            "ac_mag": { "type": "number" },
+            "ac_phase": { "type": "number" }
+        },
+        "additionalProperties": false
+    })
+}
+
+fn apply_params(s: &mut Session, r: &str, p: &Value) -> Result<()> {
+    if let Some(map) = p.get("params").and_then(Value::as_object) {
+        for (k, v) in map {
+            s.doc.schematic.set_param(r, k, v.as_f64())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     let kinds: Vec<&str> = ComponentKind::ALL.iter().map(|k| k.as_str()).collect();
     vec![
@@ -38,7 +61,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     "kind": { "type": "string", "enum": kinds },
                     "ref": { "type": "string", "maxLength": 32, "description": "Reference designator; auto-assigned if omitted." },
                     "value": { "type": "string", "maxLength": 64, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value." },
-                    "source": source_schema()
+                    "source": source_schema(),
+                    "params": params_schema()
                 },
                 "additionalProperties": false
             }),
@@ -47,6 +71,32 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": { "ref": { "type": "string" }, "pins": { "type": "array", "items": { "type": "string" } } }
             }),
             handler: add_component,
+        },
+        CommandSpec {
+            id: "schematic.set_value",
+            category: "schematic",
+            summary: "Change a component's value, source waveform and/or numeric parameters (null removes a parameter).",
+            mutates: true,
+            input_schema: json!({
+                "type": "object",
+                "required": ["ref"],
+                "properties": {
+                    "ref": { "type": "string", "maxLength": 32 },
+                    "value": { "type": "string", "maxLength": 64 },
+                    "source": source_schema(),
+                    "params": {
+                        "type": "object",
+                        "properties": {
+                            "is": { "type": ["number", "null"] }, "n": { "type": ["number", "null"] },
+                            "ac_mag": { "type": ["number", "null"] }, "ac_phase": { "type": ["number", "null"] }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "ref": { "type": "string" }, "component": { "type": "object" } } }),
+            handler: set_value,
         },
         CommandSpec {
             id: "schematic.connect",
@@ -112,6 +162,7 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
         s.doc
             .schematic
             .add_component(kind, p.get("ref").and_then(Value::as_str), value, source)?;
+    apply_params(s, &r, p)?;
     let pins: Vec<String> = kind.pins().iter().map(|pin| format!("{r}.{pin}")).collect();
     Ok(json!({ "ref": r, "pins": pins }))
 }
@@ -142,4 +193,43 @@ fn remove_component(s: &mut Session, p: &Value) -> Result<Value> {
     let r = str_param(p, "ref")?;
     let c = s.doc.schematic.remove_component(r)?;
     to_json(&json!({ "removed": c.reference }))
+}
+
+fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
+    let r = str_param(p, "ref")?.to_owned();
+    let kind = s
+        .doc
+        .schematic
+        .components
+        .get(&r)
+        .map(|c| c.kind)
+        .ok_or_else(|| EngineError::InvalidParams(format!("no component {r:?}")))?;
+    if let Some(v) = p.get("value").and_then(Value::as_str) {
+        if kind == ComponentKind::Ground {
+            return Err(EngineError::InvalidParams("ground has no value".into()));
+        }
+        cc_math::units::parse_si(v).map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+        if let Some(c) = s.doc.schematic.components.get_mut(&r) {
+            c.value = Some(v.to_owned());
+        }
+    }
+    if let Some(src) = p.get("source") {
+        if !kind.is_source() {
+            return Err(EngineError::InvalidParams(format!("{r} is not a source")));
+        }
+        let w: SourceWave = serde_json::from_value(src.clone())
+            .map_err(|e| EngineError::InvalidParams(format!("source: {e}")))?;
+        if let Some(c) = s.doc.schematic.components.get_mut(&r) {
+            c.source = Some(w);
+        }
+    }
+    apply_params(s, &r, p)?;
+    let comp = s
+        .doc
+        .schematic
+        .components
+        .get(&r)
+        .map(to_json)
+        .transpose()?;
+    Ok(json!({ "ref": r, "component": comp }))
 }

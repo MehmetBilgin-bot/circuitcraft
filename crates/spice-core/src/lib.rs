@@ -5,8 +5,8 @@
 //!   independent simulations can run on separate threads.
 //! * Supported in the vertical slice: `.op`, `.dc` (source sweep) and `.tran`
 //!   (fixed step plus source breakpoints, trapezoidal or backward Euler) for
-//!   R, C, L, independent V and I sources. `.ac` returns a "not yet supported"
-//!   error.
+//!   R, C, L, independent V and I sources and junction diodes (Newton-Raphson
+//!   with junction limiting, gmin and source stepping); `.ac` small-signal.
 #![forbid(unsafe_code)]
 
 pub mod analysis;
@@ -18,9 +18,9 @@ pub mod netlist;
 pub mod waveform;
 
 pub use analysis::{
-    DcSweepResult, DcSweepSpec, IntegrationMethod, OpResult, TranResult, TranSpec, run_ac,
-    run_dc_sweep, run_op, run_tran,
+    AcResult, AcSpec, AcSweep, ComplexSeries, DcSweepResult, DcSweepSpec, IntegrationMethod,
+    OpResult, TranResult, TranSpec, run_ac, run_dc_sweep, run_op, run_tran,
 };
-pub use circuit::{Circuit, Element, ElementKind, NodeId};
+pub use circuit::{AcExcitation, Circuit, DiodeModel, Element, ElementKind, NodeId};
 pub use error::SpiceError;
 pub use waveform::Waveform;

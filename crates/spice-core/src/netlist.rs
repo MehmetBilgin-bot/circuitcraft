@@ -7,11 +7,12 @@
 //! `.op`, `.tran tstep tstop [tstart [tmax]]`, `.dc src start stop step`,
 //! `.control ... .endc` (skipped), `.end`.
 
-use crate::analysis::{DcSweepSpec, IntegrationMethod, TranSpec};
-use crate::circuit::{Circuit, ElementKind};
+use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
+use crate::circuit::{Circuit, DiodeModel, ElementKind};
 use crate::error::{Result, SpiceError};
 use crate::waveform::Waveform;
 use cc_math::units::parse_si;
+use std::collections::BTreeMap;
 
 pub const MAX_NETLIST_BYTES: usize = 8 * 1024 * 1024;
 
@@ -20,6 +21,7 @@ pub enum Directive {
     Op,
     Tran(TranSpec),
     Dc(DcSweepSpec),
+    Ac(AcSpec),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +70,23 @@ pub fn parse(text: &str) -> Result<Netlist> {
         }
     }
 
+    // First pass: `.model` cards may appear anywhere.
+    let mut models: BTreeMap<String, DiodeModel> = BTreeMap::new();
+    let mut skipping = false;
+    for (ln, card) in &cards {
+        let lower = card.to_ascii_lowercase();
+        if skipping {
+            skipping = !lower.starts_with(".endc");
+            continue;
+        }
+        if lower.starts_with(".control") {
+            skipping = true;
+        } else if lower.starts_with(".model") {
+            let (name, model) = parse_model(*ln, &lower)?;
+            models.insert(name, model);
+        }
+    }
+
     let mut circuit = Circuit::new();
     let mut analyses = Vec::new();
     let mut in_control = false;
@@ -92,6 +111,8 @@ pub fn parse(text: &str) -> Result<Netlist> {
                 ".op" => analyses.push(Directive::Op),
                 ".tran" => analyses.push(Directive::Tran(parse_tran(ln, &tokens)?)),
                 ".dc" => analyses.push(Directive::Dc(parse_dc(ln, &tokens)?)),
+                ".ac" => analyses.push(Directive::Ac(parse_ac(ln, &tokens)?)),
+                ".model" => {}
                 other => return Err(perr(ln, format!("not yet supported: directive {other}"))),
             }
             continue;
@@ -101,6 +122,7 @@ pub fn parse(text: &str) -> Result<Netlist> {
             _ => return Err(perr(ln, "element card needs a name and two nodes")),
         };
         let rest = tokens.get(3..).unwrap_or(&[]);
+        let mut ac = None;
         let kind = match name.chars().next() {
             Some('r') => ElementKind::Resistor {
                 ohms: single_value(ln, rest)?,
@@ -111,12 +133,31 @@ pub fn parse(text: &str) -> Result<Netlist> {
             Some('l') => ElementKind::Inductor {
                 henries: single_value(ln, rest)?,
             },
-            Some('v') => ElementKind::VoltageSource {
-                wave: parse_source(ln, rest)?,
-            },
-            Some('i') => ElementKind::CurrentSource {
-                wave: parse_source(ln, rest)?,
-            },
+            Some('v') | Some('i') => {
+                let (wave, excitation) = parse_source(ln, rest)?;
+                ac = excitation;
+                if name.starts_with('v') {
+                    ElementKind::VoltageSource { wave }
+                } else {
+                    ElementKind::CurrentSource { wave }
+                }
+            }
+            Some('d') => {
+                let model = match rest {
+                    [m] => models
+                        .get(m)
+                        .copied()
+                        .ok_or_else(|| perr(ln, format!("unknown diode model {m:?}")))?,
+                    [] => return Err(perr(ln, "diode card needs a model name")),
+                    _ => {
+                        return Err(perr(
+                            ln,
+                            "not yet supported: diode area/instance parameters",
+                        ));
+                    }
+                };
+                ElementKind::Diode { model }
+            }
             _ => {
                 return Err(perr(
                     ln,
@@ -127,6 +168,11 @@ pub fn parse(text: &str) -> Result<Netlist> {
         circuit
             .add_between(name, kind, pos, neg)
             .map_err(|e| perr(ln, e.to_string()))?;
+        if let Some((mag, phase)) = ac {
+            circuit
+                .set_ac(name, mag, phase)
+                .map_err(|e| perr(ln, e.to_string()))?;
+        }
     }
     Ok(Netlist {
         title,
@@ -160,40 +206,148 @@ fn values(ln: usize, toks: &[String], min: usize, max: usize, what: &str) -> Res
     toks.iter().map(|t| value(ln, t)).collect()
 }
 
-fn parse_source(ln: usize, rest: &[String]) -> Result<Waveform> {
-    let mut toks = rest;
-    if toks.first().is_some_and(|t| t == "dc") {
-        toks = toks.get(1..).unwrap_or(&[]);
-    }
-    match toks.first().map(String::as_str) {
-        None => Err(perr(ln, "source needs a value")),
-        Some("ac") => Err(perr(ln, "not yet supported: AC source specification")),
-        Some("pulse") => {
-            let v = values(ln, toks.get(1..).unwrap_or(&[]), 2, 7, "PULSE")?;
-            let g = |i: usize| v.get(i).copied().unwrap_or(0.0);
-            Ok(Waveform::Pulse {
-                v1: g(0),
-                v2: g(1),
-                delay: g(2),
-                rise: g(3),
-                fall: g(4),
-                width: g(5),
-                period: g(6),
-            })
+/// Parses a source specification: any order of `[DC] value`, `AC mag [phase]`,
+/// `PULSE(...)`, `SIN(...)`. Returns the time-domain waveform and the optional
+/// AC excitation `(magnitude, phase_deg)`.
+fn parse_source(ln: usize, toks: &[String]) -> Result<(Waveform, Option<(f64, f64)>)> {
+    let is_kw = |t: &str| matches!(t, "dc" | "ac" | "pulse" | "sin");
+    let mut dc: Option<f64> = None;
+    let mut ac: Option<(f64, f64)> = None;
+    let mut func: Option<Waveform> = None;
+    let mut i = 0;
+    while let Some(tok) = toks.get(i) {
+        match tok.as_str() {
+            "dc" => {
+                let v = toks
+                    .get(i + 1)
+                    .ok_or_else(|| perr(ln, "DC needs a value"))?;
+                dc = Some(value(ln, v)?);
+                i += 2;
+            }
+            "ac" => {
+                let mag = toks
+                    .get(i + 1)
+                    .ok_or_else(|| perr(ln, "AC needs a magnitude"))?;
+                let mag = value(ln, mag)?;
+                i += 2;
+                let mut phase = 0.0;
+                if let Some(p) = toks.get(i).filter(|t| !is_kw(t)) {
+                    phase = value(ln, p)?;
+                    i += 1;
+                }
+                ac = Some((mag, phase));
+            }
+            "pulse" | "sin" => {
+                let start = i + 1;
+                let mut end = start;
+                while toks.get(end).is_some_and(|t| !is_kw(t)) {
+                    end += 1;
+                }
+                let args = toks.get(start..end).unwrap_or(&[]);
+                let g = |v: &[f64], k: usize| v.get(k).copied().unwrap_or(0.0);
+                let w = if tok == "pulse" {
+                    let v = values(ln, args, 2, 7, "PULSE")?;
+                    Waveform::Pulse {
+                        v1: g(&v, 0),
+                        v2: g(&v, 1),
+                        delay: g(&v, 2),
+                        rise: g(&v, 3),
+                        fall: g(&v, 4),
+                        width: g(&v, 5),
+                        period: g(&v, 6),
+                    }
+                } else {
+                    let v = values(ln, args, 3, 5, "SIN")?;
+                    Waveform::Sine {
+                        offset: g(&v, 0),
+                        amplitude: g(&v, 1),
+                        freq: g(&v, 2),
+                        delay: g(&v, 3),
+                        damping: g(&v, 4),
+                    }
+                };
+                if func.replace(w).is_some() {
+                    return Err(perr(ln, "source has more than one transient function"));
+                }
+                i = end;
+            }
+            other if i == 0 => {
+                dc = Some(value(ln, other)?);
+                i += 1;
+            }
+            other => return Err(perr(ln, format!("unexpected source token {other:?}"))),
         }
-        Some("sin") => {
-            let v = values(ln, toks.get(1..).unwrap_or(&[]), 3, 5, "SIN")?;
-            let g = |i: usize| v.get(i).copied().unwrap_or(0.0);
-            Ok(Waveform::Sine {
-                offset: g(0),
-                amplitude: g(1),
-                freq: g(2),
-                delay: g(3),
-                damping: g(4),
-            })
-        }
-        Some(_) => Ok(Waveform::dc(single_value(ln, toks)?)),
     }
+    let wave = match (func, dc) {
+        (Some(_), Some(_)) => {
+            return Err(perr(
+                ln,
+                "not yet supported: DC value combined with a transient function",
+            ));
+        }
+        (Some(w), None) => w,
+        (None, Some(v)) => Waveform::dc(v),
+        (None, None) if ac.is_some() => Waveform::dc(0.0),
+        (None, None) => return Err(perr(ln, "source needs a value")),
+    };
+    Ok((wave, ac))
+}
+
+/// `.model NAME D(IS=.. N=..)` — only diode models are supported.
+fn parse_model(ln: usize, lower: &str) -> Result<(String, DiodeModel)> {
+    let norm = lower.replace(['(', ')', ','], " ").replace('=', " = ");
+    let t: Vec<&str> = norm.split_whitespace().collect();
+    let (Some(name), Some(kind)) = (t.get(1), t.get(2)) else {
+        return Err(perr(ln, ".model needs a name and a type"));
+    };
+    if *kind != "d" {
+        return Err(perr(ln, format!("not yet supported: model type {kind:?}")));
+    }
+    let mut model = DiodeModel::default();
+    let params = t.get(3..).unwrap_or(&[]);
+    if params.len() % 3 != 0 {
+        return Err(perr(ln, "model parameters must be NAME=VALUE pairs"));
+    }
+    for chunk in params.chunks(3) {
+        let (Some(k), Some(eq), Some(v)) = (chunk.first(), chunk.get(1), chunk.get(2)) else {
+            return Err(perr(ln, "model parameters must be NAME=VALUE pairs"));
+        };
+        if *eq != "=" {
+            return Err(perr(ln, "model parameters must be NAME=VALUE pairs"));
+        }
+        let v = value(ln, v)?;
+        match *k {
+            "is" => model.is = v,
+            "n" => model.n = v,
+            other => {
+                return Err(perr(
+                    ln,
+                    format!("not yet supported: diode parameter {other}"),
+                ));
+            }
+        }
+    }
+    Ok(((*name).to_owned(), model))
+}
+
+fn parse_ac(ln: usize, t: &[String]) -> Result<AcSpec> {
+    let sweep = match t.get(1).map(String::as_str) {
+        Some("dec") => AcSweep::Dec,
+        Some("oct") => AcSweep::Oct,
+        Some("lin") => AcSweep::Lin,
+        _ => return Err(perr(ln, ".ac needs DEC, OCT or LIN")),
+    };
+    let v = values(ln, t.get(2..).unwrap_or(&[]), 3, 3, ".ac")?;
+    let points = v.first().copied().unwrap_or(0.0);
+    if !((1.0..=1e5).contains(&points) && points.fract() == 0.0) {
+        return Err(perr(ln, ".ac point count must be an integer 1..=100000"));
+    }
+    Ok(AcSpec {
+        sweep,
+        points: points as usize,
+        fstart: v.get(1).copied().unwrap_or(0.0),
+        fstop: v.get(2).copied().unwrap_or(0.0),
+    })
 }
 
 fn parse_tran(ln: usize, t: &[String]) -> Result<TranSpec> {
@@ -255,12 +409,23 @@ mod tests {
             "t\n.include evil.lib\n",
             "t\n+ 1k\n",
             "t\nV1 a 0 PULSE(1)\n",
-            "t\nV1 a 0 AC 1\n",
+            "t\nV1 a 0 PULSE(0 1) DC 1\n",
+            "t\nD1 a 0 nomodel\n",
+            "t\nD1 a 0 dm\n.model dm D(IS=1e-14 BV=5)\n",
+            "t\nD1 a 0 dm\n.model dm Q(IS=1e-14)\n",
+            "t\nR1 a 0 1k\n.ac dec 0 1 10\n",
+            "t\nR1 a 0 1k\n.ac log 10 1 10\n",
             "t\nR1 a b 1k\n.tran 1u\n",
             "t\nR1 a b 1e400\n",
         ] {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(parse("").is_ok());
+        let n = parse(
+            "t\nV1 a 0 DC 0 AC 1 90\nD1 a 0 dm\n.model dm D(IS=2e-14, N=1.5)\n.ac dec 10 1 1k\n",
+        )
+        .unwrap();
+        assert_eq!(n.circuit.element("v1").unwrap().ac.unwrap().phase_deg, 90.0);
+        assert!(matches!(n.analyses[0], Directive::Ac(_)));
     }
 }

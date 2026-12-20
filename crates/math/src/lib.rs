@@ -3,6 +3,7 @@
 //! or user interfaces.
 #![forbid(unsafe_code)]
 
+pub mod complex;
 pub mod error;
 pub mod geom;
 pub mod linalg;

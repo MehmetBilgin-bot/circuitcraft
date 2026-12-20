@@ -75,9 +75,11 @@ pub fn definitions() -> Vec<Value> {
         ),
         def(
             "probe_signals",
-            "Read simulated values from the last analysis. With `at` (seconds), samples the last transient.",
+            "Read exact simulated values from the last analysis of the given kind (op, tran, dc, ac). `at` samples \
+             tran (seconds), dc (sweep values) or ac (Hz); without `at` you get a summary (ac: gain, peak, -3 dB point).",
             obj(
-                json!({ "signals": { "type": "array", "items": { "type": "string" } },
+                json!({ "analysis": { "type": "string", "enum": ["op", "tran", "dc", "ac"] },
+                        "signals": { "type": "array", "items": { "type": "string" } },
                         "at": { "type": "array", "items": { "type": "number" } } }),
                 &[],
             ),
@@ -97,9 +99,9 @@ pub fn definitions() -> Vec<Value> {
         ),
         def(
             "screenshot",
-            "Headless PNG of the schematic or oscilloscope (display only; GPU -> software adapter -> CPU fallback).",
+            "Headless PNG of the schematic, oscilloscope or Bode plot (display only; GPU -> software adapter -> CPU fallback).",
             obj(
-                json!({ "view": { "type": "string", "enum": ["schematic", "scope"] },
+                json!({ "view": { "type": "string", "enum": ["schematic", "scope", "bode"] },
                         "width": { "type": "integer" }, "height": { "type": "integer" },
                         "signals": { "type": "array", "items": { "type": "string" } } }),
                 &["view"],
@@ -243,6 +245,23 @@ pub fn call(
     })
 }
 
+fn invalid(msg: &str) -> Value {
+    tool_err(&EngineError::InvalidParams(msg.to_owned()))
+}
+
+/// Linear interpolation of `ys` over ascending `xs` at `x` (clamped).
+fn interp(xs: &[f64], ys: &[f64], x: f64) -> Option<f64> {
+    let pos = xs.partition_point(|&v| v < x);
+    if pos == 0 {
+        return ys.first().copied();
+    }
+    let (x0, y0) = (*xs.get(pos - 1)?, *ys.get(pos - 1)?);
+    match (xs.get(pos), ys.get(pos)) {
+        (Some(&x1), Some(&y1)) if x1 > x0 => Some(y0 + (y1 - y0) * (x - x0) / (x1 - x0)),
+        _ => Some(y0),
+    }
+}
+
 fn probe(s: &Session, args: &Value) -> Value {
     let wanted: Option<Vec<String>> = args.get("signals").and_then(Value::as_array).map(|a| {
         a.iter()
@@ -250,61 +269,138 @@ fn probe(s: &Session, args: &Value) -> Value {
             .map(str::to_ascii_lowercase)
             .collect()
     });
+    let keep = |k: &String| wanted.as_ref().is_none_or(|w| w.contains(k));
     let at: Option<Vec<f64>> = args
         .get("at")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_f64).collect());
-    if let Some(times) = at {
-        let Some(tran) = &s.last_tran else {
-            return tool_err(&EngineError::InvalidParams(
-                "no transient result; run sim.run_tran first".into(),
-            ));
-        };
-        if times.len() > 10_000 {
-            return tool_err(&EngineError::InvalidParams(
-                "at most 10000 probe times".into(),
-            ));
-        }
-        let mut out = serde_json::Map::new();
-        for name in tran
-            .signals
-            .keys()
-            .filter(|k| wanted.as_ref().is_none_or(|w| w.contains(k)))
-        {
-            let vals: Vec<Option<f64>> = times.iter().map(|t| tran.sample(name, *t)).collect();
-            out.insert(name.clone(), json!(vals));
-        }
-        return ok(json!({ "analysis": "tran", "at": times, "values": out }));
+    if at.as_ref().is_some_and(|a| a.len() > 10_000) {
+        return invalid("at most 10000 probe points");
     }
-    if let Some(op) = &s.last_op {
-        let mut out = serde_json::Map::new();
-        for (k, v) in &op.node_voltages {
-            out.insert(format!("v({k})"), json!(v));
+    let analysis = match args.get("analysis").and_then(Value::as_str) {
+        Some(a) => a,
+        None if at.is_some() => "tran",
+        None if s.last_op.is_some() => "op",
+        None if s.last_tran.is_some() => "tran",
+        None if s.last_dc.is_some() => "dc",
+        None if s.last_ac.is_some() => "ac",
+        None => {
+            return invalid(
+                "no simulation results; run sim.run_op, sim.run_tran, sim.run_dc or sim.run_ac first",
+            );
         }
-        for (k, v) in &op.branch_currents {
-            out.insert(format!("i({k})"), json!(v));
-        }
-        out.retain(|k, _| wanted.as_ref().is_none_or(|w| w.contains(k)));
-        return ok(json!({ "analysis": "op", "values": out }));
-    }
-    if let Some(tran) = &s.last_tran {
-        let mut out = serde_json::Map::new();
-        for (k, v) in &tran.signals {
-            if wanted.as_ref().is_none_or(|w| w.contains(k)) {
-                let (min, max) = v
-                    .iter()
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
-                        (a.min(*x), b.max(*x))
-                    });
-                out.insert(
-                    k.clone(),
-                    json!({ "final": v.last(), "min": min, "max": max }),
-                );
+    };
+    let mut out = serde_json::Map::new();
+    match analysis {
+        "op" => {
+            let Some(op) = &s.last_op else {
+                return invalid("no operating point; run sim.run_op first");
+            };
+            for (k, v) in &op.node_voltages {
+                out.insert(format!("v({k})"), json!(v));
             }
+            for (k, v) in &op.branch_currents {
+                out.insert(format!("i({k})"), json!(v));
+            }
+            out.retain(|k, _| keep(k));
+            ok(json!({ "analysis": "op", "values": out }))
         }
-        return ok(json!({ "analysis": "tran", "summary": out }));
+        "tran" => {
+            let Some(tran) = &s.last_tran else {
+                return invalid("no transient result; run sim.run_tran first");
+            };
+            for (k, v) in tran.signals.iter().filter(|(k, _)| keep(k)) {
+                let entry = match &at {
+                    Some(ts) => json!(ts.iter().map(|t| tran.sample(k, *t)).collect::<Vec<_>>()),
+                    None => {
+                        let (min, max) = v
+                            .iter()
+                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+                                (a.min(*x), b.max(*x))
+                            });
+                        json!({ "final": v.last(), "min": min, "max": max })
+                    }
+                };
+                out.insert(k.clone(), entry);
+            }
+            ok(json!({ "analysis": "tran", "at": at, "values": out }))
+        }
+        "dc" => {
+            let Some(dc) = &s.last_dc else {
+                return invalid("no DC sweep result; run sim.run_dc first");
+            };
+            for (k, v) in dc.signals.iter().filter(|(k, _)| keep(k)) {
+                let entry = match &at {
+                    Some(xs) => json!(
+                        xs.iter()
+                            .map(|x| interp(&dc.sweep, v, *x))
+                            .collect::<Vec<_>>()
+                    ),
+                    None => json!({ "first": v.first(), "last": v.last() }),
+                };
+                out.insert(k.clone(), entry);
+            }
+            ok(json!({ "analysis": "dc", "at": at, "values": out }))
+        }
+        "ac" => {
+            let Some(ac) = &s.last_ac else {
+                return invalid("no AC result; run sim.run_ac first");
+            };
+            let logf: Vec<f64> = ac.freq.iter().map(|f| f.log10()).collect();
+            for (k, series) in ac.signals.iter().filter(|(k, _)| keep(k)) {
+                let entry = match &at {
+                    Some(fs) => {
+                        let pts: Vec<Value> = fs
+                            .iter()
+                            .map(|f| {
+                                let lf = f.log10();
+                                match (interp(&logf, &series.re, lf), interp(&logf, &series.im, lf))
+                                {
+                                    (Some(re), Some(im)) => {
+                                        let z = mag_phase(re, im);
+                                        json!({ "freq": f, "mag_db": z.0, "phase_deg": z.1 })
+                                    }
+                                    _ => Value::Null,
+                                }
+                            })
+                            .collect();
+                        json!(pts)
+                    }
+                    None => {
+                        let mags: Vec<f64> = (0..ac.freq.len())
+                            .filter_map(|i| {
+                                Some(mag_phase(*series.re.get(i)?, *series.im.get(i)?).0)
+                            })
+                            .collect();
+                        let (imax, peak) = mags.iter().enumerate().fold(
+                            (0, f64::NEG_INFINITY),
+                            |(bi, b), (i, m)| {
+                                if *m > b { (i, *m) } else { (bi, b) }
+                            },
+                        );
+                        let f3db = mags
+                            .iter()
+                            .enumerate()
+                            .skip(imax)
+                            .find(|(_, m)| **m < peak - 3.0103)
+                            .and_then(|(i, _)| ac.freq.get(i));
+                        json!({
+                            "first_mag_db": mags.first(),
+                            "peak_mag_db": peak,
+                            "peak_freq": ac.freq.get(imax),
+                            "minus_3db_freq_above_peak": f3db,
+                        })
+                    }
+                };
+                out.insert(k.clone(), entry);
+            }
+            ok(json!({ "analysis": "ac", "at": at, "values": out }))
+        }
+        other => invalid(&format!("unknown analysis {other:?}")),
     }
-    tool_err(&EngineError::InvalidParams(
-        "no simulation results; run sim.run_op or sim.run_tran first".into(),
-    ))
+}
+
+/// `(magnitude dB, phase degrees)` of `re + j·im`.
+fn mag_phase(re: f64, im: f64) -> (f64, f64) {
+    (20.0 * re.hypot(im).log10(), im.atan2(re).to_degrees())
 }

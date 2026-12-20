@@ -1,7 +1,11 @@
 use super::{f64_param, no_params, to_json};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session, convert};
-use cc_spice_core::{IntegrationMethod, TranSpec, run_op, run_tran};
+use cc_math::complex::Complex;
+use cc_spice_core::{
+    AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec, run_ac, run_dc_sweep, run_op,
+    run_tran,
+};
 use serde_json::{Value, json};
 
 /// Points returned by default; full-resolution data stays in the session.
@@ -52,6 +56,59 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
             }),
             handler: run_tran_cmd,
+        },
+        CommandSpec {
+            id: "sim.run_dc",
+            category: "simulation",
+            summary: "DC sweep (.dc) of one independent source; returns the sweep values and v(net)/i(element) per point.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "required": ["source", "start", "stop", "step"],
+                "properties": {
+                    "source": { "type": "string", "maxLength": 32, "description": "Reference of a voltage or current source" },
+                    "start": { "type": "number" },
+                    "stop": { "type": "number" },
+                    "step": { "type": "number" },
+                    "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({
+                "type": "object",
+                "properties": {
+                    "sweep": { "type": "array", "items": { "type": "number" } },
+                    "signals": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "number" } } }
+                }
+            }),
+            handler: run_dc_cmd,
+        },
+        CommandSpec {
+            id: "sim.run_ac",
+            category: "simulation",
+            summary: "Small-signal AC analysis (.ac) around the operating point; sources need params.ac_mag. Returns dB magnitude and phase.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "required": ["fstart", "fstop"],
+                "properties": {
+                    "sweep": { "type": "string", "enum": ["dec", "oct", "lin"], "description": "Default dec" },
+                    "points": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Per decade/octave, or total for lin (default 20)" },
+                    "fstart": { "type": "number", "exclusiveMinimum": 0 },
+                    "fstop": { "type": "number", "exclusiveMinimum": 0 },
+                    "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({
+                "type": "object",
+                "properties": {
+                    "freq": { "type": "array", "items": { "type": "number" } },
+                    "signals": { "type": "object", "additionalProperties": { "type": "object",
+                        "properties": { "mag_db": { "type": "array" }, "phase_deg": { "type": "array" } } } }
+                }
+            }),
+            handler: run_ac_cmd,
         },
     ]
 }
@@ -143,4 +200,93 @@ pub fn decimated(
         signals.insert(k.clone(), json!(vals));
     }
     json!({ "points": max_points, "total_points": n, "time": grid, "signals": signals, "resampled": true })
+}
+
+fn wanted_signals(p: &Value) -> Option<Vec<String>> {
+    p.get("signals").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .collect()
+    })
+}
+
+fn check_known<'a>(
+    wanted: Option<&[String]>,
+    mut known: impl Iterator<Item = &'a String> + Clone,
+) -> Result<()> {
+    if let Some(w) = wanted
+        && let Some(missing) = w.iter().find(|n| !known.clone().any(|k| k == *n))
+    {
+        let names: Vec<&String> = known.by_ref().collect();
+        return Err(EngineError::InvalidParams(format!(
+            "unknown signal {missing:?}; available: {names:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn run_dc_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+    let spec = DcSweepSpec {
+        source: p
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        start: f64_param(p, "start")?,
+        stop: f64_param(p, "stop")?,
+        step: f64_param(p, "step")?,
+    };
+    let circuit = convert::to_circuit(&s.doc)?;
+    let r = run_dc_sweep(&circuit, &spec)?;
+    let wanted = wanted_signals(p);
+    check_known(wanted.as_deref(), r.signals.keys())?;
+    let mut signals = serde_json::Map::new();
+    for (k, v) in &r.signals {
+        if wanted.as_ref().is_none_or(|w| w.contains(k)) {
+            signals.insert(k.clone(), json!(v));
+        }
+    }
+    let out = json!({ "source": spec.source, "sweep": r.sweep, "signals": signals });
+    s.last_dc = Some(r);
+    Ok(out)
+}
+
+fn run_ac_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+    let sweep = match p.get("sweep").and_then(Value::as_str) {
+        Some("lin") => AcSweep::Lin,
+        Some("oct") => AcSweep::Oct,
+        _ => AcSweep::Dec,
+    };
+    let points = p
+        .get("points")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(20);
+    let spec = AcSpec {
+        sweep,
+        points,
+        fstart: f64_param(p, "fstart")?,
+        fstop: f64_param(p, "fstop")?,
+    };
+    let circuit = convert::to_circuit(&s.doc)?;
+    let r = run_ac(&circuit, &spec)?;
+    let wanted = wanted_signals(p);
+    check_known(wanted.as_deref(), r.signals.keys())?;
+    let mut signals = serde_json::Map::new();
+    for (k, series) in &r.signals {
+        if wanted.as_ref().is_none_or(|w| w.contains(k)) {
+            let zs: Vec<Complex> = (0..r.freq.len()).filter_map(|i| series.get(i)).collect();
+            signals.insert(
+                k.clone(),
+                json!({
+                    "mag_db": zs.iter().map(|z| z.db()).collect::<Vec<_>>(),
+                    "phase_deg": zs.iter().map(|z| z.arg_deg()).collect::<Vec<_>>(),
+                }),
+            );
+        }
+    }
+    let out = json!({ "freq": r.freq, "signals": signals });
+    s.last_ac = Some(r);
+    Ok(out)
 }

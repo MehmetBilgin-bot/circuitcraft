@@ -1,0 +1,12 @@
+Diode forward bias through a resistor (operating point)
+* golden-tol: 1e-6
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+V1 in 0 DC 5
+R1 in a 1k
+D1 a 0 dfast
+D2 in b dslow
+R2 b 0 10k
+.model dfast D(IS=1e-14 N=1)
+.model dslow D(IS=2.5e-9 N=1.75)
+.op
+.end

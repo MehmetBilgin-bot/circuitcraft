@@ -165,3 +165,121 @@ fn hostile_params_are_rejected() {
     let err = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap_err();
     assert!(err.to_string().contains("not connected"), "{err}");
 }
+
+#[test]
+fn diode_dc_ac_and_set_value() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.batch(&mut s, &json!([
+        { "command": "schematic.add_component", "params": { "kind": "voltage_source", "ref": "V1", "value": "1",
+            "params": { "ac_mag": 1 } } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R1", "value": "1k" } },
+        { "command": "schematic.add_component", "params": { "kind": "diode", "ref": "D1", "params": { "is": 1e-14, "n": 1 } } },
+        { "command": "schematic.add_component", "params": { "kind": "capacitor", "ref": "C1", "value": "1u" } },
+        { "command": "schematic.add_component", "params": { "kind": "ground", "ref": "GND" } },
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "R1.1", "net": "in" } },
+        { "command": "schematic.connect", "params": { "a": "R1.2", "b": "D1.1", "net": "out" } },
+        { "command": "schematic.connect", "params": { "a": "D1.1", "b": "C1.1" } },
+        { "command": "schematic.connect", "params": { "a": "D1.2", "b": "GND.1" } },
+        { "command": "schematic.connect", "params": { "a": "C1.2", "b": "GND.1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.2", "b": "GND.1" } }
+    ])).unwrap();
+    let dc = reg
+        .call(
+            &mut s,
+            "sim.run_dc",
+            &json!({ "source": "V1", "start": 0, "stop": 5, "step": 1, "signals": ["v(out)"] }),
+        )
+        .unwrap();
+    let vout: Vec<f64> = dc["signals"]["v(out)"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert_eq!(vout.len(), 6);
+    assert!(vout[5] > 0.6 && vout[5] < 0.75, "{vout:?}");
+    assert!(vout.windows(2).all(|w| w[1] >= w[0]));
+
+    let ac = reg
+        .call(
+            &mut s,
+            "sim.run_ac",
+            &json!({ "fstart": 1, "fstop": 1e6, "points": 5, "signals": ["v(out)"] }),
+        )
+        .unwrap();
+    let mags = ac["signals"]["v(out)"]["mag_db"].as_array().unwrap();
+    assert_eq!(mags.len(), ac["freq"].as_array().unwrap().len());
+    assert!(mags.first().unwrap().as_f64().unwrap() > mags.last().unwrap().as_f64().unwrap());
+    let png = reg
+        .call(
+            &mut s,
+            "capture.render",
+            &json!({ "view": "bode", "width": 40, "height": 30 }),
+        )
+        .unwrap();
+    assert_eq!(png["mime"], "image/png");
+
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "R1", "value": "2k" }),
+    )
+    .unwrap();
+    assert_eq!(
+        s.doc.schematic.components["R1"].value.as_deref(),
+        Some("2k")
+    );
+    assert!(s.last_ac.is_none(), "results must be invalidated by edits");
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "V1", "params": { "ac_mag": null } }),
+    )
+    .unwrap();
+    assert!(
+        reg.call(&mut s, "sim.run_ac", &json!({ "fstart": 1, "fstop": 10 }))
+            .is_err()
+    );
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    assert!(
+        reg.call(&mut s, "sim.run_ac", &json!({ "fstart": 1, "fstop": 10 }))
+            .is_ok()
+    );
+
+    for (cmd, p) in [
+        ("schematic.set_value", json!({ "ref": "R1", "value": "zz" })),
+        (
+            "schematic.set_value",
+            json!({ "ref": "R1", "params": { "is": 1e-14 } }),
+        ),
+        (
+            "schematic.set_value",
+            json!({ "ref": "R1", "source": { "type": "dc", "value": 1 } }),
+        ),
+        ("schematic.set_value", json!({ "ref": "GND", "value": "1" })),
+        (
+            "schematic.set_value",
+            json!({ "ref": "NOPE", "value": "1" }),
+        ),
+        (
+            "schematic.add_component",
+            json!({ "kind": "diode", "params": { "n": 0 } }),
+        ),
+        (
+            "sim.run_dc",
+            json!({ "source": "R1", "start": 0, "stop": 1, "step": 0.1 }),
+        ),
+        (
+            "sim.run_dc",
+            json!({ "source": "V1", "start": 0, "stop": 1, "step": 0 }),
+        ),
+        ("sim.run_ac", json!({ "fstart": 10, "fstop": 1 })),
+        (
+            "sim.run_ac",
+            json!({ "fstart": 1, "fstop": 10, "signals": ["v(nowhere)"] }),
+        ),
+    ] {
+        assert!(reg.call(&mut s, cmd, &p).is_err(), "{cmd} {p}");
+    }
+}

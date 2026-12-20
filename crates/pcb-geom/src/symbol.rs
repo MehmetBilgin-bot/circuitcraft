@@ -105,6 +105,20 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
             }
             (s, pins2())
         }
+        "diode" => (
+            vec![
+                Polyline(vec![p(0.0, -3.0), p(0.0, -0.6)]),
+                Polyline(vec![
+                    p(-0.8, -0.6),
+                    p(0.8, -0.6),
+                    p(0.0, 0.6),
+                    p(-0.8, -0.6),
+                ]),
+                Polyline(vec![p(-0.8, 0.6), p(0.8, 0.6)]),
+                Polyline(vec![p(0.0, 0.6), p(0.0, 3.0)]),
+            ],
+            pins2(),
+        ),
         "ground" => (
             vec![
                 Polyline(vec![p(0.0, -1.0), p(0.0, 0.0)]),

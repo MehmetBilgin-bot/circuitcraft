@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 enum Tab {
     Schematic,
     Scope,
+    Bode,
     Pcb,
 }
 
@@ -283,110 +284,56 @@ impl CircuitCraftApp {
     }
 
     fn scope(&self, ui: &mut egui::Ui) {
-        let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-        let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, DARK.bg_canvas);
-        let plot = rect.shrink2(vec2(50.0, 24.0));
-        for k in 0..=10 {
-            let x = plot.left() + plot.width() * k as f32 / 10.0;
-            p.line_segment(
-                [pos2(x, plot.top()), pos2(x, plot.bottom())],
-                Stroke::new(1.0, DARK.grid),
-            );
-        }
-        for k in 0..=8 {
-            let y = plot.top() + plot.height() * k as f32 / 8.0;
-            p.line_segment(
-                [pos2(plot.left(), y), pos2(plot.right(), y)],
-                Stroke::new(1.0, DARK.grid),
-            );
-        }
-        let Some(tran) = &self.session.last_tran else {
-            p.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                "Run a transient analysis (play button) to see waveforms",
-                FontId::proportional(15.0),
-                DARK.ink,
-            );
-            return;
-        };
-        let series: Vec<(&String, &Vec<f64>)> = tran
-            .signals
-            .iter()
-            .filter(|(k, _)| k.starts_with("v("))
-            .collect();
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for (_, v) in &series {
-            for x in v.iter() {
-                lo = lo.min(*x);
-                hi = hi.max(*x);
+        match &self.session.last_tran {
+            Some(tran) => {
+                let series: Vec<(String, Vec<f64>)> = tran
+                    .signals
+                    .iter()
+                    .filter(|(k, _)| k.starts_with("v("))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                let t_end = tran.time.last().copied().unwrap_or(0.0);
+                plot_xy(
+                    ui,
+                    &tran.time,
+                    &series,
+                    "V",
+                    (String::from("0"), format!("{:.3} ms", t_end * 1e3)),
+                );
             }
+            None => plot_xy(ui, &[], &[], "", (String::new(), String::new())),
         }
-        if !(lo.is_finite() && hi.is_finite()) {
-            return;
+    }
+
+    fn bode(&self, ui: &mut egui::Ui) {
+        match &self.session.last_ac {
+            Some(ac) => {
+                let xs: Vec<f64> = ac.freq.iter().map(|f| f.log10()).collect();
+                let series: Vec<(String, Vec<f64>)> = ac
+                    .signals
+                    .iter()
+                    .filter(|(k, _)| k.starts_with("v("))
+                    .map(|(k, c)| {
+                        (
+                            format!("{k} dB"),
+                            (0..xs.len())
+                                .filter_map(|i| c.get(i))
+                                .map(|z| z.db().max(-400.0))
+                                .collect(),
+                        )
+                    })
+                    .collect();
+                let f = |v: Option<&f64>| v.map_or(String::new(), |f| format!("{f:.3e} Hz"));
+                plot_xy(
+                    ui,
+                    &xs,
+                    &series,
+                    "dB",
+                    (f(ac.freq.first()), f(ac.freq.last())),
+                );
+            }
+            None => plot_xy(ui, &[], &[], "", (String::new(), String::new())),
         }
-        if hi - lo < 1e-12 {
-            hi += 0.5;
-            lo -= 0.5;
-        }
-        let t_end = tran
-            .time
-            .last()
-            .copied()
-            .unwrap_or(1.0)
-            .max(f64::MIN_POSITIVE);
-        let map = |t: f64, v: f64| {
-            pos2(
-                plot.left() + plot.width() * (t / t_end) as f32,
-                plot.bottom() - plot.height() * ((v - lo) / (hi - lo)) as f32,
-            )
-        };
-        let stride = (tran.time.len() / (plot.width().max(1.0) as usize * 2)).max(1);
-        for (i, (name, v)) in series.iter().enumerate() {
-            let c = DARK
-                .traces
-                .get(i % DARK.traces.len())
-                .copied()
-                .unwrap_or(DARK.ink);
-            let pts: Vec<Pos2> = tran
-                .time
-                .iter()
-                .zip(v.iter())
-                .step_by(stride)
-                .map(|(t, y)| map(*t, *y))
-                .collect();
-            p.add(egui::Shape::line(pts, Stroke::new(1.8, c)));
-            p.text(
-                pos2(plot.right() - 4.0, plot.top() + 4.0 + 16.0 * i as f32),
-                Align2::RIGHT_TOP,
-                name.as_str(),
-                FontId::monospace(12.0),
-                c,
-            );
-        }
-        let axis = FontId::monospace(11.0);
-        p.text(
-            pos2(plot.left() - 4.0, plot.top()),
-            Align2::RIGHT_TOP,
-            format!("{hi:.2} V"),
-            axis.clone(),
-            DARK.ink,
-        );
-        p.text(
-            pos2(plot.left() - 4.0, plot.bottom()),
-            Align2::RIGHT_BOTTOM,
-            format!("{lo:.2} V"),
-            axis.clone(),
-            DARK.ink,
-        );
-        p.text(
-            pos2(plot.right(), plot.bottom() + 4.0),
-            Align2::RIGHT_TOP,
-            format!("{:.3} ms", t_end * 1e3),
-            axis,
-            DARK.ink,
-        );
     }
 
     fn pcb(&self, ui: &mut egui::Ui) {
@@ -450,6 +397,9 @@ impl eframe::App for CircuitCraftApp {
                         json!({ "kind": "capacitor", "value": "100n" }),
                     );
                 }
+                if icons::button(ui, Icon::Diode, "Add diode (schematic.add_component)").clicked() {
+                    self.exec("schematic.add_component", json!({ "kind": "diode" }));
+                }
                 if icons::button(ui, Icon::Ground, "Add ground (schematic.add_component)").clicked()
                 {
                     self.exec("schematic.add_component", json!({ "kind": "ground" }));
@@ -491,6 +441,16 @@ impl eframe::App for CircuitCraftApp {
                         {
                             self.tab = Tab::Scope;
                         }
+                    }
+                    if icons::button(ui, Icon::Bode, "AC sweep 1 Hz - 1 MHz (sim.run_ac)").clicked()
+                        && self
+                            .exec(
+                                "sim.run_ac",
+                                json!({ "fstart": 1.0, "fstop": 1e6, "points": 50 }),
+                            )
+                            .is_some()
+                    {
+                        self.tab = Tab::Bode;
                     }
                     ui.separator();
                     ui.label(format!("revision {}", self.session.revision));
@@ -570,6 +530,7 @@ impl eframe::App for CircuitCraftApp {
                     (Tab::Schematic, Icon::Resistor, "Schematic"),
                     (Tab::Pcb, Icon::Board, "PCB"),
                     (Tab::Scope, Icon::Scope, "Oscilloscope"),
+                    (Tab::Bode, Icon::Bode, "Bode"),
                 ] {
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
                     icons::paint(
@@ -589,8 +550,114 @@ impl eframe::App for CircuitCraftApp {
             match self.tab {
                 Tab::Schematic => self.schematic(ui),
                 Tab::Scope => self.scope(ui),
+                Tab::Bode => self.bode(ui),
                 Tab::Pcb => self.pcb(ui),
             }
         });
     }
+}
+
+/// Draws an auto-scaled line plot of `series` over `xs` with axis labels
+/// `x_labels` (left, right) and unit `y_unit`.
+fn plot_xy(
+    ui: &mut egui::Ui,
+    xs: &[f64],
+    series: &[(String, Vec<f64>)],
+    y_unit: &str,
+    x_labels: (String, String),
+) {
+    let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, DARK.bg_canvas);
+    let plot = rect.shrink2(vec2(76.0, 24.0));
+    let grid = Stroke::new(1.0, DARK.grid);
+    for k in 0..=10 {
+        let x = plot.left() + plot.width() * k as f32 / 10.0;
+        p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], grid);
+    }
+    for k in 0..=8 {
+        let y = plot.top() + plot.height() * k as f32 / 8.0;
+        p.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], grid);
+    }
+    let finite = |it: &mut dyn Iterator<Item = f64>| {
+        it.filter(|v| v.is_finite())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                (a.min(v), b.max(v))
+            })
+    };
+    let (mut lo, mut hi) = finite(&mut series.iter().flat_map(|(_, v)| v.iter().copied()));
+    let (x0, x1) = finite(&mut xs.iter().copied());
+    if !(lo.is_finite() && hi.is_finite() && x0.is_finite() && x1.is_finite()) {
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "No results yet: run a simulation from the bottom bar",
+            FontId::proportional(15.0),
+            DARK.ink,
+        );
+        return;
+    }
+    if hi - lo < 1e-12 {
+        hi += 0.5;
+        lo -= 0.5;
+    }
+    let span = (x1 - x0).max(f64::MIN_POSITIVE);
+    let map = |x: f64, v: f64| {
+        pos2(
+            plot.left() + plot.width() * ((x - x0) / span) as f32,
+            plot.bottom() - plot.height() * ((v - lo) / (hi - lo)) as f32,
+        )
+    };
+    let stride = (xs.len() / (plot.width().max(1.0) as usize * 2)).max(1);
+    for (i, (name, v)) in series.iter().enumerate() {
+        let c = DARK
+            .traces
+            .get(i % DARK.traces.len())
+            .copied()
+            .unwrap_or(DARK.ink);
+        let pts: Vec<Pos2> = xs
+            .iter()
+            .zip(v.iter())
+            .step_by(stride)
+            .filter(|(_, y)| y.is_finite())
+            .map(|(x, y)| map(*x, *y))
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(1.8, c)));
+        p.text(
+            pos2(plot.right() - 4.0, plot.top() + 4.0 + 16.0 * i as f32),
+            Align2::RIGHT_TOP,
+            name.as_str(),
+            FontId::monospace(12.0),
+            c,
+        );
+    }
+    let axis = FontId::monospace(11.0);
+    p.text(
+        pos2(plot.left() - 4.0, plot.top()),
+        Align2::RIGHT_TOP,
+        format!("{hi:.2} {y_unit}"),
+        axis.clone(),
+        DARK.ink,
+    );
+    p.text(
+        pos2(plot.left() - 4.0, plot.bottom()),
+        Align2::RIGHT_BOTTOM,
+        format!("{lo:.2} {y_unit}"),
+        axis.clone(),
+        DARK.ink,
+    );
+    p.text(
+        pos2(plot.left(), plot.bottom() + 4.0),
+        Align2::LEFT_TOP,
+        x_labels.0,
+        axis.clone(),
+        DARK.ink,
+    );
+    p.text(
+        pos2(plot.right(), plot.bottom() + 4.0),
+        Align2::RIGHT_TOP,
+        x_labels.1,
+        axis,
+        DARK.ink,
+    );
 }

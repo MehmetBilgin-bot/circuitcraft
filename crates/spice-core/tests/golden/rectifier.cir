@@ -1,0 +1,10 @@
+Half-wave rectifier with smoothing capacitor (nonlinear transient)
+* golden-tol: 2e-3
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+V1 in 0 SIN(0 10 50)
+D1 in out dm
+C1 out 0 100u
+R1 out 0 1k
+.model dm D(IS=1e-14 N=1)
+.tran 10u 40m 0 10u
+.end

@@ -97,8 +97,7 @@ impl Registry {
             Ok(v) => {
                 session.history.record(id, before);
                 session.revision += 1;
-                session.last_op = None;
-                session.last_tran = None;
+                session.clear_results();
                 Ok(v)
             }
             Err(e) => {

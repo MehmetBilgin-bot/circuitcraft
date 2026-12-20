@@ -9,7 +9,7 @@
 use crate::{EngineError, Result};
 use cc_doc::Document;
 use cc_pcb_geom::symbol::{self, SymShape};
-use cc_spice_core::TranResult;
+use cc_spice_core::{AcResult, TranResult};
 
 pub enum Scene<'a> {
     Schematic {
@@ -17,6 +17,11 @@ pub enum Scene<'a> {
     },
     Scope {
         result: &'a TranResult,
+        signals: Vec<String>,
+    },
+    /// Bode magnitude plot (dB vs. log frequency) of an AC result.
+    Bode {
+        result: &'a AcResult,
         signals: Vec<String>,
     },
 }
@@ -194,14 +199,35 @@ impl CaptureBackend for CpuRaster {
     fn render(&self, scene: &Scene<'_>, width: u32, height: u32) -> Result<Image> {
         let mut cv = Canvas::new(width, height, BG);
         match scene {
-            Scene::Scope { result, signals } => draw_scope(&mut cv, result, signals),
+            Scene::Scope { result, signals } => {
+                let series: Vec<Vec<f64>> = signals
+                    .iter()
+                    .filter_map(|s| result.signals.get(s).cloned())
+                    .collect();
+                draw_plot(&mut cv, &result.time, &series);
+            }
+            Scene::Bode { result, signals } => {
+                let xs: Vec<f64> = result.freq.iter().map(|f| f.log10()).collect();
+                let series: Vec<Vec<f64>> = signals
+                    .iter()
+                    .filter_map(|s| result.signals.get(s))
+                    .map(|c| {
+                        (0..xs.len())
+                            .filter_map(|i| c.get(i))
+                            .map(|z| z.db().max(-400.0))
+                            .collect()
+                    })
+                    .collect();
+                draw_plot(&mut cv, &xs, &series);
+            }
             Scene::Schematic { doc } => draw_schematic(&mut cv, doc),
         }
         Ok(cv.into_image())
     }
 }
 
-fn draw_scope(cv: &mut Canvas, r: &TranResult, signals: &[String]) {
+/// Grid plus one polyline per series over `xs` (auto-scaled on both axes).
+fn draw_plot(cv: &mut Canvas, xs: &[f64], series: &[Vec<f64>]) {
     let (w, h) = (cv.w as f64, cv.h as f64);
     let m = 24.0;
     for k in 0..=10 {
@@ -212,13 +238,15 @@ fn draw_scope(cv: &mut Canvas, r: &TranResult, signals: &[String]) {
         let y = m + (h - 2.0 * m) * k as f64 / 8.0;
         cv.line(m, y, w - m, y, GRID);
     }
-    let series: Vec<&Vec<f64>> = signals.iter().filter_map(|s| r.signals.get(s)).collect();
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for v in series.iter().flat_map(|s| s.iter()) {
-        lo = lo.min(*v);
-        hi = hi.max(*v);
-    }
-    if !(lo.is_finite() && hi.is_finite()) {
+    let range = |vals: &mut dyn Iterator<Item = f64>| {
+        vals.filter(|v| v.is_finite())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                (a.min(v), b.max(v))
+            })
+    };
+    let (mut lo, mut hi) = range(&mut series.iter().flat_map(|s| s.iter().copied()));
+    let (x0, x1) = range(&mut xs.iter().copied());
+    if !(lo.is_finite() && hi.is_finite() && x0.is_finite() && x1.is_finite()) {
         return;
     }
     if hi - lo < 1e-12 {
@@ -227,10 +255,10 @@ fn draw_scope(cv: &mut Canvas, r: &TranResult, signals: &[String]) {
     }
     let pad = (hi - lo) * 0.05;
     let (lo, hi) = (lo - pad, hi + pad);
-    let t_end = r.time.last().copied().unwrap_or(1.0).max(f64::MIN_POSITIVE);
-    let map = |t: f64, v: f64| {
+    let span = (x1 - x0).max(f64::MIN_POSITIVE);
+    let map = |x: f64, v: f64| {
         (
-            m + (w - 2.0 * m) * t / t_end,
+            m + (w - 2.0 * m) * (x - x0) / span,
             h - m - (h - 2.0 * m) * (v - lo) / (hi - lo),
         )
     };
@@ -239,12 +267,7 @@ fn draw_scope(cv: &mut Canvas, r: &TranResult, signals: &[String]) {
             .get(si % TRACE_COLORS.len())
             .copied()
             .unwrap_or(INK);
-        let pts: Vec<(f64, f64)> = r
-            .time
-            .iter()
-            .zip(s.iter())
-            .map(|(&t, &v)| map(t, v))
-            .collect();
+        let pts: Vec<(f64, f64)> = xs.iter().zip(s.iter()).map(|(&x, &v)| map(x, v)).collect();
         for pair in pts.windows(2) {
             if let (Some(a), Some(b)) = (pair.first(), pair.get(1)) {
                 cv.line(a.0, a.1, b.0, b.1, c);

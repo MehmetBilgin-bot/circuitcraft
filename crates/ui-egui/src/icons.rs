@@ -8,6 +8,8 @@ pub enum Icon {
     Capacitor,
     Source,
     Ground,
+    Diode,
+    Bode,
     Play,
     Scope,
     Board,
@@ -56,6 +58,20 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             line(&[(0.15, 0.5), (0.85, 0.5)]);
             line(&[(0.3, 0.68), (0.7, 0.68)]);
             line(&[(0.43, 0.86), (0.57, 0.86)]);
+        }
+        Icon::Diode => {
+            line(&[(0.0, 0.5), (0.35, 0.5)]);
+            p.add(egui::Shape::convex_polygon(
+                vec![at(0.35, 0.2), at(0.65, 0.5), at(0.35, 0.8)],
+                c,
+                Stroke::NONE,
+            ));
+            line(&[(0.65, 0.2), (0.65, 0.8)]);
+            line(&[(0.65, 0.5), (1.0, 0.5)]);
+        }
+        Icon::Bode => {
+            p.rect_stroke(rect.shrink(1.0), 2.0, s, egui::StrokeKind::Inside);
+            line(&[(0.1, 0.35), (0.5, 0.35), (0.9, 0.8)]);
         }
         Icon::Play => {
             p.add(egui::Shape::convex_polygon(

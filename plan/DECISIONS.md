@@ -1,0 +1,52 @@
+# Architecture decisions
+
+Each entry: decision, why, and how to reverse it. Defaults chosen in round 2
+are reversible; anything that changes the product's goal goes to the owner.
+
+## D1. Scripting runtime for `run_script` and plugins — Rhai (proposed default)
+* Why: pure Rust (MIT OR Apache-2.0), no `unsafe` needed in our code, builds
+  for wasm32, sandboxable (operation/time limits), scripts call engine
+  commands only, so the "every action is a command" rule holds.
+* Alternatives kept open: WASM components (heavier tooling, best isolation)
+  and Python via an external process (desktop only, not in the browser).
+* Reverse: the runtime will sit behind one `run_script` entry point in the
+  engine; swapping it touches one crate. Not implemented yet.
+
+## D2. Linear solver — in-house, dense LU now, sparse LU next
+* Why: keeps `forbid(unsafe_code)` meaningful across the stack, deterministic
+  pivot order, wasm-friendly. Dense LU is fine up to a few hundred unknowns.
+* Next: sparse LU with fill-reducing ordering (AMD from the published paper)
+  behind the existing `SparseBuilder` API, which already collects triplets.
+* Reverse: `SparseBuilder::solve` is the only call site; a permissive crate
+  (e.g. faer) can replace it if performance demands.
+
+## D3. Document format — JSON with `format_version` + migration chain
+* Why: diff-friendly, agent-readable, trivially wasm-compatible.
+* `cc_doc::migrate` upgrades old files one version at a time; each step is a
+  pure JSON → JSON function with a test. Newer/unknown versions are rejected.
+* New optional fields use `#[serde(default)]` and do not need a bump.
+
+## D4. Web bundling — trunk
+* Why: permissive (MIT/Apache), standard for eframe apps, one command
+  (`trunk build --release` in `apps/circuitcraft-web`). `cargo xtask wasm`
+  keeps type-checking without it. To be wired into CI with artefact upload.
+
+## D5. GPU headless capture — separate `capture-wgpu` crate at the UI layer
+* Why: `engine` must not depend on wgpu (layer rule). The crate implements
+  `engine::capture::CaptureBackend` with an offscreen wgpu device (GPU first,
+  then wgpu's software adapter) and is injected by apps; CPU raster remains
+  the final fallback. Not implemented yet.
+
+## D6. MCU cores — hand-written decoders from public ISA manuals
+* Why: AVR and Thumb-2 encodings are public; a table-driven decoder written
+  from the manuals keeps us clean-room and testable instruction by instruction.
+
+## D7. Fonts — keep egui's default fonts (OFL-1.1 / Ubuntu Font Licence)
+* Why: permissive font licences, allowed by `cargo xtask licences`.
+* Reverse: ship our own OFL font set if the owner prefers; UI only.
+
+## D8. Diode model scope (round 2)
+* Shockley equation with IS and N, classic SPICE defaults (IS=1e-14, N=1),
+  GMIN across the junction, junction-voltage limiting (Nagel 1975), gmin
+  stepping then source stepping for the operating point. RS, CJO, TT, BV are
+  "not yet supported" and rejected by the netlist parser.

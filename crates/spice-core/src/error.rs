@@ -9,6 +9,8 @@ pub enum SpiceError {
     Unsupported(String),
     #[error("netlist line {line}: {message}")]
     Parse { line: usize, message: String },
+    #[error("no convergence: {0}")]
+    NoConvergence(String),
     #[error("limit exceeded: {0}")]
     Limit(String),
     #[error("numerical failure: {0}")]

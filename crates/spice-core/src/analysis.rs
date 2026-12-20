@@ -1,12 +1,19 @@
 use crate::circuit::{Circuit, ElementKind};
 use crate::error::{Result, SpiceError};
 use crate::mna::{self, Layout, Mode, ReactiveState};
+use cc_math::complex::Complex;
 use cc_math::linalg::solve_dense;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Upper bound on stored transient time points.
 pub const MAX_TRAN_POINTS: usize = 2_000_000;
+/// Upper bound on `.ac` frequency points.
+pub const MAX_AC_POINTS: usize = 100_000;
+/// Newton-Raphson iteration limit per solution point.
+pub const MAX_NEWTON_ITER: usize = 150;
+/// Upper bound on transient step subdivisions after Newton failures.
+pub const MAX_SUBDIVISIONS: usize = 100_000;
 /// Upper bound on DC sweep points.
 pub const MAX_SWEEP_POINTS: usize = 1_000_000;
 
@@ -74,15 +81,181 @@ pub struct DcSweepResult {
     pub signals: BTreeMap<String, Vec<f64>>,
 }
 
-fn solve(c: &Circuit, layout: &Layout, mode: &Mode<'_>) -> Result<Vec<f64>> {
-    let sys = mna::assemble(c, layout, mode)?;
-    solve_dense(sys.matrix.to_dense(), sys.rhs).map_err(|e| match e {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcSweep {
+    /// `points` per decade.
+    Dec,
+    /// `points` per octave.
+    Oct,
+    /// `points` in total, linearly spaced.
+    Lin,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcSpec {
+    pub sweep: AcSweep,
+    pub points: usize,
+    pub fstart: f64,
+    pub fstop: f64,
+}
+
+/// Complex samples, one per frequency.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ComplexSeries {
+    pub re: Vec<f64>,
+    pub im: Vec<f64>,
+}
+
+impl ComplexSeries {
+    pub fn get(&self, i: usize) -> Option<Complex> {
+        Some(Complex::new(*self.re.get(i)?, *self.im.get(i)?))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcResult {
+    pub freq: Vec<f64>,
+    pub signals: BTreeMap<String, ComplexSeries>,
+}
+
+/// Newton-Raphson relative tolerance and absolute voltage/current tolerances
+/// (classic SPICE defaults).
+const RELTOL: f64 = 1e-3;
+const VNTOL: f64 = 1e-6;
+const ABSTOL: f64 = 1e-12;
+
+fn solve_system(c: &Circuit, layout: &Layout, sys: mna::System) -> Result<Vec<f64>> {
+    solve_dense(sys.matrix.to_dense(), sys.rhs).map_err(|e| singular_to_error(c, layout, e))
+}
+
+fn singular_to_error(c: &Circuit, layout: &Layout, e: cc_math::MathError) -> SpiceError {
+    match e {
         cc_math::MathError::Singular { column } => SpiceError::InvalidCircuit(format!(
             "singular circuit matrix near unknown {} (floating node, voltage-source loop or current-source cut-set?)",
             unknown_name(c, layout, column)
         )),
         other => SpiceError::Math(other),
+    }
+}
+
+fn converged(layout: &Layout, old: &[f64], new: &[f64]) -> bool {
+    old.iter().zip(new).enumerate().all(|(i, (a, b))| {
+        let abstol = if i < layout.nodes { VNTOL } else { ABSTOL };
+        (a - b).abs() <= RELTOL * a.abs().max(b.abs()) + abstol
     })
+}
+
+/// Junction voltages implied by solution `x` (0 for non-junction elements).
+fn junctions(c: &Circuit, x: &[f64]) -> Vec<f64> {
+    c.elements()
+        .iter()
+        .map(|e| {
+            if e.kind.is_nonlinear() {
+                mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1)
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// Solves one operating point / time point. Linear circuits take one solve;
+/// nonlinear ones iterate Newton-Raphson from `guess`.
+fn newton(c: &Circuit, layout: &Layout, mode: &Mode<'_>, guess: &[f64]) -> Result<Vec<f64>> {
+    let mut x = guess.to_vec();
+    x.resize(layout.size, 0.0);
+    let mut junction = junctions(c, &x);
+    if !c.is_nonlinear() {
+        let sys = mna::assemble(c, layout, mode, &x, &mut junction)?;
+        return solve_system(c, layout, sys);
+    }
+    for _ in 0..MAX_NEWTON_ITER {
+        let sys = mna::assemble(c, layout, mode, &x, &mut junction)?;
+        let limited = sys.limited;
+        let next = solve_system(c, layout, sys)?;
+        let done = !limited && converged(layout, &x, &next);
+        x = next;
+        if done {
+            // One polishing iteration: Newton converges quadratically, so this
+            // makes the result essentially exact at negligible cost.
+            let sys = mna::assemble(c, layout, mode, &x, &mut junction)?;
+            if !sys.limited {
+                x = solve_system(c, layout, sys)?;
+            }
+            return Ok(x);
+        }
+    }
+    Err(SpiceError::NoConvergence(format!(
+        "Newton-Raphson did not converge in {MAX_NEWTON_ITER} iterations"
+    )))
+}
+
+/// DC solution with the classic continuation fallbacks: plain Newton, then
+/// gmin stepping, then source stepping.
+fn dc_solve(
+    c: &Circuit,
+    layout: &Layout,
+    overrides: &[(usize, f64)],
+    guess: &[f64],
+) -> Result<Vec<f64>> {
+    let first = match newton(c, layout, &Mode::dc(0.0, overrides), guess) {
+        Ok(x) => return Ok(x),
+        Err(SpiceError::NoConvergence(m)) => m,
+        Err(e) => return Err(e),
+    };
+    // gmin stepping: 1e-2 S down to 0 in decades.
+    let mut x = guess.to_vec();
+    let mut ok = true;
+    for k in 2..=13 {
+        let gshunt = if k == 13 { 0.0 } else { 10f64.powi(-k) };
+        match newton(
+            c,
+            layout,
+            &Mode::Dc {
+                t: 0.0,
+                overrides,
+                gshunt,
+                source_scale: 1.0,
+            },
+            &x,
+        ) {
+            Ok(next) => x = next,
+            Err(SpiceError::NoConvergence(_)) => {
+                ok = false;
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if ok {
+        return Ok(x);
+    }
+    // Source stepping: ramp all sources from 0 to 100 %.
+    let mut x = vec![0.0; layout.size];
+    for k in 0..=20 {
+        let source_scale = f64::from(k) / 20.0;
+        match newton(
+            c,
+            layout,
+            &Mode::Dc {
+                t: 0.0,
+                overrides,
+                gshunt: 0.0,
+                source_scale,
+            },
+            &x,
+        ) {
+            Ok(next) => x = next,
+            Err(SpiceError::NoConvergence(m)) => {
+                return Err(SpiceError::NoConvergence(format!(
+                    "operating point: {first}; gmin and source stepping also failed ({m})"
+                )));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(x)
 }
 
 fn unknown_name(c: &Circuit, layout: &Layout, col: usize) -> String {
@@ -124,14 +297,7 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
 pub fn run_op(c: &Circuit) -> Result<OpResult> {
     check_nonempty(c)?;
     let layout = Layout::new(c);
-    let x = solve(
-        c,
-        &layout,
-        &Mode::Dc {
-            t: 0.0,
-            overrides: &[],
-        },
-    )?;
+    let x = dc_solve(c, &layout, &[], &[])?;
     Ok(collect_op(c, &layout, &x))
 }
 
@@ -170,16 +336,11 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
         sweep: Vec::new(),
         signals: BTreeMap::new(),
     };
+    let mut guess = Vec::new();
     for k in 0..=(n as usize) {
         let v = spec.start + spec.step * k as f64;
-        let x = solve(
-            c,
-            &layout,
-            &Mode::Dc {
-                t: 0.0,
-                overrides: &[(ei, v)],
-            },
-        )?;
+        let x = dc_solve(c, &layout, &[(ei, v)], &guess)?;
+        guess.clone_from(&x);
         out.sweep.push(v);
         let op = collect_op(c, &layout, &x);
         for (name, val) in op.node_voltages {
@@ -198,11 +359,78 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
     Ok(out)
 }
 
-/// `.ac` — small-signal frequency sweep. Not part of the vertical slice.
-pub fn run_ac(_c: &Circuit) -> Result<()> {
-    Err(SpiceError::Unsupported(
-        ".ac small-signal analysis (tracked in plan/units/spice-core.md)".into(),
-    ))
+/// Frequencies of an `.ac` sweep (validated, bounded).
+pub fn ac_frequencies(spec: &AcSpec) -> Result<Vec<f64>> {
+    let AcSpec {
+        sweep,
+        points,
+        fstart,
+        fstop,
+    } = *spec;
+    if !(fstart.is_finite() && fstop.is_finite()) || fstart <= 0.0 || fstop < fstart {
+        return Err(SpiceError::InvalidCircuit(
+            "AC sweep needs 0 < fstart <= fstop (finite)".into(),
+        ));
+    }
+    if points == 0 || points > MAX_AC_POINTS {
+        return Err(SpiceError::Limit(format!(
+            "AC points must be 1..={MAX_AC_POINTS}"
+        )));
+    }
+    let f = match sweep {
+        AcSweep::Lin => {
+            if points == 1 {
+                vec![fstart]
+            } else {
+                (0..points)
+                    .map(|k| fstart + (fstop - fstart) * k as f64 / (points - 1) as f64)
+                    .collect()
+            }
+        }
+        AcSweep::Dec | AcSweep::Oct => {
+            let base: f64 = if sweep == AcSweep::Dec { 10.0 } else { 2.0 };
+            let total = ((fstop / fstart).log(base) * points as f64 + 1e-9).floor() + 1.0;
+            if total > MAX_AC_POINTS as f64 {
+                return Err(SpiceError::Limit(format!(
+                    "AC sweep exceeds {MAX_AC_POINTS} points"
+                )));
+            }
+            (0..total as usize)
+                .map(|k| fstart * base.powf(k as f64 / points as f64))
+                .collect()
+        }
+    };
+    Ok(f)
+}
+
+/// `.ac` — small-signal frequency response linearised at the operating point.
+/// Sources without an AC excitation contribute nothing.
+pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
+    check_nonempty(c)?;
+    if !c.elements().iter().any(|e| e.ac.is_some()) {
+        return Err(SpiceError::InvalidCircuit(
+            "no source has an AC excitation (e.g. `V1 in 0 DC 0 AC 1`)".into(),
+        ));
+    }
+    let freqs = ac_frequencies(spec)?;
+    let layout = Layout::new(c);
+    let op = dc_solve(c, &layout, &[], &[])?;
+    let junction = junctions(c, &op);
+    let names = signal_names(c, &layout);
+    let mut series: Vec<ComplexSeries> = names.iter().map(|_| ComplexSeries::default()).collect();
+    for &f in &freqs {
+        let (m, rhs) = mna::assemble_ac(c, &layout, std::f64::consts::TAU * f, &junction)?;
+        let x = solve_dense(m.to_dense(), rhs).map_err(|e| singular_to_error(c, &layout, e))?;
+        for (s, (_, i)) in series.iter_mut().zip(&names) {
+            let v = x.get(*i).copied().unwrap_or(Complex::ZERO);
+            s.re.push(v.re);
+            s.im.push(v.im);
+        }
+    }
+    Ok(AcResult {
+        freq: freqs,
+        signals: names.into_iter().map(|(n, _)| n).zip(series).collect(),
+    })
 }
 
 fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<f64>> {
@@ -244,14 +472,7 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
     check_nonempty(c)?;
     let layout = Layout::new(c);
     let pts = time_points(c, spec)?;
-    let x0 = solve(
-        c,
-        &layout,
-        &Mode::Dc {
-            t: 0.0,
-            overrides: &[],
-        },
-    )?;
+    let x0 = dc_solve(c, &layout, &[], &[])?;
 
     // Reactive state from the operating point.
     let mut state: Vec<ReactiveState> = c
@@ -279,23 +500,38 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
     record(&mut signals, &names, &x0);
 
     let mut prev_t = 0.0;
+    let mut x_prev = x0;
     let mut time = Vec::with_capacity(pts.len());
     time.push(0.0);
-    for &t in pts.iter().skip(1) {
+    // Targets popped in ascending order; a Newton failure inserts a midpoint.
+    let mut queue: Vec<f64> = pts.iter().skip(1).rev().copied().collect();
+    let mut subdivisions = 0usize;
+    while let Some(t) = queue.pop() {
         let h = t - prev_t;
         if h.is_nan() || h <= 0.0 {
             continue;
         }
-        let x = solve(
-            c,
-            &layout,
-            &Mode::Tran {
-                t,
-                h,
-                method: spec.method,
-                state: &state,
-            },
-        )?;
+        let mode = Mode::Tran {
+            t,
+            h,
+            method: spec.method,
+            state: &state,
+        };
+        let x = match newton(c, &layout, &mode, &x_prev) {
+            Ok(x) => x,
+            Err(SpiceError::NoConvergence(m)) => {
+                if subdivisions >= MAX_SUBDIVISIONS || h < spec.tstep * 1e-9 {
+                    return Err(SpiceError::NoConvergence(format!(
+                        "transient at t={prev_t:e} s: {m}"
+                    )));
+                }
+                subdivisions += 1;
+                queue.push(t);
+                queue.push(prev_t + h / 2.0);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         for (ei, e) in c.elements().iter().enumerate() {
             let v = mna::node_voltage(&x, e.nodes.0) - mna::node_voltage(&x, e.nodes.1);
             let Some(s) = state.get_mut(ei) else { continue };
@@ -320,6 +556,7 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
         record(&mut signals, &names, &x);
         time.push(t);
         prev_t = t;
+        x_prev = x;
     }
     Ok(TranResult {
         time,
@@ -546,6 +783,140 @@ mod tests {
             .unwrap();
         let err = run_op(&loop_c).unwrap_err();
         assert!(err.to_string().contains("singular"), "{err}");
-        assert!(matches!(run_ac(&c), Err(SpiceError::Unsupported(_))));
+        assert!(
+            run_ac(
+                &c,
+                &AcSpec {
+                    sweep: AcSweep::Dec,
+                    points: 10,
+                    fstart: 1.0,
+                    fstop: 1e3
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn diode_hard_drive_converges() {
+        let mut c = Circuit::new();
+        c.add_between(
+            "V1",
+            K::VoltageSource {
+                wave: Waveform::dc(100.0),
+            },
+            "a",
+            "0",
+        )
+        .unwrap();
+        c.add_between("R1", K::Resistor { ohms: 1.0 }, "a", "b")
+            .unwrap();
+        c.add_between(
+            "D1",
+            K::Diode {
+                model: crate::DiodeModel::default(),
+            },
+            "b",
+            "0",
+        )
+        .unwrap();
+        let op = run_op(&c).unwrap();
+        let vd = op.node_voltages["b"];
+        assert!(vd > 0.8 && vd < 1.2, "{vd}");
+        // Reverse bias: the diode blocks.
+        let mut r = Circuit::new();
+        r.add_between(
+            "V1",
+            K::VoltageSource {
+                wave: Waveform::dc(-100.0),
+            },
+            "a",
+            "0",
+        )
+        .unwrap();
+        r.add_between("R1", K::Resistor { ohms: 1.0 }, "a", "b")
+            .unwrap();
+        r.add_between(
+            "D1",
+            K::Diode {
+                model: crate::DiodeModel::default(),
+            },
+            "b",
+            "0",
+        )
+        .unwrap();
+        assert!((run_op(&r).unwrap().node_voltages["b"] + 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ac_rc_corner_is_minus_3db() {
+        let mut c = Circuit::new();
+        c.add_between(
+            "V1",
+            K::VoltageSource {
+                wave: Waveform::dc(0.0),
+            },
+            "in",
+            "0",
+        )
+        .unwrap();
+        c.set_ac("v1", 1.0, 0.0).unwrap();
+        c.add_between("R1", K::Resistor { ohms: 1e3 }, "in", "out")
+            .unwrap();
+        c.add_between("C1", K::Capacitor { farads: 1e-6 }, "out", "0")
+            .unwrap();
+        let fc = 1.0 / (std::f64::consts::TAU * 1e-3);
+        let r = run_ac(
+            &c,
+            &AcSpec {
+                sweep: AcSweep::Lin,
+                points: 1,
+                fstart: fc,
+                fstop: fc,
+            },
+        )
+        .unwrap();
+        let z = r.signals["v(out)"].get(0).unwrap();
+        assert!((z.db() + 3.0103).abs() < 1e-3, "{}", z.db());
+        assert!((z.arg_deg() + 45.0).abs() < 1e-6);
+        assert_eq!(
+            ac_frequencies(&AcSpec {
+                sweep: AcSweep::Dec,
+                points: 10,
+                fstart: 1.0,
+                fstop: 1e3
+            })
+            .unwrap()
+            .len(),
+            31
+        );
+        for bad in [
+            AcSpec {
+                sweep: AcSweep::Dec,
+                points: 0,
+                fstart: 1.0,
+                fstop: 10.0,
+            },
+            AcSpec {
+                sweep: AcSweep::Dec,
+                points: 10,
+                fstart: 0.0,
+                fstop: 10.0,
+            },
+            AcSpec {
+                sweep: AcSweep::Dec,
+                points: 10,
+                fstart: 10.0,
+                fstop: 1.0,
+            },
+            AcSpec {
+                sweep: AcSweep::Dec,
+                points: 100_000,
+                fstart: 1e-300,
+                fstop: 1e300,
+            },
+        ] {
+            assert!(ac_frequencies(&bad).is_err(), "{bad:?}");
+        }
     }
 }

@@ -205,3 +205,60 @@ fn serve_over_streams() {
     );
     assert_eq!(lines[1]["result"], json!({}));
 }
+
+#[test]
+fn probe_ac_summary_over_mcp() {
+    let mut s = McpServer::new(ServerConfig::default());
+    handshake(&mut s);
+    tool(
+        &mut s,
+        2,
+        "call_command",
+        json!({ "command": "document.load_example", "params": { "name": "rc_lowpass" } }),
+    );
+    let r = tool(
+        &mut s,
+        3,
+        "call_command",
+        json!({ "command": "schematic.set_value",
+        "params": { "ref": "V1", "params": { "ac_mag": 1 } } }),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let r = tool(
+        &mut s,
+        4,
+        "call_command",
+        json!({ "command": "sim.run_ac", "params": { "fstart": 1, "fstop": 1e5, "points": 50 } }),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let r = tool(
+        &mut s,
+        5,
+        "probe_signals",
+        json!({ "analysis": "ac", "signals": ["v(out)"] }),
+    );
+    let f3 = r["structuredContent"]["values"]["v(out)"]["minus_3db_freq_above_peak"]
+        .as_f64()
+        .unwrap();
+    let fc = 1.0 / (std::f64::consts::TAU * 1e-3);
+    assert!((f3 / fc - 1.0).abs() < 0.05, "{f3} vs {fc}");
+    let r = tool(
+        &mut s,
+        6,
+        "probe_signals",
+        json!({ "analysis": "ac", "signals": ["v(out)"], "at": [fc] }),
+    );
+    let db = r["structuredContent"]["values"]["v(out)"][0]["mag_db"]
+        .as_f64()
+        .unwrap();
+    assert!((db + 3.01).abs() < 0.05, "{db}");
+    let r = tool(&mut s, 7, "probe_signals", json!({ "analysis": "dc" }));
+    assert_eq!(r["isError"], true);
+    let r = tool(
+        &mut s,
+        8,
+        "screenshot",
+        json!({ "view": "bode", "width": 32, "height": 32 }),
+    );
+    assert_eq!(r["content"][0]["mimeType"], "image/png");
+}

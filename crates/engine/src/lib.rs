@@ -13,7 +13,7 @@ pub mod schema;
 
 use cc_doc::Document;
 use cc_doc::history::History;
-use cc_spice_core::{OpResult, TranResult};
+use cc_spice_core::{AcResult, DcSweepResult, OpResult, TranResult};
 use serde_json::{Value, json};
 use thiserror::Error;
 
@@ -70,6 +70,8 @@ pub struct Session {
     pub history: History<Document>,
     pub last_op: Option<OpResult>,
     pub last_tran: Option<TranResult>,
+    pub last_dc: Option<DcSweepResult>,
+    pub last_ac: Option<AcResult>,
     /// Incremented on every successful mutating command.
     pub revision: u64,
 }
@@ -81,12 +83,22 @@ impl Default for Session {
 }
 
 impl Session {
+    /// Drops cached simulation results (after any document change).
+    pub fn clear_results(&mut self) {
+        self.last_op = None;
+        self.last_tran = None;
+        self.last_dc = None;
+        self.last_ac = None;
+    }
+
     pub fn new() -> Self {
         Self {
             doc: Document::new("untitled"),
             history: History::new(256),
             last_op: None,
             last_tran: None,
+            last_dc: None,
+            last_ac: None,
             revision: 0,
         }
     }

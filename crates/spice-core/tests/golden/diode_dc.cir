@@ -1,0 +1,9 @@
+Diode I-V curve via DC sweep (exercises Newton from reverse to strong forward bias)
+* golden-tol: 1e-5
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+V1 in 0 DC 0
+R1 in a 100
+D1 a 0 dm
+.model dm D(IS=1e-14 N=1.05)
+.dc V1 -2 5 0.05
+.end

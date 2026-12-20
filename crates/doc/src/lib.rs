@@ -60,13 +60,35 @@ impl Document {
                 "document larger than {MAX_DOC_BYTES} bytes"
             )));
         }
-        let doc: Self = serde_json::from_str(text).map_err(|e| DocError::Invalid(e.to_string()))?;
-        if doc.format_version != FORMAT_VERSION {
-            return Err(DocError::Version(doc.format_version));
-        }
+        let raw: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| DocError::Invalid(e.to_string()))?;
+        let doc: Self =
+            serde_json::from_value(migrate(raw)?).map_err(|e| DocError::Invalid(e.to_string()))?;
         doc.schematic.validate()?;
         Ok(doc)
     }
+}
+
+/// Upgrades an older document to [`FORMAT_VERSION`], one version at a time.
+/// Each step is a pure JSON → JSON function with its own test, so old files
+/// keep loading forever. Newer (unknown) versions are rejected.
+pub fn migrate(mut doc: serde_json::Value) -> Result<serde_json::Value> {
+    let version = doc
+        .get("format_version")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(|| DocError::Invalid("missing format_version".into()))?;
+    if version == 0 || version > FORMAT_VERSION {
+        return Err(DocError::Version(version));
+    }
+    // Future steps: `if version < 2 { doc = v1_to_v2(doc)?; }` …
+    if let Some(obj) = doc.as_object_mut() {
+        obj.insert(
+            "format_version".into(),
+            serde_json::Value::from(FORMAT_VERSION),
+        );
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]

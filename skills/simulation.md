@@ -8,6 +8,16 @@
   corners (pulse edges) are always hit exactly. Output is decimated to
   `max_points` (default 2000); the full-resolution result stays in the session
   for `probe_signals` and `screenshot`.
+* `sim.run_dc {"source": "V1", "start": 0, "stop": 5, "step": 0.1}` — DC
+  sweep of one independent source.
+* `sim.run_ac {"fstart": 1, "fstop": 1e6, "sweep": "dec", "points": 20}` —
+  small-signal response around the operating point. Give at least one source
+  an excitation first: `schematic.set_value {"ref": "V1", "params": {"ac_mag": 1}}`.
+  Output is `mag_db` and `phase_deg` per signal. `probe_signals
+  {"analysis": "ac"}` summarises gain, peak and the -3 dB frequency.
+* Diodes: `{"kind": "diode", "params": {"is": 1e-14, "n": 1}}`; pin 1 is the
+  anode. Nonlinear circuits are solved with Newton-Raphson; if an analysis
+  reports "no convergence", say so instead of guessing.
 * Signals are named `v(<net>)` and `i(<ref>)`, lower case. Label nets with the
   `net` parameter of `schematic.connect` so names are meaningful.
 * Source waveforms (`source` parameter): `{"type":"dc","value":5}`,
@@ -16,4 +26,4 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: `.ac`, semiconductors, MCU co-simulation over MCP.
+* Not yet supported: transistors, diode capacitance/series resistance, MCU co-simulation over MCP.

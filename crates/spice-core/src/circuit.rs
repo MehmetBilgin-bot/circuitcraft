@@ -19,15 +19,56 @@ impl NodeId {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ElementKind {
-    Resistor { ohms: f64 },
-    Capacitor { farads: f64 },
-    Inductor { henries: f64 },
-    VoltageSource { wave: Waveform },
-    CurrentSource { wave: Waveform },
+    Resistor {
+        ohms: f64,
+    },
+    Capacitor {
+        farads: f64,
+    },
+    Inductor {
+        henries: f64,
+    },
+    VoltageSource {
+        wave: Waveform,
+    },
+    CurrentSource {
+        wave: Waveform,
+    },
+    /// Junction diode; terminal 1 is the anode, terminal 2 the cathode.
+    Diode {
+        model: DiodeModel,
+    },
+}
+
+/// Shockley junction diode parameters (classic SPICE defaults). Junction
+/// capacitance, series resistance and breakdown are not modelled yet.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DiodeModel {
+    /// Saturation current (A).
+    pub is: f64,
+    /// Emission coefficient.
+    pub n: f64,
+}
+
+impl Default for DiodeModel {
+    fn default() -> Self {
+        Self { is: 1e-14, n: 1.0 }
+    }
+}
+
+/// Small-signal excitation of an independent source for `.ac`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AcExcitation {
+    pub magnitude: f64,
+    pub phase_deg: f64,
 }
 
 impl ElementKind {
     /// Whether this element introduces an MNA branch-current unknown.
+    pub fn is_nonlinear(&self) -> bool {
+        matches!(self, Self::Diode { .. })
+    }
+
     pub fn has_branch(&self) -> bool {
         matches!(self, Self::VoltageSource { .. } | Self::Inductor { .. })
     }
@@ -44,6 +85,17 @@ impl ElementKind {
             Self::Resistor { ohms } => positive(*ohms, "resistance"),
             Self::Capacitor { farads } => positive(*farads, "capacitance"),
             Self::Inductor { henries } => positive(*henries, "inductance"),
+            Self::Diode { model } => {
+                positive(model.is, "saturation current IS")?;
+                if model.n.is_finite() && (0.1..=100.0).contains(&model.n) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "emission coefficient N must be in 0.1..=100, got {}",
+                        model.n
+                    ))
+                }
+            }
             Self::VoltageSource { wave } | Self::CurrentSource { wave } => {
                 if wave.params().iter().all(|v| v.is_finite()) {
                     if let Waveform::Pulse {
@@ -75,6 +127,9 @@ pub struct Element {
     pub kind: ElementKind,
     /// `(positive, negative)` terminals.
     pub nodes: (NodeId, NodeId),
+    /// AC excitation (independent sources only).
+    #[serde(default)]
+    pub ac: Option<AcExcitation>,
 }
 
 /// A flat circuit: named nodes and two-terminal elements.
@@ -168,8 +223,38 @@ impl Circuit {
             name,
             kind,
             nodes: (pos, neg),
+            ac: None,
         });
         Ok(())
+    }
+
+    /// Sets the `.ac` excitation of an independent source.
+    pub fn set_ac(&mut self, name: &str, magnitude: f64, phase_deg: f64) -> Result<()> {
+        if !(magnitude.is_finite() && phase_deg.is_finite()) {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "{name}: AC magnitude/phase must be finite"
+            )));
+        }
+        let e = self
+            .element_mut(name)
+            .ok_or_else(|| SpiceError::InvalidCircuit(format!("no element named {name}")))?;
+        if !matches!(
+            e.kind,
+            ElementKind::VoltageSource { .. } | ElementKind::CurrentSource { .. }
+        ) {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "{name}: only independent sources take an AC excitation"
+            )));
+        }
+        e.ac = Some(AcExcitation {
+            magnitude,
+            phase_deg,
+        });
+        Ok(())
+    }
+
+    pub fn is_nonlinear(&self) -> bool {
+        self.elements.iter().any(|e| e.kind.is_nonlinear())
     }
 
     /// Convenience: add an element by node names.

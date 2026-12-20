@@ -15,7 +15,7 @@
 )]
 
 use circuitcraft_spice_core::netlist::{Directive, parse};
-use circuitcraft_spice_core::{run_op, run_tran};
+use circuitcraft_spice_core::{run_ac, run_dc_sweep, run_op, run_tran};
 use std::path::Path;
 
 struct Reference {
@@ -91,6 +91,50 @@ fn matches_ngspice_goldens() {
                         let err = (got - expected).abs();
                         if err > worst.0 {
                             worst = (err, format!("{col} @ t={t:e}"));
+                        }
+                    }
+                }
+            }
+            Some(Directive::Dc(spec)) => {
+                let dc = run_dc_sweep(&netlist.circuit, spec).unwrap();
+                assert_eq!(dc.sweep.len(), reference.rows.len(), "{name}: sweep length");
+                for (k, row) in reference.rows.iter().enumerate() {
+                    assert!(
+                        (dc.sweep[k] - row[0]).abs() < 1e-9,
+                        "{name}: sweep value {k}"
+                    );
+                    for (col, expected) in reference.columns.iter().zip(row).skip(1) {
+                        let err = (dc.signals[col][k] - expected).abs();
+                        if err > worst.0 {
+                            worst = (
+                                err,
+                                format!("{col} @ {}={:e}", reference.columns[0], row[0]),
+                            );
+                        }
+                    }
+                }
+            }
+            Some(Directive::Ac(spec)) => {
+                // ngspice writes each complex vector as two columns (re, im).
+                let ac = run_ac(&netlist.circuit, spec).unwrap();
+                assert_eq!(
+                    ac.freq.len(),
+                    reference.rows.len(),
+                    "{name}: frequency count"
+                );
+                for (k, row) in reference.rows.iter().enumerate() {
+                    let f = row[0];
+                    assert!(
+                        (ac.freq[k] - f).abs() <= 1e-9 * f,
+                        "{name}: frequency {k}: {} vs {f}",
+                        ac.freq[k]
+                    );
+                    for pair in (1..reference.columns.len()).step_by(2) {
+                        let col = &reference.columns[pair];
+                        let z = ac.signals[col].get(k).unwrap();
+                        let err = (z.re - row[pair]).abs().max((z.im - row[pair + 1]).abs());
+                        if err > worst.0 {
+                            worst = (err, format!("{col} @ f={f:e}"));
                         }
                     }
                 }

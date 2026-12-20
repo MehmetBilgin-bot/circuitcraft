@@ -8,12 +8,12 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "capture.render",
         category: "capture",
-        summary: "Headless PNG render of the schematic or the oscilloscope (last transient result). Display only — never a source of truth.",
+        summary: "Headless PNG render of the schematic, the oscilloscope (last transient) or a Bode plot (last AC result). Display only — never a source of truth.",
         mutates: false,
         input_schema: json!({
             "type": "object", "required": ["view"],
             "properties": {
-                "view": { "type": "string", "enum": ["schematic", "scope"] },
+                "view": { "type": "string", "enum": ["schematic", "scope", "bode"] },
                 "width": { "type": "integer", "minimum": 16, "maximum": 4096 },
                 "height": { "type": "integer", "minimum": 16, "maximum": 4096 },
                 "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 16 }
@@ -62,6 +62,31 @@ fn render(s: &mut Session, p: &Value) -> Result<Value> {
                 });
             Scene::Scope {
                 result: tran,
+                signals: wanted,
+            }
+        }
+        Some("bode") => {
+            let ac = s.last_ac.as_ref().ok_or_else(|| {
+                EngineError::InvalidParams("no AC result; run sim.run_ac first".into())
+            })?;
+            let wanted: Vec<String> = p
+                .get("signals")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_ascii_lowercase)
+                        .collect()
+                })
+                .unwrap_or_else(|| {
+                    ac.signals
+                        .keys()
+                        .filter(|k| k.starts_with("v("))
+                        .cloned()
+                        .collect()
+                });
+            Scene::Bode {
+                result: ac,
                 signals: wanted,
             }
         }

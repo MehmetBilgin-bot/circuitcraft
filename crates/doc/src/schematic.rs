@@ -17,16 +17,18 @@ pub enum ComponentKind {
     VoltageSource,
     CurrentSource,
     Ground,
+    Diode,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 6] = [
+    pub const ALL: [ComponentKind; 7] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
         Self::VoltageSource,
         Self::CurrentSource,
         Self::Ground,
+        Self::Diode,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -37,6 +39,7 @@ impl ComponentKind {
             Self::VoltageSource => "voltage_source",
             Self::CurrentSource => "current_source",
             Self::Ground => "ground",
+            Self::Diode => "diode",
         }
     }
 
@@ -53,6 +56,7 @@ impl ComponentKind {
             Self::VoltageSource => "V",
             Self::CurrentSource => "I",
             Self::Ground => "GND",
+            Self::Diode => "D",
         }
     }
 
@@ -70,6 +74,15 @@ impl ComponentKind {
 
     pub fn is_source(self) -> bool {
         matches!(self, Self::VoltageSource | Self::CurrentSource)
+    }
+
+    /// Numeric parameters this kind accepts in [`Component::params`].
+    pub fn param_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Diode => &["is", "n"],
+            Self::VoltageSource | Self::CurrentSource => &["ac_mag", "ac_phase"],
+            _ => &[],
+        }
     }
 }
 
@@ -108,6 +121,9 @@ pub struct Component {
     pub source: Option<SourceWave>,
     /// Placement in schematic grid units.
     pub position: (f32, f32),
+    /// Kind-specific numeric parameters (see [`ComponentKind::param_names`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -204,9 +220,39 @@ impl Schematic {
                 value,
                 source,
                 position,
+                params: BTreeMap::new(),
             },
         );
         Ok(reference)
+    }
+
+    /// Sets (or with `None`, removes) a numeric parameter of a component.
+    pub fn set_param(&mut self, reference: &str, name: &str, value: Option<f64>) -> Result<()> {
+        let c = self
+            .components
+            .get_mut(reference)
+            .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
+        if !c.kind.param_names().contains(&name) {
+            return Err(DocError::Invalid(format!(
+                "{} does not take parameter {name:?} (accepted: {})",
+                c.kind.as_str(),
+                c.kind.param_names().join(", ")
+            )));
+        }
+        match value {
+            Some(v) if v.is_finite() => {
+                c.params.insert(name.to_owned(), v);
+            }
+            Some(v) => {
+                return Err(DocError::Invalid(format!(
+                    "parameter {name} must be finite, got {v}"
+                )));
+            }
+            None => {
+                c.params.remove(name);
+            }
+        }
+        Ok(())
     }
 
     fn next_reference(&self, kind: ComponentKind) -> String {
@@ -269,6 +315,13 @@ impl Schematic {
                 return Err(DocError::Invalid(format!(
                     "component key {k:?} mismatches reference"
                 )));
+            }
+            for (name, v) in &c.params {
+                if !c.kind.param_names().contains(&name.as_str()) || !v.is_finite() {
+                    return Err(DocError::Invalid(format!(
+                        "{k}: invalid parameter {name}={v}"
+                    )));
+                }
             }
         }
         for c in &self.connections {

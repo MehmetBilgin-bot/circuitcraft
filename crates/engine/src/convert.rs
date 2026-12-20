@@ -3,7 +3,7 @@
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, SourceWave};
 use cc_math::units::parse_si;
-use cc_spice_core::{Circuit, ElementKind, Waveform};
+use cc_spice_core::{Circuit, DiodeModel, ElementKind, Waveform};
 use std::collections::BTreeMap;
 
 fn wave(w: &SourceWave) -> Waveform {
@@ -89,9 +89,22 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
             ComponentKind::Inductor => ElementKind::Inductor { henries: value()? },
             ComponentKind::VoltageSource => ElementKind::VoltageSource { wave: source()? },
             ComponentKind::CurrentSource => ElementKind::CurrentSource { wave: source()? },
+            ComponentKind::Diode => {
+                let d = DiodeModel::default();
+                ElementKind::Diode {
+                    model: DiodeModel {
+                        is: comp.params.get("is").copied().unwrap_or(d.is),
+                        n: comp.params.get("n").copied().unwrap_or(d.n),
+                    },
+                }
+            }
             ComponentKind::Ground => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;
+        if let Some(mag) = comp.params.get("ac_mag") {
+            let phase = comp.params.get("ac_phase").copied().unwrap_or(0.0);
+            c.set_ac(&comp.reference, *mag, phase)?;
+        }
     }
     Ok(c)
 }

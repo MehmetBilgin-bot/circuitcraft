@@ -1,14 +1,23 @@
 //! MNA system assembly. Unknown vector layout: node voltages for nodes
 //! `1..N` followed by one branch current per voltage source / inductor.
+//!
+//! Nonlinear devices are linearised around the current Newton iterate
+//! (`guess`); `.ac` uses a complex-valued system linearised at the operating
+//! point.
 
 use crate::analysis::IntegrationMethod;
-use crate::circuit::{Circuit, ElementKind, NodeId};
+use crate::circuit::{Circuit, DiodeModel, ElementKind, NodeId};
 use crate::error::Result;
-use cc_math::linalg::SparseBuilder;
+use cc_math::complex::Complex;
+use cc_math::linalg::{Scalar, SparseBuilder};
 
 /// Conductance added from every node to ground (as in classic SPICE) so that
-/// nodes connected only through capacitors stay solvable at DC.
+/// nodes connected only through capacitors stay solvable at DC. The same
+/// value is placed across every junction.
 pub const GMIN: f64 = 1e-12;
+
+/// Thermal voltage kT/q at the nominal temperature 27 °C (300.15 K).
+pub const VT_NOM: f64 = 1.380_649e-23 * 300.15 / 1.602_176_634e-19;
 
 pub struct Layout {
     pub nodes: usize,
@@ -54,10 +63,15 @@ pub struct ReactiveState {
 }
 
 pub enum Mode<'a> {
-    /// DC operating point at source time `t`, with optional source overrides.
+    /// DC operating point at source time `t`.
     Dc {
         t: f64,
+        /// Source value overrides (element index, value) for `.dc` sweeps.
         overrides: &'a [(usize, f64)],
+        /// Extra node-to-ground conductance (gmin stepping), normally 0.
+        gshunt: f64,
+        /// Multiplier on all independent sources (source stepping), normally 1.
+        source_scale: f64,
     },
     /// One transient step of size `h` ending at time `t`.
     Tran {
@@ -68,12 +82,30 @@ pub enum Mode<'a> {
     },
 }
 
+impl Mode<'_> {
+    pub fn dc(t: f64, overrides: &[(usize, f64)]) -> Mode<'_> {
+        Mode::Dc {
+            t,
+            overrides,
+            gshunt: 0.0,
+            source_scale: 1.0,
+        }
+    }
+}
+
 pub struct System {
     pub matrix: SparseBuilder,
     pub rhs: Vec<f64>,
+    /// True if any junction voltage was limited (iteration not converged).
+    pub limited: bool,
 }
 
-fn stamp_g(m: &mut SparseBuilder, a: Option<usize>, b: Option<usize>, g: f64) -> Result<()> {
+fn stamp_g<T: Scalar>(
+    m: &mut SparseBuilder<T>,
+    a: Option<usize>,
+    b: Option<usize>,
+    g: T,
+) -> Result<()> {
     if let Some(a) = a {
         m.add(a, a, g)?;
     }
@@ -81,26 +113,33 @@ fn stamp_g(m: &mut SparseBuilder, a: Option<usize>, b: Option<usize>, g: f64) ->
         m.add(b, b, g)?;
     }
     if let (Some(a), Some(b)) = (a, b) {
-        m.add(a, b, -g)?;
-        m.add(b, a, -g)?;
+        let neg = T::ZERO - g;
+        m.add(a, b, neg)?;
+        m.add(b, a, neg)?;
     }
     Ok(())
 }
 
-fn add_rhs(rhs: &mut [f64], i: Option<usize>, v: f64) {
+fn add_rhs<T: Scalar>(rhs: &mut [T], i: Option<usize>, v: T) {
     if let Some(slot) = i.and_then(|i| rhs.get_mut(i)) {
-        *slot += v;
+        slot.add_assign(v);
     }
 }
 
-fn stamp_branch(m: &mut SparseBuilder, a: Option<usize>, b: Option<usize>, k: usize) -> Result<()> {
+fn stamp_branch<T: Scalar + From<f64>>(
+    m: &mut SparseBuilder<T>,
+    a: Option<usize>,
+    b: Option<usize>,
+    k: usize,
+) -> Result<()> {
+    let (one, minus) = (T::from(1.0), T::from(-1.0));
     if let Some(a) = a {
-        m.add(a, k, 1.0)?;
-        m.add(k, a, 1.0)?;
+        m.add(a, k, one)?;
+        m.add(k, a, one)?;
     }
     if let Some(b) = b {
-        m.add(b, k, -1.0)?;
-        m.add(k, b, -1.0)?;
+        m.add(b, k, minus)?;
+        m.add(k, b, minus)?;
     }
     Ok(())
 }
@@ -119,15 +158,78 @@ pub fn cap_companion(c: f64, h: f64, method: IntegrationMethod, s: ReactiveState
     }
 }
 
-pub fn assemble(c: &Circuit, layout: &Layout, mode: &Mode<'_>) -> Result<System> {
+/// Critical voltage above which junction voltage steps are limited.
+fn vcrit(model: &DiodeModel) -> f64 {
+    let nvt = model.n * VT_NOM;
+    nvt * (nvt / (std::f64::consts::SQRT_2 * model.is)).ln()
+}
+
+/// Limits a proposed junction voltage step to keep the exponential well
+/// behaved (logarithmic damping above the critical voltage, as described in
+/// L. W. Nagel's SPICE2 thesis, 1975). Returns `(voltage, limited)`.
+pub fn limit_junction(vnew: f64, vold: f64, model: &DiodeModel) -> (f64, bool) {
+    let nvt = model.n * VT_NOM;
+    let vc = vcrit(model);
+    if vnew > vc && (vnew - vold).abs() > 2.0 * nvt {
+        let v = if vold > 0.0 {
+            let arg = 1.0 + (vnew - vold) / nvt;
+            if arg > 0.0 { vold + nvt * arg.ln() } else { vc }
+        } else {
+            nvt * (vnew / nvt).ln()
+        };
+        (v, true)
+    } else {
+        (vnew, false)
+    }
+}
+
+/// Diode current and small-signal conductance at junction voltage `vd`.
+/// The exponential is continued linearly beyond `exp(80)` to stay finite.
+pub fn diode_iv(vd: f64, model: &DiodeModel) -> (f64, f64) {
+    let nvt = model.n * VT_NOM;
+    let arg = vd / nvt;
+    const MAX_ARG: f64 = 80.0;
+    let (e, de) = if arg > MAX_ARG {
+        let em = MAX_ARG.exp();
+        (em * (1.0 + arg - MAX_ARG), em)
+    } else {
+        let e = arg.exp();
+        (e, e)
+    };
+    let id = model.is * (e - 1.0) + GMIN * vd;
+    let gd = model.is * de / nvt + GMIN;
+    (id, gd)
+}
+
+pub fn node_voltage(x: &[f64], n: NodeId) -> f64 {
+    idx(n).and_then(|i| x.get(i).copied()).unwrap_or(0.0)
+}
+
+/// Assembles the real system for `mode`, linearising nonlinear devices around
+/// `guess`. `junction` holds the last (limited) junction voltage per element
+/// and is updated in place.
+pub fn assemble(
+    c: &Circuit,
+    layout: &Layout,
+    mode: &Mode<'_>,
+    guess: &[f64],
+    junction: &mut [f64],
+) -> Result<System> {
     let mut m = SparseBuilder::new(layout.size);
     let mut rhs = vec![0.0; layout.size];
-    for n in 0..layout.nodes {
-        m.add(n, n, GMIN)?;
-    }
-    let t = match mode {
-        Mode::Dc { t, .. } | Mode::Tran { t, .. } => *t,
+    let (t, gshunt, scale) = match mode {
+        Mode::Dc {
+            t,
+            gshunt,
+            source_scale,
+            ..
+        } => (*t, *gshunt, *source_scale),
+        Mode::Tran { t, .. } => (*t, 0.0, 1.0),
     };
+    for n in 0..layout.nodes {
+        m.add(n, n, GMIN + gshunt)?;
+    }
+    let mut limited = false;
     for (ei, e) in c.elements().iter().enumerate() {
         let (a, b) = (idx(e.nodes.0), idx(e.nodes.1));
         let branch = layout.branch.get(ei).copied().flatten();
@@ -170,17 +272,35 @@ pub fn assemble(c: &Circuit, layout: &Layout, mode: &Mode<'_>) -> Result<System>
             ElementKind::VoltageSource { wave } => {
                 let Some(k) = branch else { continue };
                 stamp_branch(&mut m, a, b, k)?;
-                let v = source_value(mode, ei, wave.value_at(t));
+                let v = source_value(mode, ei, wave.value_at(t)) * scale;
                 add_rhs(&mut rhs, Some(k), v);
             }
             ElementKind::CurrentSource { wave } => {
-                let i = source_value(mode, ei, wave.value_at(t));
+                let i = source_value(mode, ei, wave.value_at(t)) * scale;
                 add_rhs(&mut rhs, a, -i);
                 add_rhs(&mut rhs, b, i);
             }
+            ElementKind::Diode { model } => {
+                let proposed = node_voltage(guess, e.nodes.0) - node_voltage(guess, e.nodes.1);
+                let old = junction.get(ei).copied().unwrap_or(0.0);
+                let (vd, lim) = limit_junction(proposed, old, model);
+                limited |= lim;
+                if let Some(slot) = junction.get_mut(ei) {
+                    *slot = vd;
+                }
+                let (id, gd) = diode_iv(vd, model);
+                let ieq = id - gd * vd;
+                stamp_g(&mut m, a, b, gd)?;
+                add_rhs(&mut rhs, a, -ieq);
+                add_rhs(&mut rhs, b, ieq);
+            }
         }
     }
-    Ok(System { matrix: m, rhs })
+    Ok(System {
+        matrix: m,
+        rhs,
+        limited,
+    })
 }
 
 fn source_value(mode: &Mode<'_>, ei: usize, at_t: f64) -> f64 {
@@ -193,6 +313,78 @@ fn source_value(mode: &Mode<'_>, ei: usize, at_t: f64) -> f64 {
     }
 }
 
-pub fn node_voltage(x: &[f64], n: NodeId) -> f64 {
-    idx(n).and_then(|i| x.get(i).copied()).unwrap_or(0.0)
+/// Complex small-signal system at angular frequency `omega`, linearised at
+/// the operating point `op` (whose junction voltages are `junction`).
+pub fn assemble_ac(
+    c: &Circuit,
+    layout: &Layout,
+    omega: f64,
+    junction: &[f64],
+) -> Result<(SparseBuilder<Complex>, Vec<Complex>)> {
+    let mut m = SparseBuilder::<Complex>::new(layout.size);
+    let mut rhs = vec![Complex::ZERO; layout.size];
+    for n in 0..layout.nodes {
+        m.add(n, n, Complex::from(GMIN))?;
+    }
+    for (ei, e) in c.elements().iter().enumerate() {
+        let (a, b) = (idx(e.nodes.0), idx(e.nodes.1));
+        let branch = layout.branch.get(ei).copied().flatten();
+        let excitation = e.ac.map_or(Complex::ZERO, |ac| {
+            Complex::from_polar_deg(ac.magnitude, ac.phase_deg)
+        });
+        match &e.kind {
+            ElementKind::Resistor { ohms } => stamp_g(&mut m, a, b, Complex::from(1.0 / ohms))?,
+            ElementKind::Capacitor { farads } => {
+                stamp_g(&mut m, a, b, Complex::new(0.0, omega * farads))?
+            }
+            ElementKind::Inductor { henries } => {
+                let Some(k) = branch else { continue };
+                stamp_branch(&mut m, a, b, k)?;
+                m.add(k, k, Complex::new(0.0, -omega * henries))?;
+            }
+            ElementKind::VoltageSource { .. } => {
+                let Some(k) = branch else { continue };
+                stamp_branch(&mut m, a, b, k)?;
+                add_rhs(&mut rhs, Some(k), excitation);
+            }
+            ElementKind::CurrentSource { .. } => {
+                add_rhs(&mut rhs, a, -excitation);
+                add_rhs(&mut rhs, b, excitation);
+            }
+            ElementKind::Diode { model } => {
+                let vd = junction.get(ei).copied().unwrap_or(0.0);
+                let (_, gd) = diode_iv(vd, model);
+                stamp_g(&mut m, a, b, Complex::from(gd))?;
+            }
+        }
+    }
+    Ok((m, rhs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diode_iv_is_finite_and_monotonic() {
+        let m = DiodeModel::default();
+        let mut last = f64::NEG_INFINITY;
+        for k in -100..=400 {
+            let v = k as f64 * 0.01;
+            let (i, g) = diode_iv(v, &m);
+            assert!(i.is_finite() && g > 0.0 && i > last, "v={v}");
+            last = i;
+        }
+        let (i, _) = diode_iv(1e6, &m);
+        assert!(i.is_finite());
+    }
+
+    #[test]
+    fn limiting_damps_large_steps() {
+        let m = DiodeModel::default();
+        let (v, lim) = limit_junction(10.0, 0.0, &m);
+        assert!(lim && v < 1.0, "{v}");
+        let (v, lim) = limit_junction(0.3, 0.29, &m);
+        assert!(!lim && v == 0.3);
+    }
 }

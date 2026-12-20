@@ -9,24 +9,30 @@ pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
     check(schema, value, "$", 0)
 }
 
+fn type_matches(t: &str, v: &Value) -> bool {
+    match t {
+        "object" => v.is_object(),
+        "array" => v.is_array(),
+        "string" => v.is_string(),
+        "number" => v.as_f64().is_some_and(f64::is_finite),
+        "integer" => v.is_i64() || v.is_u64(),
+        "boolean" => v.is_boolean(),
+        "null" => v.is_null(),
+        _ => true,
+    }
+}
+
 fn check(schema: &Value, v: &Value, path: &str, depth: usize) -> Result<(), String> {
     if depth > 32 {
         return Err(format!("{path}: nesting too deep"));
     }
-    if let Some(t) = schema.get("type").and_then(Value::as_str) {
-        let ok = match t {
-            "object" => v.is_object(),
-            "array" => v.is_array(),
-            "string" => v.is_string(),
-            "number" => v.as_f64().is_some_and(f64::is_finite),
-            "integer" => v.is_i64() || v.is_u64(),
-            "boolean" => v.is_boolean(),
-            "null" => v.is_null(),
-            _ => true,
-        };
-        if !ok {
-            return Err(format!("{path}: expected {t}"));
-        }
+    let types: Vec<&str> = match schema.get("type") {
+        Some(Value::String(t)) => vec![t.as_str()],
+        Some(Value::Array(ts)) => ts.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    if !types.is_empty() && !types.iter().any(|t| type_matches(t, v)) {
+        return Err(format!("{path}: expected {}", types.join(" or ")));
     }
     if let Some(options) = schema.get("enum").and_then(Value::as_array)
         && !options.contains(v)
@@ -106,5 +112,9 @@ mod tests {
         assert!(validate(&s, &json!({"a": 1, "c": 2})).is_err());
         assert!(validate(&s, &json!({"a": 1, "b": "z"})).is_err());
         assert!(validate(&s, &json!([1])).is_err());
+        let nullable = json!({"type": ["number", "null"]});
+        assert!(validate(&nullable, &json!(null)).is_ok());
+        assert!(validate(&nullable, &json!(1.5)).is_ok());
+        assert!(validate(&nullable, &json!("x")).is_err());
     }
 }

@@ -15,6 +15,9 @@ for cir in *.cir; do
   if grep -qi '^\.op' "$cir"; then analysis="op"; else analysis="run"; fi
   tmp="$(mktemp)"
   { sed '/^\.end$/d' "$cir"
+    # Optional per-netlist simulator options, e.g. `* golden-options: reltol=1e-6`.
+    opts="$(sed -n 's/^\* golden-options: *//p' "$cir")"
+    if [ -n "$opts" ]; then echo ".options $opts"; fi
     echo ".control"
     echo "set wr_singlescale"
     echo "set wr_vecnames"
