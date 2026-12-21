@@ -26,7 +26,7 @@ pub fn source_schema() -> Value {
 pub fn params_schema() -> Value {
     json!({
         "type": "object",
-        "description": "Numeric parameters: diode {is (A), n}; sources {ac_mag, ac_phase (deg)} for sim.run_ac",
+        "description": "Numeric parameters: diode/LED {is (A), n}; op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac",
         "properties": {
             "is": { "type": "number", "exclusiveMinimum": 0 },
             "n": { "type": "number", "minimum": 0.1, "maximum": 100 },

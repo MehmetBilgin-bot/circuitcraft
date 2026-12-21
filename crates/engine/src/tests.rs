@@ -528,6 +528,7 @@ fn examples_match_ngspice_goldens() {
         ("half_wave_rectifier", Some("rectifier"), "time"),
         ("rlc_ringing", Some("rlc_ring"), "time"),
         ("diode_iv", Some("diode_dc"), "sweep"),
+        ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -774,4 +775,156 @@ fn share_links_round_trip_and_reject_garbage() {
         );
         assert_eq!(s.doc, before, "{bad} changed the document");
     }
+}
+
+#[test]
+fn spice_import_reproduces_every_golden_netlist() {
+    let reg = Registry::builtin();
+    let dir = format!("{}/../spice-core/tests/golden", env!("CARGO_MANIFEST_DIR"));
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "cir"))
+        .collect();
+    names.sort();
+    let mut checked = 0;
+    for path in names {
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut s = Session::new();
+        let out = reg.call(&mut s, "document.import_spice", &json!({ "netlist": text }));
+        if stem == "controlled_op" {
+            // F/H sources have no schematic part yet.
+            assert_eq!(out.unwrap_err().code(), "unsupported");
+            continue;
+        }
+        let out = out.unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let cmd = out["suggested_analysis"]["command"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut params = out["suggested_analysis"]["params"].clone();
+        if cmd == "sim.run_ac" {
+            // AC goldens compare magnitudes only through the spice-core test.
+            continue;
+        }
+        if cmd == "sim.run_tran" {
+            params["max_points"] = json!(1_000_000);
+        }
+        let res = reg
+            .call(&mut s, &cmd, &params)
+            .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let (header, rows) = golden(&stem);
+        for (col, name) in header.iter().enumerate().skip(1) {
+            let Some(node) = name.strip_prefix("v(").and_then(|n| n.strip_suffix(')')) else {
+                continue;
+            };
+            let peak = rows
+                .iter()
+                .map(|r| r[col].abs())
+                .fold(0.0, f64::max)
+                .max(1e-3);
+            match cmd.as_str() {
+                "sim.run_op" => {
+                    let got = res["node_voltages"][node].as_f64().unwrap();
+                    assert!(
+                        (got - rows[0][col]).abs() < 1e-6 * peak + 1e-8,
+                        "{stem} {name}"
+                    );
+                }
+                _ => {
+                    let x = if cmd == "sim.run_dc" { "sweep" } else { "time" };
+                    let xs = floats(&res[x]);
+                    let ys = floats(&res["signals"][name]);
+                    for r in rows.iter().step_by(11) {
+                        let got = interp(&xs, &ys, r[0]);
+                        assert!(
+                            (got - r[col]).abs() <= 3e-3 * peak,
+                            "{stem} {name} at {}: {got} vs {}",
+                            r[0],
+                            r[col]
+                        );
+                    }
+                }
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 15, "{checked}");
+}
+
+#[test]
+fn spice_export_round_trips_through_import() {
+    let reg = Registry::builtin();
+    for name in crate::examples::NAMES {
+        let mut s = Session::new();
+        let out = reg
+            .call(&mut s, "document.load_example", &json!({ "name": name }))
+            .unwrap();
+        let first = reg
+            .call(&mut s, "sim.run_op", &json!({}))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let deck = reg
+            .call(&mut s, "document.export_spice", &json!({}))
+            .unwrap();
+        let deck = deck["netlist"].as_str().unwrap().to_owned();
+        assert!(deck.trim_end().ends_with(".end"), "{deck}");
+        // The deck itself parses with our SPICE reader.
+        cc_spice_core::netlist::parse(&deck).unwrap_or_else(|e| panic!("{name}: {e}\n{deck}"));
+        reg.call(&mut s, "document.import_spice", &json!({ "netlist": deck }))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let again = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+        assert_eq!(
+            first["node_voltages"], again["node_voltages"],
+            "{name}: {deck}"
+        );
+        let _ = out;
+    }
+    // Hostile decks are rejected without touching the document.
+    let mut s = Session::new();
+    build_rc(&reg, &mut s);
+    let before = s.doc.clone();
+    for bad in [
+        "",
+        "t\nX1 a b sub\n",
+        "t\nR1 a\n",
+        "t\nR1 a 0 -5\n",
+        "t\nQ1 c b e npn\n",
+    ] {
+        assert!(
+            reg.call(&mut s, "document.import_spice", &json!({ "netlist": bad }))
+                .is_err(),
+            "{bad:?}"
+        );
+        assert_eq!(s.doc, before);
+    }
+}
+
+#[test]
+fn save_and_open_pick_spice_by_extension() {
+    let reg = Registry::builtin();
+    let dir = std::env::temp_dir().join(format!("cc-spice-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("amp.cir");
+    let path = path.to_str().unwrap();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "opamp_inverting" }),
+    )
+    .unwrap();
+    reg.call(&mut s, "document.save", &json!({ "path": path }))
+        .unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("\neu1 out 0 0 inv 1e5\n"), "{text}");
+    let out = reg
+        .call(&mut s, "document.open", &json!({ "path": path }))
+        .unwrap();
+    assert_eq!(out["components"], json!(6), "{out}");
+    assert_eq!(
+        s.doc.schematic.components["EU1"].kind,
+        cc_doc::ComponentKind::Vcvs
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -1,0 +1,228 @@
+//! SPICE netlist interchange: export a document as a classic SPICE deck and
+//! import a deck into a schematic.
+//!
+//! The format is the public Berkeley SPICE3 netlist syntax (the subset that
+//! `cc_spice_core::netlist` parses). Export goes through the same
+//! document → circuit conversion the simulator uses, so the exported deck is
+//! exactly what CircuitCraft simulates. Import places parts on a grid and
+//! joins every pin of a node to its first pin; layout is for editing only,
+//! connectivity is exact.
+
+use crate::convert::to_circuit;
+use crate::{EngineError, Result};
+use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
+use cc_spice_core::netlist::{self, Directive};
+use cc_spice_core::{AcSweep, ElementKind, NodeId, Waveform};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// SPICE deck for `doc` (no analysis cards unless given).
+pub fn export(doc: &Document, analyses: &[Directive]) -> Result<String> {
+    let circuit = to_circuit(doc)?;
+    Ok(netlist::write(&doc.title, &circuit, analyses))
+}
+
+fn doc_wave(w: &Waveform) -> SourceWave {
+    match *w {
+        Waveform::Dc { value } => SourceWave::Dc { value },
+        Waveform::Pulse {
+            v1,
+            v2,
+            delay,
+            rise,
+            fall,
+            width,
+            period,
+        } => SourceWave::Pulse {
+            v1,
+            v2,
+            delay,
+            rise,
+            fall,
+            width,
+            period,
+        },
+        Waveform::Sine {
+            offset,
+            amplitude,
+            freq,
+            delay,
+            damping,
+        } => SourceWave::Sine {
+            offset,
+            amplitude,
+            freq,
+            delay,
+            damping,
+        },
+    }
+}
+
+/// `[A-Za-z0-9_]{1,32}` version of `s` (other characters become `_`).
+fn ident(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(32)
+        .collect()
+}
+
+/// Shortest exact decimal form of a value (parsed back bit-for-bit).
+fn number(v: f64) -> String {
+    format!("{v:e}")
+}
+
+/// Suggested engine call for a netlist analysis card.
+fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
+    match d {
+        Directive::Op => json!({ "command": "sim.run_op", "params": {} }),
+        Directive::Tran(t) => json!({
+            "command": "sim.run_tran",
+            "params": { "tstop": t.tstop, "tstep": t.tstep }
+        }),
+        Directive::Dc(d) => json!({
+            "command": "sim.run_dc",
+            "params": {
+                "source": refs.get(&d.source).cloned().unwrap_or_else(|| d.source.clone()),
+                "start": d.start, "stop": d.stop, "step": d.step
+            }
+        }),
+        Directive::Ac(a) => json!({
+            "command": "sim.run_ac",
+            "params": {
+                "sweep": match a.sweep { AcSweep::Dec => "dec", AcSweep::Oct => "oct", AcSweep::Lin => "lin" },
+                "points": a.points, "fstart": a.fstart, "fstop": a.fstop
+            }
+        }),
+    }
+}
+
+/// Builds a document from a SPICE deck. Returns the document and the
+/// suggested analysis (first analysis card), if any.
+pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
+    let deck = netlist::parse(text)?;
+    let c = &deck.circuit;
+    if c.elements().is_empty() {
+        return Err(EngineError::InvalidParams(
+            "netlist has no element cards (the first line is the title)".into(),
+        ));
+    }
+    c.check_references()?;
+    let title: String = deck
+        .title
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(128)
+        .collect();
+    let mut doc = Document::new(if title.trim().is_empty() {
+        "imported"
+    } else {
+        title.trim()
+    });
+    let sch = &mut doc.schematic;
+
+    // Components, laid out on a grid (8 per row).
+    let mut refs: BTreeMap<String, String> = BTreeMap::new();
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    let mut pins_of_node: BTreeMap<NodeId, Vec<PinRef>> = BTreeMap::new();
+    for (i, e) in c.elements().iter().enumerate() {
+        let (kind, value, source) = match &e.kind {
+            ElementKind::Resistor { ohms } => (ComponentKind::Resistor, Some(number(*ohms)), None),
+            ElementKind::Capacitor { farads } => {
+                (ComponentKind::Capacitor, Some(number(*farads)), None)
+            }
+            ElementKind::Inductor { henries } => {
+                (ComponentKind::Inductor, Some(number(*henries)), None)
+            }
+            ElementKind::VoltageSource { wave } => {
+                (ComponentKind::VoltageSource, None, Some(doc_wave(wave)))
+            }
+            ElementKind::CurrentSource { wave } => {
+                (ComponentKind::CurrentSource, None, Some(doc_wave(wave)))
+            }
+            ElementKind::Diode { .. } => (ComponentKind::Diode, None, None),
+            ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(number(*gain)), None),
+            ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(number(*gm)), None),
+            ElementKind::Cccs { .. } | ElementKind::Ccvs { .. } => {
+                return Err(EngineError::Unsupported(format!(
+                    "not yet supported: current-controlled sources (F/H) in the schematic ({})",
+                    e.name
+                )));
+            }
+        };
+        let mut r = ident(&e.name.to_ascii_uppercase());
+        let base = r.clone();
+        let mut k = 2;
+        while taken.contains(&r) {
+            r = format!("{}_{k}", base.chars().take(28).collect::<String>());
+            k += 1;
+        }
+        taken.insert(r.clone());
+        sch.add_component(kind, Some(&r), value, source)?;
+        let col = (i % 8) as f32;
+        let row = (i / 8) as f32;
+        sch.move_component(&r, (col * 10.0, row * 12.0))?;
+        match &e.kind {
+            ElementKind::Diode { model } => {
+                sch.set_param(&r, "is", Some(model.is))?;
+                sch.set_param(&r, "n", Some(model.n))?;
+            }
+            ElementKind::VoltageSource { .. } | ElementKind::CurrentSource { .. } => {
+                if let Some(ac) = e.ac {
+                    sch.set_param(&r, "ac_mag", Some(ac.magnitude))?;
+                    sch.set_param(&r, "ac_phase", Some(ac.phase_deg))?;
+                }
+            }
+            _ => {}
+        }
+        let mut terminals = vec![("1", e.nodes.0), ("2", e.nodes.1)];
+        if let Some((cp, cn)) = e.kind.ctrl_nodes() {
+            terminals.push(("3", cp));
+            terminals.push(("4", cn));
+        }
+        for (pin, n) in terminals {
+            pins_of_node.entry(n).or_default().push(PinRef {
+                component: r.clone(),
+                pin: pin.to_owned(),
+            });
+        }
+        refs.insert(e.name.clone(), r);
+    }
+
+    // Ground symbol for node 0.
+    if pins_of_node.contains_key(&NodeId::GROUND) {
+        let mut g = "GND1".to_owned();
+        let mut k = 2;
+        while taken.contains(&g) {
+            g = format!("GND{k}");
+            k += 1;
+        }
+        let rows = c.elements().len().div_ceil(8) as f32;
+        sch.add_component(ComponentKind::Ground, Some(&g), None, None)?;
+        sch.move_component(&g, (0.0, rows * 12.0))?;
+        pins_of_node.entry(NodeId::GROUND).or_default().insert(
+            0,
+            PinRef {
+                component: g,
+                pin: "1".to_owned(),
+            },
+        );
+    }
+
+    // Wires: every pin of a node to the node's first pin, labelled with the
+    // node name when it is a valid label.
+    for (node, pins) in &pins_of_node {
+        let label = (*node != NodeId::GROUND)
+            .then(|| c.node_name(*node).map(ident))
+            .flatten()
+            .filter(|l| !l.is_empty());
+        let mut it = pins.iter();
+        let Some(first) = it.next() else { continue };
+        for (k, p) in it.enumerate() {
+            let net = if k == 0 { label.clone() } else { None };
+            sch.connect(first.clone(), p.clone(), net)?;
+        }
+    }
+    sch.validate()?;
+    let suggested = deck.analyses.first().map(|d| suggestion(d, &refs));
+    Ok((doc, suggested))
+}

@@ -20,10 +20,20 @@ pub enum ComponentKind {
     Diode,
     /// Light-emitting diode: a diode with LED default parameters.
     Led,
+    /// Operational amplifier (single-pole-free macro model: a VCVS with
+    /// open-loop `gain` from the output to ground). Pins: `1` = non-inverting
+    /// input, `2` = inverting input, `3` = output.
+    OpAmp,
+    /// Voltage-controlled voltage source (SPICE `E`), value = gain (V/V).
+    /// Pins `1`/`2` = output +/-, `3`/`4` = control +/-.
+    Vcvs,
+    /// Voltage-controlled current source (SPICE `G`), value = gm (S).
+    /// Pins as for [`ComponentKind::Vcvs`].
+    Vccs,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 8] = [
+    pub const ALL: [ComponentKind; 11] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -32,6 +42,9 @@ impl ComponentKind {
         Self::Ground,
         Self::Diode,
         Self::Led,
+        Self::OpAmp,
+        Self::Vcvs,
+        Self::Vccs,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -44,6 +57,9 @@ impl ComponentKind {
             Self::Ground => "ground",
             Self::Diode => "diode",
             Self::Led => "led",
+            Self::OpAmp => "opamp",
+            Self::Vcvs => "vcvs",
+            Self::Vccs => "vccs",
         }
     }
 
@@ -62,6 +78,9 @@ impl ComponentKind {
             Self::Ground => "GND",
             Self::Diode => "D",
             Self::Led => "LED",
+            Self::OpAmp => "U",
+            Self::Vcvs => "E",
+            Self::Vccs => "G",
         }
     }
 
@@ -69,12 +88,17 @@ impl ComponentKind {
     pub fn pins(self) -> &'static [&'static str] {
         match self {
             Self::Ground => &["1"],
+            Self::OpAmp => &["1", "2", "3"],
+            Self::Vcvs | Self::Vccs => &["1", "2", "3", "4"],
             _ => &["1", "2"],
         }
     }
 
     pub fn needs_value(self) -> bool {
-        matches!(self, Self::Resistor | Self::Capacitor | Self::Inductor)
+        matches!(
+            self,
+            Self::Resistor | Self::Capacitor | Self::Inductor | Self::Vcvs | Self::Vccs
+        )
     }
 
     pub fn is_source(self) -> bool {
@@ -85,6 +109,7 @@ impl ComponentKind {
     pub fn param_names(self) -> &'static [&'static str] {
         match self {
             Self::Diode | Self::Led => &["is", "n"],
+            Self::OpAmp => &["gain"],
             Self::VoltageSource | Self::CurrentSource => &["ac_mag", "ac_phase"],
             _ => &[],
         }

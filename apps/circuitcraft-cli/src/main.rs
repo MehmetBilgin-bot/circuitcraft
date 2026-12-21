@@ -43,6 +43,7 @@ enum Example {
     HalfWaveRectifier,
     RlcRinging,
     DiodeIv,
+    OpampInverting,
 }
 
 impl Example {
@@ -55,6 +56,7 @@ impl Example {
             Self::HalfWaveRectifier => "half_wave_rectifier",
             Self::RlcRinging => "rlc_ringing",
             Self::DiodeIv => "diode_iv",
+            Self::OpampInverting => "opamp_inverting",
         }
     }
 }
