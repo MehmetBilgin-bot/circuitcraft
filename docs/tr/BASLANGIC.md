@@ -216,6 +216,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Yarım dalga doğrultucu | Geçici durum, 40 ms | Osiloskop |
 | Seri RLC salınımı | Geçici durum, 1 ms | Osiloskop |
 | Diyot akım-gerilim eğrisi | DC tarama, −2 V … 5 V | DC tarama sekmesi |
+| Diyot termometre | Sıcaklık taraması, −40 °C … 125 °C | DC tarama sekmesi |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -333,6 +334,60 @@ Düğüm gerilimleri için SPICE'taki `.ic` karşılığı `ic` parametresidir:
 `sim.run_tran {"tstop": 0.005, "ic": {"out": 2}}`. UIC olmadan bu değerler
 çalışma noktası hesaplanırken düğümü sabit tutar ve t = 0'da serbest bırakır.
 UIC ile ise kendi başlangıç gerilimi verilmemiş kondansatörlere uygulanır.
+
+### Alıştırma 8: Sıcaklığın etkisi (diyot termometre)
+
+**Dosya → Örnekler → Diyot termometre** devresini açın. Solda 1 mA'lik akım
+kaynağı **I1** bir diyotu (**D1**) iletimde tutar. Sağda 5 V'luk kaynak iki
+1 kΩ'luk direnci besler; üstteki **R1**'in sıcaklık katsayısı
+**TC1 = 0,0039 1/°C**'dir (bakır tel gibi). Örnek açılınca sıcaklık
+−40 °C'den 125 °C'ye 5'er derece taranır ve **DC tarama** sekmesinde
+gerilimler sıcaklığa göre çizilir.
+
+![Sıcaklık taraması](../screenshots/desktop-tr-temp-sweep.png)
+
+**Beklenen sonuç:**
+
+| Sıcaklık | v(a), diyot | v(b), bölücü |
+|---|---|---|
+| −40 °C | 0,797 V | 2,876 V |
+| 0 °C | 0,733 V | 2,639 V |
+| 27 °C | 0,688 V | 2,500 V |
+| 85 °C | 0,590 V | 2,246 V |
+| 125 °C | 0,521 V | 2,099 V |
+
+Diyot gerilimi her derecede yaklaşık 1,7 mV düşer; bu yüzden diyotlar basit
+sıcaklık algılayıcısı olarak kullanılır. R1 ısındıkça büyür,
+R1 = 1 kΩ · (1 + 0,0039 · (T − 27 °C)), bu yüzden v(b) düşer.
+
+**Sıcaklık ayarı.** Araç çubuğundaki **Sıcaklık (°C)** kutusu bütün
+analizlerin (çalışma noktası, geçici durum, AC, DC tarama) yapıldığı
+sıcaklıktır; varsayılan değer SPICE'taki gibi 27 °C'dir. Parça değerleri
+27 °C için yazılır. Bir direnç seçiliyken Özellikler panelinde **TC1** ve
+**TC2**, bir diyot seçiliyken **XTI** ve **EG** alanları vardır. DC tarama
+penceresinde taranan kaynak olarak **Sıcaklık (°C)** seçilebilir.
+
+**Sorular:**
+
+1. Araç çubuğunda sıcaklığı 100 yapın ve Ⓥ (çalışma noktası) ile çalıştırın.
+   Diyot gerilimi kaç volt olur? 27 °C'deki 0,688 V'tan ne kadar düştü?
+2. R1'in TC1 değerini 0 yapın ve taramayı yeniden çalıştırın (DC tarama
+   penceresi, kaynak: Sıcaklık). v(b) neden artık düz bir çizgi?
+3. D1'in **EG** değerini 0,69 ve **XTI** değerini 2 yapın (Schottky diyotuna
+   benzer). Eğim nasıl değişti? İpucu: eğim yaklaşık (V − EG − XTI·Vt) / T'dir.
+
+Konsoldan aynı işler:
+
+```
+sim.run_op {"temp": 100}
+schematic.set_value {"ref": "R1", "params": {"tc1": 0.0039, "tc2": 0}}
+sim.run_dc {"source": "temp", "start": -40, "stop": 125, "step": 5}
+```
+
+SPICE dosyalarındaki `.temp 85`, `.options tnom=25`, `R1 a b 1k tc1=3.9m`,
+`.model dm D(IS=1e-14 XTI=3 EG=1.11)` ve `.dc temp -40 125 5` satırları da
+okunur. Parametreleri başka bir sıcaklıkta (TNOM) verilmiş bir dosya içe
+aktarılırken değerler 27 °C'ye çevrilir; devrenin davranışı değişmez.
 
 ## 8. Fareyle devre kurmak
 
@@ -475,7 +530,9 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   seçicisi henüz yok); tarayıcıda ise indirme / dosya seçme kullanılır.
 * Tarayıcı sürümünde MCP sunucusu (yapay zekâ ajanları) çalışmaz.
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.
-* Diyot modeli yalnızca IS ve N parametrelerini destekler.
+* Diyot modeli IS, N, XTI ve EG parametrelerini destekler; jonksiyon
+  kapasitesi, seri direnç ve kırılma gerilimi henüz yok.
+* Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
 
@@ -496,5 +553,7 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Çalışma noktası | operating point (`sim.run_op`) |
 | Geçici durum analizi | transient (`sim.run_tran`) |
 | DC tarama | DC sweep (`sim.run_dc`) |
+| Sıcaklık | temperature (`temp`, °C) |
+| Sıcaklık katsayısı | temperature coefficient (`tc1`, `tc2`) |
 | Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |

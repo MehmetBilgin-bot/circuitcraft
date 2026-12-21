@@ -17,14 +17,20 @@
   the nets during the operating point, with `uic` they give capacitors that
   have no `ic` their starting voltage. Without `uic`, component `ic` is ignored.
 * `sim.run_dc {"source": "V1", "start": 0, "stop": 5, "step": 0.1}` — DC
-  sweep of one independent source.
+  sweep of one independent source; `"source": "temp"` sweeps the circuit
+  temperature in °C instead (SPICE `.dc temp`).
+* Temperature: every analysis takes `"temp"` (°C, default 27, as SPICE
+  `.temp`; -200..600). Part values are given at 27 °C. Resistors take
+  `{"tc1": 3.9e-3, "tc2": 0}` (R·(1 + tc1·ΔT + tc2·ΔT²)); diodes/LEDs take
+  `xti` (default 3) and `eg` (eV, default 1.11) for the SPICE `IS(T)` law.
 * `sim.run_ac {"fstart": 1, "fstop": 1e6, "sweep": "dec", "points": 20}` —
   small-signal response around the operating point. Give at least one source
   an excitation first: `schematic.set_value {"ref": "V1", "params": {"ac_mag": 1}}`.
   Output is `mag_db` and `phase_deg` per signal. `probe_signals
   {"analysis": "ac"}` summarises gain, peak and the -3 dB frequency.
 * Diodes: `{"kind": "diode", "params": {"is": 1e-14, "n": 1}}`; pin 1 is the
-  anode. Nonlinear circuits are solved with Newton-Raphson; if an analysis
+  anode. Current sources push their current from pin 1 through the source
+  into the net on pin 2 (SPICE `I n+ n-`). Nonlinear circuits are solved with Newton-Raphson; if an analysis
   reports "no convergence", say so instead of guessing.
 * Signals are named `v(<net>)` and `i(<ref>)`, lower case. Label nets with the
   `net` parameter of `schematic.connect` so names are meaningful.

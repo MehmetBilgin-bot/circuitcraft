@@ -259,3 +259,38 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Reversal / next: sheet size and title-block fields as document properties
   (and printing/PDF from the sheet), a dark option for captures, a validated
   system UI font, user-adjustable panel layout.
+
+## D21. Temperature (round 15)
+* One circuit temperature (SPICE `.temp`, default 27 °C) and one nominal
+  temperature at which device parameters are given (SPICE `tnom`, default
+  27 °C), both stored on `Circuit` and accepted in -200..=600 °C (outside it
+  the junction equations under- or overflow).
+* Every analysis first evaluates the circuit at its temperature
+  (`Circuit::at_temperature`, idempotent): resistors
+  `R·(1 + TC1·ΔT + TC2·ΔT²)` and diodes with the textbook SPICE law
+  `IS(T) = IS·exp((T/Tnom − 1)·EG/(N·Vt))·(T/Tnom)^(XTI/N)` (XTI default 3,
+  EG 1.11 eV); the junction thermal voltage kT/q uses the circuit
+  temperature. At T = Tnom every value is exactly unchanged. Checked against
+  ngspice as a black box: four goldens (resistor TC at 85 °C, three diode
+  models at 125 °C with tnom 25, a -40..125 °C `.dc temp` sweep, a rectifier
+  transient at 100 °C); diode voltages agree to about 5e-7 relative (the
+  k/q constants differ in the 7th digit).
+* `.dc temp start stop step` sweeps the temperature (`sim.run_dc` source
+  `"temp"`); one layout serves every point because only values change.
+* The diode exponential is now continued linearly above a current
+  (1e20 A) instead of above a fixed exponent (80): a cold junction's tiny
+  `IS` needs exponents above 80 for ordinary currents. Results for normal
+  `IS` are unchanged.
+* In the document the temperature is an analysis parameter (`temp` on all
+  four `sim.run_*` commands, a toolbar field in the UI, `--temp` in the CLI),
+  like `tstop` or `uic`, not a document property. Resistors gain `tc1`/`tc2`
+  and diodes/LEDs `xti`/`eg` parameters, all at 27 °C. SPICE import rebases a
+  deck's `tnom` to 27 °C exactly (`Circuit::with_nominal_temperature`: IS at
+  the new reference, the TC quadratic re-expanded), and a deck's `.temp`
+  travels with its suggested analysis.
+* The current-source symbol's arrow now points at pin 2: positive current
+  flows through the source from pin 1 (n+) to pin 2 (n-), as in SPICE. It
+  pointed the other way before, while the simulation was already right.
+* Reversal / next: per-instance `temp`/`dtemp`, temperature dependence of
+  capacitors and of the coming diode CJO/VJ/BV and transistor models, the
+  temperature as a stored document setting if projects need it.
