@@ -166,7 +166,12 @@ fn signal_toggles(
 
 /// Where a component's label goes: right of a vertical symbol, below a
 /// horizontal one.
-fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16) -> Pos2 {
+fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16, kind: cc_doc::ComponentKind) -> Pos2 {
+    if kind == cc_doc::ComponentKind::OpAmp {
+        // Below the triangle, clear of the inputs, the output and feedback parts above.
+        let (dx, dy) = cc_doc::rotate_local((-0.5, 3.4), rotation);
+        return view.to_screen(cx + dx, cy + dy);
+    }
     if rotation.is_multiple_of(180) {
         view.to_screen(cx + 2.0, cy)
     } else {
@@ -448,6 +453,8 @@ impl CircuitCraftApp {
                     "ground" => Icon::Ground,
                     "diode" => Icon::Diode,
                     "led" => Icon::Led,
+                    "opamp" => Icon::OpAmp,
+                    "vcvs" | "vccs" => Icon::Controlled,
                     _ => Icon::Source,
                 };
                 let selected =
@@ -751,7 +758,7 @@ impl CircuitCraftApp {
             }
             let label = format!("{} {}", c.reference, c.value.as_deref().unwrap_or(""));
             p.text(
-                label_at(view, (cx, cy), rot),
+                label_at(view, (cx, cy), rot, c.kind),
                 Align2::LEFT_CENTER,
                 label.trim(),
                 FontId::monospace(12.0),
@@ -864,7 +871,11 @@ impl CircuitCraftApp {
                 FileMode::Open => ("document.open", "file.opened"),
                 FileMode::Save => ("document.save", "file.saved"),
             };
-            if self.exec(id, json!({ "path": path })).is_some() {
+            if let Some(out) = self.exec(id, json!({ "path": path })) {
+                if mode == FileMode::Open {
+                    self.user_view = None;
+                    self.run_suggested(&out);
+                }
                 self.log.push(LogLine {
                     hint: false,
                     ok: true,
@@ -916,10 +927,17 @@ impl CircuitCraftApp {
         };
         match up.text {
             Ok(text) => {
-                if self
-                    .exec("document.import", json!({ "json": text }))
-                    .is_some()
-                {
+                let lower = up.name.to_ascii_lowercase();
+                let spice = [".cir", ".sp", ".spi", ".spice", ".net", ".ckt"]
+                    .iter()
+                    .any(|e| lower.ends_with(e));
+                let out = if spice {
+                    self.exec("document.import_spice", json!({ "netlist": text }))
+                } else {
+                    self.exec("document.import", json!({ "json": text }))
+                };
+                if let Some(out) = out {
+                    self.run_suggested(&out);
                     self.selection = None;
                     self.user_view = None;
                     self.file_path = up.name.clone();
@@ -1528,6 +1546,31 @@ impl eframe::App for CircuitCraftApp {
                 .clicked()
                 {
                     self.add_part(json!({ "kind": "led" }));
+                }
+                if icons::button(
+                    ui,
+                    Icon::OpAmp,
+                    &format!("{} (schematic.add_component)", self.t("tool.add_opamp")),
+                )
+                .clicked()
+                {
+                    self.add_part(json!({ "kind": "opamp" }));
+                }
+                let mut controlled = None;
+                ui.menu_button(self.t("tool.controlled"), |ui| {
+                    if ui.button(self.t("tool.add_vcvs")).clicked() {
+                        controlled = Some(json!({ "kind": "vcvs", "value": "10" }));
+                        ui.close();
+                    }
+                    if ui.button(self.t("tool.add_vccs")).clicked() {
+                        controlled = Some(json!({ "kind": "vccs", "value": "1m" }));
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text("schematic.add_component");
+                if let Some(part) = controlled {
+                    self.add_part(part);
                 }
                 if icons::button(
                     ui,
