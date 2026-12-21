@@ -10,6 +10,7 @@ mod commands;
 mod convert;
 pub mod registry;
 pub mod schema;
+pub mod spice_io;
 
 use cc_doc::Document;
 use cc_doc::history::History;

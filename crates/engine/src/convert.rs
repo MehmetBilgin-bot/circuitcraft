@@ -47,6 +47,9 @@ fn wave(w: &SourceWave) -> Waveform {
 /// specific part; students can override `is` / `n`.
 pub const LED_MODEL: DiodeModel = DiodeModel { is: 1e-18, n: 2.0 };
 
+/// Default open-loop gain of the op-amp part (V/V).
+pub const OPAMP_GAIN: f64 = 1e5;
+
 /// Parses an engineering value, reporting a [`Diagnosis::BadValue`] whose
 /// subject is the offending text.
 pub fn check_value(v: &str) -> Result<f64> {
@@ -110,6 +113,18 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                     )
                 })
         };
+        if comp.kind == ComponentKind::OpAmp {
+            // Output driven against ground by gain · (v(+) - v(-)).
+            let gain = comp.params.get("gain").copied().unwrap_or(OPAMP_GAIN);
+            let ctrl = (c.node(&net("1")?)?, c.node(&net("2")?)?);
+            c.add_between(
+                &comp.reference,
+                ElementKind::Vcvs { gain, ctrl },
+                &net("3")?,
+                "0",
+            )?;
+            continue;
+        }
         let (pos, neg) = (net("1")?, net("2")?);
         let value = || -> Result<f64> {
             let v = comp.value.as_deref().ok_or_else(|| {
@@ -162,7 +177,18 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                     },
                 }
             }
-            ComponentKind::Ground => continue,
+            ComponentKind::Vcvs | ComponentKind::Vccs => {
+                let ctrl = (c.node(&net("3")?)?, c.node(&net("4")?)?);
+                if comp.kind == ComponentKind::Vcvs {
+                    ElementKind::Vcvs {
+                        gain: value()?,
+                        ctrl,
+                    }
+                } else {
+                    ElementKind::Vccs { gm: value()?, ctrl }
+                }
+            }
+            ComponentKind::OpAmp | ComponentKind::Ground => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;
         if let Some(mag) = comp.params.get("ac_mag") {

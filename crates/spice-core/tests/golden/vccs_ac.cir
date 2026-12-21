@@ -1,0 +1,10 @@
+Transconductance stage with RC load (G source, AC)
+* golden-tol: 1e-5
+* (|v(out)| = 100 V/V at low frequency; GMIN gives ~1e-8 relative error)
+V1 in 0 DC 0 AC 1
+RIN in 0 1meg
+G1 0 out in 0 10m
+RL out 0 10k
+CL out 0 1n
+.ac dec 10 10 10meg
+.end

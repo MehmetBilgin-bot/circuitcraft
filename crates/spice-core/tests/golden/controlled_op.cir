@@ -1,0 +1,18 @@
+Linear controlled sources E, G, F and H (operating point)
+* golden-tol: 1e-8
+* (our GMIN of 1e-12 S on every node shifts v(g) by ~2e-9 V)
+V1 in 0 DC 1
+R1 in 0 1k
+E1 e 0 in 0 -4.7
+RE e 0 2k
+G1 0 g in 0 2m
+RG g 0 1k
+VS h1 hs DC 0
+RS in h1 500
+RHS hs 0 1.5k
+F1 0 f VS 3
+RF f 0 470
+H1 h 0 VS 2k
+RH h 0 10k
+.op
+.end

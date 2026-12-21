@@ -3,7 +3,9 @@
 //! is rejected with a "not yet supported" error rather than guessed.
 //!
 //! Supported cards: title line, `*` comments, `;` trailing comments, `+`
-//! continuation, `R C L V I` elements, `DC`, `PULSE(...)`, `SIN(...)` sources,
+//! continuation, `R C L V I D` elements, linear controlled sources
+//! `E n+ n- nc+ nc- gain`, `G n+ n- nc+ nc- gm`, `F n+ n- vctrl gain`,
+//! `H n+ n- vctrl r`, `DC`, `PULSE(...)`, `SIN(...)` sources,
 //! `.op`, `.tran tstep tstop [tstart [tmax]]`, `.dc src start stop step`,
 //! `.control ... .endc` (skipped), `.end`.
 
@@ -140,6 +142,42 @@ pub fn parse(text: &str) -> Result<Netlist> {
                     ElementKind::VoltageSource { wave }
                 } else {
                     ElementKind::CurrentSource { wave }
+                }
+            }
+            Some('e') | Some('g') => {
+                let (cp, cn, k) = match rest {
+                    [cp, cn, k] => (cp, cn, value(ln, k)?),
+                    _ => {
+                        return Err(perr(
+                            ln,
+                            "not yet supported: E/G form other than `n+ n- nc+ nc- gain`",
+                        ));
+                    }
+                };
+                let ctrl = (
+                    circuit.node(cp).map_err(|e| perr(ln, e.to_string()))?,
+                    circuit.node(cn).map_err(|e| perr(ln, e.to_string()))?,
+                );
+                if name.starts_with('e') {
+                    ElementKind::Vcvs { gain: k, ctrl }
+                } else {
+                    ElementKind::Vccs { gm: k, ctrl }
+                }
+            }
+            Some('f') | Some('h') => {
+                let (src, k) = match rest {
+                    [src, k] => (src.clone(), value(ln, k)?),
+                    _ => {
+                        return Err(perr(
+                            ln,
+                            "not yet supported: F/H form other than `n+ n- vctrl gain`",
+                        ));
+                    }
+                };
+                if name.starts_with('f') {
+                    ElementKind::Cccs { gain: k, ctrl: src }
+                } else {
+                    ElementKind::Ccvs { r: k, ctrl: src }
                 }
             }
             Some('d') => {
@@ -427,5 +465,177 @@ mod tests {
         .unwrap();
         assert_eq!(n.circuit.element("v1").unwrap().ac.unwrap().phase_deg, 90.0);
         assert!(matches!(n.analyses[0], Directive::Ac(_)));
+    }
+}
+
+/// SPICE type letter for an element kind.
+fn type_letter(kind: &ElementKind) -> char {
+    match kind {
+        ElementKind::Resistor { .. } => 'r',
+        ElementKind::Capacitor { .. } => 'c',
+        ElementKind::Inductor { .. } => 'l',
+        ElementKind::VoltageSource { .. } => 'v',
+        ElementKind::CurrentSource { .. } => 'i',
+        ElementKind::Diode { .. } => 'd',
+        ElementKind::Vcvs { .. } => 'e',
+        ElementKind::Vccs { .. } => 'g',
+        ElementKind::Cccs { .. } => 'f',
+        ElementKind::Ccvs { .. } => 'h',
+    }
+}
+
+/// Netlist card name of an element: its own name if it already starts with
+/// the right type letter, otherwise prefixed with it (`led1` → `dled1`).
+pub fn card_name(name: &str, kind: &ElementKind) -> String {
+    let letter = type_letter(kind);
+    if name.starts_with(letter) {
+        name.to_owned()
+    } else {
+        format!("{letter}{name}")
+    }
+}
+
+/// Writes `circuit` in the classic SPICE format accepted by [`parse`] (and by
+/// other SPICE3-compatible simulators): numbers in plain exponent notation,
+/// one `.model` card per diode, optional analysis cards, then `.end`.
+pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
+    use std::fmt::Write as _;
+    let node = |id: crate::NodeId| circuit.node_name(id).unwrap_or("0").to_owned();
+    let title: String = title.chars().filter(|c| !c.is_control()).collect();
+    let mut out = format!(
+        "{}\n",
+        if title.trim().is_empty() {
+            "untitled"
+        } else {
+            title.trim()
+        }
+    );
+    let mut models = String::new();
+    let names: BTreeMap<&str, String> = circuit
+        .elements()
+        .iter()
+        .map(|e| (e.name.as_str(), card_name(&e.name, &e.kind)))
+        .collect();
+    for e in circuit.elements() {
+        let name = names.get(e.name.as_str()).cloned().unwrap_or_default();
+        let (p, n) = (node(e.nodes.0), node(e.nodes.1));
+        let ctrl_name = |c: &str| names.get(c).cloned().unwrap_or_else(|| c.to_owned());
+        let body = match &e.kind {
+            ElementKind::Resistor { ohms } => format!("{ohms:e}"),
+            ElementKind::Capacitor { farads } => format!("{farads:e}"),
+            ElementKind::Inductor { henries } => format!("{henries:e}"),
+            ElementKind::VoltageSource { wave } | ElementKind::CurrentSource { wave } => {
+                let mut b = match *wave {
+                    Waveform::Dc { value } => format!("DC {value:e}"),
+                    Waveform::Pulse {
+                        v1,
+                        v2,
+                        delay,
+                        rise,
+                        fall,
+                        width,
+                        period,
+                    } => format!(
+                        "PULSE({v1:e} {v2:e} {delay:e} {rise:e} {fall:e} {width:e} {period:e})"
+                    ),
+                    Waveform::Sine {
+                        offset,
+                        amplitude,
+                        freq,
+                        delay,
+                        damping,
+                    } => format!("SIN({offset:e} {amplitude:e} {freq:e} {delay:e} {damping:e})"),
+                };
+                if let Some(ac) = e.ac {
+                    let _ = write!(b, " AC {:e} {:e}", ac.magnitude, ac.phase_deg);
+                }
+                b
+            }
+            ElementKind::Diode { model } => {
+                let m = format!("dm_{}", e.name);
+                let _ = writeln!(models, ".model {m} D(IS={:e} N={:e})", model.is, model.n);
+                m
+            }
+            ElementKind::Vcvs { gain, ctrl } | ElementKind::Vccs { gm: gain, ctrl } => {
+                format!("{} {} {gain:e}", node(ctrl.0), node(ctrl.1))
+            }
+            ElementKind::Cccs { gain, ctrl } | ElementKind::Ccvs { r: gain, ctrl } => {
+                format!("{} {gain:e}", ctrl_name(ctrl))
+            }
+        };
+        let _ = writeln!(out, "{name} {p} {n} {body}");
+    }
+    out.push_str(&models);
+    for a in analyses {
+        let _ = match a {
+            Directive::Op => writeln!(out, ".op"),
+            Directive::Tran(t) => writeln!(out, ".tran {:e} {:e}", t.tstep, t.tstop),
+            Directive::Dc(d) => writeln!(
+                out,
+                ".dc {} {:e} {:e} {:e}",
+                names
+                    .get(d.source.as_str())
+                    .cloned()
+                    .unwrap_or_else(|| d.source.clone()),
+                d.start,
+                d.stop,
+                d.step
+            ),
+            Directive::Ac(a) => writeln!(
+                out,
+                ".ac {} {} {:e} {:e}",
+                match a.sweep {
+                    AcSweep::Dec => "dec",
+                    AcSweep::Oct => "oct",
+                    AcSweep::Lin => "lin",
+                },
+                a.points,
+                a.fstart,
+                a.fstop
+            ),
+        };
+    }
+    out.push_str(".end\n");
+    out
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::*;
+
+    #[test]
+    fn written_netlists_parse_back_to_the_same_circuit() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "cir") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let a = parse(&text).unwrap();
+            let written = write(&a.title, &a.circuit, &a.analyses);
+            let b =
+                parse(&written).unwrap_or_else(|e| panic!("{}: {e}\n{written}", path.display()));
+            assert_eq!(a.circuit, b.circuit, "{}\n{written}", path.display());
+            assert_eq!(a.analyses, b.analyses, "{}", path.display());
+            assert_eq!(a.title, b.title);
+            checked += 1;
+        }
+        assert!(checked >= 10);
+    }
+
+    #[test]
+    fn card_names_get_a_type_letter_only_when_needed() {
+        let d = ElementKind::Diode {
+            model: DiodeModel::default(),
+        };
+        assert_eq!(card_name("d1", &d), "d1");
+        assert_eq!(card_name("led1", &d), "dled1");
+        let e = ElementKind::Vcvs {
+            gain: 1.0,
+            ctrl: (crate::NodeId(0), crate::NodeId(0)),
+        };
+        assert_eq!(card_name("u1", &e), "eu1");
     }
 }

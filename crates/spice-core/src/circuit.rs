@@ -38,6 +38,30 @@ pub enum ElementKind {
     Diode {
         model: DiodeModel,
     },
+    /// `E`: voltage-controlled voltage source,
+    /// `v(1) - v(2) = gain · (v(ctrl.0) - v(ctrl.1))`.
+    Vcvs {
+        gain: f64,
+        ctrl: (NodeId, NodeId),
+    },
+    /// `G`: voltage-controlled current source; `gm · (v(ctrl.0) - v(ctrl.1))`
+    /// flows from terminal 1 through the source to terminal 2 (SPICE sign).
+    Vccs {
+        gm: f64,
+        ctrl: (NodeId, NodeId),
+    },
+    /// `F`: current-controlled current source; `gain · i(ctrl)` flows from
+    /// terminal 1 through the source to terminal 2. `ctrl` names an element
+    /// with a branch current (a voltage source or inductor).
+    Cccs {
+        gain: f64,
+        ctrl: String,
+    },
+    /// `H`: current-controlled voltage source, `v(1) - v(2) = r · i(ctrl)`.
+    Ccvs {
+        r: f64,
+        ctrl: String,
+    },
 }
 
 /// Shockley junction diode parameters (classic SPICE defaults). Junction
@@ -70,7 +94,29 @@ impl ElementKind {
     }
 
     pub fn has_branch(&self) -> bool {
-        matches!(self, Self::VoltageSource { .. } | Self::Inductor { .. })
+        matches!(
+            self,
+            Self::VoltageSource { .. }
+                | Self::Inductor { .. }
+                | Self::Vcvs { .. }
+                | Self::Ccvs { .. }
+        )
+    }
+
+    /// Controlling node pair of a voltage-controlled source.
+    pub fn ctrl_nodes(&self) -> Option<(NodeId, NodeId)> {
+        match self {
+            Self::Vcvs { ctrl, .. } | Self::Vccs { ctrl, .. } => Some(*ctrl),
+            _ => None,
+        }
+    }
+
+    /// Name of the controlling element of a current-controlled source.
+    pub fn ctrl_element(&self) -> Option<&str> {
+        match self {
+            Self::Cccs { ctrl, .. } | Self::Ccvs { ctrl, .. } => Some(ctrl),
+            _ => None,
+        }
     }
 
     fn validate(&self) -> std::result::Result<(), String> {
@@ -94,6 +140,16 @@ impl ElementKind {
                         "emission coefficient N must be in 0.1..=100, got {}",
                         model.n
                     ))
+                }
+            }
+            Self::Vcvs { gain: k, .. }
+            | Self::Vccs { gm: k, .. }
+            | Self::Cccs { gain: k, .. }
+            | Self::Ccvs { r: k, .. } => {
+                if k.is_finite() {
+                    Ok(())
+                } else {
+                    Err(format!("controlled-source gain must be finite, got {k}"))
                 }
             }
             Self::VoltageSource { wave } | Self::CurrentSource { wave } => {
@@ -209,7 +265,8 @@ impl Circuit {
                 "duplicate element name {name}"
             )));
         }
-        for n in [pos, neg] {
+        let ctrl = kind.ctrl_nodes().map_or(Vec::new(), |(p, n)| vec![p, n]);
+        for n in [pos, neg].into_iter().chain(ctrl) {
             if n.0 >= self.node_names.len() {
                 return Err(SpiceError::InvalidCircuit(format!(
                     "element {name} references unknown node {}",
@@ -255,6 +312,29 @@ impl Circuit {
 
     pub fn is_nonlinear(&self) -> bool {
         self.elements.iter().any(|e| e.kind.is_nonlinear())
+    }
+
+    /// Checks cross-element references (controlling elements of `F`/`H`
+    /// sources), which may be declared after their users.
+    pub fn check_references(&self) -> Result<()> {
+        for e in &self.elements {
+            if let Some(ctrl) = e.kind.ctrl_element() {
+                let ok = self.element(ctrl).is_some_and(|c| c.kind.has_branch());
+                if !ok {
+                    return Err(SpiceError::InvalidCircuit(format!(
+                        "{}: controlling element {ctrl:?} must be a voltage source, inductor or E/H source",
+                        e.name
+                    )));
+                }
+                if ctrl.trim().eq_ignore_ascii_case(&e.name) {
+                    return Err(SpiceError::InvalidCircuit(format!(
+                        "{}: a source cannot be controlled by itself",
+                        e.name
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Convenience: add an element by node names.

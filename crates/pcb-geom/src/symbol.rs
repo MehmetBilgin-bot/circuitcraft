@@ -105,6 +105,74 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
             }
             (s, pins2())
         }
+        "opamp" => (
+            vec![
+                Polyline(vec![
+                    p(-2.0, -2.5),
+                    p(2.5, 0.0),
+                    p(-2.0, 2.5),
+                    p(-2.0, -2.5),
+                ]),
+                Polyline(vec![p(-4.0, -1.0), p(-2.0, -1.0)]),
+                Polyline(vec![p(-4.0, 1.0), p(-2.0, 1.0)]),
+                Polyline(vec![p(2.5, 0.0), p(4.0, 0.0)]),
+                // "-" at the inverting (upper) input, "+" at the lower one.
+                Polyline(vec![p(-1.6, -1.0), p(-0.9, -1.0)]),
+                Polyline(vec![p(-1.6, 1.0), p(-0.9, 1.0)]),
+                Polyline(vec![p(-1.25, 0.65), p(-1.25, 1.35)]),
+            ],
+            vec![
+                SymbolPin {
+                    name: "1".into(),
+                    at: p(-4.0, 1.0),
+                },
+                SymbolPin {
+                    name: "2".into(),
+                    at: p(-4.0, -1.0),
+                },
+                SymbolPin {
+                    name: "3".into(),
+                    at: p(4.0, 0.0),
+                },
+            ],
+        ),
+        "vcvs" | "vccs" => {
+            let mut s = vec![
+                Polyline(vec![
+                    p(0.0, -1.5),
+                    p(1.2, 0.0),
+                    p(0.0, 1.5),
+                    p(-1.2, 0.0),
+                    p(0.0, -1.5),
+                ]),
+                Polyline(vec![p(0.0, -3.0), p(0.0, -1.5)]),
+                Polyline(vec![p(0.0, 1.5), p(0.0, 3.0)]),
+                // Control terminals with "+" / "-" marks.
+                Polyline(vec![p(-3.0, -2.0), p(-2.2, -2.0)]),
+                Polyline(vec![p(-3.0, 2.0), p(-2.2, 2.0)]),
+                Polyline(vec![p(-2.6, -1.4), p(-1.8, -1.4)]),
+                Polyline(vec![p(-2.2, -1.8), p(-2.2, -1.0)]),
+                Polyline(vec![p(-2.6, 1.4), p(-1.8, 1.4)]),
+            ];
+            if kind == "vcvs" {
+                s.push(Polyline(vec![p(-0.35, -0.6), p(0.35, -0.6)]));
+                s.push(Polyline(vec![p(0.0, -0.95), p(0.0, -0.25)]));
+                s.push(Polyline(vec![p(-0.35, 0.6), p(0.35, 0.6)]));
+            } else {
+                s.push(Polyline(vec![p(0.0, 0.8), p(0.0, -0.8)]));
+                s.push(Polyline(vec![p(-0.35, -0.4), p(0.0, -0.8), p(0.35, -0.4)]));
+            }
+            let mut pins = pins2();
+            pins.push(SymbolPin {
+                name: "3".into(),
+                at: p(-3.0, -2.0),
+            });
+            pins.push(SymbolPin {
+                name: "4".into(),
+                at: p(-3.0, 2.0),
+            });
+            (s, pins)
+        }
         "led" => (
             vec![
                 Polyline(vec![p(0.0, -3.0), p(0.0, -0.6)]),

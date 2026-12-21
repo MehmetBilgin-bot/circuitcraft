@@ -48,7 +48,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "document.save",
             category: "document",
-            summary: "Save the document as JSON to a file path.",
+            summary: "Save the document to a file path: CircuitCraft JSON, or a SPICE netlist for .cir/.sp/.spi/.spice/.net/.ckt.",
             mutates: false,
             input_schema: path.clone(),
             output_schema: json!({ "type": "object", "properties": { "bytes": { "type": "integer" } } }),
@@ -57,7 +57,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "document.open",
             category: "document",
-            summary: "Open a CircuitCraft JSON document from a file path (undoable).",
+            summary: "Open a CircuitCraft JSON document, or a SPICE netlist (.cir/.sp/.spi/.spice/.net/.ckt), from a file path (undoable).",
             mutates: true,
             input_schema: path,
             output_schema: json!({ "type": "object" }),
@@ -118,6 +118,31 @@ pub fn specs() -> Vec<CommandSpec> {
             handler: open_link,
         },
         CommandSpec {
+            id: "document.export_spice",
+            category: "document",
+            summary: "Return the design as a classic SPICE netlist (what the simulator runs; op-amps become E sources).",
+            mutates: false,
+            input_schema: no_params(),
+            output_schema: json!({
+                "type": "object",
+                "properties": { "netlist": { "type": "string" } }
+            }),
+            handler: export_spice,
+        },
+        CommandSpec {
+            id: "document.import_spice",
+            category: "document",
+            summary: "Replace the design with a SPICE netlist (R C L V I D E G, .model D, analysis cards); parts are placed on a grid (undoable).",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["netlist"],
+                "properties": { "netlist": { "type": "string", "maxLength": cc_spice_core::netlist::MAX_NETLIST_BYTES } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object" }),
+            handler: import_spice,
+        },
+        CommandSpec {
             id: "edit.undo",
             category: "edit",
             summary: "Undo the last document change.",
@@ -172,9 +197,21 @@ fn list_examples(_s: &mut Session, _p: &Value) -> Result<Value> {
     Ok(json!({ "examples": list }))
 }
 
+/// Paths ending in a SPICE netlist extension are read/written as SPICE decks.
+fn is_spice_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".cir", ".sp", ".spi", ".spice", ".net", ".ckt"]
+        .iter()
+        .any(|e| lower.ends_with(e))
+}
+
 fn save(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path")?;
-    let text = s.doc.to_json()?;
+    let text = if is_spice_path(path) {
+        crate::spice_io::export(&s.doc, &[])?
+    } else {
+        s.doc.to_json()?
+    };
     std::fs::write(path, &text).map_err(|e| EngineError::Io(format!("{path}: {e}")))?;
     Ok(json!({ "path": path, "bytes": text.len() }))
 }
@@ -187,6 +224,15 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let text =
         std::fs::read_to_string(path).map_err(|e| EngineError::Io(format!("{path}: {e}")))?;
+    if is_spice_path(path) {
+        let (doc, suggested) = crate::spice_io::import(&text)?;
+        s.doc = doc;
+        return Ok(json!({
+            "title": s.doc.title,
+            "components": s.doc.schematic.components.len(),
+            "suggested_analysis": suggested
+        }));
+    }
     s.doc = Document::from_json(&text)?;
     Ok(json!({ "title": s.doc.title, "components": s.doc.schematic.components.len() }))
 }
@@ -240,6 +286,20 @@ fn open_link(s: &mut Session, p: &Value) -> Result<Value> {
     Err(EngineError::InvalidParams(
         "link has no `#doc=` or `#example=` part".into(),
     ))
+}
+
+fn export_spice(s: &mut Session, _p: &Value) -> Result<Value> {
+    Ok(json!({ "netlist": crate::spice_io::export(&s.doc, &[])? }))
+}
+
+fn import_spice(s: &mut Session, p: &Value) -> Result<Value> {
+    let (doc, suggested) = crate::spice_io::import(str_param(p, "netlist")?)?;
+    s.doc = doc;
+    Ok(json!({
+        "title": s.doc.title,
+        "components": s.doc.schematic.components.len(),
+        "suggested_analysis": suggested
+    }))
 }
 
 fn undo(s: &mut Session, _p: &Value) -> Result<Value> {

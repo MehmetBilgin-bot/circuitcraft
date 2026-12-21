@@ -11,13 +11,14 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 7] = [
     "rc_lowpass",
     "voltage_divider",
     "led_resistor",
     "half_wave_rectifier",
     "rlc_ringing",
     "diode_iv",
+    "opamp_inverting",
 ];
 
 /// Example metadata: English title (document data) and suggested analysis.
@@ -51,6 +52,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Diode I-V curve",
             "sim.run_dc",
             json!({ "source": "V1", "start": -2.0, "stop": 5.0, "step": 0.05 }),
+        ),
+        "opamp_inverting" => (
+            "Inverting op-amp amplifier (gain -4.7)",
+            "sim.run_tran",
+            json!({ "tstop": 0.002, "tstep": 5e-6 }),
         ),
         _ => return None,
     };
@@ -230,6 +236,30 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("R1.2", "D1.1", Some("a"))?
             .wire("D1.2", "GND1.1", None)?
             .wire("V1.2", "GND1.1", None)?;
+        }
+        "opamp_inverting" => {
+            let sine = SourceWave::Sine {
+                offset: 0.0,
+                amplitude: 0.5,
+                freq: 1e3,
+                delay: 0.0,
+                damping: 0.0,
+            };
+            b.part(K::VoltageSource, "V1", None, Some(sine), (0.0, 0.0), 0)?
+                .part(K::Resistor, "R1", Some("10k"), None, (5.0, -4.0), 270)?
+                .part(K::Resistor, "R2", Some("47k"), None, (14.0, -9.0), 270)?
+                .part(K::OpAmp, "U1", None, None, (14.0, -3.0), 0)?
+                .param("U1", "gain", 1e5)?
+                .part(K::Resistor, "RL", Some("2k"), None, (21.0, 1.0), 0)?
+                .part(K::Ground, "GND1", None, None, (10.0, 7.0), 0)?
+                .wire("V1.1", "R1.1", Some("in"))?
+                .wire("R1.2", "U1.2", Some("inv"))?
+                .wire("U1.2", "R2.1", None)?
+                .wire("R2.2", "U1.3", Some("out"))?
+                .wire("U1.3", "RL.1", None)?
+                .wire("U1.1", "GND1.1", None)?
+                .wire("RL.2", "GND1.1", None)?
+                .wire("V1.2", "GND1.1", None)?;
         }
         other => {
             return Err(EngineError::InvalidParams(format!(
