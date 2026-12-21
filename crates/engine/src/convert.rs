@@ -1,6 +1,6 @@
 //! Document → simulator circuit conversion (exact connectivity from nets).
 
-use crate::{EngineError, Result};
+use crate::{Diagnosis, EngineError, Result};
 use cc_doc::{ComponentKind, Document, SourceWave};
 use cc_math::units::parse_si;
 use cc_spice_core::{Circuit, DiodeModel, ElementKind, Waveform};
@@ -42,6 +42,16 @@ fn wave(w: &SourceWave) -> Waveform {
     }
 }
 
+/// Parses an engineering value, reporting a [`Diagnosis::BadValue`] whose
+/// subject is the offending text.
+pub fn check_value(v: &str) -> Result<f64> {
+    parse_si(v).map_err(|e| EngineError::Diagnosed {
+        kind: Diagnosis::BadValue,
+        subject: v.chars().take(64).collect(),
+        message: e.to_string(),
+    })
+}
+
 pub fn to_circuit(doc: &Document) -> Result<Circuit> {
     let sch = &doc.schematic;
     let mut pin_net: BTreeMap<String, String> = BTreeMap::new();
@@ -49,6 +59,33 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
         for p in &n.pins {
             pin_net.insert(p.to_string(), n.name.to_ascii_lowercase());
         }
+    }
+    let diagnosed = |kind, subject: &str, message: String| EngineError::Diagnosed {
+        kind,
+        subject: subject.to_owned(),
+        message,
+    };
+    if sch
+        .components
+        .values()
+        .all(|c| c.kind == ComponentKind::Ground)
+    {
+        return Err(diagnosed(
+            Diagnosis::EmptyCircuit,
+            "",
+            "the schematic has no parts to simulate".into(),
+        ));
+    }
+    if !sch
+        .components
+        .values()
+        .any(|c| c.kind == ComponentKind::Ground)
+    {
+        return Err(diagnosed(
+            Diagnosis::NoGround,
+            "",
+            "the schematic has no ground symbol (0 V reference)".into(),
+        ));
     }
     let mut c = Circuit::new();
     for comp in sch.components.values() {
@@ -60,27 +97,45 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                 .get(&format!("{}.{pin}", comp.reference))
                 .cloned()
                 .ok_or_else(|| {
-                    EngineError::InvalidParams(format!(
-                        "pin {}.{pin} is not connected",
-                        comp.reference
-                    ))
+                    let p = format!("{}.{pin}", comp.reference);
+                    diagnosed(
+                        Diagnosis::UnconnectedPin,
+                        &p,
+                        format!("pin {p} is not connected"),
+                    )
                 })
         };
         let (pos, neg) = (net("1")?, net("2")?);
         let value = || -> Result<f64> {
             let v = comp.value.as_deref().ok_or_else(|| {
-                EngineError::InvalidParams(format!("{} has no value", comp.reference))
+                diagnosed(
+                    Diagnosis::MissingValue,
+                    &comp.reference,
+                    format!("{} has no value", comp.reference),
+                )
             })?;
-            parse_si(v).map_err(|e| EngineError::InvalidParams(format!("{}: {e}", comp.reference)))
+            check_value(v).map_err(|e| match e {
+                EngineError::Diagnosed {
+                    kind,
+                    subject,
+                    message,
+                } => EngineError::Diagnosed {
+                    kind,
+                    subject,
+                    message: format!("{}: {message}", comp.reference),
+                },
+                other => other,
+            })
         };
         let source = || -> Result<Waveform> {
             match (&comp.source, &comp.value) {
                 (Some(w), _) => Ok(wave(w)),
                 (None, Some(_)) => Ok(Waveform::Dc { value: value()? }),
-                (None, None) => Err(EngineError::InvalidParams(format!(
-                    "{} needs a value or source",
-                    comp.reference
-                ))),
+                (None, None) => Err(diagnosed(
+                    Diagnosis::MissingValue,
+                    &comp.reference,
+                    format!("{} needs a value or source", comp.reference),
+                )),
             }
         };
         let kind = match comp.kind {

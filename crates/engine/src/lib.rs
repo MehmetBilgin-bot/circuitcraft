@@ -34,6 +34,14 @@ pub enum EngineError {
     Unsupported(String),
     #[error("i/o error: {0}")]
     Io(String),
+    /// A common design mistake recognised before simulation; `kind` gives
+    /// clients a stable id to explain it (translated in the UI).
+    #[error("invalid parameters: {message}")]
+    Diagnosed {
+        kind: Diagnosis,
+        subject: String,
+        message: String,
+    },
     #[error("batch step {index} ({command}) failed: {source}")]
     Batch {
         index: usize,
@@ -47,7 +55,7 @@ impl EngineError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::UnknownCommand(_) => "unknown_command",
-            Self::InvalidParams(_) => "invalid_params",
+            Self::InvalidParams(_) | Self::Diagnosed { .. } => "invalid_params",
             Self::Doc(_) => "document",
             Self::Sim(_) => "simulation",
             Self::Unsupported(_) => "unsupported",
@@ -56,8 +64,76 @@ impl EngineError {
         }
     }
 
+    /// Beginner-friendly explanation of the error, when it is a recognised
+    /// design mistake: a stable [`Diagnosis`] and the part, pin or signal it
+    /// concerns.
+    pub fn hint(&self) -> Option<(Diagnosis, String)> {
+        match self {
+            Self::Diagnosed { kind, subject, .. } => Some((*kind, subject.clone())),
+            Self::Sim(cc_spice_core::SpiceError::Singular { unknown }) => {
+                Some((Diagnosis::Floating, unknown.clone()))
+            }
+            Self::Sim(cc_spice_core::SpiceError::NoConvergence(_)) => {
+                Some((Diagnosis::NoConvergence, String::new()))
+            }
+            Self::Batch { source, .. } => source.hint(),
+            _ => None,
+        }
+    }
+
     pub fn to_json(&self) -> Value {
-        json!({ "code": self.code(), "message": self.to_string() })
+        match self.hint() {
+            Some((kind, subject)) => json!({
+                "code": self.code(),
+                "message": self.to_string(),
+                "hint": { "id": kind.id(), "subject": subject }
+            }),
+            None => json!({ "code": self.code(), "message": self.to_string() }),
+        }
+    }
+}
+
+/// Recognised beginner mistakes. Ids are stable API (`hint.<id>` in the UI
+/// catalogs, `hint.id` in JSON errors).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Diagnosis {
+    /// The schematic has no parts other than ground.
+    EmptyCircuit,
+    /// No ground symbol: there is no 0 V reference.
+    NoGround,
+    /// A pin (`subject`, e.g. `R1.2`) has no wire.
+    UnconnectedPin,
+    /// A part (`subject`) has no value.
+    MissingValue,
+    /// A part's value (`subject`) could not be read, e.g. `1kk`.
+    BadValue,
+    /// Singular matrix near `subject`: floating node, source loop or cut-set.
+    Floating,
+    /// Newton-Raphson did not converge.
+    NoConvergence,
+}
+
+impl Diagnosis {
+    pub const ALL: [Diagnosis; 7] = [
+        Diagnosis::EmptyCircuit,
+        Diagnosis::NoGround,
+        Diagnosis::UnconnectedPin,
+        Diagnosis::MissingValue,
+        Diagnosis::BadValue,
+        Diagnosis::Floating,
+        Diagnosis::NoConvergence,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Diagnosis::EmptyCircuit => "empty_circuit",
+            Diagnosis::NoGround => "no_ground",
+            Diagnosis::UnconnectedPin => "unconnected_pin",
+            Diagnosis::MissingValue => "missing_value",
+            Diagnosis::BadValue => "bad_value",
+            Diagnosis::Floating => "floating",
+            Diagnosis::NoConvergence => "no_convergence",
+        }
     }
 }
 
