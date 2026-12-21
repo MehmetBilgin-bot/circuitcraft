@@ -104,7 +104,9 @@ pub fn run(root: &Path) -> Result {
             }
         }
         let manifest = p["manifest_path"].as_str().unwrap_or("");
-        let text = std::fs::read_to_string(manifest).unwrap_or_default();
+        let text = std::fs::read_to_string(manifest)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
         if !text.contains("[lints]\nworkspace = true") {
             problems.push(format!(
                 "{name}: Cargo.toml must opt into workspace lints ([lints] workspace = true)"
