@@ -26,9 +26,14 @@ else here.
 * Sparse LU with Markowitz ordering above 100 unknowns (10 000 unknowns in
   about 0.3 s).
 
+## Done (round 13)
+* Initial conditions (D19): capacitor/inductor `IC=`, `.ic` node voltages and
+  `uic`, from SPICE decks, `sim.run_tran` (`uic`, `ic`), the inspector and a
+  UIC checkbox; a "charged capacitor discharging" example. Four new ngspice
+  goldens.
+
 ## Next, in priority order
 1. **Solver accuracy and speed.**
-   * `.ic` / UIC.
    * Temperature.
    * Reuse the sparse pivot order across Newton iterations and time steps.
 2. **Semiconductor models.**
