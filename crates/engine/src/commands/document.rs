@@ -89,6 +89,35 @@ pub fn specs() -> Vec<CommandSpec> {
             handler: import,
         },
         CommandSpec {
+            id: "document.share_link",
+            category: "document",
+            summary: "Encode the document into a link (`<base_url>#doc=<base64url JSON>`) that the browser version opens.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "properties": { "base_url": { "type": "string", "maxLength": 2048 } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({
+                "type": "object",
+                "properties": { "link": { "type": "string" }, "bytes": { "type": "integer" } }
+            }),
+            handler: share_link,
+        },
+        CommandSpec {
+            id: "document.open_link",
+            category: "document",
+            summary: "Open a shared link: `#doc=<base64url JSON>` or `#example=<name>` (undoable).",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["link"],
+                "properties": { "link": { "type": "string", "maxLength": MAX_LINK_BYTES } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object" }),
+            handler: open_link,
+        },
+        CommandSpec {
             id: "edit.undo",
             category: "edit",
             summary: "Undo the last document change.",
@@ -171,6 +200,46 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
     let text = str_param(p, "json")?;
     s.doc = Document::from_json(text)?;
     Ok(json!({ "title": s.doc.title, "components": s.doc.schematic.components.len() }))
+}
+
+/// Longest accepted link: a maximal document in base64 plus some slack.
+const MAX_LINK_BYTES: usize = cc_doc::MAX_DOC_BYTES / 3 * 4 + 4096;
+
+fn share_link(s: &mut Session, p: &Value) -> Result<Value> {
+    use base64::Engine as _;
+    let base = p.get("base_url").and_then(Value::as_str).unwrap_or("");
+    let base = base.split('#').next().unwrap_or_default();
+    // Compact JSON keeps links short; `from_json` accepts either layout.
+    let text = serde_json::to_string(&s.doc).map_err(|e| EngineError::Io(e.to_string()))?;
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text.as_bytes());
+    let link = format!("{base}#doc={encoded}");
+    Ok(json!({ "bytes": link.len(), "link": link }))
+}
+
+fn open_link(s: &mut Session, p: &Value) -> Result<Value> {
+    use base64::Engine as _;
+    let link = str_param(p, "link")?;
+    let fragment = link.split_once('#').map_or(link, |(_, f)| f);
+    for part in fragment.split('&') {
+        if let Some(name) = part.strip_prefix("example=") {
+            return load_example(s, &json!({ "name": name }));
+        }
+        if let Some(data) = part.strip_prefix("doc=") {
+            let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(data.trim_end_matches('=').as_bytes())
+                .map_err(|e| EngineError::InvalidParams(format!("link: bad base64: {e}")))?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| EngineError::InvalidParams("link: document is not UTF-8".into()))?;
+            s.doc = Document::from_json(&text)?;
+            return Ok(json!({
+                "title": s.doc.title,
+                "components": s.doc.schematic.components.len()
+            }));
+        }
+    }
+    Err(EngineError::InvalidParams(
+        "link has no `#doc=` or `#example=` part".into(),
+    ))
 }
 
 fn undo(s: &mut Session, _p: &Value) -> Result<Value> {

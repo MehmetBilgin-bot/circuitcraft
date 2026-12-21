@@ -264,6 +264,19 @@ enum FileMode {
 }
 
 const LANG_KEY: &str = "circuitcraft.lang";
+/// Published browser version; shared links point here (see `pages.yml`).
+const WEB_URL: &str = "https://mehmetbilgin-bot.github.io/circuitcraft/";
+
+/// Base of shared links: the page the web build runs on, else [`WEB_URL`].
+fn share_base() -> String {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(loc) = web_sys::window().map(|w| w.location())
+        && let (Ok(origin), Ok(path)) = (loc.origin(), loc.pathname())
+    {
+        return format!("{origin}{path}");
+    }
+    WEB_URL.to_owned()
+}
 const PATH_KEY: &str = "circuitcraft.file_path";
 
 /// Language from `CIRCUITCRAFT_LANG`, `LC_ALL`, `LC_MESSAGES` or `LANG`, then
@@ -434,6 +447,7 @@ impl CircuitCraftApp {
                     "capacitor" => Icon::Capacitor,
                     "ground" => Icon::Ground,
                     "diode" => Icon::Diode,
+                    "led" => Icon::Led,
                     _ => Icon::Source,
                 };
                 let selected =
@@ -698,6 +712,25 @@ impl CircuitCraftApp {
                 let (rx, ry) = cc_doc::rotate_local((x, y), rot);
                 view.to_screen(cx + rx, cy + ry)
             };
+            // An LED that conducts in the last operating point glows,
+            // brighter with more current (full at 20 mA).
+            if c.kind == cc_doc::ComponentKind::Led
+                && let Some(i) = self.session.last_op.as_ref().and_then(|op| {
+                    op.branch_currents
+                        .get(&c.reference.to_ascii_lowercase())
+                        .copied()
+                })
+                && i > 0.5e-3
+            {
+                let k = (i / 20e-3).clamp(0.15, 1.0) as f32;
+                let glow = Color32::from_rgba_unmultiplied(255, 60, 40, (90.0 * k) as u8);
+                p.circle_filled(to(0.0, 0.0), 2.2 * view.scale, glow);
+                p.circle_filled(
+                    to(0.0, 0.0),
+                    1.1 * view.scale,
+                    Color32::from_rgba_unmultiplied(255, 90, 60, (160.0 * k) as u8),
+                );
+            }
             for shape in &sym.shapes {
                 match shape {
                     SymShape::Polyline(pts) => {
@@ -815,6 +848,16 @@ impl CircuitCraftApp {
                     cancel = ui.button(self.t("file.cancel")).clicked();
                 });
             });
+        // A shared link pasted into the Open box opens like a file.
+        let link = self.file_path.trim();
+        if go && mode == FileMode::Open && (link.contains("#doc=") || link.contains("#example=")) {
+            let link = link.to_owned();
+            if self.open_link(&link) {
+                self.file_dialog = None;
+                self.file_path = "devre.json".to_owned();
+            }
+            return;
+        }
         if go {
             let path = self.file_path.trim().to_owned();
             let (id, done) = match mode {
@@ -836,6 +879,34 @@ impl CircuitCraftApp {
         if cancel || !open {
             self.file_dialog = None;
         }
+    }
+
+    /// Opens a shared link (`#doc=…` / `#example=…`), e.g. the browser
+    /// address at start-up. Returns whether a design was loaded.
+    pub fn open_link(&mut self, link: &str) -> bool {
+        let Some(out) = self.exec("document.open_link", json!({ "link": link })) else {
+            return false;
+        };
+        self.selection = None;
+        self.user_view = None;
+        self.run_suggested(&out);
+        true
+    }
+
+    /// Copies a link that opens the current design in the browser version.
+    fn copy_share_link(&mut self, ctx: &egui::Context) {
+        let Some(out) = self.exec("document.share_link", json!({ "base_url": share_base() }))
+        else {
+            return;
+        };
+        let link = out.get("link").and_then(Value::as_str).unwrap_or_default();
+        ctx.copy_text(link.to_owned());
+        let kb = format!("{:.1}", link.len() as f64 / 1024.0);
+        self.log.push(LogLine {
+            hint: false,
+            ok: true,
+            text: self.tr.tf("file.share_copied", &[("kb", &kb)]),
+        });
     }
 
     /// Imports a file picked in the browser, once it has been read.
@@ -1231,6 +1302,12 @@ impl CircuitCraftApp {
         let Some(out) = self.exec("document.load_example", json!({ "name": name })) else {
             return;
         };
+        self.run_suggested(&out);
+    }
+
+    /// Runs an example's `suggested_analysis` (if `out` has one) and shows it.
+    fn run_suggested(&mut self, out: &Value) {
+        self.hidden.clear();
         let cmd = out
             .pointer("/suggested_analysis/command")
             .and_then(Value::as_str)
@@ -1394,6 +1471,13 @@ impl eframe::App for CircuitCraftApp {
                         self.file_dialog = Some(FileMode::Save);
                     }
                 }
+                if ui
+                    .button(self.t("file.share"))
+                    .on_hover_text(self.t("file.share_hint"))
+                    .clicked()
+                {
+                    self.copy_share_link(ui.ctx());
+                }
                 let mut picked = None;
                 ui.menu_button(self.t("examples.menu"), |ui| {
                     for name in cc_engine::examples::NAMES {
@@ -1435,6 +1519,15 @@ impl eframe::App for CircuitCraftApp {
                 .clicked()
                 {
                     self.add_part(json!({ "kind": "diode" }));
+                }
+                if icons::button(
+                    ui,
+                    Icon::Led,
+                    &format!("{} (schematic.add_component)", self.t("tool.add_led")),
+                )
+                .clicked()
+                {
+                    self.add_part(json!({ "kind": "led" }));
                 }
                 if icons::button(
                     ui,

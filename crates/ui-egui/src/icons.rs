@@ -10,6 +10,7 @@ pub enum Icon {
     Source,
     Ground,
     Diode,
+    Led,
     Bode,
     Play,
     Scope,
@@ -83,6 +84,20 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             ));
             line(&[(0.65, 0.2), (0.65, 0.8)]);
             line(&[(0.65, 0.5), (1.0, 0.5)]);
+        }
+        Icon::Led => {
+            line(&[(0.0, 0.6), (0.3, 0.6)]);
+            p.add(egui::Shape::convex_polygon(
+                vec![at(0.3, 0.35), at(0.58, 0.6), at(0.3, 0.85)],
+                c,
+                Stroke::NONE,
+            ));
+            line(&[(0.58, 0.35), (0.58, 0.85)]);
+            line(&[(0.58, 0.6), (1.0, 0.6)]);
+            line(&[(0.55, 0.25), (0.8, 0.02)]);
+            line(&[(0.68, 0.02), (0.8, 0.02), (0.8, 0.14)]);
+            line(&[(0.75, 0.3), (1.0, 0.07)]);
+            line(&[(0.88, 0.07), (1.0, 0.07), (1.0, 0.19)]);
         }
         Icon::Bode => {
             p.rect_stroke(rect.shrink(1.0), 2.0, s, egui::StrokeKind::Inside);
