@@ -1,0 +1,12 @@
+RC pulse train, coarse output step, tight step control (.options reltol)
+* golden-tol: 1e-4
+* golden-ref-tmax: 0.1u
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* Same circuit as rc_coarse_step with reltol = 1e-5 instead of the default
+* 1e-3: the error must shrink with the tolerance (tol = 0.002 % of 5 V).
+V1 in 0 PULSE(0 5 20u 0.5u 0.5u 100u 200u)
+R1 in out 1k
+C1 out 0 10n
+.options reltol=1e-5
+.tran 20u 1m 0 20u
+.end

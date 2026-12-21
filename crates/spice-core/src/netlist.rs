@@ -7,6 +7,7 @@
 //! `E n+ n- nc+ nc- gain`, `G n+ n- nc+ nc- gm`, `F n+ n- vctrl gain`,
 //! `H n+ n- vctrl r`, `DC`, `PULSE(...)`, `SIN(...)` sources,
 //! `.op`, `.tran tstep tstop [tstart [tmax]]`, `.dc src start stop step`,
+//! `.options reltol=<value>` (transient step-control tolerance),
 //! `.control ... .endc` (skipped), `.end`.
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
@@ -91,6 +92,7 @@ pub fn parse(text: &str) -> Result<Netlist> {
 
     let mut circuit = Circuit::new();
     let mut analyses = Vec::new();
+    let mut reltol: Option<f64> = None;
     let mut in_control = false;
     for (ln, card) in cards {
         let lower = card.to_ascii_lowercase();
@@ -115,6 +117,11 @@ pub fn parse(text: &str) -> Result<Netlist> {
                 ".dc" => analyses.push(Directive::Dc(parse_dc(ln, &tokens)?)),
                 ".ac" => analyses.push(Directive::Ac(parse_ac(ln, &tokens)?)),
                 ".model" => {}
+                ".options" | ".option" | ".opt" => {
+                    if let Some(r) = parse_options(ln, &tokens)? {
+                        reltol = Some(r);
+                    }
+                }
                 other => return Err(perr(ln, format!("not yet supported: directive {other}"))),
             }
             continue;
@@ -212,11 +219,48 @@ pub fn parse(text: &str) -> Result<Netlist> {
                 .map_err(|e| perr(ln, e.to_string()))?;
         }
     }
+    // `.options` applies to every analysis, wherever the card stands.
+    if reltol.is_some() {
+        for a in &mut analyses {
+            if let Directive::Tran(t) = a {
+                t.reltol = reltol;
+            }
+        }
+    }
     Ok(Netlist {
         title,
         circuit,
         analyses,
     })
+}
+
+/// `.options key=value ...`: only `reltol` is supported (it sets the
+/// transient step-control tolerance). Returns the last `reltol` given.
+fn parse_options(ln: usize, tokens: &[String]) -> Result<Option<f64>> {
+    // Accept `reltol=1e-4` as well as `reltol = 1e-4`.
+    let joined = tokens
+        .get(1..)
+        .unwrap_or(&[])
+        .join(" ")
+        .replace(" =", "=")
+        .replace("= ", "=");
+    let mut reltol = None;
+    for item in joined.split_whitespace() {
+        let (key, v) = item
+            .split_once('=')
+            .ok_or_else(|| perr(ln, format!("not yet supported: .options flag {item}")))?;
+        match key {
+            "reltol" => {
+                let r = value(ln, v)?;
+                if !(1e-9..=0.1).contains(&r) {
+                    return Err(perr(ln, format!("reltol {r:e} outside 1e-9..=0.1")));
+                }
+                reltol = Some(r);
+            }
+            other => return Err(perr(ln, format!("not yet supported: .options {other}"))),
+        }
+    }
+    Ok(reltol)
 }
 
 fn value(ln: usize, tok: &str) -> Result<f64> {
@@ -403,6 +447,7 @@ fn parse_tran(ln: usize, t: &[String]) -> Result<TranSpec> {
         tstep,
         tstop,
         method: IntegrationMethod::Trapezoidal,
+        reltol: None,
     })
 }
 
@@ -455,6 +500,10 @@ mod tests {
             "t\nR1 a 0 1k\n.ac log 10 1 10\n",
             "t\nR1 a b 1k\n.tran 1u\n",
             "t\nR1 a b 1e400\n",
+            "t\nR1 a 0 1k\n.options gmin=1e-12\n",
+            "t\nR1 a 0 1k\n.options reltol=0.5\n",
+            "t\nR1 a 0 1k\n.options reltol\n",
+            "t\nR1 a 0 1k\n.options noacct\n",
         ] {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
@@ -465,6 +514,24 @@ mod tests {
         .unwrap();
         assert_eq!(n.circuit.element("v1").unwrap().ac.unwrap().phase_deg, 90.0);
         assert!(matches!(n.analyses[0], Directive::Ac(_)));
+    }
+
+    #[test]
+    fn options_reltol_reaches_every_tran_and_round_trips() {
+        for text in [
+            "t\nR1 a 0 1k\n.tran 1u 1m\n.options reltol=1e-5\n",
+            "t\nR1 a 0 1k\n.OPTIONS RELTOL = 1e-5\n.tran 1u 1m\n",
+        ] {
+            let n = parse(text).unwrap();
+            let Directive::Tran(t) = &n.analyses[0] else {
+                panic!("{text}");
+            };
+            assert_eq!(t.reltol, Some(1e-5));
+            let again = parse(&write("t", &n.circuit, &n.analyses)).unwrap();
+            assert_eq!(again.analyses, n.analyses);
+        }
+        let n = parse("t\nR1 a 0 1k\n.tran 1u 1m\n").unwrap();
+        assert!(!write("t", &n.circuit, &n.analyses).contains(".options"));
     }
 }
 
@@ -566,6 +633,12 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
         let _ = writeln!(out, "{name} {p} {n} {body}");
     }
     out.push_str(&models);
+    if let Some(r) = analyses.iter().find_map(|a| match a {
+        Directive::Tran(t) => t.reltol,
+        _ => None,
+    }) {
+        let _ = writeln!(out, ".options reltol={r:e}");
+    }
     for a in analyses {
         let _ = match a {
             Directive::Op => writeln!(out, ".op"),

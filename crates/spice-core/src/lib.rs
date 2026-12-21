@@ -3,10 +3,12 @@
 //! * No C dependencies, no global state: every analysis is a pure function of
 //!   its inputs, so identical circuits always yield bit-identical results and
 //!   independent simulations can run on separate threads.
-//! * Supported in the vertical slice: `.op`, `.dc` (source sweep) and `.tran`
-//!   (fixed step plus source breakpoints, trapezoidal or backward Euler) for
-//!   R, C, L, independent V and I sources and junction diodes (Newton-Raphson
-//!   with junction limiting, gmin and source stepping); `.ac` small-signal.
+//! * Supported: `.op`, `.dc` (source sweep) and `.tran` (trapezoidal or
+//!   backward Euler, error-controlled time step that hits every output point
+//!   and source breakpoint) for R, C, L, independent V and I sources, linear
+//!   controlled sources and junction diodes (Newton-Raphson with junction
+//!   limiting, gmin and source stepping); `.ac` small-signal. Linear systems
+//!   above 100 unknowns use a sparse LU.
 #![forbid(unsafe_code)]
 
 pub mod analysis;

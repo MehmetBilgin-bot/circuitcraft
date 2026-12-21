@@ -1,6 +1,7 @@
 Half-wave rectifier with device currents (diode, capacitor, load)
-* golden-tol: 2e-3
-* golden-itol: 8e-3
+* golden-tol: 2e-4
+* (tightened in round 12: the error-controlled step cut the error 7-50x)
+* golden-itol: 1e-3
 * (capacitor current is dv/dt: ~0.31 A charging peak, so 8 mA is ~2.5 % of peak)
 * golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
 * golden-currents: d1 c1 r1

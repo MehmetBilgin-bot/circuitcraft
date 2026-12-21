@@ -11,7 +11,11 @@ for cir in *.cir; do
   name="${cir%.cir}"
   out="$name.ngspice.txt"
   # All non-ground nodes of the netlist become output vectors.
-  nodes="$(awk 'NR>1 && $1 !~ /^[.*+]/ && NF>=3 {print tolower($2); print tolower($3)}' "$cir" | grep -vx 0 | sort -u | sed 's/.*/v(&)/' | tr '\n' ' ')"
+  # `* golden-nodes: a b` limits the output to those nodes (large netlists).
+  nodes="$(sed -n 's/^\* golden-nodes: *//p' "$cir" | tr ' ' '\n' | grep . | sed 's/.*/v(&)/' | tr '\n' ' ' || true)"
+  if [ -z "$nodes" ]; then
+    nodes="$(awk 'NR>1 && $1 !~ /^[.*+]/ && NF>=3 {print tolower($2); print tolower($3)}' "$cir" | grep -vx 0 | sort -u | sed 's/.*/v(&)/' | tr '\n' ' ')"
+  fi
   # Optional device currents, e.g. `* golden-currents: r1 c1 d1`; ngspice
   # names them @r1[i] / @d1[id], renamed to our i(r1) in the header below.
   currents="$(sed -n 's/^\* golden-currents: *//p' "$cir")"
@@ -19,9 +23,18 @@ for cir in *.cir; do
   for dev in $currents; do
     case "$dev" in d*) vecs="$vecs @$dev[id]" ;; *) vecs="$vecs @$dev[i]" ;; esac
   done
-  if grep -qi '^\.op' "$cir"; then analysis="op"; else analysis="run"; fi
+  if grep -qiE '^\.op([[:space:]]|$)' "$cir"; then analysis="op"; else analysis="run"; fi
   tmp="$(mktemp)"
-  { sed '/^\.end$/d' "$cir"
+  # Optional denser reference, e.g. `* golden-ref-tmax: 0.1u`: ngspice runs
+  # with that maximum step (the netlist's own .tran is what we simulate), so
+  # interpolating the reference onto our time points adds no error.
+  ref_tmax="$(sed -n 's/^\* golden-ref-tmax: *//p' "$cir")"
+  { if [ -n "$ref_tmax" ]; then
+      sed '/^\.end$/d' "$cir" | awk -v m="$ref_tmax" \
+        'tolower($1)==".tran" { if ($4 == "") $4 = 0; $5 = m } { print }'
+    else
+      sed '/^\.end$/d' "$cir"
+    fi
     # Optional per-netlist simulator options, e.g. `* golden-options: reltol=1e-6`.
     opts="$(sed -n 's/^\* golden-options: *//p' "$cir")"
     if [ -n "$opts" ]; then echo ".options $opts"; fi

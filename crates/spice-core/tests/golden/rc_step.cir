@@ -1,5 +1,6 @@
 RC low-pass step response (tau = 1 ms)
-* golden-tol: 1e-3
+* golden-tol: 2e-4
+* (tightened in round 12: the error-controlled step cut the error 7-50x)
 V1 in 0 PULSE(0 5 0.1m 1u 1u 10m 0)
 R1 in out 1k
 C1 out 0 1u
