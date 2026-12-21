@@ -446,6 +446,8 @@ pub struct CircuitCraftApp {
     session: Session,
     tab: Tab,
     tstop_ms: f64,
+    /// Circuit temperature (°C) passed to every analysis.
+    temp_c: f64,
     /// Transient starts from the parts' initial conditions (SPICE `uic`).
     uic: bool,
     mcp: McpStatus,
@@ -521,8 +523,15 @@ impl Default for DcForm {
 }
 
 impl DcForm {
-    /// Unit of the swept source (V or A), if it exists.
+    fn is_temperature(&self) -> bool {
+        self.source == cc_engine::TEMP_SWEEP
+    }
+
+    /// Unit of the swept source (V or A) or of the temperature (°C).
     fn source_unit(&self, doc: &cc_doc::Document) -> Option<&'static str> {
+        if self.is_temperature() {
+            return Some("°C");
+        }
         match doc.schematic.components.get(&self.source)?.kind {
             cc_doc::ComponentKind::CurrentSource => Some("A"),
             _ => Some("V"),
@@ -596,6 +605,7 @@ impl CircuitCraftApp {
             session: Session::new(),
             tab: Tab::Schematic,
             tstop_ms: 5.0,
+            temp_c: cc_engine::DEFAULT_TEMP_C,
             uic: false,
             mcp: McpStatus::probe(),
             console: String::new(),
@@ -1654,6 +1664,8 @@ impl CircuitCraftApp {
                         let mut v = current.unwrap_or(match *name {
                             "is" => 1e-14,
                             "n" => 1.0,
+                            "xti" => 3.0,
+                            "eg" => 1.11,
                             "gain" => cc_engine::OPAMP_GAIN,
                             _ => 0.0,
                         });
@@ -1774,6 +1786,7 @@ impl CircuitCraftApp {
             .source_unit(&self.session.doc)
             .unwrap_or_default();
         let source = self.dc_form.source.clone();
+        let temperature = self.dc_form.is_temperature();
         plot_xy(
             ui,
             self.theme.palette(),
@@ -1781,7 +1794,14 @@ impl CircuitCraftApp {
             &dc.sweep,
             &series,
             if self.dc_currents { "A" } else { "V" },
-            &|x| format!("{source} = {}", si_unit(x, x_unit)),
+            &|x| {
+                if temperature {
+                    // Degrees read better without SI prefixes (no "m°C").
+                    format!("T = {} °C", trim_decimal(x))
+                } else {
+                    format!("{source} = {}", si_unit(x, x_unit))
+                }
+            },
         );
     }
 
@@ -1800,10 +1820,12 @@ impl CircuitCraftApp {
             .map(|c| c.reference.clone())
             .collect();
         if !sources.contains(&self.dc_form.source)
+            && !self.dc_form.is_temperature()
             && let Some(first) = sources.first()
         {
             self.dc_form.source = first.clone();
         }
+        let temp_label = self.t("dc.temperature");
         let mut open = true;
         let mut run = false;
         egui::Window::new(self.t("dc.title"))
@@ -1818,12 +1840,22 @@ impl CircuitCraftApp {
                 }
                 egui::Grid::new("dc_form").num_columns(2).show(ui, |ui| {
                     ui.label(self.tr.t("dc.source"));
+                    let shown = if self.dc_form.is_temperature() {
+                        temp_label.clone()
+                    } else {
+                        self.dc_form.source.clone()
+                    };
                     egui::ComboBox::from_id_salt("dc_source")
-                        .selected_text(self.dc_form.source.clone())
+                        .selected_text(shown)
                         .show_ui(ui, |ui| {
                             for s in &sources {
                                 ui.selectable_value(&mut self.dc_form.source, s.clone(), s);
                             }
+                            ui.selectable_value(
+                                &mut self.dc_form.source,
+                                cc_engine::TEMP_SWEEP.to_owned(),
+                                &temp_label,
+                            );
                         });
                     ui.end_row();
                     for (key, v) in [
@@ -1843,7 +1875,8 @@ impl CircuitCraftApp {
             if self
                 .exec(
                     "sim.run_dc",
-                    json!({ "source": f.source, "start": f.start, "stop": f.stop, "step": f.step }),
+                    json!({ "source": f.source, "start": f.start, "stop": f.stop, "step": f.step,
+                            "temp": self.temp_c }),
                 )
                 .is_some()
             {
@@ -1879,6 +1912,11 @@ impl CircuitCraftApp {
             .cloned()
             .unwrap_or_else(|| json!({}));
         let Some(cmd) = cmd else { return };
+        // A deck's `.temp` comes with its analysis; examples run at 27 °C.
+        self.temp_c = params
+            .get("temp")
+            .and_then(Value::as_f64)
+            .unwrap_or(cc_engine::DEFAULT_TEMP_C);
         match cmd.as_str() {
             "sim.run_tran" => {
                 if let Some(t) = params.get("tstop").and_then(Value::as_f64) {
@@ -1901,10 +1939,12 @@ impl CircuitCraftApp {
                     stop: num("stop"),
                     step: num("step"),
                 };
+                let temperature = self.dc_form.is_temperature();
                 if self.exec(&cmd, params).is_some() {
                     // Show the device currents; the source current (SPICE
-                    // sign convention, negative) starts hidden.
-                    self.dc_currents = true;
+                    // sign convention, negative) starts hidden. Against
+                    // temperature the voltages tell the story.
+                    self.dc_currents = !temperature;
                     let src = format!("i({})", self.dc_form.source.to_ascii_lowercase());
                     self.hidden.insert(src);
                     self.tab = Tab::Dc;
@@ -2140,7 +2180,9 @@ impl CircuitCraftApp {
 
     /// Operating point; the values also go to the output panel.
     fn run_op(&mut self) {
-        if self.exec("sim.run_op", json!({})).is_some()
+        if self
+            .exec("sim.run_op", json!({ "temp": self.temp_c }))
+            .is_some()
             && let Some(op) = &self.session.last_op
         {
             let mut lines: Vec<String> = op
@@ -2153,6 +2195,12 @@ impl CircuitCraftApp {
                     .iter()
                     .map(|(n, i)| format!("i({n}) = {}", si_unit(*i, "A"))),
             );
+            if self.temp_c != cc_engine::DEFAULT_TEMP_C {
+                let at = self
+                    .tr
+                    .tf("sim.at_temp", &[("temp", &trim_decimal(self.temp_c))]);
+                lines.insert(0, format!("({at})"));
+            }
             self.log.push(LogLine {
                 hint: false,
                 ok: true,
@@ -2163,14 +2211,15 @@ impl CircuitCraftApp {
     }
 
     fn run_tran(&mut self) {
-        let params = json!({ "tstop": self.tstop_ms * 1e-3, "max_points": 2, "uic": self.uic });
+        let params = json!({ "tstop": self.tstop_ms * 1e-3, "max_points": 2, "uic": self.uic,
+                             "temp": self.temp_c });
         if self.exec("sim.run_tran", params).is_some() {
             self.tab = Tab::Scope;
         }
     }
 
     fn run_ac(&mut self) {
-        let params = json!({ "fstart": 1.0, "fstop": 1e6, "points": 50 });
+        let params = json!({ "fstart": 1.0, "fstop": 1e6, "points": 50, "temp": self.temp_c });
         if self.exec("sim.run_ac", params).is_some() {
             self.tab = Tab::Bode;
         }
@@ -2329,6 +2378,10 @@ impl CircuitCraftApp {
                 let label = self.t("sim.uic");
                 ui.checkbox(&mut self.uic, label)
                     .on_hover_text(self.t("sim.uic_hint"));
+                ui.horizontal(|ui| {
+                    ui.label(self.t("sim.temp"));
+                    temp_drag(ui, &mut self.temp_c).on_hover_text(self.t("sim.temp_hint"));
+                });
             });
             ui.menu_button(self.t("menu.help"), |ui| {
                 if ui.button(self.t("help.guide")).clicked() {
@@ -2426,6 +2479,11 @@ impl CircuitCraftApp {
             let (uic_label, uic_hint) = (self.t("sim.uic"), self.t("sim.uic_hint"));
             ui.checkbox(&mut self.uic, uic_label)
                 .on_hover_text(uic_hint);
+            let temp_hint = self.t("sim.temp_hint");
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(self.t("sim.temp")).color(self.pal().text_dim))
+                .on_hover_text(&temp_hint);
+            temp_drag(ui, &mut self.temp_c).on_hover_text(temp_hint);
             if icons::button(ui, Icon::Play, &tip(self, "sim.run_tran", "F5")).clicked() {
                 self.run_tran();
             }
@@ -2640,6 +2698,29 @@ impl CircuitCraftApp {
 
 /// `v` in engineering notation with a space before prefix and unit:
 /// `si_unit(0.00316, "V")` → `"3.16 mV"`.
+/// Temperature entry (°C), bounded to what the simulator accepts.
+fn temp_drag(ui: &mut egui::Ui, v: &mut f64) -> egui::Response {
+    let (lo, hi) = (
+        *cc_engine::TEMP_RANGE_C.start(),
+        *cc_engine::TEMP_RANGE_C.end(),
+    );
+    ui.add(
+        egui::DragValue::new(v)
+            .range(lo..=hi)
+            .speed(1.0)
+            .max_decimals(1),
+    )
+}
+
+/// `85` for whole numbers, else one decimal (`-12.5`).
+fn trim_decimal(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}")
+    }
+}
+
 fn si_unit(v: f64, unit: &str) -> String {
     let s = format_si(v);
     let split = s

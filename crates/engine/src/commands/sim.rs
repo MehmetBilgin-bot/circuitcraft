@@ -1,16 +1,37 @@
-use super::{f64_param, no_params, to_json};
+use super::{f64_param, to_json};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session, convert};
 use cc_math::complex::Complex;
 use cc_spice_core::{
-    AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec, run_ac, run_dc_sweep, run_op,
-    run_tran,
+    AcSpec, AcSweep, Circuit, DcSweepSpec, IntegrationMethod, TEMP_RANGE_C, TranSpec, run_ac,
+    run_dc_sweep, run_op, run_tran,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Points returned by default; full-resolution data stays in the session.
 pub const DEFAULT_MAX_POINTS: usize = 2_000;
+
+/// Schema of the `temp` parameter shared by every analysis.
+fn temp_schema() -> Value {
+    json!({ "type": "number", "minimum": TEMP_RANGE_C.start(), "maximum": TEMP_RANGE_C.end(),
+            "description": "Circuit temperature in °C (default 27, as SPICE .temp). Resistor tc1/tc2, diode/LED is with xti/eg and the junction thermal voltage follow it; parameters are given at 27 °C" })
+}
+
+/// The document's circuit at the `temp` parameter (°C, default 27).
+fn circuit_at_temp(s: &Session, p: &Value) -> Result<Circuit> {
+    let mut c = convert::to_circuit(&s.doc)?;
+    match p.get("temp") {
+        None | Some(Value::Null) => {}
+        Some(v) => {
+            let t = v
+                .as_f64()
+                .ok_or_else(|| EngineError::InvalidParams("temp must be a number (°C)".into()))?;
+            c.set_temperature(t)?;
+        }
+    }
+    Ok(c)
+}
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -19,7 +40,11 @@ pub fn specs() -> Vec<CommandSpec> {
             category: "simulation",
             summary: "DC operating point (.op): node voltages and source/inductor branch currents.",
             mutates: false,
-            input_schema: no_params(),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "temp": temp_schema() },
+                "additionalProperties": false
+            }),
             output_schema: json!({
                 "type": "object",
                 "properties": {
@@ -43,6 +68,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     "reltol": { "type": "number", "minimum": 1e-9, "maximum": 0.1,
                                 "description": "Relative tolerance of the time-step error control (default 1e-3, as SPICE reltol); smaller is more accurate and slower" },
                     "method": { "type": "string", "enum": ["trapezoidal", "backward_euler"] },
+                    "temp": temp_schema(),
                     "uic": { "type": "boolean",
                              "description": "Use initial conditions (SPICE uic): skip the operating point and start capacitors/inductors from their ic parameter (V / A), else from the ic node voltages, else 0 (default false)" },
                     "ic": { "type": "object", "maxProperties": MAX_IC_NETS,
@@ -68,16 +94,17 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "sim.run_dc",
             category: "simulation",
-            summary: "DC sweep (.dc) of one independent source; returns the sweep values and v(net)/i(element) per point.",
+            summary: "DC sweep (.dc) of one independent source, or of the temperature with source \"temp\"; returns the sweep values and v(net)/i(element) per point.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
                 "required": ["source", "start", "stop", "step"],
                 "properties": {
-                    "source": { "type": "string", "maxLength": 32, "description": "Reference of a voltage or current source" },
+                    "source": { "type": "string", "maxLength": 32, "description": "Reference of a voltage or current source, or \"temp\" to sweep the circuit temperature in °C (as SPICE .dc temp)" },
                     "start": { "type": "number" },
                     "stop": { "type": "number" },
                     "step": { "type": "number" },
+                    "temp": temp_schema(),
                     "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256 }
                 },
                 "additionalProperties": false
@@ -104,6 +131,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     "points": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Per decade/octave, or total for lin (default 20)" },
                     "fstart": { "type": "number", "exclusiveMinimum": 0 },
                     "fstop": { "type": "number", "exclusiveMinimum": 0 },
+                    "temp": temp_schema(),
                     "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256 }
                 },
                 "additionalProperties": false
@@ -121,8 +149,8 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn run_op_cmd(s: &mut Session, _p: &Value) -> Result<Value> {
-    let circuit = convert::to_circuit(&s.doc)?;
+fn run_op_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+    let circuit = circuit_at_temp(s, p)?;
     let op = run_op(&circuit)?;
     let out = to_json(&op)?;
     s.last_op = Some(op);
@@ -158,7 +186,7 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_u64)
         .and_then(|v| usize::try_from(v).ok())
         .unwrap_or(DEFAULT_MAX_POINTS);
-    let circuit = convert::to_circuit(&s.doc)?;
+    let circuit = circuit_at_temp(s, p)?;
     let result = run_tran(
         &circuit,
         &TranSpec {
@@ -303,7 +331,7 @@ fn run_dc_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         stop: f64_param(p, "stop")?,
         step: f64_param(p, "step")?,
     };
-    let circuit = convert::to_circuit(&s.doc)?;
+    let circuit = circuit_at_temp(s, p)?;
     let r = run_dc_sweep(&circuit, &spec)?;
     let wanted = wanted_signals(p);
     check_known(wanted.as_deref(), r.signals.keys())?;
@@ -335,7 +363,7 @@ fn run_ac_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         fstart: f64_param(p, "fstart")?,
         fstop: f64_param(p, "fstop")?,
     };
-    let circuit = convert::to_circuit(&s.doc)?;
+    let circuit = circuit_at_temp(s, p)?;
     let r = run_ac(&circuit, &spec)?;
     let wanted = wanted_signals(p);
     check_known(wanted.as_deref(), r.signals.keys())?;

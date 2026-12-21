@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 8] = [
+pub const NAMES: [&str; 9] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -19,6 +19,7 @@ pub const NAMES: [&str; 8] = [
     "half_wave_rectifier",
     "rlc_ringing",
     "diode_iv",
+    "diode_thermometer",
     "opamp_inverting",
 ];
 
@@ -58,6 +59,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Diode I-V curve",
             "sim.run_dc",
             json!({ "source": "V1", "start": -2.0, "stop": 5.0, "step": 0.05 }),
+        ),
+        "diode_thermometer" => (
+            "Diode thermometer (temperature sweep)",
+            "sim.run_dc",
+            json!({ "source": crate::TEMP_SWEEP, "start": -40.0, "stop": 125.0, "step": 5.0 }),
         ),
         "opamp_inverting" => (
             "Inverting op-amp amplifier (gain -4.7)",
@@ -253,6 +259,44 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("R1.2", "D1.1", Some("a"))?
             .wire("D1.2", "GND1.1", None)?
             .wire("V1.2", "GND1.1", None)?;
+        }
+        "diode_thermometer" => {
+            // 1 mA into a diode: its forward voltage falls by about 2 mV/°C.
+            // Beside it, a divider whose upper resistor has a copper-like
+            // tc1, so v(b) falls as it warms.
+            // I1 is turned over so its arrow (pin 1 → pin 2) points up
+            // into the anode.
+            b.part(
+                K::CurrentSource,
+                "I1",
+                None,
+                Some(SourceWave::Dc { value: 1e-3 }),
+                (0.0, 0.0),
+                180,
+            )?
+            .part(K::Diode, "D1", None, None, (6.0, 0.0), 0)?
+            .param("D1", "is", 1e-14)?
+            .param("D1", "n", 1.05)?
+            .part(K::Ground, "GND1", None, None, (3.0, 7.0), 0)?
+            .part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(SourceWave::Dc { value: 5.0 }),
+                (14.0, 0.0),
+                0,
+            )?
+            .part(K::Resistor, "R1", Some("1k"), None, (20.0, -4.0), 0)?
+            .param("R1", "tc1", 3.9e-3)?
+            .part(K::Resistor, "R2", Some("1k"), None, (20.0, 4.0), 0)?
+            .part(K::Ground, "GND2", None, None, (17.0, 10.0), 0)?
+            .wire("I1.2", "D1.1", Some("a"))?
+            .wire("I1.1", "GND1.1", None)?
+            .wire("D1.2", "GND1.1", None)?
+            .wire("V1.1", "R1.1", Some("in"))?
+            .wire("R1.2", "R2.1", Some("b"))?
+            .wire("R2.2", "GND2.1", None)?
+            .wire("V1.2", "GND2.1", None)?;
         }
         "opamp_inverting" => {
             let sine = SourceWave::Sine {

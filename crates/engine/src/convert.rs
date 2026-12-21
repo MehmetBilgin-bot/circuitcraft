@@ -45,7 +45,11 @@ fn wave(w: &SourceWave) -> Waveform {
 /// Default LED model: a generic red LED, about 1.9 V at 10 mA
 /// (`V = N·Vt·ln(I/IS)` with IS = 1e-18 A, N = 2). Teaching value, not a
 /// specific part; students can override `is` / `n`.
-pub const LED_MODEL: DiodeModel = DiodeModel { is: 1e-18, n: 2.0 };
+pub const LED_MODEL: DiodeModel = DiodeModel {
+    is: 1e-18,
+    n: 2.0,
+    ..DiodeModel::DEFAULT
+};
 
 /// Default open-loop gain of the op-amp part (V/V).
 pub const OPAMP_GAIN: f64 = 1e5;
@@ -170,10 +174,13 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                 } else {
                     DiodeModel::default()
                 };
+                let param = |k: &str, default: f64| comp.params.get(k).copied().unwrap_or(default);
                 ElementKind::Diode {
                     model: DiodeModel {
-                        is: comp.params.get("is").copied().unwrap_or(d.is),
-                        n: comp.params.get("n").copied().unwrap_or(d.n),
+                        is: param("is", d.is),
+                        n: param("n", d.n),
+                        xti: param("xti", d.xti),
+                        eg: param("eg", d.eg),
                     },
                 }
             }
@@ -197,6 +204,11 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
         }
         if let Some(ic) = comp.params.get("ic") {
             c.set_ic(&comp.reference, *ic)?;
+        }
+        let (tc1, tc2) = (comp.params.get("tc1"), comp.params.get("tc2"));
+        if tc1.is_some() || tc2.is_some() {
+            let tc = |v: Option<&f64>| v.copied().unwrap_or(0.0);
+            c.set_tc(&comp.reference, tc(tc1), tc(tc2))?;
         }
     }
     Ok(c)

@@ -100,8 +100,11 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
                 s.push(Polyline(vec![p(0.0, -1.1), p(0.0, -0.3)]));
                 s.push(Polyline(vec![p(-0.4, 0.7), p(0.4, 0.7)]));
             } else {
-                s.push(Polyline(vec![p(0.0, 0.9), p(0.0, -0.9)]));
-                s.push(Polyline(vec![p(-0.4, -0.4), p(0.0, -0.9), p(0.4, -0.4)]));
+                // SPICE convention: positive current flows through the
+                // source from pin 1 (n+) to pin 2 (n-), so the arrow points
+                // at pin 2.
+                s.push(Polyline(vec![p(0.0, -0.9), p(0.0, 0.9)]));
+                s.push(Polyline(vec![p(-0.4, 0.4), p(0.0, 0.9), p(0.4, 0.4)]));
             }
             (s, pins2())
         }
@@ -225,4 +228,26 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
         shapes,
         pins,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_source_arrow_points_at_pin_2() {
+        let s = builtin("current_source").unwrap();
+        let pin2 = s.pins.iter().find(|p| p.name == "2").unwrap().at;
+        // The arrowhead is the three-point polyline; its middle point is
+        // the tip, which must sit on the pin-2 side of the centre.
+        let tip = s
+            .shapes
+            .iter()
+            .find_map(|sh| match sh {
+                SymShape::Polyline(pts) if pts.len() == 3 => pts.get(1).copied(),
+                _ => None,
+            })
+            .unwrap();
+        assert!(tip.y * pin2.y > 0.0, "tip {tip:?}, pin 2 {pin2:?}");
+    }
 }

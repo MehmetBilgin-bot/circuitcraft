@@ -44,6 +44,7 @@ enum Example {
     HalfWaveRectifier,
     RlcRinging,
     DiodeIv,
+    DiodeThermometer,
     OpampInverting,
 }
 
@@ -58,6 +59,7 @@ impl Example {
             Self::HalfWaveRectifier => "half_wave_rectifier",
             Self::RlcRinging => "rlc_ringing",
             Self::DiodeIv => "diode_iv",
+            Self::DiodeThermometer => "diode_thermometer",
             Self::OpampInverting => "opamp_inverting",
         }
     }
@@ -108,6 +110,9 @@ enum Cmd {
         /// instead of the operating point (SPICE `uic`).
         #[arg(long)]
         uic: bool,
+        /// Circuit temperature in °C (SPICE `.temp`).
+        #[arg(long, default_value_t = 27.0, allow_negative_numbers = true)]
+        temp: f64,
         #[arg(long, default_value_t = 200)]
         max_points: u64,
         /// Restrict output to these signals (repeatable).
@@ -247,15 +252,17 @@ fn run(cli: Cli) -> Result<(), CliError> {
             tstop,
             tstep,
             uic,
+            temp,
             max_points,
             signals,
         } => {
             load(&reg, &mut s, &source)?;
             require_design(&s)?;
             let result = if analysis == Analysis::Op {
-                reg.call(&mut s, "sim.run_op", &json!({}))?
+                reg.call(&mut s, "sim.run_op", &json!({ "temp": temp }))?
             } else {
-                let mut p = json!({ "tstop": tstop, "max_points": max_points, "uic": uic });
+                let mut p =
+                    json!({ "tstop": tstop, "max_points": max_points, "uic": uic, "temp": temp });
                 if let Some(t) = tstep
                     && let Some(m) = p.as_object_mut()
                 {

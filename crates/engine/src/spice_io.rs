@@ -12,7 +12,7 @@ use crate::convert::to_circuit;
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use cc_spice_core::netlist::{self, Directive};
-use cc_spice_core::{AcSweep, Circuit, ElementKind, NodeId, Waveform};
+use cc_spice_core::{AcSweep, Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Waveform};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -126,7 +126,9 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
 /// suggested analysis (first analysis card), if any.
 pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
     let deck = netlist::parse(text)?;
-    let c = &deck.circuit;
+    // Document parameters are given at 27 °C: re-express a deck's other
+    // `tnom` exactly (same behaviour at every temperature).
+    let c = &deck.circuit.with_nominal_temperature(DEFAULT_TEMP_C)?;
     if c.elements().is_empty() {
         return Err(EngineError::InvalidParams(
             "netlist has no element cards (the first line is the title)".into(),
@@ -199,6 +201,15 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
             ElementKind::Diode { model } => {
                 sch.set_param(&r, "is", Some(model.is))?;
                 sch.set_param(&r, "n", Some(model.n))?;
+                let d = DiodeModel::DEFAULT;
+                sch.set_param(&r, "xti", (model.xti != d.xti).then_some(model.xti))?;
+                sch.set_param(&r, "eg", (model.eg != d.eg).then_some(model.eg))?;
+            }
+            ElementKind::Resistor { .. } => {
+                if let Some(tc) = e.tc {
+                    sch.set_param(&r, "tc1", Some(tc.tc1))?;
+                    sch.set_param(&r, "tc2", (tc.tc2 != 0.0).then_some(tc.tc2))?;
+                }
             }
             ElementKind::Capacitor { .. } | ElementKind::Inductor { .. } => {
                 let ic = e.ic.or_else(|| {
@@ -265,6 +276,16 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
         }
     }
     sch.validate()?;
-    let suggested = deck.analyses.first().map(|d| suggestion(d, &refs));
+    let temp = deck.circuit.temperature();
+    let suggested = deck.analyses.first().map(|d| {
+        let mut s = suggestion(d, &refs);
+        // The deck's `.temp` travels with the analysis it applies to.
+        if temp != DEFAULT_TEMP_C
+            && let Some(params) = s.get_mut("params").and_then(Value::as_object_mut)
+        {
+            params.insert("temp".into(), json!(temp));
+        }
+        s
+    });
     Ok((doc, suggested))
 }

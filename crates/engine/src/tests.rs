@@ -688,6 +688,7 @@ fn examples_match_ngspice_goldens() {
         ("half_wave_rectifier", Some("rectifier"), "time"),
         ("rlc_ringing", Some("rlc_ring"), "time"),
         ("diode_iv", Some("diode_dc"), "sweep"),
+        ("diode_thermometer", Some("diode_temp_sweep"), "sweep"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
     ] {
         let mut s = Session::new();
@@ -749,7 +750,8 @@ fn examples_match_ngspice_goldens() {
                 .map(|r| r[col].abs())
                 .fold(0.0, f64::max)
                 .max(1e-9);
-            for r in rows.iter().step_by(7) {
+            // Every point of a short sweep, every 7th of a long one.
+            for r in rows.iter().step_by(if rows.len() > 100 { 7 } else { 1 }) {
                 let got = interp(&xs, &ys, r[0]);
                 assert!(
                     (got - r[col]).abs() <= 2e-3 * peak,
@@ -1118,4 +1120,111 @@ fn add_component_places_with_position_and_rotation() {
         );
     }
     assert!(s.doc.schematic.components.is_empty());
+}
+
+#[test]
+fn temperature_via_commands() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.import_spice",
+        &json!({ "netlist": "thermo\nI1 0 a DC 1m\nD1 a 0 dm\nV1 b 0 1\nR1 b 0 1k\n.model dm D(IS=1e-14 N=1)\n.op\n.end\n" }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "R1", "params": { "tc1": 4e-3, "tc2": 1e-5 } }),
+    )
+    .unwrap();
+    let op = |s: &mut Session, p: Value| reg.call(s, "sim.run_op", &p).unwrap();
+    let nominal = op(&mut s, json!({}));
+    assert_eq!(
+        nominal,
+        op(&mut s, json!({ "temp": 27 })),
+        "27 °C is the default"
+    );
+    let hot = op(&mut s, json!({ "temp": 100 }));
+    let (v27, v100) = (
+        nominal["node_voltages"]["a"].as_f64().unwrap(),
+        hot["node_voltages"]["a"].as_f64().unwrap(),
+    );
+    let slope = (v100 - v27) / 73.0;
+    assert!((-2.3e-3..-1.6e-3).contains(&slope), "{slope}");
+    let r = 1e3 * (1.0 + 4e-3 * 73.0 + 1e-5 * 73.0 * 73.0);
+    let i_r1 = hot["branch_currents"]["r1"].as_f64().unwrap();
+    assert!((i_r1 - 1.0 / r).abs() < 1e-15, "{i_r1}");
+    // A temperature sweep gives the same numbers as single points.
+    let dc = reg
+        .call(
+            &mut s,
+            "sim.run_dc",
+            &json!({ "source": "temp", "start": -40, "stop": 125, "step": 5 }),
+        )
+        .unwrap();
+    let sweep = floats(&dc["sweep"]);
+    let va = floats(&dc["signals"]["v(a)"]);
+    assert_eq!(sweep.len(), 34);
+    let k = sweep.iter().position(|t| *t == 100.0).unwrap();
+    assert!((va[k] - v100).abs() < 1e-9);
+    // Diode temperature parameters change the slope (Schottky-like).
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "D1", "params": { "xti": 2, "eg": 0.69 } }),
+    )
+    .unwrap();
+    let schottky = op(&mut s, json!({ "temp": 100 }));
+    assert!(schottky["node_voltages"]["a"].as_f64().unwrap() > v100 + 1e-3);
+    // Hostile or misplaced values are rejected.
+    for bad in [
+        json!({ "temp": -300 }),
+        json!({ "temp": 1e9 }),
+        json!({ "temp": "hot" }),
+    ] {
+        assert!(reg.call(&mut s, "sim.run_op", &bad).is_err(), "{bad}");
+    }
+    for bad in [
+        json!({ "ref": "V1", "params": { "tc1": 1e-3 } }),
+        json!({ "ref": "R1", "params": { "tc1": 5 } }),
+        json!({ "ref": "D1", "params": { "eg": 0 } }),
+    ] {
+        assert!(
+            reg.call(&mut s, "schematic.set_value", &bad).is_err() || {
+                reg.call(&mut s, "sim.run_op", &json!({})).is_err()
+            },
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn spice_import_keeps_temperature_and_rebases_tnom() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let deck = "t\nI1 0 a DC 1m\nD1 a 0 dm\nV1 b 0 1\nR1 b 0 1k tc1=3m tc2=2u\n.model dm D(IS=1e-14 N=1.2 XTI=2 EG=0.7)\n.options tnom=25\n.temp 85\n.op\n.end\n";
+    let out = reg
+        .call(&mut s, "document.import_spice", &json!({ "netlist": deck }))
+        .unwrap();
+    let suggested = &out["suggested_analysis"];
+    assert_eq!(suggested["params"]["temp"], json!(85.0), "{out}");
+    let got = reg
+        .call(&mut s, "sim.run_op", &suggested["params"])
+        .unwrap();
+    let direct =
+        cc_spice_core::run_op(&cc_spice_core::netlist::parse(deck).unwrap().circuit).unwrap();
+    let va = got["node_voltages"]["a"].as_f64().unwrap();
+    assert!((va - direct.node_voltages["a"]).abs() < 1e-12, "{va}");
+    let ir = got["branch_currents"]["r1"].as_f64().unwrap();
+    assert!((ir - direct.branch_currents["r1"]).abs() < 1e-15, "{ir}");
+    // Exported at 27 °C, the deck carries the rebased tc and diode params.
+    let net = reg
+        .call(&mut s, "document.export_spice", &json!({}))
+        .unwrap();
+    let text = net["netlist"].as_str().unwrap();
+    assert!(
+        text.contains("TC1=") && text.contains("XTI=2e0") && text.contains("EG=7e-1"),
+        "{text}"
+    );
 }
