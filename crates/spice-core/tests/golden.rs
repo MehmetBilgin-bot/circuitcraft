@@ -4,7 +4,8 @@
 //! compared with `<name>.ngspice.txt`, produced by
 //! `scripts/regen-spice-goldens.sh` (ngspice used as a black box only).
 //! Tolerance is the absolute voltage error given by `* golden-tol:` in the
-//! netlist. Our samples are linearly interpolated onto ngspice's time points.
+//! netlist; device-current columns (`i(x)`, from `* golden-currents:`) use the
+//! absolute current error `* golden-itol:`. Our samples are linearly interpolated onto ngspice's time points.
 
 // Integration-test file: helpers outside #[test] fns may panic on bad fixtures.
 #![allow(
@@ -48,6 +49,13 @@ fn tolerance(netlist: &str) -> f64 {
         .expect("netlist must declare `* golden-tol:`")
 }
 
+fn current_tolerance(netlist: &str) -> Option<f64> {
+    netlist
+        .lines()
+        .find_map(|l| l.strip_prefix("* golden-itol:"))
+        .map(|v| v.trim().parse().unwrap())
+}
+
 #[test]
 fn matches_ngspice_goldens() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
@@ -64,6 +72,7 @@ fn matches_ngspice_goldens() {
         let name = cir.file_stem().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&cir).unwrap();
         let tol = tolerance(&text);
+        let itol = current_tolerance(&text);
         let netlist = parse(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
         let reference = load_reference(&cir.with_extension("ngspice.txt"));
         let mut worst = (0.0_f64, String::new());
@@ -82,6 +91,7 @@ fn matches_ngspice_goldens() {
             }
             Some(Directive::Tran(spec)) => {
                 let tran = run_tran(&netlist.circuit, spec).unwrap();
+                let mut worst_i = (0.0_f64, String::new());
                 for row in &reference.rows {
                     let t = row[0];
                     for (col, expected) in reference.columns.iter().zip(row).skip(1) {
@@ -89,10 +99,30 @@ fn matches_ngspice_goldens() {
                             .sample(col, t)
                             .unwrap_or_else(|| panic!("{name}: no signal {col}"));
                         let err = (got - expected).abs();
+                        if col.starts_with("i(") {
+                            if err > worst_i.0 {
+                                worst_i = (err, format!("{col} @ t={t:e}"));
+                            }
+                            continue;
+                        }
                         if err > worst.0 {
                             worst = (err, format!("{col} @ t={t:e}"));
                         }
                     }
+                }
+                if !worst_i.1.is_empty() {
+                    let itol =
+                        itol.unwrap_or_else(|| panic!("{name}: currents need `* golden-itol:`"));
+                    eprintln!(
+                        "{name}: worst current error {:.3e} A at {} (itol {itol:e})",
+                        worst_i.0, worst_i.1
+                    );
+                    assert!(
+                        worst_i.0 <= itol,
+                        "{name}: current error {:e} > {itol:e} at {}",
+                        worst_i.0,
+                        worst_i.1
+                    );
                 }
             }
             Some(Directive::Dc(spec)) => {

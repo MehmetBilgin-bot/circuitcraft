@@ -5,6 +5,12 @@ use thiserror::Error;
 pub enum SpiceError {
     #[error("invalid circuit: {0}")]
     InvalidCircuit(String),
+    /// The MNA matrix is singular; `unknown` names the offending unknown
+    /// (`v(net)` or `i(element)`).
+    #[error(
+        "invalid circuit: singular circuit matrix near unknown {unknown} (floating node, voltage-source loop or current-source cut-set?)"
+    )]
+    Singular { unknown: String },
     #[error("not yet supported: {0}")]
     Unsupported(String),
     #[error("netlist line {line}: {message}")]
