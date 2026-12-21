@@ -219,6 +219,8 @@ pub struct CircuitCraftApp {
     /// Open/save window, when shown.
     file_dialog: Option<FileMode>,
     file_path: String,
+    /// Browser upload waiting to be imported (web build only).
+    upload: crate::web_file::Inbox,
 }
 
 /// Settings of the DC sweep window.
@@ -312,6 +314,7 @@ impl CircuitCraftApp {
             edit: EditBuffer::default(),
             file_dialog: None,
             file_path,
+            upload: Default::default(),
         };
         app.exec("document.load_example", json!({ "name": "rc_lowpass" }));
         app
@@ -813,6 +816,73 @@ impl CircuitCraftApp {
         }
     }
 
+    /// Imports a file picked in the browser, once it has been read.
+    fn take_upload(&mut self) {
+        let Some(up) = self.upload.take() else {
+            return;
+        };
+        match up.text {
+            Ok(text) => {
+                if self
+                    .exec("document.import", json!({ "json": text }))
+                    .is_some()
+                {
+                    self.selection = None;
+                    self.user_view = None;
+                    self.file_path = up.name.clone();
+                    self.log.push(LogLine {
+                        ok: true,
+                        text: self.tr.tf("file.opened", &[("path", &up.name)]),
+                    });
+                }
+            }
+            Err(e) => self.log.push(LogLine {
+                ok: false,
+                text: self.tr.tf("file.failed", &[("message", &e)]),
+            }),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn browser_open(&mut self, ctx: &egui::Context) {
+        if let Err(e) = crate::web_file::pick(&self.upload, ctx) {
+            self.log.push(LogLine {
+                ok: false,
+                text: self.tr.tf("file.failed", &[("message", &e)]),
+            });
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn browser_open(&mut self, _ctx: &egui::Context) {}
+
+    /// Downloads the document as JSON (web build).
+    fn browser_save(&mut self) {
+        let Some(out) = self.exec("document.export", json!({})) else {
+            return;
+        };
+        let name = crate::web_file::download_name(&self.file_path);
+        let text = out.get("json").and_then(Value::as_str).unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        let result = crate::web_file::download(&name, text);
+        #[cfg(not(target_arch = "wasm32"))]
+        let result: Result<(), String> = {
+            let _ = text;
+            Ok(())
+        };
+        let line = match result {
+            Ok(()) => LogLine {
+                ok: true,
+                text: self.tr.tf("file.saved", &[("path", &name)]),
+            },
+            Err(e) => LogLine {
+                ok: false,
+                text: self.tr.tf("file.failed", &[("message", &e)]),
+            },
+        };
+        self.log.push(line);
+    }
+
     fn rotate_selection(&mut self) {
         if let Some(Selection::Component(r)) = &self.selection {
             let r = r.clone();
@@ -1228,6 +1298,7 @@ impl eframe::App for CircuitCraftApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.take_upload();
         self.file_window(ui.ctx());
         self.dc_window(ui.ctx());
         egui::Panel::top("toolbar").show(ui, |ui| {
@@ -1265,19 +1336,26 @@ impl eframe::App for CircuitCraftApp {
                     self.selection = None;
                     self.exec("document.new", json!({}));
                 }
-                if cfg!(not(target_arch = "wasm32")) {
-                    if ui
-                        .button(self.t("file.open"))
-                        .on_hover_text("document.open")
-                        .clicked()
-                    {
+                let web = cfg!(target_arch = "wasm32");
+                if ui
+                    .button(self.t("file.open"))
+                    .on_hover_text(if web { "document.import" } else { "document.open" })
+                    .clicked()
+                {
+                    if web {
+                        self.browser_open(ui.ctx());
+                    } else {
                         self.file_dialog = Some(FileMode::Open);
                     }
-                    if ui
-                        .button(self.t("file.save"))
-                        .on_hover_text("document.save")
-                        .clicked()
-                    {
+                }
+                if ui
+                    .button(self.t("file.save"))
+                    .on_hover_text(if web { "document.export" } else { "document.save" })
+                    .clicked()
+                {
+                    if web {
+                        self.browser_save();
+                    } else {
                         self.file_dialog = Some(FileMode::Save);
                     }
                 }
