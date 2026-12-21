@@ -1,0 +1,76 @@
+# CircuitCraft — English catalog (reference language).
+# Format: key = value. `{name}` is a placeholder; `\n` is a line break.
+# Every key here must exist in every other catalog (checked by tests).
+
+lang.label = Language
+
+mcp.ready = MCP ready · protocol {protocol} · {count} tools
+mcp.failed = MCP self-check failed
+
+log.ok = ok   {command}
+log.err = error {command} [{category}]: {message}
+console.invalid_json = invalid JSON parameters: {error}
+
+tree.project = Project
+tree.components = Components ({count})
+tree.nets = Nets ({count})
+tree.board = Board
+tree.copper = Copper layers: {layers}
+
+schematic.empty = Empty schematic: add parts from the toolbar
+pcb.unsupported = PCB editor: not yet supported in this build (board model, DRC and Gerber core exist)
+plot.no_results = No results yet: run a simulation from the bottom bar
+
+tool.undo = Undo
+tool.redo = Redo
+tool.add_resistor = Add resistor 1 kΩ
+tool.add_capacitor = Add capacitor 100 nF
+tool.add_diode = Add diode
+tool.add_ground = Add ground
+
+sim.title = Simulation
+sim.op = Operating point
+sim.tstop = Stop time (ms)
+sim.run_tran = Run transient analysis
+sim.run_ac = AC sweep 1 Hz – 1 MHz
+sim.revision = revision {revision}
+
+agent.title = AI Agent / MCP
+agent.connect_hint = External agents connect with:
+agent.console = Command console (same commands as MCP):
+agent.console_example = e.g. sim.run_tran {"tstop": 0.002}
+agent.console_hint = command {json}
+agent.commands = Available commands
+
+tab.schematic = Schematic
+tab.pcb = PCB
+tab.scope = Oscilloscope
+tab.bode = Bode
+
+error.unknown_command = unknown command
+error.invalid_params = invalid parameters
+error.document = document
+error.simulation = simulation
+error.unsupported = not yet supported
+error.io = file
+error.batch = batch
+
+cmd.capture.render = Render the schematic, oscilloscope or Bode plot as a PNG image (display only).
+cmd.design.inspect = Summarise the design: components, nets, revision and history.
+cmd.design.net_topology = List nets and the pins they connect.
+cmd.document.load_example = Load a built-in example design.
+cmd.document.new = Start a new, empty design.
+cmd.document.open = Open a CircuitCraft design file.
+cmd.document.save = Save the design to a file.
+cmd.edit.redo = Redo the last undone change.
+cmd.edit.undo = Undo the last change.
+cmd.schematic.add_component = Place a component on the schematic.
+cmd.schematic.connect = Connect two pins, e.g. R1.2 to C1.1.
+cmd.schematic.remove_component = Remove a component and its connections.
+cmd.schematic.set_value = Change a component's value, waveform or parameters.
+cmd.sim.run_ac = AC analysis: frequency response (gain and phase).
+cmd.sim.run_dc = DC sweep: step one source and record the circuit.
+cmd.sim.run_op = Operating point: DC voltages and currents.
+cmd.sim.run_tran = Transient analysis: signals over time.
+cmd.verify.drc = Design rule check for the board.
+cmd.verify.erc = Electrical rule check for the schematic.

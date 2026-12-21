@@ -1,0 +1,77 @@
+# CircuitCraft — Türkçe katalog.
+# Biçim: anahtar = değer. `{ad}` yer tutucudur ve çevrilmez; `\n` satır sonudur.
+# Terimler: operating point = çalışma noktası, transient = geçici durum,
+# net = düğüm (net), ground = toprak, schematic = şema.
+
+lang.label = Dil
+
+mcp.ready = MCP hazır · protokol {protocol} · {count} araç
+mcp.failed = MCP öz denetimi başarısız
+
+log.ok = tamam {command}
+log.err = hata  {command} [{category}]: {message}
+console.invalid_json = geçersiz JSON parametreleri: {error}
+
+tree.project = Proje
+tree.components = Bileşenler ({count})
+tree.nets = Düğümler ({count})
+tree.board = Kart
+tree.copper = Bakır katmanlar: {layers}
+
+schematic.empty = Şema boş: araç çubuğundan bileşen ekleyin
+pcb.unsupported = PCB düzenleyici: bu sürümde henüz desteklenmiyor (kart modeli, DRC ve Gerber çekirdeği hazır)
+plot.no_results = Henüz sonuç yok: alttaki çubuktan bir simülasyon çalıştırın
+
+tool.undo = Geri al
+tool.redo = Yinele
+tool.add_resistor = Direnç ekle (1 kΩ)
+tool.add_capacitor = Kondansatör ekle (100 nF)
+tool.add_diode = Diyot ekle
+tool.add_ground = Toprak ekle
+
+sim.title = Simülasyon
+sim.op = Çalışma noktası
+sim.tstop = Bitiş zamanı (ms)
+sim.run_tran = Geçici durum analizini çalıştır
+sim.run_ac = AC taraması 1 Hz – 1 MHz
+sim.revision = sürüm {revision}
+
+agent.title = Yapay Zekâ Ajanı / MCP
+agent.connect_hint = Dış ajanlar şu komutla bağlanır:
+agent.console = Komut konsolu (MCP ile aynı komutlar):
+agent.console_example = ör. sim.run_tran {"tstop": 0.002}
+agent.console_hint = komut {json}
+agent.commands = Kullanılabilir komutlar
+
+tab.schematic = Şema
+tab.pcb = PCB
+tab.scope = Osiloskop
+tab.bode = Bode
+
+error.unknown_command = bilinmeyen komut
+error.invalid_params = geçersiz parametre
+error.document = belge
+error.simulation = simülasyon
+error.unsupported = henüz desteklenmiyor
+error.io = dosya
+error.batch = toplu işlem
+
+cmd.capture.render = Şemayı, osiloskobu veya Bode grafiğini PNG resmi olarak çizer (yalnızca görüntü).
+cmd.design.inspect = Tasarımı özetler: bileşenler, düğümler, sürüm ve geçmiş.
+cmd.design.net_topology = Düğümleri ve bağladıkları pinleri listeler.
+cmd.document.load_example = Hazır bir örnek tasarım yükler.
+cmd.document.new = Yeni, boş bir tasarım başlatır.
+cmd.document.open = Bir CircuitCraft tasarım dosyası açar.
+cmd.document.save = Tasarımı dosyaya kaydeder.
+cmd.edit.redo = Geri alınan son değişikliği yineler.
+cmd.edit.undo = Son değişikliği geri alır.
+cmd.schematic.add_component = Şemaya bir bileşen yerleştirir.
+cmd.schematic.connect = İki pini bağlar, ör. R1.2 ile C1.1.
+cmd.schematic.remove_component = Bir bileşeni ve bağlantılarını siler.
+cmd.schematic.set_value = Bir bileşenin değerini, dalga biçimini veya parametrelerini değiştirir.
+cmd.sim.run_ac = AC analizi: frekans yanıtı (kazanç ve faz).
+cmd.sim.run_dc = DC taraması: bir kaynağı adım adım değiştirip devreyi kaydeder.
+cmd.sim.run_op = Çalışma noktası: DC gerilimler ve akımlar.
+cmd.sim.run_tran = Geçici durum analizi: sinyallerin zamanla değişimi.
+cmd.verify.drc = Kart için tasarım kuralı denetimi (DRC).
+cmd.verify.erc = Şema için elektriksel kural denetimi (ERC).

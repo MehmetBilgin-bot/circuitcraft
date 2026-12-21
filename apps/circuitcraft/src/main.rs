@@ -19,7 +19,13 @@ fn main() -> ExitCode {
         eframe::run_native(
             "CircuitCraft",
             options,
-            Box::new(|cc| Ok(Box::new(cc_ui_egui::CircuitCraftApp::new(cc)))),
+            Box::new(|cc| {
+                let locale = sys_locale::get_locale();
+                let lang = cc_ui_egui::detect_language(locale.as_deref());
+                Ok(Box::new(cc_ui_egui::CircuitCraftApp::with_language(
+                    cc, lang,
+                )))
+            }),
         )
     }));
     match run {

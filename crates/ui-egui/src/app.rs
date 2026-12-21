@@ -1,6 +1,7 @@
 use crate::icons::{self, Icon};
 use crate::theme::{self, DARK};
 use cc_engine::{Registry, Session};
+use cc_i18n::{Catalog, Lang};
 use cc_mcp::{McpServer, ServerConfig};
 use cc_pcb_geom::symbol::{self, SymShape};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
@@ -16,8 +17,8 @@ enum Tab {
 
 /// Result of the in-process MCP self-check performed at start-up.
 struct McpStatus {
-    ok: bool,
-    detail: String,
+    /// `(protocol, tool count)` when the self-check passed.
+    ready: Option<(String, usize)>,
 }
 
 impl McpStatus {
@@ -38,13 +39,9 @@ impl McpStatus {
             .unwrap_or(0);
         match (init, server.protocol()) {
             (Some(_), Some(p)) if count > 0 => Self {
-                ok: true,
-                detail: format!("MCP ready · protocol {p} · {count} tools"),
+                ready: Some((p.to_owned(), count)),
             },
-            _ => Self {
-                ok: false,
-                detail: "MCP self-check failed".into(),
-            },
+            _ => Self { ready: None },
         }
     }
 }
@@ -62,10 +59,30 @@ pub struct CircuitCraftApp {
     mcp: McpStatus,
     console: String,
     log: Vec<LogLine>,
+    tr: Catalog,
+}
+
+/// Language from `CIRCUITCRAFT_LANG`, `LC_ALL`, `LC_MESSAGES` or `LANG`, then
+/// `system_locale` (the OS or browser locale, supplied by the app shell);
+/// English when none is set or recognised.
+pub fn detect_language(system_locale: Option<&str>) -> Lang {
+    let vars: Vec<Option<String>> = ["CIRCUITCRAFT_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .map(|k| std::env::var(k).ok())
+        .collect();
+    Lang::detect(
+        vars.iter()
+            .map(Option::as_deref)
+            .chain(std::iter::once(system_locale)),
+    )
 }
 
 impl CircuitCraftApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::with_language(cc, detect_language(None))
+    }
+
+    pub fn with_language(cc: &eframe::CreationContext<'_>, lang: Lang) -> Self {
         theme::apply(&cc.egui_ctx, &DARK);
         let mut app = Self {
             registry: Registry::builtin(),
@@ -75,9 +92,24 @@ impl CircuitCraftApp {
             mcp: McpStatus::probe(),
             console: String::new(),
             log: Vec::new(),
+            tr: Catalog::new(lang),
         };
         app.exec("document.load_example", json!({ "name": "rc_lowpass" }));
         app
+    }
+
+    /// Translated message (owned, so it can be used while `self` is borrowed mutably).
+    fn t(&self, key: &str) -> String {
+        self.tr.t(key).to_owned()
+    }
+
+    fn mcp_detail(&self) -> String {
+        match &self.mcp.ready {
+            Some((p, n)) => self
+                .tr
+                .tf("mcp.ready", &[("protocol", p), ("count", &n.to_string())]),
+            None => self.t("mcp.failed"),
+        }
     }
 
     /// Every UI action goes through the command registry.
@@ -86,14 +118,21 @@ impl CircuitCraftApp {
             Ok(v) => {
                 self.log.push(LogLine {
                     ok: true,
-                    text: format!("ok   {id}"),
+                    text: self.tr.tf("log.ok", &[("command", id)]),
                 });
                 Some(v)
             }
             Err(e) => {
                 self.log.push(LogLine {
                     ok: false,
-                    text: format!("err  {id}: {e}"),
+                    text: self.tr.tf(
+                        "log.err",
+                        &[
+                            ("command", id),
+                            ("category", self.tr.t(&format!("error.{}", e.code()))),
+                            ("message", &e.to_string()),
+                        ],
+                    ),
                 });
                 None
             }
@@ -125,17 +164,22 @@ impl CircuitCraftApp {
             }
             Err(e) => self.log.push(LogLine {
                 ok: false,
-                text: format!("invalid JSON params: {e}"),
+                text: self
+                    .tr
+                    .tf("console.invalid_json", &[("error", &e.to_string())]),
             }),
         }
     }
 
     fn tree(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Project");
+        ui.heading(self.t("tree.project"));
         ui.label(egui::RichText::new(&self.session.doc.title).strong());
-        egui::CollapsingHeader::new(format!(
-            "Components ({})",
-            self.session.doc.schematic.components.len()
+        egui::CollapsingHeader::new(self.tr.tf(
+            "tree.components",
+            &[(
+                "count",
+                &self.session.doc.schematic.components.len().to_string(),
+            )],
         ))
         .default_open(true)
         .show(ui, |ui| {
@@ -158,21 +202,25 @@ impl CircuitCraftApp {
             }
         });
         let nets = self.session.doc.schematic.nets();
-        egui::CollapsingHeader::new(format!("Nets ({})", nets.len()))
-            .default_open(true)
-            .show(ui, |ui| {
-                for n in nets {
-                    ui.label(format!("{} — {}", n.name, n.pins.len()))
-                        .on_hover_text(
-                            n.pins
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                        );
-                }
-            });
-        egui::CollapsingHeader::new("Board").show(ui, |ui| {
+        egui::CollapsingHeader::new(
+            self.tr
+                .tf("tree.nets", &[("count", &nets.len().to_string())]),
+        )
+        .default_open(true)
+        .show(ui, |ui| {
+            for n in nets {
+                ui.label(format!("{} — {}", n.name, n.pins.len()))
+                    .on_hover_text(
+                        n.pins
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+            }
+        });
+        let copper_key = self.t("tree.copper");
+        egui::CollapsingHeader::new(self.t("tree.board")).show(ui, |ui| {
             let layers: Vec<String> = self
                 .session
                 .doc
@@ -181,7 +229,7 @@ impl CircuitCraftApp {
                 .copper_layers()
                 .map(|l| format!("{l:?}"))
                 .collect();
-            ui.label(format!("Copper: {}", layers.join(", ")));
+            ui.label(copper_key.replace("{layers}", &layers.join(", ")));
         });
     }
 
@@ -204,7 +252,7 @@ impl CircuitCraftApp {
             p.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "Empty schematic",
+                self.tr.t("schematic.empty"),
                 FontId::proportional(16.0),
                 DARK.ink,
             );
@@ -295,13 +343,21 @@ impl CircuitCraftApp {
                 let t_end = tran.time.last().copied().unwrap_or(0.0);
                 plot_xy(
                     ui,
+                    "",
                     &tran.time,
                     &series,
                     "V",
                     (String::from("0"), format!("{:.3} ms", t_end * 1e3)),
                 );
             }
-            None => plot_xy(ui, &[], &[], "", (String::new(), String::new())),
+            None => plot_xy(
+                ui,
+                &self.t("plot.no_results"),
+                &[],
+                &[],
+                "",
+                (String::new(), String::new()),
+            ),
         }
     }
 
@@ -326,13 +382,21 @@ impl CircuitCraftApp {
                 let f = |v: Option<&f64>| v.map_or(String::new(), |f| format!("{f:.3e} Hz"));
                 plot_xy(
                     ui,
+                    "",
                     &xs,
                     &series,
                     "dB",
                     (f(ac.freq.first()), f(ac.freq.last())),
                 );
             }
-            None => plot_xy(ui, &[], &[], "", (String::new(), String::new())),
+            None => plot_xy(
+                ui,
+                &self.t("plot.no_results"),
+                &[],
+                &[],
+                "",
+                (String::new(), String::new()),
+            ),
         }
     }
 
@@ -349,7 +413,7 @@ impl CircuitCraftApp {
         p.text(
             rect.center() + vec2(0.0, 20.0),
             Align2::CENTER_CENTER,
-            "PCB editor: not yet supported in this build (board model, DRC and Gerber core exist)",
+            self.tr.t("pcb.unsupported"),
             FontId::proportional(14.0),
             DARK.ink,
         );
@@ -366,17 +430,29 @@ impl eframe::App for CircuitCraftApp {
                         .color(DARK.accent),
                 );
                 ui.separator();
-                if icons::button(ui, Icon::Undo, "Undo (edit.undo)").clicked() {
+                if icons::button(
+                    ui,
+                    Icon::Undo,
+                    &format!("{} (edit.undo)", self.t("tool.undo")),
+                )
+                .clicked()
+                {
                     self.exec("edit.undo", json!({}));
                 }
-                if icons::button(ui, Icon::Redo, "Redo (edit.redo)").clicked() {
+                if icons::button(
+                    ui,
+                    Icon::Redo,
+                    &format!("{} (edit.redo)", self.t("tool.redo")),
+                )
+                .clicked()
+                {
                     self.exec("edit.redo", json!({}));
                 }
                 ui.separator();
                 if icons::button(
                     ui,
                     Icon::Resistor,
-                    "Add resistor 1k (schematic.add_component)",
+                    &format!("{} (schematic.add_component)", self.t("tool.add_resistor")),
                 )
                 .clicked()
                 {
@@ -388,7 +464,7 @@ impl eframe::App for CircuitCraftApp {
                 if icons::button(
                     ui,
                     Icon::Capacitor,
-                    "Add capacitor 100n (schematic.add_component)",
+                    &format!("{} (schematic.add_component)", self.t("tool.add_capacitor")),
                 )
                 .clicked()
                 {
@@ -397,16 +473,45 @@ impl eframe::App for CircuitCraftApp {
                         json!({ "kind": "capacitor", "value": "100n" }),
                     );
                 }
-                if icons::button(ui, Icon::Diode, "Add diode (schematic.add_component)").clicked() {
+                if icons::button(
+                    ui,
+                    Icon::Diode,
+                    &format!("{} (schematic.add_component)", self.t("tool.add_diode")),
+                )
+                .clicked()
+                {
                     self.exec("schematic.add_component", json!({ "kind": "diode" }));
                 }
-                if icons::button(ui, Icon::Ground, "Add ground (schematic.add_component)").clicked()
+                if icons::button(
+                    ui,
+                    Icon::Ground,
+                    &format!("{} (schematic.add_component)", self.t("tool.add_ground")),
+                )
+                .clicked()
                 {
                     self.exec("schematic.add_component", json!({ "kind": "ground" }));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let c = if self.mcp.ok { DARK.ok } else { DARK.error };
-                    ui.label(egui::RichText::new(&self.mcp.detail).small());
+                    let mut lang = self.tr.lang();
+                    egui::ComboBox::from_id_salt("language")
+                        .selected_text(lang.native_name())
+                        .show_ui(ui, |ui| {
+                            for l in Lang::ALL {
+                                ui.selectable_value(&mut lang, l, l.native_name());
+                            }
+                        })
+                        .response
+                        .on_hover_text(self.t("lang.label"));
+                    if lang != self.tr.lang() {
+                        self.tr = Catalog::new(lang);
+                    }
+                    ui.separator();
+                    let c = if self.mcp.ready.is_some() {
+                        DARK.ok
+                    } else {
+                        DARK.error
+                    };
+                    ui.label(egui::RichText::new(self.mcp_detail()).small());
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter().circle_filled(r.center(), 4.0, c);
                 });
@@ -418,8 +523,8 @@ impl eframe::App for CircuitCraftApp {
             .default_size(120.0)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong("Simulation");
-                    if ui.button("Operating point").clicked()
+                    ui.strong(self.t("sim.title"));
+                    if ui.button(self.t("sim.op")).clicked()
                         && let Some(v) = self.exec("sim.run_op", json!({}))
                     {
                         self.log.push(LogLine {
@@ -427,13 +532,19 @@ impl eframe::App for CircuitCraftApp {
                             text: v.to_string(),
                         });
                     }
-                    ui.label("tstop (ms)");
+                    ui.label(self.t("sim.tstop"));
                     ui.add(
                         egui::DragValue::new(&mut self.tstop_ms)
                             .range(0.001..=10_000.0)
                             .speed(0.1),
                     );
-                    if icons::button(ui, Icon::Play, "Run transient (sim.run_tran)").clicked() {
+                    if icons::button(
+                        ui,
+                        Icon::Play,
+                        &format!("{} (sim.run_tran)", self.t("sim.run_tran")),
+                    )
+                    .clicked()
+                    {
                         let tstop = self.tstop_ms * 1e-3;
                         if self
                             .exec("sim.run_tran", json!({ "tstop": tstop, "max_points": 2 }))
@@ -442,7 +553,12 @@ impl eframe::App for CircuitCraftApp {
                             self.tab = Tab::Scope;
                         }
                     }
-                    if icons::button(ui, Icon::Bode, "AC sweep 1 Hz - 1 MHz (sim.run_ac)").clicked()
+                    if icons::button(
+                        ui,
+                        Icon::Bode,
+                        &format!("{} (sim.run_ac)", self.t("sim.run_ac")),
+                    )
+                    .clicked()
                         && self
                             .exec(
                                 "sim.run_ac",
@@ -453,7 +569,10 @@ impl eframe::App for CircuitCraftApp {
                         self.tab = Tab::Bode;
                     }
                     ui.separator();
-                    ui.label(format!("revision {}", self.session.revision));
+                    ui.label(self.tr.tf(
+                        "sim.revision",
+                        &[("revision", &self.session.revision.to_string())],
+                    ));
                 });
                 ui.separator();
                 egui::ScrollArea::vertical()
@@ -488,37 +607,47 @@ impl eframe::App for CircuitCraftApp {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::hover());
                     icons::paint(ui.painter(), r, Icon::Agent, DARK.accent);
-                    ui.heading("AI Agent / MCP");
+                    ui.heading(self.t("agent.title"));
                 });
-                let color = if self.mcp.ok { DARK.ok } else { DARK.error };
-                ui.colored_label(color, &self.mcp.detail);
-                ui.label(egui::RichText::new(
-                "External agents connect with:\ncircuitcraft-cli mcp --headless --allow-path DIR",
-            ).monospace().small());
-                ui.separator();
-                ui.label("Command console (same commands as MCP):");
+                let color = if self.mcp.ready.is_some() {
+                    DARK.ok
+                } else {
+                    DARK.error
+                };
+                ui.colored_label(color, self.mcp_detail());
                 ui.label(
-                    egui::RichText::new("e.g. sim.run_tran {\"tstop\": 0.002}")
+                    egui::RichText::new(format!(
+                        "{}\ncircuitcraft-cli mcp --headless --allow-path DIR",
+                        self.t("agent.connect_hint")
+                    ))
+                    .monospace()
+                    .small(),
+                );
+                ui.separator();
+                ui.label(self.t("agent.console"));
+                ui.label(
+                    egui::RichText::new(self.t("agent.console_example"))
                         .small()
                         .color(Color32::GRAY),
                 );
+                let hint = self.t("agent.console_hint");
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.console)
                         .desired_width(f32::INFINITY)
-                        .hint_text("command {json}"),
+                        .hint_text(hint),
                 );
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.run_console();
                     resp.request_focus();
                 }
                 ui.separator();
-                ui.collapsing("Available commands", |ui| {
+                ui.collapsing(self.t("agent.commands"), |ui| {
                     egui::ScrollArea::vertical()
                         .max_height(260.0)
                         .show(ui, |ui| {
                             for c in self.registry.list() {
                                 ui.label(egui::RichText::new(c.id).monospace())
-                                    .on_hover_text(c.summary);
+                                    .on_hover_text(self.tr.tf(&format!("cmd.{}", c.id), &[]));
                             }
                         });
                 });
@@ -527,10 +656,10 @@ impl eframe::App for CircuitCraftApp {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (tab, icon, name) in [
-                    (Tab::Schematic, Icon::Resistor, "Schematic"),
-                    (Tab::Pcb, Icon::Board, "PCB"),
-                    (Tab::Scope, Icon::Scope, "Oscilloscope"),
-                    (Tab::Bode, Icon::Bode, "Bode"),
+                    (Tab::Schematic, Icon::Resistor, self.t("tab.schematic")),
+                    (Tab::Pcb, Icon::Board, self.t("tab.pcb")),
+                    (Tab::Scope, Icon::Scope, self.t("tab.scope")),
+                    (Tab::Bode, Icon::Bode, self.t("tab.bode")),
                 ] {
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
                     icons::paint(
@@ -561,6 +690,7 @@ impl eframe::App for CircuitCraftApp {
 /// `x_labels` (left, right) and unit `y_unit`.
 fn plot_xy(
     ui: &mut egui::Ui,
+    empty_msg: &str,
     xs: &[f64],
     series: &[(String, Vec<f64>)],
     y_unit: &str,
@@ -591,7 +721,7 @@ fn plot_xy(
         p.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "No results yet: run a simulation from the bottom bar",
+            empty_msg,
             FontId::proportional(15.0),
             DARK.ink,
         );
@@ -660,4 +790,43 @@ fn plot_xy(
         axis,
         DARK.ink,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use cc_i18n::{Catalog, Lang};
+
+    /// Every `t("key")` / `tf("key", …)` literal used by the UI must exist in
+    /// every catalog, and every engine command must have a translated summary.
+    #[test]
+    fn ui_keys_and_command_summaries_are_translated() {
+        let src = concat!(include_str!("app.rs"), include_str!("lib.rs"));
+        let mut keys = Vec::new();
+        for marker in ["t(\"", "tf(\n            \"", "tf(\""] {
+            let mut rest = src;
+            while let Some(i) = rest.find(marker) {
+                let after = &rest[i + marker.len()..];
+                if let Some(end) = after.find('"') {
+                    keys.push(after[..end].to_owned());
+                }
+                rest = after;
+            }
+        }
+        keys.retain(|k| k.contains('.') && !k.contains('{'));
+        assert!(keys.len() > 30, "found only {} keys", keys.len());
+        for lang in Lang::ALL {
+            let cat = Catalog::new(lang);
+            for k in &keys {
+                assert!(cat.has(k), "{}: missing UI key {k}", lang.code());
+            }
+            for c in cc_engine::Registry::builtin().list() {
+                assert!(
+                    cat.has(&format!("cmd.{}", c.id)),
+                    "{}: missing cmd.{}",
+                    lang.code(),
+                    c.id
+                );
+            }
+        }
+    }
 }

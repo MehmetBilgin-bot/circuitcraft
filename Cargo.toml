@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/math",
+    "crates/i18n",
     "crates/spice-core",
     "crates/mcu-vsm",
     "crates/pcb-geom",
@@ -16,6 +17,7 @@ members = [
 ]
 default-members = [
     "crates/math",
+    "crates/i18n",
     "crates/spice-core",
     "crates/mcu-vsm",
     "crates/pcb-geom",
@@ -35,6 +37,7 @@ publish = false
 
 [workspace.dependencies]
 cc-math = { path = "crates/math", package = "circuitcraft-math" }
+cc-i18n = { path = "crates/i18n", package = "circuitcraft-i18n" }
 cc-spice-core = { path = "crates/spice-core", package = "circuitcraft-spice-core" }
 cc-mcu-vsm = { path = "crates/mcu-vsm", package = "circuitcraft-mcu-vsm" }
 cc-pcb-geom = { path = "crates/pcb-geom", package = "circuitcraft-pcb-geom" }
@@ -52,6 +55,7 @@ eframe = { version = "0.38", default-features = false, features = ["wgpu", "defa
 egui = "0.38"
 wasm-bindgen-futures = "0.4"
 web-sys = "0.3"
+sys-locale = "0.3"
 log = "0.4"
 base64 = "0.23"
 

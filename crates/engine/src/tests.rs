@@ -283,3 +283,38 @@ fn diode_dc_ac_and_set_value() {
         assert!(reg.call(&mut s, cmd, &p).is_err(), "{cmd} {p}");
     }
 }
+
+/// The scripts used by the student guide (docs/tr/BASLANGIC.md) must keep
+/// working and keep producing the numbers quoted there.
+#[test]
+fn guide_example_scripts_run_and_match_the_guide() {
+    let reg = Registry::builtin();
+
+    let mut s = Session::default();
+    let rect: Value = serde_json::from_str(include_str!(
+        "../../../examples/scripts/half_wave_rectifier.json"
+    ))
+    .unwrap();
+    let out = reg.batch(&mut s, &rect).unwrap();
+    let tran = out["results"].as_array().unwrap().last().unwrap().clone();
+    let v: Vec<f64> = tran["signals"]["v(out)"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap())
+        .collect();
+    let peak = v.iter().copied().fold(f64::MIN, f64::max);
+    let low = v.iter().skip(1).copied().fold(f64::MAX, f64::min);
+    assert!((9.1..9.4).contains(&peak), "peak {peak}");
+    assert!((7.9..8.1).contains(&low), "valley {low}");
+
+    let mut s = Session::default();
+    let ac: Value =
+        serde_json::from_str(include_str!("../../../examples/scripts/rc_lowpass_ac.json")).unwrap();
+    let out = reg.batch(&mut s, &ac).unwrap();
+    let r = out["results"].as_array().unwrap().last().unwrap().clone();
+    let db = r["signals"]["v(out)"]["mag_db"][1].as_f64().unwrap();
+    let ph = r["signals"]["v(out)"]["phase_deg"][1].as_f64().unwrap();
+    assert!((db + 1.445).abs() < 0.01, "{db}");
+    assert!((ph + 32.14).abs() < 0.05, "{ph}");
+}

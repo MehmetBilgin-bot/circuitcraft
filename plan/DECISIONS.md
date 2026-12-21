@@ -50,3 +50,15 @@ are reversible; anything that changes the product's goal goes to the owner.
   GMIN across the junction, junction-voltage limiting (Nagel 1975), gmin
   stepping then source stepping for the operating point. RS, CJO, TT, BV are
   "not yet supported" and rejected by the netlist parser.
+
+## D9. UI translations — in-house `key = value` catalogs (round 3)
+* Plain-text catalogs in `crates/i18n/locales/`, embedded with `include_str!`,
+  owned by the app (`Catalog`, no global state), English then key fallback.
+  No Fluent/gettext dependency: our needs are simple `{name}` placeholders and
+  two languages; tests enforce key and placeholder parity.
+* Language: `CIRCUITCRAFT_LANG`, `LC_ALL`, `LC_MESSAGES`, `LANG`, then the OS
+  locale (`sys-locale`, MIT OR Apache-2.0) or the browser `navigator.language`;
+  user can switch at runtime. Choice is not persisted yet.
+* Engine error *details* stay English (they are also the MCP/agent contract);
+  only the category is translated in the UI.
+* Reverse: swap the catalog backend for Fluent if plural rules become needed.

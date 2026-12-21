@@ -1,10 +1,11 @@
 # Status
 
-Last updated: 2026-12-20 — round 2 (diode + Newton-Raphson, .ac, new commands, CI).
+Last updated: 2026-12-21 — round 3 (Turkish language support, student guide).
 
 | Unit | State | Owner | Notes |
 |------|-------|-------|-------|
-| [workspace](units/workspace.md) | done | — | 12 crates, xtask gates, agent docs |
+| [workspace](units/workspace.md) | done | — | 13 crates, xtask gates, agent docs |
+| i18n | done | — | `en` + `tr` catalogs, key/placeholder parity tests |
 | [math](units/math.md) | slice | — | units, `Nm`, dense LU; sparse LU pending |
 | [spice-core](units/spice-core.md) | slice | — | R/C/L/V/I/D, Newton-Raphson, `.op` `.dc` `.tran` `.ac`; 9 ngspice goldens |
 | [mcu-vsm](units/mcu-vsm.md) | interfaces | — | traits, scheduler, Intel HEX, AVR NOP/RJMP only |
@@ -12,9 +13,12 @@ Last updated: 2026-12-20 — round 2 (diode + Newton-Raphson, .ac, new commands,
 | [doc](units/doc.md) | slice | — | schematic model, nets, JSON format v1, history |
 | [engine](units/engine.md) | slice | — | 19 commands, schemas, undo/redo, batch, capture (schematic/scope/bode) |
 | [mcp](units/mcp.md) | slice | — | 11 tools, sandbox; `run_script` unsupported |
-| [ui](units/ui.md) | slice | — | tree, schematic, scope, Bode, MCP status, console |
+| [ui](units/ui.md) | slice | — | tree, schematic, scope, Bode, MCP status, console; EN/TR |
 | [web](units/web.md) | compiles | — | wasm32 check passes; bundling not set up |
 
 ## Architecture decisions
 Defaults for the round-1 open questions are recorded with reasons and
-reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D8).
+reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D9).
+
+## Docs for students
+[docs/tr/BASLANGIC.md](../docs/tr/BASLANGIC.md) — Turkish getting-started guide; its example scripts are regression-tested (`guide_example_scripts_run_and_match_the_guide`).

@@ -1,0 +1,15 @@
+[
+  {"command": "document.new", "params": {}},
+  {"command": "schematic.add_component", "params": {"kind": "voltage_source", "ref": "V1", "source": {"type": "sine", "offset": 0, "amplitude": 10, "freq": 50, "delay": 0, "damping": 0}}},
+  {"command": "schematic.add_component", "params": {"kind": "diode", "ref": "D1", "params": {"is": 1e-14, "n": 1}}},
+  {"command": "schematic.add_component", "params": {"kind": "capacitor", "ref": "C1", "value": "100u"}},
+  {"command": "schematic.add_component", "params": {"kind": "resistor", "ref": "R1", "value": "1k"}},
+  {"command": "schematic.add_component", "params": {"kind": "ground", "ref": "GND1"}},
+  {"command": "schematic.connect", "params": {"a": "V1.1", "b": "D1.1", "net": "in"}},
+  {"command": "schematic.connect", "params": {"a": "D1.2", "b": "C1.1", "net": "out"}},
+  {"command": "schematic.connect", "params": {"a": "C1.1", "b": "R1.1"}},
+  {"command": "schematic.connect", "params": {"a": "V1.2", "b": "GND1.1"}},
+  {"command": "schematic.connect", "params": {"a": "C1.2", "b": "GND1.1"}},
+  {"command": "schematic.connect", "params": {"a": "R1.2", "b": "GND1.1"}},
+  {"command": "sim.run_tran", "params": {"tstop": 0.04, "tstep": 1e-5, "max_points": 9, "signals": ["v(in)", "v(out)"]}}
+]

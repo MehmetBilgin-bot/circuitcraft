@@ -1,0 +1,13 @@
+[package]
+name = "circuitcraft-i18n"
+description = "Translation catalogs (English, Turkish) for CircuitCraft user interfaces."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

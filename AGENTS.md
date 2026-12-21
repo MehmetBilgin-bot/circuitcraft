@@ -47,13 +47,14 @@ Code, comments, commit messages and technical docs are written in English.
 | Layer | Crate | May depend on |
 |------:|-------|---------------|
 | 0 | `crates/math` — units, fixed-point `Nm`, linear algebra, 2D geometry | — |
-| 1 | `crates/spice-core` — MNA `.op/.dc/.tran` (`.ac` planned) | math |
+| 0 | `crates/i18n` — UI message catalogs (`en`, `tr`), no dependencies | — |
+| 1 | `crates/spice-core` — MNA `.op/.dc/.tran/.ac` | math |
 | 1 | `crates/mcu-vsm` — `ClockedDevice`, `PinBus`, analog/digital bridge, AVR → Cortex-M | — |
 | 1 | `crates/pcb-geom` — symbols, footprints, traces, pours, stackup, DRC/ERC, Gerber | math |
 | 2 | `crates/doc` — document model, nets, history (no commands, no UI) | math, pcb-geom |
 | 3 | `crates/engine` — command registry, schemas, undo/redo, headless capture | layers 0–2 |
 | 4 | `crates/mcp` — JSON-RPC 2.0 MCP server | engine |
-| 5 | `crates/ui-egui` — egui + wgpu UI, theme tokens, code-drawn icons | engine, mcp, pcb-geom |
+| 5 | `crates/ui-egui` — egui + wgpu UI, theme tokens, code-drawn icons | engine, mcp, pcb-geom, i18n |
 | 6 | `apps/circuitcraft`, `apps/circuitcraft-web` | ui-egui |
 | 6 | `apps/circuitcraft-cli` | engine, mcp |
 
@@ -86,6 +87,7 @@ in your hand-off note.
 | PCB, DRC/ERC, Gerber | `plan/units/pcb-geom.md` | same |
 | MCP tools / agent workflows | `skills/*.md`, `crates/mcp/src/tools.rs` | `plan/units/mcp.md` |
 | UI | `crates/ui-egui/src/theme.rs`, `icons.rs` | `plan/units/ui.md` |
+| UI text / translations | `crates/i18n/locales/*.txt` | every locale file, `docs/tr/` if user-facing steps change |
 
 ## 5. Working conventions
 
@@ -94,6 +96,10 @@ in your hand-off note.
 * Parallel agents take one `plan/units/*.md` unit each, claim it in
   `plan/STATUS.md`, and leave a hand-off note (what changed, gate output,
   open questions) when they stop.
+* **Every user-visible UI string goes through `cc_i18n::Catalog`** (`self.t("key")`
+  / `tf`). Add the key to *every* file in `crates/i18n/locales/`; tests fail on
+  missing keys, missing `cmd.<id>` summaries and mismatched `{placeholders}`.
+  Command ids, JSON field names, units and engine error details stay English.
 * Prefer returning `Result` with context over logging and continuing.
 * New file formats are implemented from public specifications only; cite the
   specification in the module doc comment and in `ATTRIBUTION.md`.

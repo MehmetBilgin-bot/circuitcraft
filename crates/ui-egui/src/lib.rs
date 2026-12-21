@@ -9,4 +9,5 @@ mod app;
 pub mod icons;
 pub mod theme;
 
-pub use app::CircuitCraftApp;
+pub use app::{CircuitCraftApp, detect_language};
+pub use cc_i18n::Lang;

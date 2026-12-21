@@ -1,0 +1,4 @@
+[
+  {"command": "document.load_example", "params": {"name": "rc_lowpass"}},
+  {"command": "sim.run_ac", "params": {"fstart": 10, "fstop": 100000, "points": 1, "signals": ["v(out)"]}}
+]
