@@ -104,3 +104,16 @@ are reversible; anything that changes the product's goal goes to the owner.
   licences, the Turkish guide and example scripts. Release Windows builds use
   the GUI subsystem (no console). Reverse: add signing/notarisation or
   installers (MSI/DMG) when a signing identity exists.
+
+## D14. Transient device currents and beginner hints (round 8)
+* `.tran` records resistor/diode currents from node voltages and capacitor
+  currents from the companion-model state, so `i(c1)` matches what the
+  integrator used. Verified against ngspice `@dev[i]` vectors
+  (`* golden-currents:` / `* golden-itol:` in golden netlists). `.ac` device
+  currents stay unsupported for now.
+* Error details stay English (AGENTS.md); instead, recognised mistakes carry
+  a stable `Diagnosis` id + subject (`EngineError::hint`, `hint` in JSON
+  errors), translated in the UI as `hint.<id>`. A missing ground is now
+  reported before simulation instead of as a singular matrix.
+* `SpiceError::Singular { unknown }` replaces the formatted
+  `InvalidCircuit` text for singular matrices (same message).

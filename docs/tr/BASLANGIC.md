@@ -107,6 +107,15 @@ v(out)(t) = 5 · (1 − e^(−t/τ))
 formülüyle yükselir; t = 1 ms anında yaklaşık **3,16 V** (son değerin %63'ü),
 t = 5 ms anında ise yaklaşık **4,97 V** olur.
 
+**Akımı görmek:** osiloskobun üstündeki **Göster** satırında **Akımlar**'ı
+seçin. i(c1) kondansatörün, i(r1) direncin akımıdır; seri bağlı oldukları
+için iki eğri üst üste çakışır. Akım ilk anda 5 V / 1 kΩ = **5 mA** ile
+başlar ve i(t) = 5 mA · e^(−t/τ) formülüyle azalır: t = 1 ms'de yaklaşık
+**1,84 mA**. i(v1) aynı büyüklüktedir ama işareti eksidir, çünkü kaynak
+devreye güç verir (SPICE kuralı).
+
+![Osiloskopta akımlar](../screenshots/desktop-tr-scope-currents.png)
+
 **Soru:** R1'i 2 kΩ yaparsanız 1 ms anındaki gerilim ne olur? Şemada R1'e
 tıklayın, sol alttaki **Özellikler** panelinde **Değer** kutusuna `2k` yazıp
 Enter'a basın ve simülasyonu tekrarlayın. Aynı işi konsoldan da yapabilirsiniz:
@@ -258,7 +267,22 @@ GND1 ...) eklenme sırasına göre kendiliğinden verilir.
 
 **Kullanılabilir komutlar** başlığını açınca tüm komutlar Türkçe
 açıklamalarıyla listelenir. Hatalı komutlarda hata türü Türkçe gösterilir
-(örneğin "geçersiz parametre"); ayrıntı metni şimdilik İngilizcedir.
+(örneğin "geçersiz parametre"); ayrıntı metni İngilizcedir.
+
+### Hata ipuçları
+
+Sık yapılan hatalarda kırmızı hata satırının altına sarı renkte Türkçe bir
+**İpucu** satırı eklenir:
+
+| Durum | İpucu ne söyler? |
+|---|---|
+| Şemada toprak (GND) yok | Toprak ekleyip devreye bağlayın |
+| Bir pin boşta | Hangi pinin (örneğin R1.1) bağlanmadığını |
+| Değer yazılmamış veya okunamıyor (`abc`) | Doğru yazım örnekleri: 4.7k, 100n, 2m |
+| Paralel iki gerilim kaynağı, boşta kalan düğüm | Devrenin nerede çözülemediğini |
+| Simülasyon kararlı sonuca ulaşamadı | Değerleri ve zaman adımını kontrol etmeyi |
+
+![Hata ipucu](../screenshots/desktop-tr-hint.png)
 
 ## 10. Bilinen sınırlamalar (bu sürüm)
 
