@@ -195,6 +195,9 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
             let phase = comp.params.get("ac_phase").copied().unwrap_or(0.0);
             c.set_ac(&comp.reference, *mag, phase)?;
         }
+        if let Some(ic) = comp.params.get("ic") {
+            c.set_ic(&comp.reference, *ic)?;
+        }
     }
     Ok(c)
 }

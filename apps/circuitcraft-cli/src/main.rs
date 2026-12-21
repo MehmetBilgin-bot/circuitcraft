@@ -38,6 +38,7 @@ struct Source {
 #[derive(Clone, Copy, ValueEnum)]
 enum Example {
     RcLowpass,
+    RcDischarge,
     VoltageDivider,
     LedResistor,
     HalfWaveRectifier,
@@ -51,6 +52,7 @@ impl Example {
     fn name(self) -> &'static str {
         match self {
             Self::RcLowpass => "rc_lowpass",
+            Self::RcDischarge => "rc_discharge",
             Self::VoltageDivider => "voltage_divider",
             Self::LedResistor => "led_resistor",
             Self::HalfWaveRectifier => "half_wave_rectifier",
@@ -102,6 +104,10 @@ enum Cmd {
         /// Transient max step in seconds (default tstop/1000).
         #[arg(long)]
         tstep: Option<f64>,
+        /// Start the transient from the parts' initial conditions (`ic`)
+        /// instead of the operating point (SPICE `uic`).
+        #[arg(long)]
+        uic: bool,
         #[arg(long, default_value_t = 200)]
         max_points: u64,
         /// Restrict output to these signals (repeatable).
@@ -128,6 +134,9 @@ enum Cmd {
         /// Transient stop time used for the scope view.
         #[arg(long, default_value_t = 5e-3)]
         tstop: f64,
+        /// Scope view: start from initial conditions (SPICE `uic`).
+        #[arg(long)]
+        uic: bool,
     },
     /// Serve the MCP protocol on stdin/stdout.
     Mcp {
@@ -237,6 +246,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
             analysis,
             tstop,
             tstep,
+            uic,
             max_points,
             signals,
         } => {
@@ -245,7 +255,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
             let result = if analysis == Analysis::Op {
                 reg.call(&mut s, "sim.run_op", &json!({}))?
             } else {
-                let mut p = json!({ "tstop": tstop, "max_points": max_points });
+                let mut p = json!({ "tstop": tstop, "max_points": max_points, "uic": uic });
                 if let Some(t) = tstep
                     && let Some(m) = p.as_object_mut()
                 {
@@ -283,13 +293,18 @@ fn run(cli: Cli) -> Result<(), CliError> {
             width,
             height,
             tstop,
+            uic,
         } => {
             load(&reg, &mut s, &source)?;
             require_design(&s)?;
             let view = match view {
                 View::Schematic => "schematic",
                 View::Scope => {
-                    reg.call(&mut s, "sim.run_tran", &json!({ "tstop": tstop }))?;
+                    reg.call(
+                        &mut s,
+                        "sim.run_tran",
+                        &json!({ "tstop": tstop, "uic": uic }),
+                    )?;
                     "scope"
                 }
             };

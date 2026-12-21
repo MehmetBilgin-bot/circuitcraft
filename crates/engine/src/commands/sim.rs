@@ -7,6 +7,7 @@ use cc_spice_core::{
     run_tran,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// Points returned by default; full-resolution data stays in the session.
 pub const DEFAULT_MAX_POINTS: usize = 2_000;
@@ -31,7 +32,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "sim.run_tran",
             category: "simulation",
-            summary: "Transient analysis (.tran) from the operating point; returns time and signals v(net)/i(element).",
+            summary: "Transient analysis (.tran) from the operating point, or from initial conditions with uic; returns time and signals v(net)/i(element).",
             mutates: false,
             input_schema: json!({
                 "type": "object",
@@ -42,6 +43,11 @@ pub fn specs() -> Vec<CommandSpec> {
                     "reltol": { "type": "number", "minimum": 1e-9, "maximum": 0.1,
                                 "description": "Relative tolerance of the time-step error control (default 1e-3, as SPICE reltol); smaller is more accurate and slower" },
                     "method": { "type": "string", "enum": ["trapezoidal", "backward_euler"] },
+                    "uic": { "type": "boolean",
+                             "description": "Use initial conditions (SPICE uic): skip the operating point and start capacitors/inductors from their ic parameter (V / A), else from the ic node voltages, else 0 (default false)" },
+                    "ic": { "type": "object", "maxProperties": MAX_IC_NETS,
+                            "additionalProperties": { "type": "number" },
+                            "description": "Initial net voltages (SPICE .ic), net name → volts. Without uic they hold the nets during the operating point and are released at t = 0" },
                     "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256,
                                  "description": "Subset of signals to return (default all)" },
                     "max_points": { "type": "integer", "minimum": 2, "maximum": 1000000,
@@ -140,6 +146,13 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
                 .ok_or_else(|| EngineError::InvalidParams("reltol must be a number".into()))?,
         ),
     };
+    let uic = match p.get("uic") {
+        None | Some(Value::Null) => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| EngineError::InvalidParams("uic must be true or false".into()))?,
+    };
+    let ic = ic_param(p)?;
     let max_points = p
         .get("max_points")
         .and_then(Value::as_u64)
@@ -153,6 +166,8 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
             tstop,
             method,
             reltol,
+            uic,
+            ic,
         },
     )?;
     let wanted: Option<Vec<String>> = p.get("signals").and_then(Value::as_array).map(|a| {
@@ -171,6 +186,47 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let out = decimated(&result, wanted.as_deref(), max_points);
     s.last_tran = Some(result);
+    Ok(out)
+}
+
+/// Most nets `sim.run_tran` accepts in `ic`.
+const MAX_IC_NETS: usize = 1024;
+
+/// Parses the `ic` object (net name → volts) of `sim.run_tran`. Net names
+/// are matched case-insensitively, like everywhere in the simulator.
+fn ic_param(p: &Value) -> Result<BTreeMap<String, f64>> {
+    let map = match p.get("ic") {
+        None | Some(Value::Null) => return Ok(BTreeMap::new()),
+        Some(Value::Object(map)) => map,
+        Some(_) => {
+            return Err(EngineError::InvalidParams(
+                "ic must be an object of net name → volts".into(),
+            ));
+        }
+    };
+    if map.len() > MAX_IC_NETS {
+        return Err(EngineError::InvalidParams(format!(
+            "ic sets {} nets; at most {MAX_IC_NETS} are allowed",
+            map.len()
+        )));
+    }
+    let mut out = BTreeMap::new();
+    for (net, v) in map {
+        if net.is_empty() || net.len() > 80 {
+            return Err(EngineError::InvalidParams(format!(
+                "ic: net name {net:?} must be 1–80 characters"
+            )));
+        }
+        let volts = v
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| EngineError::InvalidParams(format!("ic.{net} must be a number")))?;
+        if out.insert(net.to_ascii_lowercase(), volts).is_some() {
+            return Err(EngineError::InvalidParams(format!(
+                "ic names net {net:?} twice (net names ignore case)"
+            )));
+        }
+    }
     Ok(out)
 }
 

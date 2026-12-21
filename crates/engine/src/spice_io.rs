@@ -12,7 +12,7 @@ use crate::convert::to_circuit;
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use cc_spice_core::netlist::{self, Directive};
-use cc_spice_core::{AcSweep, ElementKind, NodeId, Waveform};
+use cc_spice_core::{AcSweep, Circuit, ElementKind, NodeId, Waveform};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,13 +72,36 @@ fn number(v: f64) -> String {
 }
 
 /// Suggested engine call for a netlist analysis card.
+/// Voltage across a capacitor from `.ic` node values (unset nodes count as
+/// 0 V), or `None` when neither node has one.
+fn capacitor_ic(c: &Circuit, ic: &BTreeMap<String, f64>, nodes: (NodeId, NodeId)) -> Option<f64> {
+    let at = |n: NodeId| {
+        ic.iter()
+            .find(|(name, _)| n != NodeId::GROUND && c.find_node(name) == Some(n))
+            .map(|(_, v)| *v)
+    };
+    let (p, n) = (at(nodes.0), at(nodes.1));
+    (p.is_some() || n.is_some()).then(|| p.unwrap_or(0.0) - n.unwrap_or(0.0))
+}
+
 fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
     match d {
         Directive::Op => json!({ "command": "sim.run_op", "params": {} }),
         Directive::Tran(t) => {
             let mut params = json!({ "tstop": t.tstop, "tstep": t.tstep });
-            if let (Some(r), Some(o)) = (t.reltol, params.as_object_mut()) {
-                o.insert("reltol".into(), json!(r));
+            if let Some(o) = params.as_object_mut() {
+                if let Some(r) = t.reltol {
+                    o.insert("reltol".into(), json!(r));
+                }
+                if t.uic {
+                    o.insert("uic".into(), json!(true));
+                }
+                if !t.ic.is_empty() {
+                    // Imported nets are labelled with `ident(node)`.
+                    let ic: serde_json::Map<String, Value> =
+                        t.ic.iter().map(|(n, v)| (ident(n), json!(v))).collect();
+                    o.insert("ic".into(), Value::Object(ic));
+                }
             }
             json!({ "command": "sim.run_tran", "params": params })
         }
@@ -122,6 +145,14 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
         title.trim()
     });
     let sch = &mut doc.schematic;
+
+    // Under `uic`, `.ic` node values only set the starting voltage of
+    // capacitors without `IC=`: fold them into those capacitors so the
+    // document reproduces the deck on its own.
+    let uic_node_ic = match deck.analyses.first() {
+        Some(Directive::Tran(t)) if t.uic && !t.ic.is_empty() => Some(&t.ic),
+        _ => None,
+    };
 
     // Components, laid out on a grid (8 per row).
     let mut refs: BTreeMap<String, String> = BTreeMap::new();
@@ -168,6 +199,14 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
             ElementKind::Diode { model } => {
                 sch.set_param(&r, "is", Some(model.is))?;
                 sch.set_param(&r, "n", Some(model.n))?;
+            }
+            ElementKind::Capacitor { .. } | ElementKind::Inductor { .. } => {
+                let ic = e.ic.or_else(|| {
+                    matches!(e.kind, ElementKind::Capacitor { .. })
+                        .then(|| uic_node_ic.and_then(|ic| capacitor_ic(c, ic, e.nodes)))
+                        .flatten()
+                });
+                sch.set_param(&r, "ic", ic)?;
             }
             ElementKind::VoltageSource { .. } | ElementKind::CurrentSource { .. } => {
                 if let Some(ac) = e.ac {

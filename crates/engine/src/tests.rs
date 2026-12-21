@@ -124,6 +124,111 @@ fn tran_reltol_trades_points_for_accuracy() {
 }
 
 #[test]
+fn tran_initial_conditions_via_commands() {
+    // The RC fixture with the capacitor precharged to 4 V and the source
+    // held at 0 V for the first 1 ms.
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    build_rc(&reg, &mut s);
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "V1", "source": { "type": "pulse", "v1": 0, "v2": 5, "delay": 1e-3,
+                 "rise": 1e-9, "fall": 1e-9, "width": 1, "period": 0 },
+                 "params": { "ac_mag": null } }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "C1", "params": { "ic": 4 } }),
+    )
+    .unwrap();
+    let v_out = |s: &mut Session, extra: Value, t: f64| {
+        let mut p = json!({ "tstop": 1e-3, "tstep": 1e-5, "max_points": 1_000_000 });
+        if let (Some(o), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+            o.extend(e.clone());
+        }
+        let r = reg.call(s, "sim.run_tran", &p).unwrap();
+        interp(&floats(&r["time"]), &floats(&r["signals"]["v(out)"]), t)
+    };
+    // Without uic the operating point empties the capacitor; ic is ignored.
+    assert!(v_out(&mut s, json!({}), 0.0).abs() < 1e-9);
+    // With uic it starts at 4 V and discharges through R1 into the source.
+    for t in [0.0, 5e-4, 1e-3] {
+        let expected = 4.0 * (-t / 1e-3_f64).exp();
+        let got = v_out(&mut s, json!({ "uic": true }), t);
+        assert!(
+            (got - expected).abs() < 5e-3,
+            "uic t={t}: {got} vs {expected}"
+        );
+    }
+    // .ic on the net holds it during the operating point (names ignore case).
+    let got = v_out(&mut s, json!({ "ic": { "OUT": 2.5 } }), 0.0);
+    assert!((got - 2.5).abs() < 1e-5, "{got}");
+    // The component ic wins over the net value under uic.
+    let got = v_out(&mut s, json!({ "uic": true, "ic": { "out": 2.5 } }), 0.0);
+    assert!((got - 4.0).abs() < 1e-5, "{got}");
+    // A SPICE round trip keeps IC= and suggests uic + .ic.
+    let deck = reg
+        .call(&mut s, "document.export_spice", &json!({}))
+        .unwrap();
+    let deck = deck["netlist"].as_str().unwrap();
+    assert!(deck.to_ascii_lowercase().contains("ic=4"), "{deck}");
+    let out = reg
+        .call(
+            &mut s,
+            "document.import_spice",
+            &json!({ "netlist": "rc\nV1 in 0 5\nR1 in out 1k\nC1 out 0 1u IC=3\n.ic v(out)=1\n.tran 10u 1m uic\n.end\n" }),
+        )
+        .unwrap();
+    let params = &out["suggested_analysis"]["params"];
+    assert_eq!(params["uic"], json!(true), "{out}");
+    assert_eq!(params["ic"], json!({ "out": 1.0 }), "{out}");
+    let doc = reg.call(&mut s, "document.export", &json!({})).unwrap();
+    let doc: Value = serde_json::from_str(doc["json"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        doc["schematic"]["components"]["C1"]["params"]["ic"],
+        json!(3.0),
+        "{doc}"
+    );
+    // Under uic, .ic node values become the ic of capacitors without IC=,
+    // so the document alone reproduces the deck.
+    reg.call(
+        &mut s,
+        "document.import_spice",
+        &json!({ "netlist": "rc\nR1 a b 1k\nC1 a b 1u\nC2 b 0 1u\nC3 a 0 1u IC=7\n.ic v(a)=5 v(b)=2\n.tran 10u 1m uic\n.end\n" }),
+    )
+    .unwrap();
+    let doc = reg.call(&mut s, "document.export", &json!({})).unwrap();
+    let doc: Value = serde_json::from_str(doc["json"].as_str().unwrap()).unwrap();
+    let ic = |r: &str| doc["schematic"]["components"][r]["params"]["ic"].clone();
+    assert_eq!(
+        (ic("C1"), ic("C2"), ic("C3")),
+        (json!(3.0), json!(2.0), json!(7.0))
+    );
+    // Hostile input is rejected with a clear error.
+    for bad in [
+        json!({ "tstop": 1e-3, "uic": "yes" }),
+        json!({ "tstop": 1e-3, "ic": [1, 2] }),
+        json!({ "tstop": 1e-3, "ic": { "out": "high" } }),
+        json!({ "tstop": 1e-3, "ic": { "out": 1, "OUT": 2 } }),
+        json!({ "tstop": 1e-3, "ic": { "nowhere": 1 } }),
+        json!({ "tstop": 1e-3, "ic": { "": 1 } }),
+    ] {
+        assert!(reg.call(&mut s, "sim.run_tran", &bad).is_err(), "{bad}");
+    }
+    assert!(
+        reg.call(
+            &mut s,
+            "schematic.set_value",
+            &json!({ "ref": "R1", "params": { "ic": 1 } })
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn matches_example_document() {
     let reg = Registry::builtin();
     let mut a = Session::new();
@@ -577,6 +682,7 @@ fn examples_match_ngspice_goldens() {
 
     for (example, golden_name, x_key) in [
         ("rc_lowpass", None, "time"),
+        ("rc_discharge", Some("cap_discharge_uic"), "time"),
         ("voltage_divider", None, ""),
         ("led_resistor", None, ""),
         ("half_wave_rectifier", Some("rectifier"), "time"),

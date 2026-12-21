@@ -11,8 +11,9 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 8] = [
     "rc_lowpass",
+    "rc_discharge",
     "voltage_divider",
     "led_resistor",
     "half_wave_rectifier",
@@ -35,6 +36,11 @@ pub fn info(name: &str) -> Option<Info> {
             "RC low-pass example",
             "sim.run_tran",
             json!({ "tstop": 0.005 }),
+        ),
+        "rc_discharge" => (
+            "Charged capacitor discharging (initial condition, UIC)",
+            "sim.run_tran",
+            json!({ "tstop": 0.005, "tstep": 2e-5, "uic": true }),
         ),
         "voltage_divider" => ("Voltage divider", "sim.run_op", json!({})),
         "led_resistor" => ("LED with series resistor", "sim.run_op", json!({})),
@@ -140,6 +146,17 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("R1.2", "C1.1", Some("out"))?
                 .wire("C1.2", "GND1.1", None)?
                 .wire("V1.2", "GND1.1", None)?;
+        }
+        "rc_discharge" => {
+            // C1 starts at 5 V (ic) and empties through R1: no source and no
+            // operating point, so the run uses uic.
+            b.part(K::Capacitor, "C1", Some("1u"), None, (0.0, 0.0), 0)?
+                .param("C1", "ic", 5.0)?
+                .part(K::Resistor, "R1", Some("1k"), None, (10.0, 0.0), 0)?
+                .part(K::Ground, "GND1", None, None, (5.0, 8.0), 0)?
+                .wire("C1.1", "R1.1", Some("out"))?
+                .wire("C1.2", "GND1.1", None)?
+                .wire("R1.2", "GND1.1", None)?;
         }
         "voltage_divider" => {
             b.part(

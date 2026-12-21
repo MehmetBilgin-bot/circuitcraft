@@ -26,12 +26,14 @@ pub fn source_schema() -> Value {
 pub fn params_schema() -> Value {
     json!({
         "type": "object",
-        "description": "Numeric parameters: diode/LED {is (A), n}; op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac",
+        "description": "Numeric parameters: diode/LED {is (A), n}; op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic",
         "properties": {
             "is": { "type": "number", "exclusiveMinimum": 0 },
             "n": { "type": "number", "minimum": 0.1, "maximum": 100 },
+            "gain": { "type": "number" },
             "ac_mag": { "type": "number" },
-            "ac_phase": { "type": "number" }
+            "ac_phase": { "type": "number" },
+            "ic": { "type": "number" }
         },
         "additionalProperties": false
     })
@@ -91,7 +93,9 @@ pub fn specs() -> Vec<CommandSpec> {
                         "type": "object",
                         "properties": {
                             "is": { "type": ["number", "null"] }, "n": { "type": ["number", "null"] },
-                            "ac_mag": { "type": ["number", "null"] }, "ac_phase": { "type": ["number", "null"] }
+                            "gain": { "type": ["number", "null"] },
+                            "ac_mag": { "type": ["number", "null"] }, "ac_phase": { "type": ["number", "null"] },
+                            "ic": { "type": ["number", "null"] }
                         },
                         "additionalProperties": false
                     }

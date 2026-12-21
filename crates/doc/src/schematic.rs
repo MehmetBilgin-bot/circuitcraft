@@ -111,6 +111,8 @@ impl ComponentKind {
             Self::Diode | Self::Led => &["is", "n"],
             Self::OpAmp => &["gain"],
             Self::VoltageSource | Self::CurrentSource => &["ac_mag", "ac_phase"],
+            // Initial voltage (V) / current (A) for a `uic` transient.
+            Self::Capacitor | Self::Inductor => &["ic"],
             _ => &[],
         }
     }
