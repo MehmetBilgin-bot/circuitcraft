@@ -1,0 +1,11 @@
+Inverting amplifier with a finite-gain op-amp (E source), sine input
+* golden-tol: 5e-4
+* (purely resistive: the error is linear interpolation of our 5 us samples onto
+* ngspice time points, h^2/8 * |v''| ~ 3e-4 V for a 2.35 V, 1 kHz sine)
+V1 in 0 SIN(0 0.5 1k)
+R1 in inv 10k
+R2 inv out 47k
+E1 out 0 0 inv 1e5
+RL out 0 2k
+.tran 5u 2m 0 5u
+.end

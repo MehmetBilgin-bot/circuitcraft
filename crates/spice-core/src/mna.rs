@@ -23,6 +23,8 @@ pub struct Layout {
     pub nodes: usize,
     /// Branch index (into the unknown vector) per element, if any.
     pub branch: Vec<Option<usize>>,
+    /// Branch index of the controlling element of `F`/`H` sources.
+    pub ctrl_branch: Vec<Option<usize>>,
     pub size: usize,
 }
 
@@ -42,10 +44,20 @@ impl Layout {
                     None
                 }
             })
+            .collect::<Vec<_>>();
+        let ctrl_branch = c
+            .elements()
+            .iter()
+            .map(|e| {
+                let name = e.kind.ctrl_element()?.trim().to_ascii_lowercase();
+                let ci = c.elements().iter().position(|x| x.name == name)?;
+                branch.get(ci).copied().flatten()
+            })
             .collect();
         Self {
             nodes,
             branch,
+            ctrl_branch,
             size: next,
         }
     }
@@ -142,6 +154,49 @@ fn stamp_branch<T: Scalar + From<f64>>(
         m.add(k, b, minus)?;
     }
     Ok(())
+}
+
+/// Stamps the linear controlled sources (`E`, `G`, `F`, `H`) of element
+/// `ei`; returns false for other kinds.
+fn stamp_controlled<T: Scalar + From<f64>>(
+    m: &mut SparseBuilder<T>,
+    layout: &Layout,
+    ei: usize,
+    kind: &ElementKind,
+    (a, b): (Option<usize>, Option<usize>),
+) -> Result<bool> {
+    let branch = layout.branch.get(ei).copied().flatten();
+    let ctrl_branch = layout.ctrl_branch.get(ei).copied().flatten();
+    let add = |m: &mut SparseBuilder<T>, r: Option<usize>, c: Option<usize>, v: f64| match (r, c) {
+        (Some(r), Some(c)) => m.add(r, c, T::from(v)),
+        _ => Ok(()),
+    };
+    match kind {
+        ElementKind::Vcvs { gain, ctrl } => {
+            let Some(k) = branch else { return Ok(true) };
+            stamp_branch(m, a, b, k)?;
+            add(m, Some(k), idx(ctrl.0), -gain)?;
+            add(m, Some(k), idx(ctrl.1), *gain)?;
+        }
+        ElementKind::Vccs { gm, ctrl } => {
+            let (cp, cn) = (idx(ctrl.0), idx(ctrl.1));
+            add(m, a, cp, *gm)?;
+            add(m, a, cn, -gm)?;
+            add(m, b, cp, -gm)?;
+            add(m, b, cn, *gm)?;
+        }
+        ElementKind::Cccs { gain, .. } => {
+            add(m, a, ctrl_branch, *gain)?;
+            add(m, b, ctrl_branch, -gain)?;
+        }
+        ElementKind::Ccvs { r, .. } => {
+            let Some(k) = branch else { return Ok(true) };
+            stamp_branch(m, a, b, k)?;
+            add(m, Some(k), ctrl_branch, -r)?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// Companion-model coefficients `(geq, ieq)` for a capacitor.
@@ -294,6 +349,9 @@ pub fn assemble(
                 add_rhs(&mut rhs, a, -ieq);
                 add_rhs(&mut rhs, b, ieq);
             }
+            kind => {
+                stamp_controlled(&mut m, layout, ei, kind, (a, b))?;
+            }
         }
     }
     Ok(System {
@@ -355,6 +413,9 @@ pub fn assemble_ac(
                 let vd = junction.get(ei).copied().unwrap_or(0.0);
                 let (_, gd) = diode_iv(vd, model);
                 stamp_g(&mut m, a, b, Complex::from(gd))?;
+            }
+            kind => {
+                stamp_controlled(&mut m, layout, ei, kind, (a, b))?;
             }
         }
     }

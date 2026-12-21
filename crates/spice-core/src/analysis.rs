@@ -274,7 +274,7 @@ fn check_nonempty(c: &Circuit) -> Result<()> {
     if c.elements().is_empty() {
         return Err(SpiceError::InvalidCircuit("circuit has no elements".into()));
     }
-    Ok(())
+    c.check_references()
 }
 
 fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
@@ -980,6 +980,21 @@ mod tests {
             },
         ] {
             assert!(ac_frequencies(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn controlled_source_references_are_checked() {
+        for text in [
+            "t\nV1 a 0 1\nF1 0 a VX 2\nR1 a 0 1k\n.op\n",
+            "t\nH1 a 0 H1 2\nR1 a 0 1k\n.op\n",
+            "t\nV1 a 0 1\nF1 0 b R1 2\nR1 a 0 1k\nR2 b 0 1k\n.op\n",
+        ] {
+            let n = crate::netlist::parse(text).unwrap();
+            assert!(run_op(&n.circuit).is_err(), "{text}");
+        }
+        for text in ["t\nE1 a 0 b 0 inf\n", "t\nG1 a 0 b\n", "t\nF1 a 0\n"] {
+            assert!(crate::netlist::parse(text).is_err(), "{text}");
         }
     }
 }
