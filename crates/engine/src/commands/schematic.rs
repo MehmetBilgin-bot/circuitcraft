@@ -52,7 +52,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.add_component",
             category: "schematic",
-            summary: "Place a component (resistor, capacitor, inductor, diode, voltage/current source, ground) on the schematic.",
+            summary: "Place a component (passive, source, diode/LED, op-amp, controlled source, ground) on the schematic, optionally at a position and rotation.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -64,7 +64,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     "source": source_schema(),
                     "params": params_schema(),
                     "x": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Grid position; automatic if omitted." },
-                    "y": { "type": "number", "minimum": -10000, "maximum": 10000 }
+                    "y": { "type": "number", "minimum": -10000, "maximum": 10000 },
+                    "rotation": { "type": "integer", "enum": [0, 90, 180, 270], "description": "Clockwise degrees (default 0)." }
                 },
                 "additionalProperties": false
             }),
@@ -216,6 +217,11 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
     apply_params(s, &r, p)?;
     if let Some(pos) = position(p)? {
         s.doc.schematic.move_component(&r, pos)?;
+    }
+    if let Some(rot) = p.get("rotation").and_then(Value::as_u64) {
+        let rot = u16::try_from(rot)
+            .map_err(|_| EngineError::InvalidParams(format!("rotation {rot} out of range")))?;
+        s.doc.schematic.rotate_component(&r, rot)?;
     }
     let pins: Vec<String> = kind.pins().iter().map(|pin| format!("{r}.{pin}")).collect();
     Ok(json!({ "ref": r, "pins": pins }))

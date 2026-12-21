@@ -928,3 +928,34 @@ fn save_and_open_pick_spice_by_extension() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn add_component_places_with_position_and_rotation() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.add_component",
+            &json!({ "kind": "opamp", "x": 4, "y": -6, "rotation": 180 }),
+        )
+        .unwrap();
+    let r = out["ref"].as_str().unwrap();
+    let c = &s.doc.schematic.components[r];
+    assert_eq!((c.position, c.rotation), ((4.0, -6.0), 180));
+    // One undo step removes the whole placement.
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    assert!(s.doc.schematic.components.is_empty());
+    for bad in [45, 360, -90] {
+        assert!(
+            reg.call(
+                &mut s,
+                "schematic.add_component",
+                &json!({ "kind": "resistor", "value": "1k", "rotation": bad }),
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+    assert!(s.doc.schematic.components.is_empty());
+}
