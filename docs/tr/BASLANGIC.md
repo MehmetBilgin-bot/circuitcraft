@@ -24,6 +24,15 @@ Firefox ile açın. Uygulama tarayıcının içinde çalışır; hiçbir şey ku
 * **Aç…** düğmesi bilgisayarınızdan bir `.json` devre dosyası seçmenizi ister.
 * Dil ve ayarlar tarayıcıda hatırlanır.
 
+**Öğretmenler için: devreyi bağlantıyla paylaşmak.** **Bağlantı paylaş**
+düğmesi, devreyi içinde taşıyan bir bağlantıyı panoya kopyalar (masaüstü
+sürümünde de çalışır). Bağlantıyı ödev mesajına veya ders sayfasına
+yapıştırın; öğrenci tıkladığında tarayıcı sürümü aynı devreyle açılır.
+Sunucuya hiçbir şey yüklenmez, devre bağlantının `#doc=` kısmındadır.
+Hazır örnekler için kısa bağlantı da kullanılabilir, örneğin
+`https://mehmetbilgin-bot.github.io/circuitcraft/#example=led_resistor`.
+Masaüstü sürümünde **Aç…** kutusuna böyle bir bağlantı yapıştırılabilir.
+
 ![Tarayıcı sürümü](../screenshots/web-tr.png)
 
 ### Yol 2: Hazır paket indirme (Rust gerekmez)
@@ -217,6 +226,26 @@ sinyali gizleyebilir ya da yeniden gösterebilirsiniz.
 3. **DC tarama…** düğmesiyle taramayı 0–1 V aralığında, 0,01 V adımla tekrar
    edin ve diyotun "iletime geçtiği" gerilimi bulun.
 
+### Alıştırma 5: LED ve ön direnç
+
+**Örnekler → Seri dirençli LED** devresini açın: 5 V kaynak, **R1 = 330 Ω**
+ve kırmızı bir **LED1**. Çalışma noktası kendiliğinden hesaplanır; akım
+geçen LED şemada kırmızı parlar (akım arttıkça daha parlak).
+
+![Parlayan LED](../screenshots/desktop-tr-led.png)
+
+**Beklenen sonuç:** LED üzerindeki gerilim a ≈ **1,90 V**. Dirençteki
+gerilim 5 − 1,90 = 3,10 V olduğundan akım I = 3,10 V / 330 Ω ≈ **9,4 mA**.
+
+1. LED akımını yaklaşık 20 mA yapmak için R1 kaç ohm olmalı? Hesaplayın,
+   değeri girin ve **Çalışma noktası** ile kontrol edin.
+2. R1 = 10 kΩ yapın. LED neden artık parlamıyor? (Akımı hesaplayın.)
+3. Araç çubuğundaki LED düğmesiyle kendi devrenizi kurun. LED'i ters
+   bağlarsanız ne olur?
+
+Not: LED modeli genel bir kırmızı LED'dir (IS = 1e-18 A, N = 2); belirli
+bir ürünün değerleri değildir. Özellikler panelinden değiştirilebilir.
+
 ## 8. Fareyle devre kurmak
 
 ![Şema düzenleyici](../screenshots/desktop-tr-editor.png)
@@ -303,6 +332,7 @@ Sık yapılan hatalarda kırmızı hata satırının altına sarı renkte Türk�
 | Kondansatör | capacitor |
 | Bobin | inductor |
 | Diyot | diode |
+| LED (ışık yayan diyot) | led |
 | Gerilim kaynağı | voltage_source |
 | Toprak | ground |
 | Düğüm | net |

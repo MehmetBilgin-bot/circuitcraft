@@ -117,3 +117,15 @@ are reversible; anything that changes the product's goal goes to the owner.
   reported before simulation instead of as a singular matrix.
 * `SpiceError::Singular { unknown }` replaces the formatted
   `InvalidCircuit` text for singular matrices (same message).
+
+## D15. Shared links and the LED part (round 9)
+* Links carry the whole document in the URL fragment
+  (`#doc=<base64url(compact JSON)>`; ~2 KB for the examples), so nothing is
+  uploaded and links work from the static GitHub Pages site. No compression
+  yet (would need a new dependency); revisit if real designs outgrow URLs.
+  `#example=<name>` gives short links to built-in examples.
+* `led` is its own `ComponentKind` (prefix `LED`, own symbol and icon) that
+  maps to the Shockley diode with a generic red-LED default
+  (IS = 1e-18 A, N = 2 → ≈1.9 V at 10 mA; `engine::convert::LED_MODEL`).
+  Checked against ngspice (`led_op.cir`). The schematic glow after `.op`
+  is display-only (rule 6).
