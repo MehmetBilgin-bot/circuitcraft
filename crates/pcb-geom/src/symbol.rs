@@ -105,6 +105,25 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
             }
             (s, pins2())
         }
+        "led" => (
+            vec![
+                Polyline(vec![p(0.0, -3.0), p(0.0, -0.6)]),
+                Polyline(vec![
+                    p(-0.8, -0.6),
+                    p(0.8, -0.6),
+                    p(0.0, 0.6),
+                    p(-0.8, -0.6),
+                ]),
+                Polyline(vec![p(-0.8, 0.6), p(0.8, 0.6)]),
+                Polyline(vec![p(0.0, 0.6), p(0.0, 3.0)]),
+                // Two arrows pointing away: emitted light.
+                Polyline(vec![p(1.0, -0.3), p(1.8, -1.1)]),
+                Polyline(vec![p(1.4, -1.1), p(1.8, -1.1), p(1.8, -0.7)]),
+                Polyline(vec![p(1.0, 0.4), p(1.8, -0.4)]),
+                Polyline(vec![p(1.4, -0.4), p(1.8, -0.4), p(1.8, 0.0)]),
+            ],
+            pins2(),
+        ),
         "diode" => (
             vec![
                 Polyline(vec![p(0.0, -3.0), p(0.0, -0.6)]),

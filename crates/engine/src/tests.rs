@@ -524,6 +524,7 @@ fn examples_match_ngspice_goldens() {
     for (example, golden_name, x_key) in [
         ("rc_lowpass", None, "time"),
         ("voltage_divider", None, ""),
+        ("led_resistor", None, ""),
         ("half_wave_rectifier", Some("rectifier"), "time"),
         ("rlc_ringing", Some("rlc_ring"), "time"),
         ("diode_iv", Some("diode_dc"), "sweep"),
@@ -545,7 +546,17 @@ fn examples_match_ngspice_goldens() {
             .call(&mut s, &cmd, &params)
             .unwrap_or_else(|e| panic!("{example}: {e}"));
         let Some(g) = golden_name else {
-            if example == "voltage_divider" {
+            if example == "led_resistor" {
+                // Default LED model against ngspice (`led_op.cir`).
+                let (header, rows) = golden("led_op");
+                let col = header.iter().position(|h| h == "v(a)").unwrap();
+                let v = res["node_voltages"]["a"].as_f64().unwrap();
+                assert!((v - rows[0][col]).abs() < 1e-6, "{v} vs {}", rows[0][col]);
+                // A red LED drops ~1.9 V; ~9.4 mA flows through R1 and LED1.
+                assert!((1.8..2.0).contains(&v), "{v}");
+                let i = res["branch_currents"]["led1"].as_f64().unwrap();
+                assert!((i - (5.0 - v) / 330.0).abs() < 1e-9, "{i}");
+            } else if example == "voltage_divider" {
                 // 5 V * 10k / 14.7k.
                 let v = res["node_voltages"]["out"].as_f64().unwrap();
                 assert!((v - 5.0 * 10.0 / 14.7).abs() < 1e-6, "{v}");
@@ -712,4 +723,55 @@ fn beginner_mistakes_get_stable_hints() {
     assert_eq!(kind, D::Floating, "{subject}");
     let ids: std::collections::BTreeSet<_> = D::ALL.iter().map(|d| d.id()).collect();
     assert_eq!(ids.len(), D::ALL.len());
+}
+
+#[test]
+fn share_links_round_trip_and_reject_garbage() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    build_rc(&reg, &mut s);
+    let before = s.doc.clone();
+    let out = reg
+        .call(
+            &mut s,
+            "document.share_link",
+            &json!({ "base_url": "https://example.org/cc/#old" }),
+        )
+        .unwrap();
+    let link = out["link"].as_str().unwrap().to_owned();
+    assert!(link.starts_with("https://example.org/cc/#doc="), "{link}");
+    assert!(link.len() < 4000, "RC link is {} bytes", link.len());
+
+    reg.call(&mut s, "document.new", &json!({})).unwrap();
+    reg.call(&mut s, "document.open_link", &json!({ "link": link }))
+        .unwrap();
+    assert_eq!(s.doc, before);
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    assert_ne!(s.doc, before);
+
+    let out = reg
+        .call(
+            &mut s,
+            "document.open_link",
+            &json!({ "link": "https://x/#example=diode_iv" }),
+        )
+        .unwrap();
+    assert!(out["suggested_analysis"].is_object(), "{out}");
+
+    for bad in [
+        "https://x/",
+        "#doc=",
+        "#doc=!!!",
+        "#doc=AAAA",
+        "#example=nope",
+        "#doc=eyJ4IjoxfQ",
+    ] {
+        let before = s.doc.clone();
+        assert!(
+            reg.call(&mut s, "document.open_link", &json!({ "link": bad }))
+                .is_err(),
+            "{bad}"
+        );
+        assert_eq!(s.doc, before, "{bad} changed the document");
+    }
 }

@@ -1,24 +1,24 @@
 # Status
 
-Last updated: 2026-12-21 — round 8 (transient device currents, beginner error hints).
+Last updated: 2026-12-21 — round 9 (shared links, LED part and example).
 
 | Unit | State | Owner | Notes |
 |------|-------|-------|-------|
 | [workspace](units/workspace.md) | done | — | 13 crates, xtask gates, agent docs |
 | i18n | done | — | `en` + `tr` catalogs, key/placeholder parity tests |
 | [math](units/math.md) | slice | — | units, `Nm`, dense LU; sparse LU pending |
-| [spice-core](units/spice-core.md) | slice | — | R/C/L/V/I/D, Newton-Raphson, `.op` `.dc` `.tran` `.ac`; 11 ngspice goldens incl. transient device currents |
+| [spice-core](units/spice-core.md) | slice | — | R/C/L/V/I/D, Newton-Raphson, `.op` `.dc` `.tran` `.ac`; 12 ngspice goldens incl. transient device currents |
 | [mcu-vsm](units/mcu-vsm.md) | interfaces | — | traits, scheduler, Intel HEX, AVR NOP/RJMP only |
 | [pcb-geom](units/pcb-geom.md) | interfaces | — | symbols, stackup, trace DRC, ERC, Gerber traces |
 | [doc](units/doc.md) | slice | — | schematic model, nets, JSON format v1, history |
-| [engine](units/engine.md) | slice | — | 25 commands, schemas, undo/redo, batch, capture (schematic/scope/bode) |
+| [engine](units/engine.md) | slice | — | 27 commands, schemas, undo/redo, batch, capture (schematic/scope/bode) |
 | [mcp](units/mcp.md) | slice | — | 11 tools, sandbox; `run_script` unsupported |
 | [ui](units/ui.md) | slice | — | tree, schematic, scope, Bode, MCP status, console; EN/TR; interactive editor + inspector |
 | [web](units/web.md) | slice | — | trunk bundle, GitHub Pages workflow, download/upload files |
 
 ## Architecture decisions
 Defaults for the round-1 open questions are recorded with reasons and
-reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D14).
+reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D15).
 
 ## Docs for students
 [docs/tr/BASLANGIC.md](../docs/tr/BASLANGIC.md) — Turkish getting-started guide; its example scripts are regression-tested (`guide_example_scripts_run_and_match_the_guide`).

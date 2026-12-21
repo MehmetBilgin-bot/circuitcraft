@@ -23,9 +23,13 @@ fn main() {
                 Box::new(|cc| {
                     let locale = web_sys::window().and_then(|w| w.navigator().language());
                     let lang = cc_ui_egui::detect_language(locale.as_deref());
-                    Ok(Box::new(cc_ui_egui::CircuitCraftApp::with_language(
-                        cc, lang,
-                    )))
+                    let mut app = cc_ui_egui::CircuitCraftApp::with_language(cc, lang);
+                    // A shared link (`#doc=…` / `#example=…`) opens that design.
+                    let hash = web_sys::window().and_then(|w| w.location().hash().ok());
+                    if let Some(hash) = hash.filter(|h| h.len() > 1) {
+                        app.open_link(&hash);
+                    }
+                    Ok(Box::new(app))
                 }),
             )
             .await;

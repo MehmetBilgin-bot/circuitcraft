@@ -10,4 +10,6 @@
   leaves a half-applied change.
 * File commands (`document.save`, `document.open`) only work inside directories
   passed to the server with `--allow-path`. `document.export` /
-  `document.import` move the same JSON as text and need no file access.
+  `document.import` move the same JSON as text and need no file access;
+  `document.share_link` / `document.open_link` wrap it in a browser link
+  (`#doc=<base64url>`, or `#example=<name>`).
