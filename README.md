@@ -5,10 +5,15 @@ mixed-signal / MCU circuit simulation and PCB design — desktop and browser,
 with a built-in MCP server so AI agents can design and verify circuits using
 the same commands as the UI.
 
-> Status: round-3 vertical slice. See `plan/STATUS.md`.
+> Status: round-7 vertical slice. See `plan/STATUS.md`.
 >
 > Türkçe: arayüz Türkçe desteklidir; öğrenci rehberi için
 > [docs/tr/BASLANGIC.md](docs/tr/BASLANGIC.md).
+
+**Try it without installing:** <https://mehmetbilgin-bot.github.io/circuitcraft/>
+(browser build, published from `main`). Ready-to-run desktop packages for
+Windows, macOS and Linux are attached to
+[releases](https://github.com/MehmetBilgin-bot/circuitcraft/releases).
 
 ```sh
 cargo run -p circuitcraft                       # desktop app
@@ -19,6 +24,7 @@ cargo run -p circuitcraft-cli -- mcp --headless --allow-path ./designs
 CIRCUITCRAFT_LANG=tr cargo run -p circuitcraft   # Turkish UI
 cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 cargo xtask ci                                   # all gates
+(cd apps/circuitcraft-web && trunk build --release --public-url ./)  # browser bundle → dist/
 ```
 
 Contributors and agents: start with [AGENTS.md](AGENTS.md).

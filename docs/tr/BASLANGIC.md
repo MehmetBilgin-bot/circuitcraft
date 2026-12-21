@@ -12,6 +12,38 @@ karşılaştırın.
 
 ## 1. Kurulum
 
+Üç yoldan birini seçin. Öğrenciler için en kolayı 1. yoldur.
+
+### Yol 1: Tarayıcıda, kurulum yok
+
+<https://mehmetbilgin-bot.github.io/circuitcraft/> adresini Chrome, Edge veya
+Firefox ile açın. Uygulama tarayıcının içinde çalışır; hiçbir şey kurulmaz.
+
+* **Kaydet…** düğmesi devreyi bilgisayarınıza `.json` dosyası olarak
+  indirir (genellikle *İndirilenler* klasörüne).
+* **Aç…** düğmesi bilgisayarınızdan bir `.json` devre dosyası seçmenizi ister.
+* Dil ve ayarlar tarayıcıda hatırlanır.
+
+![Tarayıcı sürümü](../screenshots/web-tr.png)
+
+### Yol 2: Hazır paket indirme (Rust gerekmez)
+
+<https://github.com/MehmetBilgin-bot/circuitcraft/releases> sayfasından
+işletim sisteminize uygun `.zip` dosyasını indirin, açın ve `circuitcraft`
+(Windows'ta `circuitcraft.exe`) dosyasına çift tıklayın.
+
+| Sistem | Dosya |
+|---|---|
+| Windows 10/11 | `circuitcraft-windows-x86_64.zip` |
+| macOS (Apple M işlemci) | `circuitcraft-macos-arm64.zip` |
+| Linux | `circuitcraft-linux-x86_64.zip` |
+
+* Windows "bilinmeyen yayıncı" uyarısı verebilir: **Ek bilgi → Yine de çalıştır**.
+* macOS ilk açılışta engelleyebilir: dosyaya sağ tıklayıp **Aç**'ı seçin.
+* Paketin içinde bu rehber (`BASLANGIC.md`) ve örnek betikler de vardır.
+
+### Yol 3: Kaynak koddan derleme
+
 1. Rust araç zincirini kurun: <https://rustup.rs> (Windows, macOS, Linux).
 2. Proje klasöründe masaüstü uygulamasını başlatın:
 
@@ -231,8 +263,9 @@ açıklamalarıyla listelenir. Hatalı komutlarda hata türü Türkçe gösteril
 ## 10. Bilinen sınırlamalar (bu sürüm)
 
 * Kablolar pinden pine L biçiminde çizilir; ara köşe noktası eklenemez.
-* Dosya penceresi basit bir yol kutusudur (sistemin dosya seçicisi henüz yok);
-  tarayıcı sürümünde aç/kaydet yoktur.
+* Masaüstünde dosya penceresi basit bir yol kutusudur (sistemin dosya
+  seçicisi henüz yok); tarayıcıda ise indirme / dosya seçme kullanılır.
+* Tarayıcı sürümünde MCP sunucusu (yapay zekâ ajanları) çalışmaz.
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.
 * Diyot modeli yalnızca IS ve N parametrelerini destekler.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
