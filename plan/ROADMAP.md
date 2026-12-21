@@ -43,36 +43,39 @@ else here.
   analysis, a toolbar field and a diode-thermometer example. Four new ngspice
   goldens.
 
+## Done (round 16)
+* Sparse pivot-order reuse (D22): Newton iterations, time steps, sweep points
+  and AC frequencies refactor with the first pivot order; about 5x faster on
+  a 6 000-unknown transient.
+
 ## Next, in priority order
-1. **Solver accuracy and speed.**
-   * Reuse the sparse pivot order across Newton iterations and time steps.
-2. **Semiconductor models.**
+1. **Semiconductor models.**
    * Diode RS/CJO/TT/BV.
    * BJT (Gummel-Poon level 1).
    * MOSFET level 1/3, then BSIM-class models.
    * Each needs ngspice goldens.
-3. **Hierarchy.**
+2. **Hierarchy.**
    * `.subckt` / `X` cards, with subcircuits as schematic blocks.
    * Vendor model libraries: parameters stay in the user's files, since we do not redistribute vendor data.
-4. **Op-amp realism.**
+3. **Op-amp realism.**
    * Single-pole GBW macro model, output swing limits and slew rate.
-5. **Schematic productivity.**
+4. **Schematic productivity.**
    * Wire corners and buses.
    * Multi-select, copy and paste.
    * Net labels and power ports.
    * Native file dialogs.
    * Printing and PDF export.
-6. **PCB flow** (pcb-geom):
+5. **PCB flow** (pcb-geom):
    * Footprint assignment and netlist-driven placement.
    * Interactive routing with exact DRC.
    * Copper pours.
    * Gerber RS-274X and Excellon drill output.
    * IPC-2581 or ODB++ later.
    * All from public specifications.
-7. **Mixed-signal / MCU** (mcu-vsm):
+6. **Mixed-signal / MCU** (mcu-vsm):
    * AVR core with GPIO/ADC/timers on the analog bridge.
    * Then Cortex-M.
-8. **Engineering features.**
+7. **Engineering features.**
    * Parameter sweeps.
    * Monte Carlo and tolerance analysis.
    * Noise and distortion (.noise, .four).

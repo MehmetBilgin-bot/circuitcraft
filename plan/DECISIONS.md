@@ -294,3 +294,27 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Reversal / next: per-instance `temp`/`dtemp`, temperature dependence of
   capacitors and of the coming diode CJO/VJ/BV and transistor models, the
   temperature as a stored document setting if projects need it.
+
+## D22. Reuse of the sparse pivot order (round 16)
+* Within one analysis the MNA matrix keeps its sparsity pattern; only values
+  change between Newton iterations, time steps, sweep points and AC
+  frequencies. The first sparse factorisation (Markowitz + threshold
+  pivoting, D18) fixes the pivot order and the fill pattern; later matrices
+  are refactored numerically with that order (`SparseLu::refactor`, row by
+  row with a dense work vector: the numeric phase of the usual symbolic /
+  numeric split, Duff, Erisman, Reid ch. 10).
+* Safety: a refactorisation is refused, and the matrix pivoted afresh, when
+  it has an entry outside the stored pattern, a different size, a
+  non-finite multiplier, or a pivot below 1e-3 of the largest entry of its
+  reduced row (a growth guard looser than the 0.1 threshold used when
+  choosing pivots, since fill no longer matters). With the same pivots the
+  refactorisation is bit-identical to a fresh factorisation.
+* The cache (`LuCache`) belongs to one analysis run (it lives in the
+  analysis layout), so results depend only on the sequence of matrices of
+  that run: deterministic, and identical across threads. Systems up to 100
+  unknowns keep the dense path and are unchanged bit for bit.
+* Effect: a 6 000-unknown RC ladder transient with diodes runs about 5x
+  faster (2.4-2.6 s to 0.5 s; 2 000 unknowns 0.75 s to 0.14 s); a
+  refactorisation costs about a quarter of a fresh one.
+* Reversal / next: a fully static pattern with precomputed update indices,
+  or supernodal / BTF ordering, if larger circuits need more speed.
