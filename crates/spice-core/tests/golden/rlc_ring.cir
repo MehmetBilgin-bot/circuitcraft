@@ -1,5 +1,6 @@
 Series RLC ringing (underdamped)
-* golden-tol: 1e-3
+* golden-tol: 2e-4
+* (tightened in round 12: the error-controlled step cut the error 7-50x)
 V1 in 0 PULSE(0 1 0 1u 1u 1 0)
 R1 in a 10
 L1 a b 1m

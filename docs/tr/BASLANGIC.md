@@ -379,8 +379,25 @@ document.export_spice {}
 ```
 
 Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G (F ve H yalnızca
-netlist simülasyonunda). Alt devreler (`.subckt`) ve transistör modelleri
-henüz yoktur.
+netlist simülasyonunda) ve `.options reltol=...`. Alt devreler (`.subckt`) ve
+transistör modelleri henüz yoktur.
+
+### Zaman adımı ve doğruluk
+
+Geçici analizde (▶) sonuçlar en az bitiş zamanının binde biri aralıklarla
+hesaplanır. Sinyal hızlı değiştiğinde, örneğin bir kaynağın kenarında ya da
+bir diyot iletime geçerken, simülatör adımı kendiliğinden küçültür, sonra
+yeniden büyütür. Böylece keskin köşeler de doğru çizilir ve imleçle yapılan
+ölçümler doğru çıkar. Hata payını `reltol` belirler; varsayılan değer 1e-3'tür
+(SPICE programlarındaki gibi). Daha doğru ama daha yavaş bir sonuç için
+konsola şunu yazın:
+
+```
+sim.run_tran {"tstop": 0.005, "reltol": 1e-5}
+```
+
+Büyük devrelerde (100'den fazla bilinmeyen) seyrek matris çözücüsü
+kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülür.
 
 ## 10. Bilinen sınırlamalar (bu sürüm)
 

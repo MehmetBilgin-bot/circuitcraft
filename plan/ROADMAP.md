@@ -19,12 +19,18 @@ else here.
   ends (D17). Placement takes position and rotation in one undoable
   `schematic.add_component` call.
 
+## Done (round 12)
+* Error-controlled transient step (truncation error on capacitors and
+  inductors, interpolation error on node voltages) with a `reltol` option
+  (D18): 7–50× smaller error on the existing goldens for 1–4 % more points.
+* Sparse LU with Markowitz ordering above 100 unknowns (10 000 unknowns in
+  about 0.3 s).
+
 ## Next, in priority order
 1. **Solver accuracy and speed.**
-   * Adaptive time step with local-truncation-error control.
-   * Sparse LU (D2) for circuits with thousands of nodes.
    * `.ic` / UIC.
    * Temperature.
+   * Reuse the sparse pivot order across Newton iterations and time steps.
 2. **Semiconductor models.**
    * Diode RS/CJO/TT/BV.
    * BJT (Gummel-Poon level 1).

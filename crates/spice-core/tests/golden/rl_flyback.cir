@@ -1,0 +1,16 @@
+Inductor switched off into a freewheeling diode (adaptive step, nonlinear)
+* golden-tol: 1e-2
+* golden-ref-tmax: 0.1u
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* golden-currents: l1
+* golden-itol: 1e-4
+* L/R = 10 us with a 10 us output step: the turn-off transient and the
+* diode clamp are resolved only by the error-controlled internal steps.
+* tol/itol = 0.1 % of the 10 V / 0.1 A swings (default reltol 1e-3).
+V1 in 0 PULSE(0 10 10u 1u 1u 50u 100u)
+R1 in a 100
+L1 a 0 1m
+D1 0 a dm
+.model dm D(IS=1e-14 N=1)
+.tran 10u 400u 0 10u
+.end

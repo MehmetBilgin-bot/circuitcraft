@@ -1,0 +1,12 @@
+RC pulse train with an output step twice the time constant (adaptive step)
+* golden-tol: 5e-3
+* golden-ref-tmax: 0.1u
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* tstep = 20 us is twice tau = 10 us: a fixed 20 us trapezoidal step rings
+* here (0.63 V error), so the local-truncation-error control has to refine
+* every edge. tol = 0.1 % of the 5 V swing, the default reltol of 1e-3.
+V1 in 0 PULSE(0 5 20u 0.5u 0.5u 100u 200u)
+R1 in out 1k
+C1 out 0 10n
+.tran 20u 1m 0 20u
+.end

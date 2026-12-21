@@ -2,7 +2,6 @@ use crate::circuit::{Circuit, ElementKind};
 use crate::error::{Result, SpiceError};
 use crate::mna::{self, Layout, Mode, ReactiveState};
 use cc_math::complex::Complex;
-use cc_math::linalg::solve_dense;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -43,6 +42,10 @@ pub struct TranSpec {
     pub tstop: f64,
     #[serde(default)]
     pub method: IntegrationMethod,
+    /// Relative tolerance of the step-size control (SPICE `reltol`);
+    /// `None` means [`LTE_RELTOL`]. Smaller is more accurate and slower.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reltol: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -128,7 +131,9 @@ const VNTOL: f64 = 1e-6;
 const ABSTOL: f64 = 1e-12;
 
 fn solve_system(c: &Circuit, layout: &Layout, sys: mna::System) -> Result<Vec<f64>> {
-    solve_dense(sys.matrix.to_dense(), sys.rhs).map_err(|e| singular_to_error(c, layout, e))
+    sys.matrix
+        .solve(&sys.rhs)
+        .map_err(|e| singular_to_error(c, layout, e))
 }
 
 fn singular_to_error(c: &Circuit, layout: &Layout, e: cc_math::MathError) -> SpiceError {
@@ -439,7 +444,9 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     let mut series: Vec<ComplexSeries> = names.iter().map(|_| ComplexSeries::default()).collect();
     for &f in &freqs {
         let (m, rhs) = mna::assemble_ac(c, &layout, std::f64::consts::TAU * f, &junction)?;
-        let x = solve_dense(m.to_dense(), rhs).map_err(|e| singular_to_error(c, &layout, e))?;
+        let x = m
+            .solve(&rhs)
+            .map_err(|e| singular_to_error(c, &layout, e))?;
         for (s, (_, i)) in series.iter_mut().zip(&names) {
             let v = x.get(*i).copied().unwrap_or(Complex::ZERO);
             s.re.push(v.re);
@@ -452,12 +459,27 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     })
 }
 
-fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<f64>> {
-    let TranSpec { tstep, tstop, .. } = *spec;
+/// Mandatory transient time points: the `tstep` output grid plus source
+/// breakpoints, ascending. The flag marks breakpoints, where a source's slope
+/// jumps and the local-truncation-error history has to restart.
+fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<(f64, bool)>> {
+    let TranSpec {
+        tstep,
+        tstop,
+        reltol,
+        ..
+    } = *spec;
     if !(tstep.is_finite() && tstop.is_finite() && tstep > 0.0 && tstop > 0.0) {
         return Err(SpiceError::InvalidCircuit(
             "tstep and tstop must be positive and finite".into(),
         ));
+    }
+    if let Some(r) = reltol
+        && !(1e-9..=0.1).contains(&r)
+    {
+        return Err(SpiceError::InvalidCircuit(format!(
+            "reltol {r:e} outside 1e-9..=0.1"
+        )));
     }
     let n = (tstop / tstep).ceil();
     if n.is_nan() || n >= MAX_TRAN_POINTS as f64 {
@@ -466,18 +488,30 @@ fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<f64>> {
         )));
     }
     let n = n as usize;
-    let mut pts: Vec<f64> = (0..=n).map(|k| (k as f64 * tstep).min(tstop)).collect();
+    let mut pts: Vec<(f64, bool)> = (0..=n)
+        .map(|k| ((k as f64 * tstep).min(tstop), k == 0))
+        .collect();
     for e in c.elements() {
         if let ElementKind::VoltageSource { wave } | ElementKind::CurrentSource { wave } = &e.kind {
-            pts.extend(wave.breakpoints(tstop, MAX_TRAN_POINTS));
+            pts.extend(
+                wave.breakpoints(tstop, MAX_TRAN_POINTS)
+                    .into_iter()
+                    .map(|t| (t, true)),
+            );
         }
         if pts.len() > 2 * MAX_TRAN_POINTS {
             return Err(SpiceError::Limit("too many source breakpoints".into()));
         }
     }
-    pts.sort_by(f64::total_cmp);
+    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
     let eps = tstop * 1e-12;
-    pts.dedup_by(|b, a| (*b - *a).abs() <= eps);
+    pts.dedup_by(|b, a| {
+        let same = (b.0 - a.0).abs() <= eps;
+        if same {
+            a.1 |= b.1;
+        }
+        same
+    });
     if pts.len() > MAX_TRAN_POINTS {
         return Err(SpiceError::Limit(format!(
             "more than {MAX_TRAN_POINTS} time points"
@@ -486,7 +520,150 @@ fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<f64>> {
     Ok(pts)
 }
 
+/// Relative tolerance of the local-truncation-error (LTE) step control.
+pub const LTE_RELTOL: f64 = 1e-3;
+/// Absolute LTE tolerance for capacitor voltages (V).
+const LTE_VNTOL: f64 = 1e-6;
+/// Absolute LTE tolerance for inductor currents (A).
+const LTE_ABSTOL: f64 = 1e-9;
+/// First step after t = 0 and after each source breakpoint, as a fraction of
+/// the maximum step (or of the distance to the next breakpoint).
+const FIRST_STEP_FRACTION: f64 = 0.01;
+
+/// What the step control estimates for a [`Checked`] quantity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Estimate {
+    /// Local truncation error of the integration rule (capacitor voltages,
+    /// inductor currents: the integrated states).
+    Truncation,
+    /// Error of a straight line between output points, h²/8·|x″| (node
+    /// voltages). This keeps waveforms, cursor readouts and measurements
+    /// faithful where a nonlinear device switches between two grid points.
+    Interpolation,
+}
+
+/// A quantity under step control: `x[a] − x[b]` (a missing index reads 0,
+/// i.e. ground), with its absolute tolerance.
+#[derive(Debug, Clone, Copy)]
+struct Checked {
+    a: Option<usize>,
+    b: Option<usize>,
+    abstol: f64,
+    estimate: Estimate,
+}
+
+impl Checked {
+    fn value(&self, x: &[f64]) -> f64 {
+        let get = |i: Option<usize>| i.and_then(|i| x.get(i).copied()).unwrap_or(0.0);
+        get(self.a) - get(self.b)
+    }
+}
+
+/// Result of the error estimate for one candidate step.
+#[derive(Debug, Clone, Copy)]
+struct StepCheck {
+    /// Worst error-to-tolerance ratio (> 1 rejects the step).
+    worst: f64,
+    /// Step factor that would bring every estimate exactly to its tolerance.
+    ideal: f64,
+}
+
+/// Error estimates for the step from `hist`'s last point to `(t, x)`, from
+/// divided differences over the most recent points: LTE ≈ h³/12·|x‴|
+/// (trapezoidal) or h²/2·|x″| (backward Euler), the textbook error terms of
+/// the two rules, and h²/8·|x″| for straight-line interpolation. `None`
+/// while the history is too short for any estimate.
+fn step_check(
+    method: IntegrationMethod,
+    reltol: f64,
+    hist: &[(f64, Vec<f64>)],
+    t: f64,
+    x: &[f64],
+    checked: &[Checked],
+) -> Option<StepCheck> {
+    let (t_prev, x_prev) = hist.last()?;
+    let h = t - t_prev;
+    let mut out: Option<StepCheck> = None;
+    for q in checked {
+        // (previous points needed, power of h in the error)
+        let (need, power) = match (q.estimate, method) {
+            (Estimate::Truncation, IntegrationMethod::Trapezoidal) => (3, 3.0),
+            (Estimate::Truncation, IntegrationMethod::BackwardEuler) => (2, 2.0),
+            (Estimate::Interpolation, _) => (2, 2.0),
+        };
+        let Some(tail) = hist
+            .len()
+            .checked_sub(need)
+            .and_then(|from| hist.get(from..))
+        else {
+            continue;
+        };
+        // Points (t_k, y_k) for this quantity, oldest first (at most 4).
+        let mut ts = [0.0_f64; 4];
+        let mut ys = [0.0_f64; 4];
+        let m = tail.len() + 1;
+        for ((tk, yk), (tp, xp)) in ts.iter_mut().zip(ys.iter_mut()).zip(tail) {
+            *tk = *tp;
+            *yk = q.value(xp);
+        }
+        if let (Some(tk), Some(yk)) = (ts.get_mut(tail.len()), ys.get_mut(tail.len())) {
+            *tk = t;
+            *yk = q.value(x);
+        }
+        // In-place divided differences: after pass k, ys[j] holds
+        // f[t_j .. t_{j+k}].
+        for k in 1..m {
+            for j in 0..m - k {
+                let (Some(&a), Some(&b), Some(&t0), Some(&t1)) =
+                    (ys.get(j), ys.get(j + 1), ts.get(j), ts.get(j + k))
+                else {
+                    return None;
+                };
+                let dt = t1 - t0;
+                if dt <= 0.0 {
+                    return None;
+                }
+                if let Some(slot) = ys.get_mut(j) {
+                    *slot = (b - a) / dt;
+                }
+            }
+        }
+        let dd = ys.first().copied().unwrap_or(0.0).abs();
+        let err = match (q.estimate, method) {
+            // h³/12 · 6·f[t0..t3]
+            (Estimate::Truncation, IntegrationMethod::Trapezoidal) => h * h * h * dd / 2.0,
+            // h²/2 · 2·f[t0..t2]
+            (Estimate::Truncation, IntegrationMethod::BackwardEuler) => h * h * dd,
+            // h²/8 · 2·f[t0..t2]
+            (Estimate::Interpolation, _) => h * h * dd / 4.0,
+        };
+        let scale = q.value(x).abs().max(q.value(x_prev).abs());
+        let r = err / (reltol * scale + q.abstol);
+        if !r.is_finite() {
+            return None;
+        }
+        let ideal = if r > 0.0 {
+            r.powf(-1.0 / power)
+        } else {
+            f64::INFINITY
+        };
+        out = Some(match out {
+            None => StepCheck { worst: r, ideal },
+            Some(o) => StepCheck {
+                worst: o.worst.max(r),
+                ideal: o.ideal.min(ideal),
+            },
+        });
+    }
+    out
+}
+
 /// `.tran` — transient analysis starting from the DC operating point.
+///
+/// The internal step adapts to the local truncation error (D18): it shrinks
+/// where signals bend sharply and grows back up to `tstep`. Every `tstep`
+/// grid point and every source breakpoint is hit exactly, so the result
+/// holds the grid plus any extra points the error control added.
 pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
     check_nonempty(c)?;
     let layout = Layout::new(c);
@@ -511,6 +688,40 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
         })
         .collect();
 
+    // Quantities under step control: capacitor voltages and inductor
+    // currents (truncation error), node voltages (interpolation error).
+    let mut checked: Vec<Checked> = c
+        .elements()
+        .iter()
+        .zip(&layout.branch)
+        .filter_map(|(e, b)| match e.kind {
+            ElementKind::Capacitor { .. } => Some(Checked {
+                a: mna::idx(e.nodes.0),
+                b: mna::idx(e.nodes.1),
+                abstol: LTE_VNTOL,
+                estimate: Estimate::Truncation,
+            }),
+            ElementKind::Inductor { .. } => Some(Checked {
+                a: *b,
+                b: None,
+                abstol: LTE_ABSTOL,
+                estimate: Estimate::Truncation,
+            }),
+            _ => None,
+        })
+        .collect();
+    checked.extend((0..layout.nodes).map(|i| Checked {
+        a: Some(i),
+        b: None,
+        abstol: LTE_VNTOL,
+        estimate: Estimate::Interpolation,
+    }));
+    let breakpoints: Vec<f64> = pts.iter().filter(|p| p.1).map(|p| p.0).collect();
+    let next_breakpoint = |t: f64| {
+        let i = breakpoints.partition_point(|&b| b <= t);
+        breakpoints.get(i).copied().unwrap_or(spec.tstop)
+    };
+
     let names = signal_names(c, &layout);
     let mut signals: Vec<Vec<f64>> = names
         .iter()
@@ -518,64 +729,108 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
         .collect();
     record(&mut signals, &names, c, &x0, &state);
 
-    let mut prev_t = 0.0;
-    let mut x_prev = x0;
+    let hmax = spec.tstep;
+    let hmin = spec.tstep * 1e-9;
+    let mut t = 0.0;
+    let mut x_prev = x0.clone();
+    let mut hist: Vec<(f64, Vec<f64>)> = vec![(0.0, x0)];
     let mut time = Vec::with_capacity(pts.len());
     time.push(0.0);
-    // Targets popped in ascending order; a Newton failure inserts a midpoint.
-    let mut queue: Vec<f64> = pts.iter().skip(1).rev().copied().collect();
-    let mut subdivisions = 0usize;
-    while let Some(t) = queue.pop() {
-        let h = t - prev_t;
-        if h.is_nan() || h <= 0.0 {
-            continue;
-        }
-        let mode = Mode::Tran {
-            t,
-            h,
-            method: spec.method,
-            state: &state,
-        };
-        let x = match newton(c, &layout, &mode, &x_prev) {
-            Ok(x) => x,
-            Err(SpiceError::NoConvergence(m)) => {
-                if subdivisions >= MAX_SUBDIVISIONS || h < spec.tstep * 1e-9 {
-                    return Err(SpiceError::NoConvergence(format!(
-                        "transient at t={prev_t:e} s: {m}"
-                    )));
+    let mut h_next = FIRST_STEP_FRACTION * hmax.min(next_breakpoint(0.0));
+    let mut retries = 0usize;
+    for &(target, is_breakpoint) in pts.iter().skip(1) {
+        while target - t > spec.tstop * 1e-12 {
+            let gap = target - t;
+            // Take the whole gap when it is at most ~10 % longer than the
+            // proposed step, so the grid is not split into a long and a
+            // short step; otherwise split it evenly.
+            let n = (gap / h_next - 0.1).ceil().max(1.0);
+            let h = gap / n;
+            let t_new = if h >= gap { target } else { t + h };
+            let mode = Mode::Tran {
+                t: t_new,
+                h,
+                method: spec.method,
+                state: &state,
+            };
+            let x = match newton(c, &layout, &mode, &x_prev) {
+                Ok(x) => x,
+                Err(SpiceError::NoConvergence(m)) => {
+                    if retries >= MAX_SUBDIVISIONS || h < hmin {
+                        return Err(SpiceError::NoConvergence(format!(
+                            "transient at t={t:e} s: {m}"
+                        )));
+                    }
+                    retries += 1;
+                    h_next = h / 8.0;
+                    continue;
                 }
-                subdivisions += 1;
-                queue.push(t);
-                queue.push(prev_t + h / 2.0);
-                continue;
+                Err(e) => return Err(e),
+            };
+            // Error control: reject and retry smaller, or accept and pick
+            // the next step from the same estimate (safety factor 0.9).
+            match step_check(
+                spec.method,
+                spec.reltol.unwrap_or(LTE_RELTOL),
+                &hist,
+                t_new,
+                &x,
+                &checked,
+            ) {
+                Some(e) if e.worst > 1.0 && h > hmin && retries < MAX_SUBDIVISIONS => {
+                    retries += 1;
+                    h_next = (h * (0.9 * e.ideal).clamp(0.125, 0.9)).max(hmin);
+                    continue;
+                }
+                Some(e) => h_next = h * (0.9 * e.ideal).clamp(0.25, 2.0),
+                None => h_next = h * 2.0,
             }
-            Err(e) => return Err(e),
-        };
-        for (ei, e) in c.elements().iter().enumerate() {
-            let v = mna::node_voltage(&x, e.nodes.0) - mna::node_voltage(&x, e.nodes.1);
-            let Some(s) = state.get_mut(ei) else { continue };
-            match e.kind {
-                ElementKind::Capacitor { farads } => {
-                    let (g, ieq) = mna::cap_companion(farads, h, spec.method, *s);
-                    *s = ReactiveState { v, i: g * v - ieq };
+            h_next = h_next.min(hmax);
+
+            for (ei, e) in c.elements().iter().enumerate() {
+                let v = mna::node_voltage(&x, e.nodes.0) - mna::node_voltage(&x, e.nodes.1);
+                let Some(s) = state.get_mut(ei) else { continue };
+                match e.kind {
+                    ElementKind::Capacitor { farads } => {
+                        let (g, ieq) = mna::cap_companion(farads, h, spec.method, *s);
+                        *s = ReactiveState { v, i: g * v - ieq };
+                    }
+                    ElementKind::Inductor { .. } => {
+                        let i = layout
+                            .branch
+                            .get(ei)
+                            .copied()
+                            .flatten()
+                            .and_then(|b| x.get(b).copied())
+                            .unwrap_or(0.0);
+                        *s = ReactiveState { v, i };
+                    }
+                    _ => {}
                 }
-                ElementKind::Inductor { .. } => {
-                    let i = layout
-                        .branch
-                        .get(ei)
-                        .copied()
-                        .flatten()
-                        .and_then(|b| x.get(b).copied())
-                        .unwrap_or(0.0);
-                    *s = ReactiveState { v, i };
-                }
-                _ => {}
             }
+            record(&mut signals, &names, c, &x, &state);
+            time.push(t_new);
+            if time.len() > MAX_TRAN_POINTS {
+                return Err(SpiceError::Limit(format!(
+                    "more than {MAX_TRAN_POINTS} time points"
+                )));
+            }
+            hist.push((t_new, x.clone()));
+            if hist.len() > 4 {
+                hist.remove(0);
+            }
+            t = t_new;
+            x_prev = x;
         }
-        record(&mut signals, &names, c, &x, &state);
-        time.push(t);
-        prev_t = t;
-        x_prev = x;
+        if is_breakpoint {
+            // The slope of a source jumps here: old points no longer
+            // describe the solution, and the next step starts small.
+            hist.clear();
+            hist.push((t, x_prev.clone()));
+            h_next = h_next
+                .min(FIRST_STEP_FRACTION * hmax.min(next_breakpoint(t) - t))
+                .max(hmin);
+        }
     }
     Ok(TranResult {
         time,
@@ -708,6 +963,7 @@ mod tests {
                     tstep: 1e-6,
                     tstop: 5e-3,
                     method,
+                    reltol: None,
                 },
             )
             .unwrap();
@@ -753,6 +1009,7 @@ mod tests {
                 tstep: 1e-6,
                 tstop: 5e-3,
                 method: IntegrationMethod::Trapezoidal,
+                reltol: None,
             },
         )
         .unwrap();
@@ -768,6 +1025,7 @@ mod tests {
             tstep: 1e-5,
             tstop: 2e-3,
             method: IntegrationMethod::Trapezoidal,
+            reltol: None,
         };
         let a = run_tran(&c, &spec).unwrap();
         let handles: Vec<_> = (0..4)
@@ -795,7 +1053,8 @@ mod tests {
                 &TranSpec {
                     tstep: 0.0,
                     tstop: 1.0,
-                    method: IntegrationMethod::Trapezoidal
+                    method: IntegrationMethod::Trapezoidal,
+                    reltol: None,
                 }
             )
             .is_err()
@@ -806,7 +1065,8 @@ mod tests {
                 &TranSpec {
                     tstep: 1e-12,
                     tstop: 1.0,
-                    method: IntegrationMethod::Trapezoidal
+                    method: IntegrationMethod::Trapezoidal,
+                    reltol: None,
                 }
             )
             .is_err()
@@ -817,11 +1077,27 @@ mod tests {
                 &TranSpec {
                     tstep: f64::NAN,
                     tstop: 1.0,
-                    method: IntegrationMethod::Trapezoidal
+                    method: IntegrationMethod::Trapezoidal,
+                    reltol: None,
                 }
             )
             .is_err()
         );
+        for bad in [0.0, 1e-12, 0.5, f64::NAN, f64::INFINITY] {
+            assert!(
+                run_tran(
+                    &c,
+                    &TranSpec {
+                        tstep: 1e-5,
+                        tstop: 1e-3,
+                        method: IntegrationMethod::Trapezoidal,
+                        reltol: Some(bad),
+                    }
+                )
+                .is_err(),
+                "reltol {bad}"
+            );
+        }
         assert!(run_op(&Circuit::new()).is_err());
         let mut loop_c = Circuit::new();
         loop_c

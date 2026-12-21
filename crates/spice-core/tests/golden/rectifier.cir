@@ -1,5 +1,6 @@
 Half-wave rectifier with smoothing capacitor (nonlinear transient)
-* golden-tol: 2e-3
+* golden-tol: 2e-4
+* (tightened in round 12: the error-controlled step cut the error 7-50x)
 * golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
 V1 in 0 SIN(0 10 50)
 D1 in out dm

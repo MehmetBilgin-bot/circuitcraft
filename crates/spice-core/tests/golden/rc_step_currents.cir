@@ -1,6 +1,7 @@
 RC low-pass step response with device currents (tau = 1 ms)
-* golden-tol: 1e-3
-* golden-itol: 2e-6
+* golden-tol: 2e-4
+* (tightened in round 12: the error-controlled step cut the error 7-50x)
+* golden-itol: 2e-7
 * golden-currents: r1 c1
 V1 in 0 PULSE(0 5 0.1m 1u 1u 10m 0)
 R1 in out 1k
