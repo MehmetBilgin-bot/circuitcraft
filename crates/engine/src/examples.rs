@@ -1,0 +1,222 @@
+//! Built-in example circuits for teaching.
+//!
+//! Each example is an ordinary document plus a suggested analysis (an engine
+//! command and its parameters), so the UI, CLI and MCP agents can open it and
+//! run "the interesting simulation" with one call. The circuits mirror the
+//! ngspice golden netlists in `crates/spice-core/tests/golden/`, and the
+//! engine tests compare their results against those golden files.
+
+use crate::{EngineError, Result};
+use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
+use serde_json::{Value, json};
+
+/// Names accepted by `document.load_example`, in menu order.
+pub const NAMES: [&str; 5] = [
+    "rc_lowpass",
+    "voltage_divider",
+    "half_wave_rectifier",
+    "rlc_ringing",
+    "diode_iv",
+];
+
+/// Example metadata: English title (document data) and suggested analysis.
+pub struct Info {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub command: &'static str,
+    pub params: Value,
+}
+
+pub fn info(name: &str) -> Option<Info> {
+    let (title, command, params) = match name {
+        "rc_lowpass" => (
+            "RC low-pass example",
+            "sim.run_tran",
+            json!({ "tstop": 0.005 }),
+        ),
+        "voltage_divider" => ("Voltage divider", "sim.run_op", json!({})),
+        "half_wave_rectifier" => (
+            "Half-wave rectifier",
+            "sim.run_tran",
+            json!({ "tstop": 0.04, "tstep": 1e-5 }),
+        ),
+        "rlc_ringing" => (
+            "Series RLC ringing",
+            "sim.run_tran",
+            json!({ "tstop": 0.001, "tstep": 5e-7 }),
+        ),
+        "diode_iv" => (
+            "Diode I-V curve",
+            "sim.run_dc",
+            json!({ "source": "V1", "start": -2.0, "stop": 5.0, "step": 0.05 }),
+        ),
+        _ => return None,
+    };
+    Some(Info {
+        name: NAMES.into_iter().find(|n| *n == name)?,
+        title,
+        command,
+        params,
+    })
+}
+
+/// Small helper to place parts and wires.
+struct Builder {
+    doc: Document,
+}
+
+impl Builder {
+    fn new(title: &str) -> Self {
+        Self {
+            doc: Document::new(title),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn part(
+        &mut self,
+        kind: ComponentKind,
+        r: &str,
+        value: Option<&str>,
+        source: Option<SourceWave>,
+        at: (f32, f32),
+        rotation: u16,
+    ) -> Result<&mut Self> {
+        let sch = &mut self.doc.schematic;
+        sch.add_component(kind, Some(r), value.map(str::to_owned), source)?;
+        sch.move_component(r, at)?;
+        sch.rotate_component(r, rotation)?;
+        Ok(self)
+    }
+
+    fn param(&mut self, r: &str, name: &str, v: f64) -> Result<&mut Self> {
+        self.doc.schematic.set_param(r, name, Some(v))?;
+        Ok(self)
+    }
+
+    fn wire(&mut self, a: &str, b: &str, net: Option<&str>) -> Result<&mut Self> {
+        let pin = |s: &str| {
+            PinRef::parse(s).ok_or_else(|| EngineError::InvalidParams(format!("bad pin {s}")))
+        };
+        self.doc
+            .schematic
+            .connect(pin(a)?, pin(b)?, net.map(str::to_owned))?;
+        Ok(self)
+    }
+}
+
+use ComponentKind as K;
+
+/// Builds example `name`.
+pub fn build(name: &str) -> Result<Document> {
+    let info = info(name)
+        .ok_or_else(|| EngineError::InvalidParams(format!("unknown example {name:?}")))?;
+    let mut b = Builder::new(info.title);
+    match info.name {
+        "rc_lowpass" => {
+            let step = SourceWave::Pulse {
+                v1: 0.0,
+                v2: 5.0,
+                delay: 0.0,
+                rise: 1e-9,
+                fall: 1e-9,
+                width: 1.0,
+                period: 0.0,
+            };
+            b.part(K::VoltageSource, "V1", None, Some(step), (0.0, 0.0), 0)?
+                .param("V1", "ac_mag", 1.0)?
+                .part(K::Resistor, "R1", Some("1k"), None, (10.0, -6.0), 0)?
+                .part(K::Capacitor, "C1", Some("1u"), None, (20.0, 0.0), 0)?
+                .part(K::Ground, "GND1", None, None, (10.0, 8.0), 0)?
+                .wire("V1.1", "R1.1", Some("in"))?
+                .wire("R1.2", "C1.1", Some("out"))?
+                .wire("C1.2", "GND1.1", None)?
+                .wire("V1.2", "GND1.1", None)?;
+        }
+        "voltage_divider" => {
+            b.part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(SourceWave::Dc { value: 5.0 }),
+                (0.0, 0.0),
+                0,
+            )?
+            .part(K::Resistor, "R1", Some("4.7k"), None, (6.0, -6.0), 270)?
+            .part(K::Resistor, "R2", Some("10k"), None, (12.0, 0.0), 0)?
+            .part(K::Ground, "GND1", None, None, (6.0, 7.0), 0)?
+            .wire("V1.1", "R1.1", Some("in"))?
+            .wire("R1.2", "R2.1", Some("out"))?
+            .wire("R2.2", "GND1.1", None)?
+            .wire("V1.2", "GND1.1", None)?;
+        }
+        "half_wave_rectifier" => {
+            let sine = SourceWave::Sine {
+                offset: 0.0,
+                amplitude: 10.0,
+                freq: 50.0,
+                delay: 0.0,
+                damping: 0.0,
+            };
+            b.part(K::VoltageSource, "V1", None, Some(sine), (0.0, 0.0), 0)?
+                .part(K::Diode, "D1", None, None, (6.0, -6.0), 270)?
+                .param("D1", "is", 1e-14)?
+                .param("D1", "n", 1.0)?
+                .part(K::Capacitor, "C1", Some("100u"), None, (12.0, 0.0), 0)?
+                .part(K::Resistor, "R1", Some("1k"), None, (18.0, 0.0), 0)?
+                .part(K::Ground, "GND1", None, None, (9.0, 7.0), 0)?
+                .wire("V1.1", "D1.1", Some("in"))?
+                .wire("D1.2", "C1.1", Some("out"))?
+                .wire("C1.1", "R1.1", None)?
+                .wire("C1.2", "GND1.1", None)?
+                .wire("R1.2", "GND1.1", None)?
+                .wire("V1.2", "GND1.1", None)?;
+        }
+        "rlc_ringing" => {
+            let step = SourceWave::Pulse {
+                v1: 0.0,
+                v2: 1.0,
+                delay: 0.0,
+                rise: 1e-6,
+                fall: 1e-6,
+                width: 1.0,
+                period: 0.0,
+            };
+            b.part(K::VoltageSource, "V1", None, Some(step), (0.0, 0.0), 0)?
+                .part(K::Resistor, "R1", Some("10"), None, (6.0, -6.0), 270)?
+                .part(K::Inductor, "L1", Some("1m"), None, (14.0, -6.0), 270)?
+                .part(K::Capacitor, "C1", Some("1u"), None, (20.0, 0.0), 0)?
+                .part(K::Ground, "GND1", None, None, (10.0, 7.0), 0)?
+                .wire("V1.1", "R1.1", Some("in"))?
+                .wire("R1.2", "L1.1", Some("a"))?
+                .wire("L1.2", "C1.1", Some("b"))?
+                .wire("C1.2", "GND1.1", None)?
+                .wire("V1.2", "GND1.1", None)?;
+        }
+        "diode_iv" => {
+            b.part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(SourceWave::Dc { value: 0.0 }),
+                (0.0, 0.0),
+                0,
+            )?
+            .part(K::Resistor, "R1", Some("100"), None, (6.0, -6.0), 270)?
+            .part(K::Diode, "D1", None, None, (12.0, 0.0), 0)?
+            .param("D1", "is", 1e-14)?
+            .param("D1", "n", 1.05)?
+            .part(K::Ground, "GND1", None, None, (6.0, 7.0), 0)?
+            .wire("V1.1", "R1.1", Some("in"))?
+            .wire("R1.2", "D1.1", Some("a"))?
+            .wire("D1.2", "GND1.1", None)?
+            .wire("V1.2", "GND1.1", None)?;
+        }
+        other => {
+            return Err(EngineError::InvalidParams(format!(
+                "unknown example {other:?}"
+            )));
+        }
+    }
+    Ok(b.doc)
+}

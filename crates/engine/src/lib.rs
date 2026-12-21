@@ -17,6 +17,7 @@ use cc_spice_core::{AcResult, DcSweepResult, OpResult, TranResult};
 use serde_json::{Value, json};
 use thiserror::Error;
 
+pub mod examples;
 pub use registry::{CommandSpec, Registry};
 
 #[derive(Debug, Clone, PartialEq, Error)]

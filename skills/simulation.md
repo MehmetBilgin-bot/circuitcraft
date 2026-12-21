@@ -27,3 +27,11 @@
 * Results are deterministic: the same design and parameters always give the
   same numbers.
 * Not yet supported: transistors, diode capacitance/series resistance, MCU co-simulation over MCP.
+
+## Teaching examples and currents
+
+* `document.list_examples` lists the built-in examples; `document.load_example`
+  returns a `suggested_analysis` (`command` + `params`) you can run as is.
+* `.op` and `.dc` report `i(r1)`, `i(d1)` … for resistors and diodes as the
+  current from pin 1 to pin 2 (anode to cathode). Source currents `i(v1)`
+  keep the SPICE sign (negative when the source delivers power).

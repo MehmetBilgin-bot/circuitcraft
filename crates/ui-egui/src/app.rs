@@ -15,6 +15,7 @@ enum Tab {
     Schematic,
     Scope,
     Bode,
+    Dc,
     Pcb,
 }
 
@@ -134,6 +135,35 @@ fn wave_fields(w: &mut SourceWave) -> Vec<(&'static str, &mut f64)> {
     }
 }
 
+/// One toggle per signal; hidden signals are not plotted.
+fn signal_toggles(
+    ui: &mut egui::Ui,
+    names: &[String],
+    hidden: &mut std::collections::BTreeSet<String>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        for (i, n) in names.iter().enumerate() {
+            let shown = !hidden.contains(n);
+            let c = DARK
+                .traces
+                .get(i % DARK.traces.len().max(1))
+                .copied()
+                .unwrap_or(DARK.ink);
+            let text =
+                egui::RichText::new(n)
+                    .monospace()
+                    .color(if shown { c } else { Color32::GRAY });
+            if ui.selectable_label(shown, text).clicked() {
+                if shown {
+                    hidden.insert(n.clone());
+                } else {
+                    hidden.remove(n);
+                }
+            }
+        }
+    });
+}
+
 /// Where a component's label goes: right of a vertical symbol, below a
 /// horizontal one.
 fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16) -> Pos2 {
@@ -179,10 +209,46 @@ pub struct CircuitCraftApp {
     frozen_view: Option<View>,
     /// View chosen by zooming/panning; `None` means auto-fit.
     user_view: Option<View>,
+    dc_open: bool,
+    dc_form: DcForm,
+    /// DC tab shows currents instead of voltages.
+    dc_currents: bool,
+    /// Signals switched off in the plots.
+    hidden: std::collections::BTreeSet<String>,
     edit: EditBuffer,
     /// Open/save window, when shown.
     file_dialog: Option<FileMode>,
     file_path: String,
+}
+
+/// Settings of the DC sweep window.
+#[derive(Debug, Clone, PartialEq)]
+struct DcForm {
+    source: String,
+    start: f64,
+    stop: f64,
+    step: f64,
+}
+
+impl Default for DcForm {
+    fn default() -> Self {
+        Self {
+            source: "V1".into(),
+            start: 0.0,
+            stop: 5.0,
+            step: 0.1,
+        }
+    }
+}
+
+impl DcForm {
+    /// Unit of the swept source (V or A), if it exists.
+    fn source_unit(&self, doc: &cc_doc::Document) -> Option<&'static str> {
+        match doc.schematic.components.get(&self.source)?.kind {
+            cc_doc::ComponentKind::CurrentSource => Some("A"),
+            _ => Some("V"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,6 +305,10 @@ impl CircuitCraftApp {
             drag: Drag::None,
             frozen_view: None,
             user_view: None,
+            dc_open: false,
+            dc_form: DcForm::default(),
+            dc_currents: false,
+            hidden: Default::default(),
             edit: EditBuffer::default(),
             file_dialog: None,
             file_path,
@@ -569,9 +639,18 @@ impl CircuitCraftApp {
                         s1
                     };
                     let mid = pos2((seg.0.x + seg.1.x) * 0.5, (seg.0.y + seg.1.y) * 0.5);
+                    let vertical = (seg.0.x - seg.1.x).abs() < 0.5;
                     p.text(
-                        mid - vec2(0.0, 4.0),
-                        Align2::CENTER_BOTTOM,
+                        if vertical {
+                            mid + vec2(5.0, 0.0)
+                        } else {
+                            mid - vec2(0.0, 4.0)
+                        },
+                        if vertical {
+                            Align2::LEFT_CENTER
+                        } else {
+                            Align2::CENTER_BOTTOM
+                        },
                         n,
                         FontId::monospace(12.0),
                         DARK.wire,
@@ -903,13 +982,20 @@ impl CircuitCraftApp {
         }
     }
 
-    fn scope(&self, ui: &mut egui::Ui) {
+    fn scope(&mut self, ui: &mut egui::Ui) {
         match &self.session.last_tran {
             Some(tran) => {
+                let names: Vec<String> = tran
+                    .signals
+                    .keys()
+                    .filter(|k| k.starts_with("v("))
+                    .cloned()
+                    .collect();
+                signal_toggles(ui, &names, &mut self.hidden);
                 let series: Vec<(String, Vec<f64>)> = tran
                     .signals
                     .iter()
-                    .filter(|(k, _)| k.starts_with("v("))
+                    .filter(|(k, _)| k.starts_with("v(") && !self.hidden.contains(*k))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 plot_xy(ui, "", &tran.time, &series, "V", &|t| si_unit(t, "s"));
@@ -917,6 +1003,173 @@ impl CircuitCraftApp {
             None => plot_xy(ui, &self.t("plot.no_results"), &[], &[], "", &|_| {
                 String::new()
             }),
+        }
+    }
+
+    fn dc(&mut self, ui: &mut egui::Ui) {
+        let Some(dc) = &self.session.last_dc else {
+            plot_xy(ui, &self.t("plot.no_results"), &[], &[], "", &|_| {
+                String::new()
+            });
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label(self.tr.t("dc.show"));
+            ui.radio_value(&mut self.dc_currents, false, self.tr.t("dc.voltages"));
+            ui.radio_value(&mut self.dc_currents, true, self.tr.t("dc.currents"));
+        });
+        let prefix = if self.dc_currents { "i(" } else { "v(" };
+        let names: Vec<String> = dc
+            .signals
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect();
+        signal_toggles(ui, &names, &mut self.hidden);
+        let series: Vec<(String, Vec<f64>)> = dc
+            .signals
+            .iter()
+            .filter(|(k, _)| k.starts_with(prefix) && !self.hidden.contains(*k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let x_unit = self
+            .dc_form
+            .source_unit(&self.session.doc)
+            .unwrap_or_default();
+        let source = self.dc_form.source.clone();
+        plot_xy(
+            ui,
+            "",
+            &dc.sweep,
+            &series,
+            if self.dc_currents { "A" } else { "V" },
+            &|x| format!("{source} = {}", si_unit(x, x_unit)),
+        );
+    }
+
+    /// Sweep settings for `sim.run_dc`.
+    fn dc_window(&mut self, ctx: &egui::Context) {
+        if !self.dc_open {
+            return;
+        }
+        let sources: Vec<String> = self
+            .session
+            .doc
+            .schematic
+            .components
+            .values()
+            .filter(|c| c.kind.is_source())
+            .map(|c| c.reference.clone())
+            .collect();
+        if !sources.contains(&self.dc_form.source)
+            && let Some(first) = sources.first()
+        {
+            self.dc_form.source = first.clone();
+        }
+        let mut open = true;
+        let mut run = false;
+        egui::Window::new(self.t("dc.title"))
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                if sources.is_empty() {
+                    ui.label(self.tr.t("dc.no_source"));
+                    return;
+                }
+                egui::Grid::new("dc_form").num_columns(2).show(ui, |ui| {
+                    ui.label(self.tr.t("dc.source"));
+                    egui::ComboBox::from_id_salt("dc_source")
+                        .selected_text(self.dc_form.source.clone())
+                        .show_ui(ui, |ui| {
+                            for s in &sources {
+                                ui.selectable_value(&mut self.dc_form.source, s.clone(), s);
+                            }
+                        });
+                    ui.end_row();
+                    for (key, v) in [
+                        ("dc.start", &mut self.dc_form.start),
+                        ("dc.stop", &mut self.dc_form.stop),
+                        ("dc.step", &mut self.dc_form.step),
+                    ] {
+                        ui.label(self.tr.t(key));
+                        si_drag(ui, v);
+                        ui.end_row();
+                    }
+                });
+                run = ui.button(self.tr.t("dc.run")).clicked();
+            });
+        if run {
+            let f = self.dc_form.clone();
+            if self
+                .exec(
+                    "sim.run_dc",
+                    json!({ "source": f.source, "start": f.start, "stop": f.stop, "step": f.step }),
+                )
+                .is_some()
+            {
+                self.tab = Tab::Dc;
+                self.dc_open = false;
+            }
+        }
+        if !open {
+            self.dc_open = false;
+        }
+    }
+
+    /// Loads a teaching example and runs its suggested analysis.
+    fn open_example(&mut self, name: &str) {
+        self.selection = None;
+        self.user_view = None;
+        self.hidden.clear();
+        let Some(out) = self.exec("document.load_example", json!({ "name": name })) else {
+            return;
+        };
+        let cmd = out
+            .pointer("/suggested_analysis/command")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let params = out
+            .pointer("/suggested_analysis/params")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let Some(cmd) = cmd else { return };
+        match cmd.as_str() {
+            "sim.run_tran" => {
+                if let Some(t) = params.get("tstop").and_then(Value::as_f64) {
+                    self.tstop_ms = t * 1e3;
+                }
+                if self.exec(&cmd, params).is_some() {
+                    self.tab = Tab::Scope;
+                }
+            }
+            "sim.run_dc" => {
+                let num = |k: &str| params.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                self.dc_form = DcForm {
+                    source: params
+                        .get("source")
+                        .and_then(Value::as_str)
+                        .unwrap_or("V1")
+                        .to_owned(),
+                    start: num("start"),
+                    stop: num("stop"),
+                    step: num("step"),
+                };
+                if self.exec(&cmd, params).is_some() {
+                    // Show the device currents; the source current (SPICE
+                    // sign convention, negative) starts hidden.
+                    self.dc_currents = true;
+                    let src = format!("i({})", self.dc_form.source.to_ascii_lowercase());
+                    self.hidden.insert(src);
+                    self.tab = Tab::Dc;
+                }
+            }
+            _ => {
+                if self.exec(&cmd, params).is_some() {
+                    self.tab = Tab::Schematic;
+                }
+            }
         }
     }
 
@@ -930,7 +1183,7 @@ impl CircuitCraftApp {
                     .filter(|(k, _)| k.starts_with("v("))
                     .map(|(k, c)| {
                         (
-                            format!("{k} dB"),
+                            k.clone(),
                             (0..xs.len())
                                 .filter_map(|i| c.get(i))
                                 .map(|z| z.db().max(-400.0))
@@ -976,6 +1229,7 @@ impl eframe::App for CircuitCraftApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.file_window(ui.ctx());
+        self.dc_window(ui.ctx());
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
@@ -1026,6 +1280,20 @@ impl eframe::App for CircuitCraftApp {
                     {
                         self.file_dialog = Some(FileMode::Save);
                     }
+                }
+                let mut picked = None;
+                ui.menu_button(self.t("examples.menu"), |ui| {
+                    for name in cc_engine::examples::NAMES {
+                        if ui.button(self.t(&format!("example.{name}"))).clicked() {
+                            picked = Some(name);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(self.t("examples.hint"));
+                if let Some(name) = picked {
+                    self.open_example(name);
                 }
                 ui.separator();
                 if icons::button(
@@ -1171,6 +1439,13 @@ impl eframe::App for CircuitCraftApp {
                     {
                         self.tab = Tab::Bode;
                     }
+                    if ui
+                        .button(self.t("dc.button"))
+                        .on_hover_text("sim.run_dc")
+                        .clicked()
+                    {
+                        self.dc_open = true;
+                    }
                     ui.separator();
                     ui.label(self.tr.tf(
                         "sim.revision",
@@ -1267,6 +1542,7 @@ impl eframe::App for CircuitCraftApp {
                     (Tab::Pcb, Icon::Board, self.t("tab.pcb")),
                     (Tab::Scope, Icon::Scope, self.t("tab.scope")),
                     (Tab::Bode, Icon::Bode, self.t("tab.bode")),
+                    (Tab::Dc, Icon::Scope, self.t("tab.dc")),
                 ] {
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
                     icons::paint(
@@ -1287,6 +1563,7 @@ impl eframe::App for CircuitCraftApp {
                 Tab::Schematic => self.schematic(ui),
                 Tab::Scope => self.scope(ui),
                 Tab::Bode => self.bode(ui),
+                Tab::Dc => self.dc(ui),
                 Tab::Pcb => self.pcb(ui),
             }
         });
@@ -1531,6 +1808,11 @@ mod tests {
                 dynamic.push(format!("kind.{}", k.as_str()));
                 dynamic.extend(k.param_names().iter().map(|p| format!("field.{p}")));
             }
+            dynamic.extend(
+                cc_engine::examples::NAMES
+                    .iter()
+                    .map(|n| format!("example.{n}")),
+            );
             for w in ["dc", "pulse", "sine"] {
                 dynamic.push(format!("wave.{w}"));
                 let mut wave = default_wave(w, 1.0);

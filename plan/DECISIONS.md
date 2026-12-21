@@ -82,3 +82,12 @@ are reversible; anything that changes the product's goal goes to the owner.
   default 0 and omitted when 0, so v1 files stay valid without a format bump.
   `Component::place` is the single symbol→schematic transform used by the
   UI, hit testing and headless capture. Mirroring is not modelled yet.
+
+## D12. Teaching examples and device currents (round 6)
+* Examples live in `engine::examples` (not `spice-core`) because they are
+  documents with layout; each carries a suggested analysis so every client
+  can "open and run" it. They mirror the ngspice golden netlists and the
+  engine test compares them to those goldens (0.2 % of peak).
+* `.op`/`.dc` results now also report resistor and diode currents (terminal
+  1 → 2, i.e. anode → cathode), computed from node voltages; sources keep the
+  SPICE sign. Transient results still report source/inductor currents only.

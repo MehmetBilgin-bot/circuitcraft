@@ -25,8 +25,10 @@ pub enum IntegrationMethod {
     BackwardEuler,
 }
 
-/// DC operating point: node voltages and branch currents (SPICE sign convention:
-/// current flowing into the positive terminal of a source/inductor is positive).
+/// DC operating point: node voltages and branch currents. Sources and
+/// inductors use the SPICE convention (current flowing into the positive
+/// terminal is positive); resistors and diodes report the current flowing
+/// through them from terminal 1 to terminal 2 (anode to cathode).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpResult {
     pub node_voltages: BTreeMap<String, f64>,
@@ -285,6 +287,17 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
     for (e, b) in c.elements().iter().zip(&layout.branch) {
         if let Some(v) = b.and_then(|b| x.get(b)) {
             branch_currents.insert(e.name.clone(), *v);
+        }
+        // Static devices: current from terminal 1 to terminal 2, derived
+        // from the solved node voltages (capacitors carry none at DC).
+        let vd = mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1);
+        let i = match &e.kind {
+            ElementKind::Resistor { ohms } if *ohms != 0.0 => Some(vd / ohms),
+            ElementKind::Diode { model } => Some(mna::diode_iv(vd, model).0),
+            _ => None,
+        };
+        if let Some(i) = i {
+            branch_currents.insert(e.name.clone(), i);
         }
     }
     OpResult {
@@ -614,6 +627,9 @@ mod tests {
         let op = run_op(&divider()).unwrap();
         assert!((op.node_voltages["out"] - 7.5).abs() < 1e-6, "{op:?}");
         assert!((op.branch_currents["v1"] + 2.5e-3).abs() < 1e-9);
+        // Device currents: the same 2.5 mA flows through both resistors.
+        assert!((op.branch_currents["r1"] - 2.5e-3).abs() < 1e-9, "{op:?}");
+        assert!((op.branch_currents["r2"] - 2.5e-3).abs() < 1e-9);
     }
 
     #[test]
