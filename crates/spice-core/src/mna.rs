@@ -10,12 +10,16 @@ use crate::circuit::{Circuit, DiodeModel, ElementKind, NodeId};
 use crate::error::Result;
 use cc_math::complex::Complex;
 use cc_math::linalg::{Scalar, SparseBuilder};
+use cc_math::sparse::LuCache;
+use std::cell::RefCell;
 
 /// Conductance added from every node to ground (as in classic SPICE) so that
 /// nodes connected only through capacitors stay solvable at DC. The same
 /// value is placed across every junction.
 pub const GMIN: f64 = 1e-12;
 
+/// Unknown layout of one analysis, plus the linear-solver state it carries
+/// from solve to solve (one `Layout` per analysis run, never shared).
 pub struct Layout {
     pub nodes: usize,
     /// Branch index (into the unknown vector) per element, if any.
@@ -23,6 +27,10 @@ pub struct Layout {
     /// Branch index of the controlling element of `F`/`H` sources.
     pub ctrl_branch: Vec<Option<usize>>,
     pub size: usize,
+    /// Sparse pivot order reused across Newton iterations and time steps
+    /// (D22). Interior mutability keeps the solver signatures unchanged; the
+    /// cell lives and dies with this analysis.
+    pub lu: RefCell<LuCache<f64>>,
 }
 
 impl Layout {
@@ -56,6 +64,7 @@ impl Layout {
             branch,
             ctrl_branch,
             size: next,
+            lu: RefCell::new(LuCache::new()),
         }
     }
 }

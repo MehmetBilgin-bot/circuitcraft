@@ -140,10 +140,14 @@ const RELTOL: f64 = 1e-3;
 const VNTOL: f64 = 1e-6;
 const ABSTOL: f64 = 1e-12;
 
+/// Solves one MNA system, reusing the analysis' sparse pivot order.
 fn solve_system(c: &Circuit, layout: &Layout, sys: mna::System) -> Result<Vec<f64>> {
-    sys.matrix
-        .solve(&sys.rhs)
-        .map_err(|e| singular_to_error(c, layout, e))
+    let x = match layout.lu.try_borrow_mut() {
+        Ok(mut cache) => cache.solve(&sys.matrix, &sys.rhs),
+        // Not reachable (no solve nests another), but never panic on it.
+        Err(_) => sys.matrix.solve(&sys.rhs),
+    };
+    x.map_err(|e| singular_to_error(c, layout, e))
 }
 
 fn singular_to_error(c: &Circuit, layout: &Layout, e: cc_math::MathError) -> SpiceError {
@@ -480,10 +484,12 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
         })
         .collect();
     let mut series: Vec<ComplexSeries> = names.iter().map(|_| ComplexSeries::default()).collect();
+    // Every frequency has the same pattern: one pivot search serves all.
+    let mut lu = cc_math::sparse::LuCache::<Complex>::new();
     for &f in &freqs {
         let (m, rhs) = mna::assemble_ac(c, &layout, std::f64::consts::TAU * f, &junction)?;
-        let x = m
-            .solve(&rhs)
+        let x = lu
+            .solve(&m, &rhs)
             .map_err(|e| singular_to_error(c, &layout, e))?;
         for (s, (_, i)) in series.iter_mut().zip(&names) {
             let v = x.get(*i).copied().unwrap_or(Complex::ZERO);
@@ -1701,6 +1707,66 @@ mod tests {
                 panic!("{t}: {e}");
             }
         }
+    }
+
+    /// An RC ladder of `n` sections driven by a pulse (2n + 1 unknowns).
+    fn ladder(n: usize) -> Circuit {
+        let mut c = Circuit::new();
+        c.add_between(
+            "V1",
+            K::VoltageSource {
+                wave: Waveform::Pulse {
+                    v1: 0.0,
+                    v2: 1.0,
+                    delay: 0.0,
+                    rise: 1e-9,
+                    fall: 1e-9,
+                    width: 1.0,
+                    period: 0.0,
+                },
+            },
+            "n0",
+            "0",
+        )
+        .unwrap();
+        for k in 0..n {
+            let (a, b) = (format!("n{k}"), format!("n{}", k + 1));
+            c.add_between(&format!("R{k}"), K::Resistor { ohms: 100.0 }, &a, &b)
+                .unwrap();
+            c.add_between(&format!("C{k}"), K::Capacitor { farads: 1e-9 }, &b, "0")
+                .unwrap();
+        }
+        c
+    }
+
+    #[test]
+    fn sparse_pivot_order_is_reused_across_steps() {
+        let c = ladder(150);
+        let layout = Layout::new(&c);
+        assert!(layout.size > cc_math::linalg::DENSE_LIMIT);
+        let x = dc_solve(&c, &layout, &[], &[], &[]).unwrap();
+        for _ in 0..3 {
+            let again = dc_solve(&c, &layout, &[], &[], &x).unwrap();
+            assert_eq!(again, x, "reuse must not change the answer");
+        }
+        let lu = layout.lu.borrow();
+        assert_eq!(lu.factors, 1, "one pivot search");
+        assert!(lu.refactors >= 3, "{}", lu.refactors);
+        // A whole transient: same answers as without reuse would give is
+        // checked by the ladder golden; here, that reuse really happens.
+        let spec = TranSpec {
+            tstep: 1e-7,
+            tstop: 2e-5,
+            ..Default::default()
+        };
+        let a = run_tran(&c, &spec).unwrap();
+        let b = std::thread::spawn(move || run_tran(&ladder(150), &spec).unwrap())
+            .join()
+            .unwrap();
+        assert_eq!(a, b, "deterministic with reuse");
+        // The far end follows the source with the ladder's long delay.
+        let end = a.signals["v(n150)"].last().copied().unwrap();
+        assert!((0.0..1.0).contains(&end), "{end}");
     }
 
     #[test]

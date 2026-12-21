@@ -191,14 +191,32 @@ impl<T: Scalar> SparseLu<T> {
         if a.size() != n {
             return false;
         }
-        // Original rows, duplicates kept in stamp order (summed below in
-        // that order, exactly as `factor` sums them).
-        let mut orig: Vec<Vec<(usize, T)>> = vec![Vec::new(); n];
-        for &(r, c, v) in a.triplets() {
-            match orig.get_mut(r) {
-                Some(row) if c < n => row.push((c, v)),
+        // Original rows in compressed form (counting sort, no per-row
+        // allocation), duplicates kept in stamp order: they are summed below
+        // in that order, exactly as `factor` sums them.
+        let mut start = vec![0usize; n + 1];
+        for &(r, c, _) in a.triplets() {
+            match start.get_mut(r + 1) {
+                Some(s) if c < n => *s += 1,
                 _ => return false,
             }
+        }
+        for i in 0..n {
+            let prev = start.get(i).copied().unwrap_or(0);
+            if let Some(s) = start.get_mut(i + 1) {
+                *s += prev;
+            }
+        }
+        let mut fill = start.clone();
+        let mut entries: Vec<(usize, T)> = vec![(0, T::ZERO); a.triplets().len()];
+        for &(r, c, v) in a.triplets() {
+            let Some(pos) = fill.get_mut(r) else {
+                return false;
+            };
+            if let Some(slot) = entries.get_mut(*pos) {
+                *slot = (c, v);
+            }
+            *pos += 1;
         }
         let mut w = vec![T::ZERO; n];
         let mut mark = vec![usize::MAX; n];
@@ -224,7 +242,12 @@ impl<T: Scalar> SparseLu<T> {
                     *m = i;
                 }
             }
-            for &(c, v) in orig.get(p).into_iter().flatten() {
+            let row = start
+                .get(p)
+                .zip(start.get(p + 1))
+                .and_then(|(&lo, &hi)| entries.get(lo..hi))
+                .unwrap_or(&[]);
+            for &(c, v) in row {
                 if mark.get(c) != Some(&i) {
                     return false;
                 }
