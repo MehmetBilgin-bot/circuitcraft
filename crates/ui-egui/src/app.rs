@@ -1,13 +1,13 @@
 use crate::editor::{self, View};
 use crate::icons::{self, Icon};
-use crate::theme::{self, DARK};
+use crate::theme::{self, Palette, ThemeKind};
 use cc_doc::{PinRef, SourceWave};
 use cc_engine::{Registry, Session};
 use cc_i18n::{Catalog, Lang};
 use cc_math::units::format_si;
 use cc_mcp::{McpServer, ServerConfig};
 use cc_pcb_geom::symbol::{self, SymShape};
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
+use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,21 +138,18 @@ fn wave_fields(w: &mut SourceWave) -> Vec<(&'static str, &mut f64)> {
 /// One toggle per signal; hidden signals are not plotted.
 fn signal_toggles(
     ui: &mut egui::Ui,
+    pal: &Palette,
     names: &[String],
     hidden: &mut std::collections::BTreeSet<String>,
 ) {
     ui.horizontal_wrapped(|ui| {
         for (i, n) in names.iter().enumerate() {
             let shown = !hidden.contains(n);
-            let c = DARK
-                .traces
-                .get(i % DARK.traces.len().max(1))
-                .copied()
-                .unwrap_or(DARK.ink);
-            let text =
-                egui::RichText::new(n)
-                    .monospace()
-                    .color(if shown { c } else { Color32::GRAY });
+            let text = egui::RichText::new(n).monospace().color(if shown {
+                pal.trace(i)
+            } else {
+                pal.text_dim
+            });
             if ui.selectable_label(shown, text).clicked() {
                 if shown {
                     hidden.insert(n.clone());
@@ -193,7 +190,7 @@ fn paint_symbol(
 }
 
 /// Symbol `kind` scaled to fit `rect` (library preview).
-fn preview_symbol(p: &egui::Painter, rect: Rect, kind: &str) {
+fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, kind: &str) {
     let Some(sym) = symbol::builtin(kind) else {
         return;
     };
@@ -217,14 +214,20 @@ fn preview_symbol(p: &egui::Painter, rect: Rect, kind: &str) {
     if x0 > x1 {
         return;
     }
-    p.rect_filled(rect, 4.0, DARK.bg_canvas);
+    p.rect_filled(rect, theme::RADIUS, pal.paper);
+    p.rect_stroke(
+        rect,
+        theme::RADIUS,
+        Stroke::new(1.0, pal.border),
+        egui::StrokeKind::Inside,
+    );
     let scale = ((rect.width() - 16.0) / (x1 - x0).max(1.0))
         .min((rect.height() - 16.0) / (y1 - y0).max(1.0))
         .min(14.0);
     let c = rect.center();
     let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
     let to = |x: f32, y: f32| pos2(c.x + (x - mx) * scale, c.y + (y - my) * scale);
-    paint_symbol(p, kind, &to, scale, Stroke::new(1.8, DARK.ink));
+    paint_symbol(p, kind, &to, scale, Stroke::new(1.6, pal.ink));
 }
 
 /// Where a component's label goes: right of a vertical symbol, below a
@@ -239,6 +242,180 @@ fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16, kind: cc_doc::Compo
         view.to_screen(cx + 2.0, cy)
     } else {
         view.to_screen(cx - 1.5, cy + 2.0)
+    }
+}
+
+/// Size of part and net labels: about 0.8 grid units (2 mm), kept readable.
+fn label_px(scale: f32) -> f32 {
+    (0.8 * scale).clamp(5.0, 18.0)
+}
+
+/// Captions and values for the title block.
+struct SheetLabels {
+    title: String,
+    size: String,
+    sheet: String,
+    parts: String,
+    software: String,
+    doc_title: String,
+    part_count: usize,
+}
+
+/// Paper, grid, drawing frame with reference zones and the title block.
+fn paint_sheet(
+    p: &egui::Painter,
+    pal: &Palette,
+    view: &View,
+    sheet: &editor::Sheet,
+    clip: Rect,
+    labels: &SheetLabels,
+) {
+    let to = |q: Pos2| view.to_screen(q.x, q.y);
+    let paper = Rect::from_min_max(to(sheet.rect.min), to(sheet.rect.max));
+    p.rect_filled(
+        paper.translate(vec2(3.0, 3.0)),
+        0.0,
+        Color32::from_black_alpha(if pal.dark { 90 } else { 40 }),
+    );
+    p.rect_filled(paper, 0.0, pal.paper);
+    // Grid dots on whole grid units (every 5 when zoomed out), on the
+    // visible part of the paper only.
+    let visible = paper.intersect(clip);
+    if visible.is_positive() {
+        let step = if view.scale < 8.0 { 5.0 } else { 1.0 };
+        let (x0, y0) = view.to_world(visible.min);
+        let (x1, y1) = view.to_world(visible.max);
+        let mut gx = (x0 / step).ceil() * step;
+        let mut dots = 0;
+        while gx <= x1 && dots < 20_000 {
+            let mut gy = (y0 / step).ceil() * step;
+            while gy <= y1 && dots < 20_000 {
+                p.circle_filled(view.to_screen(gx, gy), 0.9, pal.grid);
+                gy += step;
+                dots += 1;
+            }
+            gx += step;
+        }
+    }
+    let frame = sheet.frame();
+    let thin = Stroke::new(1.0, pal.frame);
+    let thick = Stroke::new((0.2 * view.scale).clamp(1.0, 2.5), pal.frame);
+    p.rect_stroke(paper, 0.0, thin, egui::StrokeKind::Inside);
+    p.rect_stroke(
+        Rect::from_min_max(to(frame.min), to(frame.max)),
+        0.0,
+        thick,
+        egui::StrokeKind::Middle,
+    );
+    // Text sized in grid units; skipped when too small to read.
+    let text = |at: Pos2, align: Align2, s: &str, units: f32, c: Color32| {
+        let px = units * view.scale;
+        if px >= 6.0 {
+            p.text(to(at), align, s, FontId::proportional(px.min(120.0)), c);
+        }
+    };
+    // Reference zones: numbers along the top and bottom margins, letters
+    // along the sides (ISO 5457 style).
+    let (cols, rows) = sheet.zones();
+    let (zw, zh) = (frame.width() / cols as f32, frame.height() / rows as f32);
+    let m = editor::FRAME_INSET * 0.5;
+    for i in 0..cols {
+        let x = frame.min.x + zw * i as f32;
+        if i > 0 {
+            for (y0, y1) in [
+                (sheet.rect.min.y, frame.min.y),
+                (frame.max.y, sheet.rect.max.y),
+            ] {
+                p.line_segment([to(pos2(x, y0)), to(pos2(x, y1))], thin);
+            }
+        }
+        let n = (i + 1).to_string();
+        for y in [frame.min.y - m, frame.max.y + m] {
+            text(
+                pos2(x + zw * 0.5, y),
+                Align2::CENTER_CENTER,
+                &n,
+                1.4,
+                pal.frame,
+            );
+        }
+    }
+    for j in 0..rows {
+        let y = frame.min.y + zh * j as f32;
+        if j > 0 {
+            for (x0, x1) in [
+                (sheet.rect.min.x, frame.min.x),
+                (frame.max.x, sheet.rect.max.x),
+            ] {
+                p.line_segment([to(pos2(x0, y)), to(pos2(x1, y))], thin);
+            }
+        }
+        let Some(letter) = editor::zone_letter(j) else {
+            continue;
+        };
+        let l = letter.to_string();
+        for x in [frame.min.x - m, frame.max.x + m] {
+            text(
+                pos2(x, y + zh * 0.5),
+                Align2::CENTER_CENTER,
+                &l,
+                1.4,
+                pal.frame,
+            );
+        }
+    }
+    // Title block: document title on top, four fields below.
+    let tb = sheet.title_block();
+    p.rect_filled(Rect::from_min_max(to(tb.min), to(tb.max)), 0.0, pal.paper);
+    p.rect_stroke(
+        Rect::from_min_max(to(tb.min), to(tb.max)),
+        0.0,
+        thick,
+        egui::StrokeKind::Middle,
+    );
+    let split = tb.min.y + tb.height() * 0.58;
+    p.line_segment([to(pos2(tb.min.x, split)), to(pos2(tb.max.x, split))], thin);
+    let pad = 0.6;
+    text(
+        pos2(tb.min.x + pad, tb.min.y + pad),
+        Align2::LEFT_TOP,
+        &labels.title,
+        1.0,
+        pal.value,
+    );
+    text(
+        pos2(tb.min.x + pad, split - pad),
+        Align2::LEFT_BOTTOM,
+        &labels.doc_title,
+        2.4,
+        pal.ink,
+    );
+    let fields = [
+        (labels.size.as_str(), sheet.size.name().to_owned()),
+        (labels.sheet.as_str(), "1 / 1".to_owned()),
+        (labels.parts.as_str(), labels.part_count.to_string()),
+        (labels.software.as_str(), "CircuitCraft".to_owned()),
+    ];
+    let fw = tb.width() / fields.len() as f32;
+    for (k, (caption, value)) in fields.iter().enumerate() {
+        let x = tb.min.x + fw * k as f32;
+        if k > 0 {
+            p.line_segment([to(pos2(x, split)), to(pos2(x, tb.max.y))], thin);
+        }
+        text(
+            pos2(x + pad, split + pad),
+            Align2::LEFT_TOP,
+            caption,
+            1.0,
+            pal.value,
+        );
+        text(
+            pos2(x + pad, tb.max.y - pad),
+            Align2::LEFT_BOTTOM,
+            value,
+            1.6,
+            pal.ink,
+        );
     }
 }
 
@@ -304,6 +481,16 @@ pub struct CircuitCraftApp {
     lib_reveal: bool,
     /// Placement tool: a library preset following the pointer.
     placing: Option<Placing>,
+    theme: ThemeKind,
+    /// Pointer position over the schematic (grid units), for the status bar.
+    cursor_world: Option<(f32, f32)>,
+    /// Schematic zoom relative to 10 px per grid unit, for the status bar.
+    zoom: f32,
+    /// Fit the whole sheet on the next schematic frame (View menu).
+    fit_sheet: bool,
+    about_open: bool,
+    /// Status bar hint and whether it reports an active tool.
+    status_hint: (String, bool),
 }
 
 /// Active placement: preset id and the rotation the next part gets.
@@ -364,6 +551,10 @@ fn share_base() -> String {
     WEB_URL.to_owned()
 }
 const PATH_KEY: &str = "circuitcraft.file_path";
+const THEME_KEY: &str = "circuitcraft.theme";
+/// Getting-started guide (Turkish) in the public repository.
+const GUIDE_URL: &str =
+    "https://github.com/MehmetBilgin-bot/circuitcraft/blob/main/docs/tr/BASLANGIC.md";
 
 /// Language from `CIRCUITCRAFT_LANG`, `LC_ALL`, `LC_MESSAGES` or `LANG`, then
 /// `system_locale` (the OS or browser locale, supplied by the app shell);
@@ -388,7 +579,6 @@ impl CircuitCraftApp {
     /// Starts with `lang` unless `CIRCUITCRAFT_LANG` is set or the user
     /// picked a language in an earlier session (remembered by eframe).
     pub fn with_language(cc: &eframe::CreationContext<'_>, lang: Lang) -> Self {
-        theme::apply(&cc.egui_ctx, &DARK);
         let forced = std::env::var("CIRCUITCRAFT_LANG")
             .ok()
             .and_then(|v| Lang::from_code(&v));
@@ -397,6 +587,10 @@ impl CircuitCraftApp {
             .or_else(|| stored(LANG_KEY).and_then(|v| Lang::from_code(&v)))
             .unwrap_or(lang);
         let file_path = stored(PATH_KEY).unwrap_or_else(|| "devre.json".to_owned());
+        let theme = stored(THEME_KEY)
+            .and_then(|v| ThemeKind::from_code(&v))
+            .unwrap_or(ThemeKind::Light);
+        theme::apply(&cc.egui_ctx, theme.palette());
         let mut app = Self {
             registry: Registry::builtin(),
             session: Session::new(),
@@ -425,9 +619,27 @@ impl CircuitCraftApp {
             lib_focus: false,
             lib_reveal: false,
             placing: None,
+            theme,
+            cursor_world: None,
+            zoom: 1.0,
+            fit_sheet: false,
+            about_open: false,
+            status_hint: (String::new(), false),
         };
         app.exec("document.load_example", json!({ "name": "rc_lowpass" }));
         app
+    }
+
+    /// Colours of the current theme.
+    fn pal(&self) -> &'static Palette {
+        self.theme.palette()
+    }
+
+    fn set_theme(&mut self, ctx: &egui::Context, theme: ThemeKind) {
+        if theme != self.theme {
+            self.theme = theme;
+            theme::apply(ctx, theme.palette());
+        }
     }
 
     /// Translated message (owned, so it can be used while `self` is borrowed mutably).
@@ -520,7 +732,7 @@ impl CircuitCraftApp {
     }
 
     fn tree(&mut self, ui: &mut egui::Ui) {
-        ui.heading(self.t("tree.project"));
+        let pal = self.pal();
         ui.label(egui::RichText::new(&self.session.doc.title).strong());
         egui::CollapsingHeader::new(self.tr.tf(
             "tree.components",
@@ -548,7 +760,7 @@ impl CircuitCraftApp {
                     matches!(&self.selection, Some(Selection::Component(r)) if *r == c.reference);
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
-                    icons::paint(ui.painter(), r, icon, DARK.ink);
+                    icons::paint(ui.painter(), r, icon, pal.text);
                     let text = format!("{}  {}", c.reference, c.value.as_deref().unwrap_or(""));
                     if ui.selectable_label(selected, text).clicked() {
                         pick = Some(c.reference.clone());
@@ -595,7 +807,13 @@ impl CircuitCraftApp {
         let (rect, resp) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, DARK.bg_canvas);
+        let pal = self.pal();
+        p.rect_filled(rect, 0.0, pal.desk);
+        let sheet = editor::sheet_for(&self.session.doc.schematic);
+        if std::mem::take(&mut self.fit_sheet) {
+            self.frozen_view = None;
+            self.user_view = Some(View::fit_rect(rect, sheet.rect));
+        }
         let mut view = self
             .user_view
             .or(self.frozen_view)
@@ -616,22 +834,10 @@ impl CircuitCraftApp {
             view.origin += resp.drag_delta();
             self.user_view = Some(view);
         }
-        // Grid dots on whole grid units (or every 5 when zoomed out).
-        let step = if view.scale < 8.0 { 5.0 } else { 1.0 };
-        let (x0, y0) = view.to_world(rect.min);
-        let (x1, y1) = view.to_world(rect.max);
-        let mut gx = (x0 / step).floor() * step;
-        let mut dots = 0;
-        while gx <= x1 && dots < 20_000 {
-            let mut gy = (y0 / step).floor() * step;
-            while gy <= y1 && dots < 20_000 {
-                p.circle_filled(view.to_screen(gx, gy), 0.8, DARK.grid);
-                gy += step;
-                dots += 1;
-            }
-            gx += step;
-        }
+        self.zoom = view.scale / 10.0;
+        paint_sheet(&p, pal, &view, &sheet, rect, &self.sheet_labels());
         let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
+        self.cursor_world = resp.hover_pos().map(|at| editor::snap(view.to_world(at)));
 
         // --- interaction (all edits become engine commands) ---
         let typing = ui.ctx().egui_wants_keyboard_input();
@@ -753,7 +959,7 @@ impl CircuitCraftApp {
                 Align2::CENTER_CENTER,
                 self.tr.t("schematic.empty"),
                 FontId::proportional(16.0),
-                DARK.ink,
+                pal.text_dim,
             );
         }
         let moving: Option<(&str, (f32, f32))> = match (&self.drag, pointer) {
@@ -783,15 +989,17 @@ impl CircuitCraftApp {
                 let (a, b) = (view.to_screen(wa.0, wa.1), view.to_screen(wb.0, wb.1));
                 let selected = matches!(&self.selection,
                     Some(Selection::Wire(x, y)) if (*x == conn.a && *y == conn.b) || (*x == conn.b && *y == conn.a));
+                let w = (0.11 * view.scale).clamp(1.2, 3.0);
                 let stroke = Stroke::new(
-                    if selected { 3.5 } else { 2.0 },
-                    if selected { DARK.accent } else { DARK.wire },
+                    if selected { w + 1.5 } else { w },
+                    if selected { pal.select } else { pal.wire },
                 );
                 for (s0, s1) in editor::wire_screen(sch, &view, wa, wb) {
                     p.line_segment([s0, s1], stroke);
                 }
-                p.circle_filled(a, 2.5, DARK.wire);
-                p.circle_filled(b, 2.5, DARK.wire);
+                let dot = (0.18 * view.scale).clamp(2.0, 4.5);
+                p.circle_filled(a, dot, pal.wire);
+                p.circle_filled(b, dot, pal.wire);
                 if let Some(n) = &conn.net {
                     // Label the longer segment of the routed wire, at its middle.
                     let [s0, s1] = editor::wire_screen(sch, &view, wa, wb);
@@ -814,8 +1022,8 @@ impl CircuitCraftApp {
                             Align2::CENTER_BOTTOM
                         },
                         n,
-                        FontId::monospace(12.0),
-                        DARK.wire,
+                        FontId::monospace(label_px(view.scale)),
+                        pal.net_label,
                     );
                 }
             }
@@ -828,9 +1036,10 @@ impl CircuitCraftApp {
             let rot = c.rotation;
             let selected =
                 matches!(&self.selection, Some(Selection::Component(r)) if *r == c.reference);
+            let w = (0.1 * view.scale).clamp(1.1, 2.6);
             let ink = Stroke::new(
-                if selected { 2.6 } else { 1.8 },
-                if selected { DARK.accent } else { DARK.ink },
+                if selected { w + 0.9 } else { w },
+                if selected { pal.select } else { pal.ink },
             );
             let to = |x: f32, y: f32| {
                 let (rx, ry) = cc_doc::rotate_local((x, y), rot);
@@ -869,18 +1078,24 @@ impl CircuitCraftApp {
             for pin in &sym.pins {
                 p.circle_stroke(
                     to(pin.at.x, pin.at.y),
-                    3.0,
-                    Stroke::new(1.0, DARK.grid.gamma_multiply(3.0)),
+                    (0.2 * view.scale).clamp(1.5, 4.0),
+                    Stroke::new(1.0, pal.pin),
                 );
             }
-            let label = format!("{} {}", c.reference, c.value.as_deref().unwrap_or(""));
+            // Reference above the value, like a part label on a drawing.
+            let at = label_at(view, (cx, cy), rot, c.kind);
+            let font = FontId::monospace(label_px(view.scale));
+            let gap = font.size * 0.55;
             p.text(
-                label_at(view, (cx, cy), rot, c.kind),
+                at - vec2(0.0, if c.value.is_some() { gap } else { 0.0 }),
                 Align2::LEFT_CENTER,
-                label.trim(),
-                FontId::monospace(12.0),
-                if selected { DARK.accent } else { DARK.ink },
+                &c.reference,
+                font.clone(),
+                if selected { pal.select } else { pal.ink },
             );
+            if let Some(v) = c.value.as_deref() {
+                p.text(at + vec2(0.0, gap), Align2::LEFT_CENTER, v, font, pal.value);
+            }
         }
         // Operating-point voltages next to each net (cleared on any edit).
         if let Some(op) = &self.session.last_op {
@@ -891,10 +1106,16 @@ impl CircuitCraftApp {
                 };
                 if let Some(at) = pin_screen(first) {
                     let text = format!("{} = {}", net.name, si_unit(*v, "V"));
-                    let galley = p.layout_no_wrap(text, FontId::monospace(12.0), DARK.bg_canvas);
+                    let galley = p.layout_no_wrap(text, FontId::monospace(12.0), pal.probe_text);
                     let r = Rect::from_min_size(at + vec2(6.0, 6.0), galley.size()).expand(3.0);
-                    p.rect_filled(r, 3.0, DARK.warn);
-                    p.galley(r.min + vec2(3.0, 3.0), galley, DARK.bg_canvas);
+                    p.rect_filled(r, theme::RADIUS, pal.probe_fill);
+                    p.rect_stroke(
+                        r,
+                        theme::RADIUS,
+                        Stroke::new(1.0, pal.warn),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.galley(r.min + vec2(3.0, 3.0), galley, pal.probe_text);
                 }
             }
         }
@@ -903,32 +1124,23 @@ impl CircuitCraftApp {
             if let Some(pin) = editor::hit_pin(sch, &view, at, 9.0)
                 && let Some(ps) = pin_screen(&pin)
             {
-                p.circle_stroke(ps, 6.0, Stroke::new(2.0, DARK.accent));
+                p.circle_stroke(ps, 6.0, Stroke::new(2.0, pal.select));
                 p.text(
                     ps + vec2(8.0, -8.0),
                     Align2::LEFT_BOTTOM,
                     pin.to_string(),
                     FontId::monospace(11.0),
-                    DARK.accent,
+                    pal.select,
                 );
             }
             if let Drag::Wire { from } = &self.drag
                 && let Some(a) = pin_screen(from)
             {
                 for (s0, s1) in editor::wire_segments(a, at) {
-                    p.line_segment([s0, s1], Stroke::new(2.0, DARK.accent));
+                    p.line_segment([s0, s1], Stroke::new(2.0, pal.select));
                 }
             }
         }
-        let fit = Rect::from_min_size(rect.right_top() + vec2(-80.0, 8.0), vec2(72.0, 22.0));
-        if ui
-            .put(fit, egui::Button::new(self.t("view.fit")))
-            .on_hover_text(self.t("view.fit_hint"))
-            .clicked()
-        {
-            self.refit();
-        }
-        let p = ui.painter_at(rect);
         // Ghost of the part being placed, snapped like the real one.
         if let (Some(pl), Some(at)) = (placing, resp.hover_pos())
             && let Some(part) = crate::library::Part::find(pl.part)
@@ -943,27 +1155,40 @@ impl CircuitCraftApp {
                 part.kind,
                 &to,
                 view.scale,
-                Stroke::new(1.5, DARK.accent.gamma_multiply(0.55)),
+                Stroke::new(1.5, pal.accent.gamma_multiply(0.6)),
             );
         }
-        let hint = match placing.and_then(|pl| crate::library::Part::find(pl.part)) {
-            Some(part) => self.tr.tf(
-                "lib.placing",
-                &[("part", self.tr.t(&format!("part.{}", part.id)))],
+        // Status bar line (drawn next frame, so it lags by one frame).
+        self.status_hint = match placing.and_then(|pl| crate::library::Part::find(pl.part)) {
+            Some(part) => (
+                self.tr.tf(
+                    "lib.placing",
+                    &[("part", self.tr.t(&format!("part.{}", part.id)))],
+                ),
+                true,
             ),
-            None => self.tr.t("schematic.hint").to_owned(),
+            None => (self.tr.t("schematic.hint").to_owned(), false),
         };
-        p.text(
-            rect.left_bottom() + vec2(8.0, -6.0),
-            Align2::LEFT_BOTTOM,
-            hint,
-            FontId::proportional(12.0),
-            if placing.is_some() {
-                DARK.accent
-            } else {
-                Color32::GRAY
-            },
-        );
+    }
+
+    /// Translated title block captions.
+    fn sheet_labels(&self) -> SheetLabels {
+        SheetLabels {
+            title: self.t("sheet.title"),
+            size: self.t("sheet.size"),
+            sheet: self.t("sheet.sheet"),
+            parts: self.t("sheet.parts"),
+            software: self.t("sheet.software"),
+            doc_title: self.session.doc.title.clone(),
+            part_count: self
+                .session
+                .doc
+                .schematic
+                .components
+                .values()
+                .filter(|c| c.kind != cc_doc::ComponentKind::Ground)
+                .count(),
+        }
     }
 
     /// Path prompt for `document.open` / `document.save`.
@@ -1209,9 +1434,9 @@ impl CircuitCraftApp {
 
     /// Part library: categories, search and a symbol preview.
     fn library(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new(self.t("lib.title"))
-            .default_open(true)
-            .show(ui, |ui| {
+        let pal = self.pal();
+        {
+            {
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut self.lib_query)
                         .hint_text(self.tr.t("lib.search"))
@@ -1258,7 +1483,7 @@ impl CircuitCraftApp {
                     self.start_placing(id);
                 }
                 if names.is_empty() {
-                    ui.label(egui::RichText::new(self.t("lib.no_match")).color(Color32::GRAY));
+                    ui.label(egui::RichText::new(self.t("lib.no_match")).color(pal.text_dim));
                 }
                 let mut place = None;
                 let reveal = std::mem::take(&mut self.lib_reveal);
@@ -1275,7 +1500,8 @@ impl CircuitCraftApp {
                             ui.label(
                                 egui::RichText::new(self.tr.t(&format!("lib.cat.{cat}")))
                                     .small()
-                                    .color(Color32::GRAY),
+                                    .strong()
+                                    .color(pal.text_dim),
                             );
                             for (p, name) in in_cat {
                                 ui.horizontal(|ui| {
@@ -1283,7 +1509,7 @@ impl CircuitCraftApp {
                                         vec2(16.0, 16.0),
                                         egui::Sense::hover(),
                                     );
-                                    icons::paint(ui.painter(), r, p.icon, DARK.ink);
+                                    icons::paint(ui.painter(), r, p.icon, pal.text);
                                     let armed = self.placing.is_some_and(|x| x.part == p.id);
                                     let resp = ui.selectable_label(
                                         current == Some(p.id) || armed,
@@ -1309,7 +1535,7 @@ impl CircuitCraftApp {
                         vec2(ui.available_width(), 90.0),
                         egui::Sense::hover(),
                     );
-                    preview_symbol(ui.painter(), r, part.kind);
+                    preview_symbol(ui.painter(), pal, r, part.kind);
                     if ui
                         .button(self.t("lib.place"))
                         .on_hover_text(self.t("lib.place_hint"))
@@ -1321,16 +1547,17 @@ impl CircuitCraftApp {
                 if let Some(id) = place {
                     self.start_placing(id);
                 }
-            });
+            }
+        }
     }
 
     /// Property editor for the selected component or wire.
     fn inspector(&mut self, ui: &mut egui::Ui) {
-        ui.heading(self.t("inspector.title"));
+        let pal = self.pal();
         let sel = self.selection.clone();
         match sel {
             None => {
-                ui.label(egui::RichText::new(self.t("inspector.none")).color(Color32::GRAY));
+                ui.label(egui::RichText::new(self.t("inspector.none")).color(pal.text_dim));
             }
             Some(Selection::Wire(a, b)) => {
                 ui.label(self.tr.tf(
@@ -1480,7 +1707,7 @@ impl CircuitCraftApp {
                     .filter(|k| k.starts_with(prefix))
                     .cloned()
                     .collect();
-                signal_toggles(ui, &names, &mut self.hidden);
+                signal_toggles(ui, self.theme.palette(), &names, &mut self.hidden);
                 let series: Vec<(String, Vec<f64>)> = tran
                     .signals
                     .iter()
@@ -1488,19 +1715,39 @@ impl CircuitCraftApp {
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 let unit = if self.scope_currents { "A" } else { "V" };
-                plot_xy(ui, "", &tran.time, &series, unit, &|t| si_unit(t, "s"));
+                plot_xy(
+                    ui,
+                    self.theme.palette(),
+                    "",
+                    &tran.time,
+                    &series,
+                    unit,
+                    &|t| si_unit(t, "s"),
+                );
             }
-            None => plot_xy(ui, &self.t("plot.no_results"), &[], &[], "", &|_| {
-                String::new()
-            }),
+            None => plot_xy(
+                ui,
+                self.theme.palette(),
+                &self.t("plot.no_results"),
+                &[],
+                &[],
+                "",
+                &|_| String::new(),
+            ),
         }
     }
 
     fn dc(&mut self, ui: &mut egui::Ui) {
         let Some(dc) = &self.session.last_dc else {
-            plot_xy(ui, &self.t("plot.no_results"), &[], &[], "", &|_| {
-                String::new()
-            });
+            plot_xy(
+                ui,
+                self.theme.palette(),
+                &self.t("plot.no_results"),
+                &[],
+                &[],
+                "",
+                &|_| String::new(),
+            );
             return;
         };
         ui.horizontal(|ui| {
@@ -1515,7 +1762,7 @@ impl CircuitCraftApp {
             .filter(|k| k.starts_with(prefix))
             .cloned()
             .collect();
-        signal_toggles(ui, &names, &mut self.hidden);
+        signal_toggles(ui, self.theme.palette(), &names, &mut self.hidden);
         let series: Vec<(String, Vec<f64>)> = dc
             .signals
             .iter()
@@ -1529,6 +1776,7 @@ impl CircuitCraftApp {
         let source = self.dc_form.source.clone();
         plot_xy(
             ui,
+            self.theme.palette(),
             "",
             &dc.sweep,
             &series,
@@ -1688,32 +1936,39 @@ impl CircuitCraftApp {
                         )
                     })
                     .collect();
-                plot_xy(ui, "", &xs, &series, "dB", &|x| {
+                plot_xy(ui, self.theme.palette(), "", &xs, &series, "dB", &|x| {
                     si_unit(10f64.powf(x), "Hz")
                 });
             }
-            None => plot_xy(ui, &self.t("plot.no_results"), &[], &[], "", &|_| {
-                String::new()
-            }),
+            None => plot_xy(
+                ui,
+                self.theme.palette(),
+                &self.t("plot.no_results"),
+                &[],
+                &[],
+                "",
+                &|_| String::new(),
+            ),
         }
     }
 
     fn pcb(&self, ui: &mut egui::Ui) {
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, DARK.bg_canvas);
+        let pal = self.pal();
+        p.rect_filled(rect, 0.0, pal.desk);
         icons::paint(
             &p,
             Rect::from_center_size(rect.center() - vec2(0.0, 30.0), vec2(48.0, 48.0)),
             Icon::Board,
-            DARK.grid,
+            pal.text_dim,
         );
         p.text(
             rect.center() + vec2(0.0, 20.0),
             Align2::CENTER_CENTER,
             self.tr.t("pcb.unsupported"),
             FontId::proportional(14.0),
-            DARK.ink,
+            pal.text,
         );
     }
 }
@@ -1721,79 +1976,253 @@ impl CircuitCraftApp {
 impl eframe::App for CircuitCraftApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(LANG_KEY, self.tr.lang().code().to_owned());
+        storage.set_string(THEME_KEY, self.theme.code().to_owned());
         storage.set_string(PATH_KEY, self.file_path.clone());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.take_upload();
+        self.shortcuts(ui.ctx());
         self.file_window(ui.ctx());
         self.dc_window(ui.ctx());
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("CircuitCraft")
-                        .strong()
-                        .color(DARK.accent),
-                );
+        self.about_window(ui.ctx());
+        let pal = self.pal();
+        let bare = |fill: Color32| egui::Frame::new().fill(fill);
+        egui::Panel::top("menu")
+            .frame(bare(pal.header).inner_margin(Margin::symmetric(4, 1)))
+            .show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::top("toolbar")
+            .frame(bare(pal.panel).inner_margin(Margin::symmetric(6, 3)))
+            .show(ui, |ui| self.toolbar(ui));
+        egui::Panel::bottom("status")
+            .exact_size(24.0)
+            .frame(bare(pal.header).inner_margin(Margin::symmetric(8, 0)))
+            .show(ui, |ui| self.status_bar(ui));
+        egui::Panel::bottom("output")
+            .resizable(true)
+            .default_size(130.0)
+            .min_size(70.0)
+            .frame(bare(pal.panel))
+            .show(ui, |ui| self.output_panel(ui));
+        egui::Panel::left("tree")
+            .resizable(true)
+            .default_size(250.0)
+            .frame(bare(pal.panel))
+            .show(ui, |ui| {
+                section(ui, pal, &self.t("lib.title"));
+                padded(ui, |ui| self.library(ui));
+                section(ui, pal, &self.t("tree.project"));
+                egui::ScrollArea::vertical()
+                    .id_salt("tree_scroll")
+                    .show(ui, |ui| padded(ui, |ui| self.tree(ui)));
+            });
+        egui::Panel::right("props")
+            .resizable(true)
+            .default_size(290.0)
+            .frame(bare(pal.panel))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("props_scroll")
+                    .show(ui, |ui| {
+                        section(ui, pal, &self.t("inspector.title"));
+                        padded(ui, |ui| self.inspector(ui));
+                        section(ui, pal, &self.t("agent.title"));
+                        padded(ui, |ui| self.agent_panel(ui));
+                    });
+            });
+        egui::CentralPanel::default()
+            .frame(bare(pal.window))
+            .show(ui, |ui| {
+                self.doc_tabs(ui);
+                match self.tab {
+                    Tab::Schematic => self.schematic(ui),
+                    Tab::Scope => self.scope(ui),
+                    Tab::Bode => self.bode(ui),
+                    Tab::Dc => self.dc(ui),
+                    Tab::Pcb => self.pcb(ui),
+                }
+            });
+    }
+}
+
+/// Title strip at the top of a docked panel section.
+fn section(ui: &mut egui::Ui, pal: &Palette, title: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, 0.0, pal.header);
+    let line = Stroke::new(1.0, pal.border);
+    p.line_segment([r.left_top(), r.right_top()], line);
+    p.line_segment([r.left_bottom(), r.right_bottom()], line);
+    p.text(
+        r.left_center() + vec2(8.0, 0.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(12.5),
+        pal.text,
+    );
+}
+
+/// Section content with the standard inner margin.
+fn padded<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, add)
+        .inner
+}
+
+/// Menu entry with a shortcut hint; true when clicked.
+fn menu_item(ui: &mut egui::Ui, label: String, shortcut: &str) -> bool {
+    ui.add(egui::Button::new(label).shortcut_text(shortcut))
+        .clicked()
+}
+
+/// One document tab (schematic, PCB, plots) in the tab strip.
+fn doc_tab(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    icon: Icon,
+    name: &str,
+    selected: bool,
+) -> egui::Response {
+    let font = FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(name.to_owned(), font, pal.text);
+    let size = vec2(galley.size().x + 44.0, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, 0.0, pal.panel);
+        let side = Stroke::new(1.0, pal.border);
+        p.line_segment([rect.left_bottom(), rect.left_top()], side);
+        p.line_segment([rect.right_top(), rect.right_bottom()], side);
+        p.line_segment(
+            [rect.left_top(), rect.right_top()],
+            Stroke::new(2.0, pal.accent),
+        );
+    } else if resp.hovered() {
+        p.rect_filled(rect, 0.0, pal.header);
+    }
+    let ink = if selected { pal.text } else { pal.text_dim };
+    icons::paint(
+        p,
+        Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(14.0, 14.0)),
+        icon,
+        ink,
+    );
+    p.galley(
+        pos2(rect.left() + 32.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        ink,
+    );
+    resp
+}
+
+impl CircuitCraftApp {
+    fn new_document(&mut self) {
+        self.selection = None;
+        self.exec("document.new", json!({}));
+    }
+
+    fn open_document(&mut self, ctx: &egui::Context) {
+        if cfg!(target_arch = "wasm32") {
+            self.browser_open(ctx);
+        } else {
+            self.file_dialog = Some(FileMode::Open);
+        }
+    }
+
+    fn save_document(&mut self) {
+        if cfg!(target_arch = "wasm32") {
+            self.browser_save();
+        } else {
+            self.file_dialog = Some(FileMode::Save);
+        }
+    }
+
+    /// Operating point; the values also go to the output panel.
+    fn run_op(&mut self) {
+        if self.exec("sim.run_op", json!({})).is_some()
+            && let Some(op) = &self.session.last_op
+        {
+            let mut lines: Vec<String> = op
+                .node_voltages
+                .iter()
+                .map(|(n, v)| format!("v({n}) = {}", si_unit(*v, "V")))
+                .collect();
+            lines.extend(
+                op.branch_currents
+                    .iter()
+                    .map(|(n, i)| format!("i({n}) = {}", si_unit(*i, "A"))),
+            );
+            self.log.push(LogLine {
+                hint: false,
+                ok: true,
+                text: lines.join("   "),
+            });
+            self.tab = Tab::Schematic;
+        }
+    }
+
+    fn run_tran(&mut self) {
+        let params = json!({ "tstop": self.tstop_ms * 1e-3, "max_points": 2, "uic": self.uic });
+        if self.exec("sim.run_tran", params).is_some() {
+            self.tab = Tab::Scope;
+        }
+    }
+
+    fn run_ac(&mut self) {
+        let params = json!({ "fstart": 1.0, "fstop": 1e6, "points": 50 });
+        if self.exec("sim.run_ac", params).is_some() {
+            self.tab = Tab::Bode;
+        }
+    }
+
+    /// Application shortcuts (not while a text field has the keyboard).
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let pressed = |m: Modifiers, k: Key| {
+            ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
+        };
+        // Ctrl+Shift+Z before Ctrl+Z: the plain one also matches with Shift.
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || pressed(Modifiers::COMMAND, Key::Y)
+        {
+            self.exec("edit.redo", json!({}));
+        } else if pressed(Modifiers::COMMAND, Key::Z) {
+            self.exec("edit.undo", json!({}));
+        }
+        if pressed(Modifiers::COMMAND, Key::N) {
+            self.new_document();
+        }
+        if pressed(Modifiers::COMMAND, Key::O) {
+            self.open_document(ctx);
+        }
+        if pressed(Modifiers::COMMAND, Key::S) {
+            self.save_document();
+        }
+        if pressed(Modifiers::NONE, Key::F5) {
+            self.run_tran();
+        }
+        if pressed(Modifiers::NONE, Key::Home) {
+            self.refit();
+        }
+    }
+
+    fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button(self.t("menu.file"), |ui| {
+                if menu_item(ui, self.t("file.new"), "Ctrl+N") {
+                    self.new_document();
+                }
+                if menu_item(ui, self.t("file.open"), "Ctrl+O") {
+                    self.open_document(ui.ctx());
+                }
+                if menu_item(ui, self.t("file.save"), "Ctrl+S") {
+                    self.save_document();
+                }
                 ui.separator();
-                if icons::button(
-                    ui,
-                    Icon::Undo,
-                    &format!("{} (edit.undo)", self.t("tool.undo")),
-                )
-                .clicked()
-                {
-                    self.exec("edit.undo", json!({}));
-                }
-                if icons::button(
-                    ui,
-                    Icon::Redo,
-                    &format!("{} (edit.redo)", self.t("tool.redo")),
-                )
-                .clicked()
-                {
-                    self.exec("edit.redo", json!({}));
-                }
-                ui.separator();
-                if ui
-                    .button(self.t("file.new"))
-                    .on_hover_text("document.new")
-                    .clicked()
-                {
-                    self.selection = None;
-                    self.exec("document.new", json!({}));
-                }
-                let web = cfg!(target_arch = "wasm32");
-                if ui
-                    .button(self.t("file.open"))
-                    .on_hover_text(if web {
-                        "document.import"
-                    } else {
-                        "document.open"
-                    })
-                    .clicked()
-                {
-                    if web {
-                        self.browser_open(ui.ctx());
-                    } else {
-                        self.file_dialog = Some(FileMode::Open);
-                    }
-                }
-                if ui
-                    .button(self.t("file.save"))
-                    .on_hover_text(if web {
-                        "document.export"
-                    } else {
-                        "document.save"
-                    })
-                    .clicked()
-                {
-                    if web {
-                        self.browser_save();
-                    } else {
-                        self.file_dialog = Some(FileMode::Save);
-                    }
-                }
                 if ui
                     .button(self.t("file.share"))
                     .on_hover_text(self.t("file.share_hint"))
@@ -1801,217 +2230,315 @@ impl eframe::App for CircuitCraftApp {
                 {
                     self.copy_share_link(ui.ctx());
                 }
+                ui.separator();
                 let mut picked = None;
                 ui.menu_button(self.t("examples.menu"), |ui| {
                     for name in cc_engine::examples::NAMES {
                         if ui.button(self.t(&format!("example.{name}"))).clicked() {
                             picked = Some(name);
-                            ui.close();
                         }
                     }
-                })
-                .response
-                .on_hover_text(self.t("examples.hint"));
+                });
                 if let Some(name) = picked {
                     self.open_example(name);
                 }
-                ui.separator();
-                // Quick-place strip: the most used presets of the library.
-                for id in [
-                    "resistor",
-                    "capacitor",
-                    "inductor",
-                    "diode",
-                    "led",
-                    "opamp",
-                    "vsource_dc",
-                    "ground",
-                ] {
-                    let Some(part) = crate::library::Part::find(id) else {
-                        continue;
-                    };
-                    let tip = format!(
-                        "{} — {}",
-                        self.t(&format!("part.{id}")),
-                        self.t("lib.place_hint")
-                    );
-                    if icons::button(ui, part.icon, &tip).clicked() {
-                        self.start_placing(id);
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut lang = self.tr.lang();
-                    egui::ComboBox::from_id_salt("language")
-                        .selected_text(lang.native_name())
-                        .show_ui(ui, |ui| {
-                            for l in Lang::ALL {
-                                ui.selectable_value(&mut lang, l, l.native_name());
-                            }
-                        })
-                        .response
-                        .on_hover_text(self.t("lang.label"));
-                    if lang != self.tr.lang() {
-                        self.tr = Catalog::new(lang);
-                    }
-                    ui.separator();
-                    let c = if self.mcp.ready.is_some() {
-                        DARK.ok
-                    } else {
-                        DARK.error
-                    };
-                    ui.label(egui::RichText::new(self.mcp_detail()).small());
-                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 4.0, c);
-                });
             });
-        });
-
-        egui::Panel::bottom("sim")
-            .resizable(true)
-            .default_size(120.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong(self.t("sim.title"));
-                    if ui.button(self.t("sim.op")).clicked()
-                        && self.exec("sim.run_op", json!({})).is_some()
-                        && let Some(op) = &self.session.last_op
-                    {
-                        let mut lines: Vec<String> = op
-                            .node_voltages
-                            .iter()
-                            .map(|(n, v)| format!("v({n}) = {}", si_unit(*v, "V")))
-                            .collect();
-                        lines.extend(
-                            op.branch_currents
-                                .iter()
-                                .map(|(n, i)| format!("i({n}) = {}", si_unit(*i, "A"))),
-                        );
-                        self.log.push(LogLine {
-                            hint: false,
-                            ok: true,
-                            text: lines.join("   "),
-                        });
-                        self.tab = Tab::Schematic;
-                    }
-                    ui.label(self.t("sim.tstop"));
-                    ui.add(
-                        egui::DragValue::new(&mut self.tstop_ms)
-                            .range(0.001..=10_000.0)
-                            .speed(0.1),
-                    );
-                    let (uic_label, uic_hint) = (self.t("sim.uic"), self.t("sim.uic_hint"));
-                    ui.checkbox(&mut self.uic, uic_label)
-                        .on_hover_text(uic_hint);
-                    if icons::button(
-                        ui,
-                        Icon::Play,
-                        &format!("{} (sim.run_tran)", self.t("sim.run_tran")),
-                    )
-                    .clicked()
-                    {
-                        let tstop = self.tstop_ms * 1e-3;
-                        let params = json!({ "tstop": tstop, "max_points": 2, "uic": self.uic });
-                        if self.exec("sim.run_tran", params).is_some() {
-                            self.tab = Tab::Scope;
-                        }
-                    }
-                    if icons::button(
-                        ui,
-                        Icon::Bode,
-                        &format!("{} (sim.run_ac)", self.t("sim.run_ac")),
-                    )
-                    .clicked()
-                        && self
-                            .exec(
-                                "sim.run_ac",
-                                json!({ "fstart": 1.0, "fstop": 1e6, "points": 50 }),
-                            )
-                            .is_some()
-                    {
-                        self.tab = Tab::Bode;
-                    }
-                    if ui
-                        .button(self.t("dc.button"))
-                        .on_hover_text("sim.run_dc")
-                        .clicked()
-                    {
-                        self.dc_open = true;
-                    }
-                    ui.separator();
-                    ui.label(self.tr.tf(
-                        "sim.revision",
-                        &[("revision", &self.session.revision.to_string())],
-                    ));
-                });
+            ui.menu_button(self.t("menu.edit"), |ui| {
+                if menu_item(ui, self.t("tool.undo"), "Ctrl+Z") {
+                    self.exec("edit.undo", json!({}));
+                }
+                if menu_item(ui, self.t("tool.redo"), "Ctrl+Y") {
+                    self.exec("edit.redo", json!({}));
+                }
                 ui.separator();
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for l in self
-                            .log
-                            .iter()
-                            .rev()
-                            .take(200)
-                            .collect::<Vec<_>>()
-                            .into_iter()
-                            .rev()
-                        {
-                            let c = match (l.ok, l.hint) {
-                                (_, true) => DARK.warn,
-                                (true, false) => DARK.ink,
-                                (false, false) => DARK.error,
-                            };
-                            ui.label(egui::RichText::new(&l.text).monospace().color(c));
+                let selected = self.selection.is_some();
+                if ui
+                    .add_enabled(
+                        selected,
+                        egui::Button::new(self.t("tool.rotate")).shortcut_text("R"),
+                    )
+                    .clicked()
+                {
+                    self.rotate_selection();
+                }
+                if ui
+                    .add_enabled(
+                        selected,
+                        egui::Button::new(self.t("menu.delete")).shortcut_text("Del"),
+                    )
+                    .clicked()
+                {
+                    self.delete_selection();
+                }
+            });
+            ui.menu_button(self.t("menu.view"), |ui| {
+                if menu_item(ui, self.t("view.fit"), "Home") {
+                    self.refit();
+                }
+                if ui.button(self.t("view.fit_sheet")).clicked() {
+                    self.fit_sheet = true;
+                    self.tab = Tab::Schematic;
+                }
+                ui.separator();
+                let mut theme = self.theme;
+                ui.menu_button(self.t("menu.theme"), |ui| {
+                    for t in ThemeKind::ALL {
+                        ui.radio_value(&mut theme, t, self.t(&format!("theme.{}", t.code())));
+                    }
+                });
+                self.set_theme(ui.ctx(), theme);
+                let mut lang = self.tr.lang();
+                ui.menu_button(self.t("lang.label"), |ui| {
+                    for l in Lang::ALL {
+                        ui.radio_value(&mut lang, l, l.native_name());
+                    }
+                });
+                if lang != self.tr.lang() {
+                    self.tr = Catalog::new(lang);
+                }
+            });
+            ui.menu_button(self.t("menu.place"), |ui| {
+                let mut pick = None;
+                for cat in crate::library::CATEGORIES {
+                    ui.menu_button(self.t(&format!("lib.cat.{cat}")), |ui| {
+                        for part in crate::library::PARTS.iter().filter(|p| p.category == cat) {
+                            if ui.button(self.t(&format!("part.{}", part.id))).clicked() {
+                                pick = Some(part.id);
+                            }
                         }
                     });
+                }
+                if let Some(id) = pick {
+                    self.start_placing(id);
+                }
             });
-
-        egui::Panel::left("tree")
-            .resizable(true)
-            .default_size(220.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.library(ui);
-                    ui.separator();
-                    self.tree(ui);
-                    ui.separator();
-                    self.inspector(ui);
-                });
-            });
-
-        egui::Panel::right("agent")
-            .resizable(true)
-            .default_size(300.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::hover());
-                    icons::paint(ui.painter(), r, Icon::Agent, DARK.accent);
-                    ui.heading(self.t("agent.title"));
-                });
-                let color = if self.mcp.ready.is_some() {
-                    DARK.ok
-                } else {
-                    DARK.error
-                };
-                ui.colored_label(color, self.mcp_detail());
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{}\ncircuitcraft-cli mcp --headless --allow-path DIR",
-                        self.t("agent.connect_hint")
-                    ))
-                    .monospace()
-                    .small(),
-                );
+            ui.menu_button(self.t("menu.sim"), |ui| {
+                if ui.button(self.t("sim.op")).clicked() {
+                    self.run_op();
+                }
+                if menu_item(ui, self.t("sim.run_tran"), "F5") {
+                    self.run_tran();
+                }
+                if ui.button(self.t("sim.run_ac")).clicked() {
+                    self.run_ac();
+                }
+                if ui.button(self.t("dc.button")).clicked() {
+                    self.dc_open = true;
+                }
                 ui.separator();
-                ui.label(self.t("agent.console"));
-                ui.label(
-                    egui::RichText::new(self.t("agent.console_example"))
-                        .small()
-                        .color(Color32::GRAY),
+                let label = self.t("sim.uic");
+                ui.checkbox(&mut self.uic, label)
+                    .on_hover_text(self.t("sim.uic_hint"));
+            });
+            ui.menu_button(self.t("menu.help"), |ui| {
+                if ui.button(self.t("help.guide")).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(GUIDE_URL));
+                }
+                if ui.button(self.t("help.about")).clicked() {
+                    self.about_open = true;
+                }
+            });
+        });
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let tip = |app: &Self, key: &str, extra: &str| {
+                if extra.is_empty() {
+                    app.t(key)
+                } else {
+                    format!("{} ({extra})", app.t(key))
+                }
+            };
+            if icons::button(ui, Icon::New, &tip(self, "file.new", "Ctrl+N")).clicked() {
+                self.new_document();
+            }
+            if icons::button(ui, Icon::Open, &tip(self, "file.open", "Ctrl+O")).clicked() {
+                self.open_document(ui.ctx());
+            }
+            if icons::button(ui, Icon::Save, &tip(self, "file.save", "Ctrl+S")).clicked() {
+                self.save_document();
+            }
+            if icons::button(ui, Icon::Share, &self.t("file.share_hint")).clicked() {
+                self.copy_share_link(ui.ctx());
+            }
+            ui.separator();
+            if icons::button(ui, Icon::Undo, &tip(self, "tool.undo", "Ctrl+Z")).clicked() {
+                self.exec("edit.undo", json!({}));
+            }
+            if icons::button(ui, Icon::Redo, &tip(self, "tool.redo", "Ctrl+Y")).clicked() {
+                self.exec("edit.redo", json!({}));
+            }
+            let selected = self.selection.is_some();
+            ui.add_enabled_ui(selected, |ui| {
+                if icons::button(ui, Icon::Rotate, &tip(self, "tool.rotate", "R")).clicked() {
+                    self.rotate_selection();
+                }
+                if icons::button(ui, Icon::Delete, &tip(self, "menu.delete", "Del")).clicked() {
+                    self.delete_selection();
+                }
+            });
+            ui.separator();
+            // Quick-place strip: the most used presets of the library.
+            for id in [
+                "resistor",
+                "capacitor",
+                "inductor",
+                "diode",
+                "led",
+                "opamp",
+                "vsource_dc",
+                "ground",
+            ] {
+                let Some(part) = crate::library::Part::find(id) else {
+                    continue;
+                };
+                let hint = format!(
+                    "{} — {}",
+                    self.t(&format!("part.{id}")),
+                    self.t("lib.place_hint")
                 );
+                let armed = self.placing.is_some_and(|p| p.part == id);
+                if icons::tool_button(ui, part.icon, &hint, armed).clicked() {
+                    self.start_placing(id);
+                }
+            }
+            ui.separator();
+            if icons::button(ui, Icon::Fit, &tip(self, "view.fit", "Home")).clicked() {
+                self.refit();
+                self.tab = Tab::Schematic;
+            }
+            if icons::button(ui, Icon::Sheet, &self.t("view.fit_sheet")).clicked() {
+                self.fit_sheet = true;
+                self.tab = Tab::Schematic;
+            }
+            ui.separator();
+            if icons::button(ui, Icon::OpPoint, &tip(self, "sim.op", "sim.run_op")).clicked() {
+                self.run_op();
+            }
+            ui.label(egui::RichText::new(self.t("sim.tstop")).color(self.pal().text_dim));
+            ui.add(
+                egui::DragValue::new(&mut self.tstop_ms)
+                    .range(0.001..=10_000.0)
+                    .speed(0.1),
+            );
+            let (uic_label, uic_hint) = (self.t("sim.uic"), self.t("sim.uic_hint"));
+            ui.checkbox(&mut self.uic, uic_label)
+                .on_hover_text(uic_hint);
+            if icons::button(ui, Icon::Play, &tip(self, "sim.run_tran", "F5")).clicked() {
+                self.run_tran();
+            }
+            if icons::button(ui, Icon::Bode, &tip(self, "sim.run_ac", "sim.run_ac")).clicked() {
+                self.run_ac();
+            }
+            if icons::button(ui, Icon::Sweep, &tip(self, "dc.button", "sim.run_dc")).clicked() {
+                self.dc_open = true;
+            }
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal();
+        ui.horizontal_centered(|ui| {
+            let (hint, active) = &self.status_hint;
+            let hint = if self.tab == Tab::Schematic {
+                hint.as_str()
+            } else {
+                ""
+            };
+            ui.label(egui::RichText::new(hint).small().color(if *active {
+                pal.accent
+            } else {
+                pal.text_dim
+            }));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let c = if self.mcp.ready.is_some() {
+                    pal.ok
+                } else {
+                    pal.error
+                };
+                ui.label(egui::RichText::new(self.mcp_detail()).small());
+                let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 4.0, c);
+                ui.separator();
+                let small = |s: String| egui::RichText::new(s).small();
+                ui.label(small(self.tr.tf(
+                    "sim.revision",
+                    &[("revision", &self.session.revision.to_string())],
+                )));
+                if let Some(sel) = &self.selection {
+                    let what = match sel {
+                        Selection::Component(r) => r.clone(),
+                        Selection::Wire(a, b) => format!("{a} – {b}"),
+                    };
+                    ui.separator();
+                    ui.label(small(self.tr.tf("status.selected", &[("what", &what)])));
+                }
+                if self.tab == Tab::Schematic {
+                    ui.separator();
+                    ui.label(small(self.tr.tf(
+                        "status.zoom",
+                        &[("percent", &format!("{:.0}", self.zoom * 100.0))],
+                    )));
+                    ui.separator();
+                    let mm = format!("{:.2}", editor::MM_PER_UNIT);
+                    let mm = if self.tr.lang() == Lang::Tr {
+                        mm.replace('.', ",")
+                    } else {
+                        mm
+                    };
+                    ui.label(small(self.tr.tf("status.grid", &[("mm", &mm)])));
+                    if let Some((x, y)) = self.cursor_world {
+                        let sheet = editor::sheet_for(&self.session.doc.schematic);
+                        let zone = sheet.zone_of((x, y)).unwrap_or_else(|| "–".to_owned());
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(self.tr.tf(
+                                "status.cursor",
+                                &[
+                                    ("x", &format!("{x:.0}")),
+                                    ("y", &format!("{y:.0}")),
+                                    ("zone", &zone),
+                                ],
+                            ))
+                            .small()
+                            .monospace(),
+                        );
+                    }
+                }
+            });
+        });
+    }
+
+    /// Command log and the console line below it.
+    fn output_panel(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal();
+        section(ui, pal, &self.t("output.title"));
+        padded(ui, |ui| {
+            let log_h = (ui.available_height() - 30.0).max(20.0);
+            egui::ScrollArea::vertical()
+                .id_salt("log")
+                .max_height(log_h)
+                .auto_shrink([false, true])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    let start = self.log.len().saturating_sub(200);
+                    for l in self.log.iter().skip(start) {
+                        let c = match (l.ok, l.hint) {
+                            (_, true) => pal.warn,
+                            (true, false) => pal.text,
+                            (false, false) => pal.error,
+                        };
+                        ui.label(egui::RichText::new(&l.text).monospace().color(c));
+                    }
+                });
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("›").monospace().color(pal.accent));
                 let hint = self.t("agent.console_hint");
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.console)
+                        .font(egui::TextStyle::Monospace)
                         .desired_width(f32::INFINITY)
                         .hint_text(hint),
                 );
@@ -2019,56 +2546,98 @@ impl eframe::App for CircuitCraftApp {
                     self.run_console();
                     resp.request_focus();
                 }
-                ui.separator();
-                ui.collapsing(self.t("agent.commands"), |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(260.0)
-                        .show(ui, |ui| {
-                            for c in self.registry.list() {
-                                ui.label(egui::RichText::new(c.id).monospace())
-                                    .on_hover_text(self.tr.tf(&format!("cmd.{}", c.id), &[]));
-                            }
-                        });
-                });
             });
+        });
+    }
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (tab, icon, name) in [
-                    (Tab::Schematic, Icon::Resistor, self.t("tab.schematic")),
-                    (Tab::Pcb, Icon::Board, self.t("tab.pcb")),
-                    (Tab::Scope, Icon::Scope, self.t("tab.scope")),
-                    (Tab::Bode, Icon::Bode, self.t("tab.bode")),
-                    (Tab::Dc, Icon::Scope, self.t("tab.dc")),
-                ] {
-                    let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
-                    icons::paint(
-                        ui.painter(),
-                        r,
-                        icon,
-                        if self.tab == tab {
-                            DARK.accent
-                        } else {
-                            DARK.ink
-                        },
-                    );
-                    ui.selectable_value(&mut self.tab, tab, name);
-                }
-            });
-            ui.separator();
-            match self.tab {
-                Tab::Schematic => self.schematic(ui),
-                Tab::Scope => self.scope(ui),
-                Tab::Bode => self.bode(ui),
-                Tab::Dc => self.dc(ui),
-                Tab::Pcb => self.pcb(ui),
+    /// MCP status, how to connect an agent, and the command list.
+    fn agent_panel(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal();
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+            icons::paint(ui.painter(), r, Icon::Agent, pal.accent);
+            let color = if self.mcp.ready.is_some() {
+                pal.ok
+            } else {
+                pal.error
+            };
+            ui.colored_label(color, self.mcp_detail());
+        });
+        ui.label(
+            egui::RichText::new(format!(
+                "{}\ncircuitcraft-cli mcp --headless --allow-path DIR",
+                self.t("agent.connect_hint")
+            ))
+            .monospace()
+            .small(),
+        );
+        ui.label(
+            egui::RichText::new(self.t("agent.console_example"))
+                .small()
+                .color(pal.text_dim),
+        );
+        ui.collapsing(self.t("agent.commands"), |ui| {
+            for c in self.registry.list() {
+                ui.label(egui::RichText::new(c.id).monospace())
+                    .on_hover_text(self.tr.tf(&format!("cmd.{}", c.id), &[]));
             }
         });
     }
+
+    /// Tab strip above the document area.
+    fn doc_tabs(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal();
+        let tabs = [
+            (Tab::Schematic, Icon::Resistor, self.t("tab.schematic")),
+            (Tab::Pcb, Icon::Board, self.t("tab.pcb")),
+            (Tab::Scope, Icon::Scope, self.t("tab.scope")),
+            (Tab::Bode, Icon::Bode, self.t("tab.bode")),
+            (Tab::Dc, Icon::Sweep, self.t("tab.dc")),
+        ];
+        let top = ui.cursor().min;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(4.0);
+            for (tab, icon, name) in tabs {
+                if doc_tab(ui, pal, icon, &name, self.tab == tab).clicked() {
+                    self.tab = tab;
+                }
+            }
+        });
+        let y = top.y + 28.0;
+        ui.painter().line_segment(
+            [
+                pos2(ui.max_rect().left(), y),
+                pos2(ui.max_rect().right(), y),
+            ],
+            Stroke::new(1.0, pal.border),
+        );
+    }
+
+    fn about_window(&mut self, ctx: &egui::Context) {
+        if !self.about_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new(self.t("help.about"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.heading(format!("CircuitCraft {}", env!("CARGO_PKG_VERSION")));
+                ui.label(self.t("about.text"));
+                ui.label(
+                    egui::RichText::new("MIT OR Apache-2.0")
+                        .small()
+                        .color(self.pal().text_dim),
+                );
+                ui.hyperlink("https://github.com/MehmetBilgin-bot/circuitcraft");
+            });
+        self.about_open = open;
+    }
 }
 
-/// Draws an auto-scaled line plot of `series` over `xs` with axis labels
-/// `x_labels` (left, right) and unit `y_unit`.
 /// `v` in engineering notation with a space before prefix and unit:
 /// `si_unit(0.00316, "V")` → `"3.16 mV"`.
 fn si_unit(v: f64, unit: &str) -> String {
@@ -2098,11 +2667,39 @@ fn nearest_index(xs: &[f64], x: f64) -> Option<usize> {
         .map(|(k, _)| k)
 }
 
+/// Round step (1, 2, 2.5 or 5 times a power of ten) at least `raw`.
+fn nice_step(raw: f64) -> f64 {
+    if !(raw.is_finite() && raw > 0.0) {
+        return 1.0;
+    }
+    let base = 10f64.powf(raw.log10().floor());
+    [1.0, 2.0, 2.5, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * base)
+        .find(|s| *s >= raw * (1.0 - 1e-9))
+        .unwrap_or(10.0 * base)
+}
+
+/// Round values inside `[lo, hi]`, about `target` intervals apart.
+fn nice_ticks(lo: f64, hi: f64, target: usize) -> Vec<f64> {
+    if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+        return Vec::new();
+    }
+    let step = nice_step((hi - lo) / target.max(1) as f64);
+    let first = (lo / step).ceil();
+    (0..=4 * target.max(1))
+        .map(|k| (first + k as f64) * step)
+        .take_while(|v| *v <= hi + step * 1e-9)
+        .map(|v| if v.abs() < step * 1e-9 { 0.0 } else { v })
+        .collect()
+}
+
 /// Draws an auto-scaled line plot of `series` over `xs`. `x_fmt` formats an
 /// x value for the axis ends and the hover cursor, which reads every series
 /// at the nearest sample.
 fn plot_xy(
     ui: &mut egui::Ui,
+    pal: &Palette,
     empty_msg: &str,
     xs: &[f64],
     series: &[(String, Vec<f64>)],
@@ -2111,16 +2708,20 @@ fn plot_xy(
 ) {
     let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, DARK.bg_canvas);
+    p.rect_filled(rect, 0.0, pal.window);
     let plot = rect.shrink2(vec2(76.0, 24.0));
-    let grid = Stroke::new(1.0, DARK.grid);
-    for k in 0..=10 {
+    p.rect_filled(plot, 0.0, pal.plot_bg);
+    // Ten time divisions with minor ticks, like an oscilloscope graticule.
+    let grid = Stroke::new(1.0, pal.plot_grid);
+    let axis = Stroke::new(1.0, pal.plot_axis);
+    for k in 1..10 {
         let x = plot.left() + plot.width() * k as f32 / 10.0;
         p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], grid);
     }
-    for k in 0..=8 {
-        let y = plot.top() + plot.height() * k as f32 / 8.0;
-        p.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], grid);
+    for k in 1..50 {
+        let x = plot.left() + plot.width() * k as f32 / 50.0;
+        let len = if k % 5 == 0 { 6.0 } else { 3.0 };
+        p.line_segment([pos2(x, plot.bottom() - len), pos2(x, plot.bottom())], axis);
     }
     let finite = |it: &mut dyn Iterator<Item = f64>| {
         it.filter(|v| v.is_finite())
@@ -2136,7 +2737,7 @@ fn plot_xy(
             Align2::CENTER_CENTER,
             empty_msg,
             FontId::proportional(15.0),
-            DARK.ink,
+            pal.text_dim,
         );
         return;
     }
@@ -2144,6 +2745,10 @@ fn plot_xy(
         hi += 0.5;
         lo -= 0.5;
     }
+    // 5 % headroom so traces do not run along the frame.
+    let pad = (hi - lo) * 0.05;
+    lo -= pad;
+    hi += pad;
     let span = (x1 - x0).max(f64::MIN_POSITIVE);
     let map = |x: f64, v: f64| {
         pos2(
@@ -2151,14 +2756,27 @@ fn plot_xy(
             plot.bottom() - plot.height() * ((v - lo) / (hi - lo)) as f32,
         )
     };
-    let color = |i: usize| {
-        DARK.traces
-            .get(i % DARK.traces.len().max(1))
-            .copied()
-            .unwrap_or(DARK.ink)
-    };
+    let font = FontId::monospace(11.0);
+    // Value axis: grid lines and labels at round values; zero is stronger.
+    for v in nice_ticks(lo, hi, 8) {
+        let y = map(x0, v).y;
+        let zero = v == 0.0;
+        p.line_segment(
+            [pos2(plot.left(), y), pos2(plot.right(), y)],
+            if zero { axis } else { grid },
+        );
+        p.text(
+            pos2(plot.left() - 6.0, y),
+            Align2::RIGHT_CENTER,
+            si_unit(v, y_unit),
+            font.clone(),
+            pal.text,
+        );
+    }
+    p.rect_stroke(plot, 0.0, axis, egui::StrokeKind::Outside);
+    let color = |i: usize| pal.trace(i);
     let stride = (xs.len() / (plot.width().max(1.0) as usize * 2)).max(1);
-    for (i, (name, v)) in series.iter().enumerate() {
+    for (i, (_, v)) in series.iter().enumerate() {
         let pts: Vec<Pos2> = xs
             .iter()
             .zip(v.iter())
@@ -2167,42 +2785,53 @@ fn plot_xy(
             .map(|(x, y)| map(*x, *y))
             .collect();
         p.add(egui::Shape::line(pts, Stroke::new(1.8, color(i))));
-        p.text(
-            pos2(plot.right() - 4.0, plot.top() + 4.0 + 16.0 * i as f32),
-            Align2::RIGHT_TOP,
-            name.as_str(),
-            FontId::monospace(12.0),
-            color(i),
-        );
     }
-    let axis = FontId::monospace(11.0);
-    p.text(
-        pos2(plot.left() - 4.0, plot.top()),
-        Align2::RIGHT_TOP,
-        si_unit(hi, y_unit),
-        axis.clone(),
-        DARK.ink,
-    );
-    p.text(
-        pos2(plot.left() - 4.0, plot.bottom()),
-        Align2::RIGHT_BOTTOM,
-        si_unit(lo, y_unit),
-        axis.clone(),
-        DARK.ink,
-    );
+    // Legend box in the top right corner, over the traces.
+    if !series.is_empty() {
+        let w = series
+            .iter()
+            .map(|(n, _)| n.chars().count() as f32 * 7.3)
+            .fold(0.0, f32::max)
+            + 30.0;
+        let r = Rect::from_min_size(
+            pos2(plot.right() - w - 6.0, plot.top() + 6.0),
+            vec2(w, series.len() as f32 * 16.0 + 6.0),
+        );
+        p.rect_filled(r, theme::RADIUS, pal.plot_bg.gamma_multiply(0.92));
+        p.rect_stroke(
+            r,
+            theme::RADIUS,
+            Stroke::new(1.0, pal.plot_grid),
+            egui::StrokeKind::Inside,
+        );
+        for (i, (name, _)) in series.iter().enumerate() {
+            let y = r.top() + 11.0 + 16.0 * i as f32;
+            p.line_segment(
+                [pos2(r.left() + 6.0, y), pos2(r.left() + 20.0, y)],
+                Stroke::new(2.0, color(i)),
+            );
+            p.text(
+                pos2(r.left() + 25.0, y),
+                Align2::LEFT_CENTER,
+                name.as_str(),
+                FontId::monospace(12.0),
+                pal.text,
+            );
+        }
+    }
     p.text(
         pos2(plot.left(), plot.bottom() + 4.0),
         Align2::LEFT_TOP,
         x_fmt(x0),
-        axis.clone(),
-        DARK.ink,
+        font.clone(),
+        pal.text,
     );
     p.text(
         pos2(plot.right(), plot.bottom() + 4.0),
         Align2::RIGHT_TOP,
         x_fmt(x1),
-        axis,
-        DARK.ink,
+        font,
+        pal.text,
     );
     // Hover cursor: vertical line, a dot on every trace and a value box.
     if let Some(at) = resp.hover_pos().filter(|at| plot.contains(*at)) {
@@ -2213,9 +2842,9 @@ fn plot_xy(
             let cx = map(xi, lo).x;
             p.line_segment(
                 [pos2(cx, plot.top()), pos2(cx, plot.bottom())],
-                Stroke::new(1.0, DARK.warn),
+                Stroke::new(1.0, pal.cursor),
             );
-            let mut lines = vec![(x_fmt(xi), DARK.warn)];
+            let mut lines = vec![(x_fmt(xi), pal.cursor)];
             for (k, (name, v)) in series.iter().enumerate() {
                 if let Some(y) = v.get(i).copied().filter(|y| y.is_finite()) {
                     p.circle_filled(map(xi, y), 3.5, color(k));
@@ -2235,7 +2864,13 @@ fn plot_xy(
                 cx - 12.0 - w
             };
             let r = Rect::from_min_size(pos2(left, plot.top() + 8.0), vec2(w, h));
-            p.rect_filled(r, 4.0, DARK.bg_panel);
+            p.rect_filled(r, theme::RADIUS, pal.panel);
+            p.rect_stroke(
+                r,
+                theme::RADIUS,
+                Stroke::new(1.0, pal.border),
+                egui::StrokeKind::Inside,
+            );
             for (k, (t, c)) in lines.into_iter().enumerate() {
                 p.text(
                     r.min + vec2(6.0, 4.0 + 16.0 * k as f32),
@@ -2251,7 +2886,24 @@ fn plot_xy(
 
 #[cfg(test)]
 mod tests {
-    use super::{default_wave, nearest_index, si_unit, wave_fields};
+    use super::{default_wave, nearest_index, nice_step, nice_ticks, si_unit, wave_fields};
+
+    #[test]
+    fn plot_ticks_are_round_values() {
+        assert_eq!(
+            nice_ticks(-0.25, 5.25, 8),
+            vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+        );
+        assert_eq!(nice_ticks(-1.1, 1.1, 8), vec![-1.0, -0.5, 0.0, 0.5, 1.0]);
+        let t = nice_ticks(2e-3, 9e-3, 8);
+        assert!(t.len() >= 4 && t.len() <= 9, "{t:?}");
+        assert!(nice_ticks(1.0, 1.0, 8).is_empty());
+        assert!(nice_ticks(f64::NAN, 1.0, 8).is_empty());
+        for raw in [3e-9, 0.7, 4.2, 999.0] {
+            let s = nice_step(raw);
+            assert!(s >= raw * 0.999_999 && s <= raw * 2.5, "{raw} -> {s}");
+        }
+    }
 
     #[test]
     fn readouts_are_formatted_and_sampled_correctly() {
@@ -2306,6 +2958,11 @@ mod tests {
                 dynamic.extend(k.param_names().iter().map(|p| format!("field.{p}")));
             }
             dynamic.push("field.ic_current".to_owned());
+            dynamic.extend(
+                crate::theme::ThemeKind::ALL
+                    .iter()
+                    .map(|t| format!("theme.{}", t.code())),
+            );
             dynamic.extend(
                 cc_engine::examples::NAMES
                     .iter()

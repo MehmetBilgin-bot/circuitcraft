@@ -19,19 +19,20 @@ karşılaştırın.
 <https://mehmetbilgin-bot.github.io/circuitcraft/> adresini Chrome, Edge veya
 Firefox ile açın. Uygulama tarayıcının içinde çalışır; hiçbir şey kurulmaz.
 
-* **Kaydet…** düğmesi devreyi bilgisayarınıza `.json` dosyası olarak
-  indirir (genellikle *İndirilenler* klasörüne).
-* **Aç…** düğmesi bilgisayarınızdan bir `.json` devre dosyası seçmenizi ister.
+* **Dosya → Kaydet…** (Ctrl+S) devreyi bilgisayarınıza `.json` dosyası
+  olarak indirir (genellikle *İndirilenler* klasörüne).
+* **Dosya → Aç…** (Ctrl+O) bilgisayarınızdan bir `.json` devre dosyası
+  seçmenizi ister.
 * Dil ve ayarlar tarayıcıda hatırlanır.
 
-**Öğretmenler için: devreyi bağlantıyla paylaşmak.** **Bağlantı paylaş**
-düğmesi, devreyi içinde taşıyan bir bağlantıyı panoya kopyalar (masaüstü
+**Öğretmenler için: devreyi bağlantıyla paylaşmak.** **Dosya → Bağlantı
+paylaş** komutu, devreyi içinde taşıyan bir bağlantıyı panoya kopyalar (masaüstü
 sürümünde de çalışır). Bağlantıyı ödev mesajına veya ders sayfasına
 yapıştırın; öğrenci tıkladığında tarayıcı sürümü aynı devreyle açılır.
 Sunucuya hiçbir şey yüklenmez, devre bağlantının `#doc=` kısmındadır.
 Hazır örnekler için kısa bağlantı da kullanılabilir, örneğin
 `https://mehmetbilgin-bot.github.io/circuitcraft/#example=led_resistor`.
-Masaüstü sürümünde **Aç…** kutusuna böyle bir bağlantı yapıştırılabilir.
+Masaüstü sürümünde **Dosya → Aç…** kutusuna böyle bir bağlantı yapıştırılabilir.
 
 ![Tarayıcı sürümü](../screenshots/web-tr.png)
 
@@ -65,7 +66,8 @@ işletim sisteminize uygun `.zip` dosyasını indirin, açın ve `circuitcraft`
 ## 2. Dili Türkçe yapmak
 
 * Bilgisayarınızın dili Türkçe ise program kendiliğinden Türkçe açılır.
-* Değilse sağ üstteki **dil** kutusundan **Türkçe**'yi seçin.
+* Değilse **View → Language → Türkçe** (Türkçede **Görünüm → Dil**) menüsünü
+  kullanın. Seçim bir sonraki açılışta da hatırlanır.
 * Programı her zaman Türkçe açmak için ortam değişkeni de kullanılabilir:
 
   ```sh
@@ -81,14 +83,31 @@ işletim sisteminize uygun `.zip` dosyasını indirin, açın ve `circuitcraft`
 
 | Bölge | Ne işe yarar |
 |---|---|
-| Üst araç çubuğu | Geri al / Yinele, Yeni / Aç / Kaydet, Örnekler ve sık kullanılan parçalar için hızlı yerleştirme düğmeleri |
+| **Menü çubuğu** (en üst) | **Dosya** (Yeni, Aç, Kaydet, Bağlantı paylaş, Örnekler), **Düzen** (Geri al, Yinele, Döndür, Sil), **Görünüm** (sığdırma, tema, dil), **Yerleştir** (bütün parçalar, gruplar halinde), **Simülasyon**, **Yardım** |
+| **Araç çubuğu** | Dosya ve düzenleme simgeleri, sık kullanılan parçalar, sığdırma düğmeleri ve simülasyon grubu: **Çalışma noktası** (Ⓥ), **Bitiş zamanı (ms)**, **UIC**, geçici durum (▶, F5), AC taraması ve **DC tarama…** (fareyle üzerine gelince adı görünür) |
 | **Parça kütüphanesi** (sol üst) | Kategorilere ayrılmış, aranabilir parça listesi ve seçili parçanın sembol önizlemesi |
-| **Proje** (sol) | Bileşenler, düğümler (net) ve kart bilgisi |
-| **Özellikler** (sol alt) | Seçili parçanın değeri, dalga biçimi ve parametreleri; parçayı ya da kabloyu silme |
+| **Proje** (sol alt) | Bileşenler, düğümler (net) ve kart bilgisi |
 | **Şema / PCB / Osiloskop / Bode / DC tarama** sekmeleri | Devre çizimi, kart, zaman grafiği, frekans grafiği, DC tarama grafiği |
-| **Simülasyon** (alt) | Çalışma noktası, bitiş zamanı, geçici durum (▶), AC taraması ve **DC tarama…** düğmeleri (fareyle üzerine gelince adı görünür) |
-| **Yapay Zekâ Ajanı / MCP** (sağ) | Komut konsolu: her işlem bir komutla da yapılabilir |
-| Alt kayıt satırı | Çalışan komutlar ve hata mesajları |
+| **Özellikler** (sağ üst) | Seçili parçanın değeri, dalga biçimi ve parametreleri; parçayı ya da kabloyu silme |
+| **Yapay Zekâ Ajanı / MCP** (sağ alt) | Dış yapay zekâ ajanlarının bağlantı durumu ve komut listesi |
+| **Çıktı** (alt) | Çalışan komutlar, sonuçlar ve hata mesajları; en alttaki satır **komut konsolu**dur |
+| **Durum çubuğu** (en alt) | Fare ipuçları, imlecin ızgara konumu ve sayfa bölgesi (ör. `B3`), ızgara aralığı, yakınlaştırma, seçili parça, MCP durumu |
+
+**Çizim sayfası.** Şema, teknik resimdeki gibi bir kâğıt sayfanın üzerine
+çizilir: kenarlarda bölge numaraları (1, 2, 3 …) ve harfleri (A, B, C …),
+sağ alt köşede devrenin adını, sayfa boyutunu ve parça sayısını gösteren bir
+**antet** (başlık bloğu) vardır. Sayfa A4 boyutundadır; parçalar sığmazsa
+kendiliğinden A3, A2 … olur. Bütün sayfayı görmek için **Görünüm → Sayfayı
+sığdır**, yalnızca devreye yakınlaşmak için **Parçaları sığdır** (Home) seçin.
+Bir ızgara aralığı 2,54 mm'dir (0,1 inç).
+
+![Çizim sayfası, bölgeler ve antet](../screenshots/desktop-tr-sheet.png)
+
+**Tema.** **Görünüm → Tema** menüsünden **Açık (kâğıt sayfa)** ya da **Koyu
+(grafit)** seçilebilir. Seçim hatırlanır. Dışa aktarılan resimler (komutla
+alınan şema ve grafik görüntüleri) her zaman açık temadadır.
+
+![Koyu tema](../screenshots/desktop-tr-dark.png)
 
 Önemli fikir: programdaki **her işlem bir komuttur** (`schematic.add_component`,
 `sim.run_tran` ...). Düğmeye basmak ile konsola komut yazmak aynı sonucu verir.
@@ -98,7 +117,7 @@ işletim sisteminize uygun `.zip` dosyasını indirin, açın ve `circuitcraft`
 Program açıldığında hazır örnek devre yüklüdür: 5 V basamak kaynağı **V1**,
 **R1 = 1 kΩ** ve **C1 = 1 µF**.
 
-1. Alttaki **Bitiş zamanı (ms)** kutusuna `5` yazın.
+1. Araç çubuğundaki **Bitiş zamanı (ms)** kutusuna `5` yazın.
 2. ▶ düğmesine (**Geçici durum analizini çalıştır**) basın.
 3. **Osiloskop** sekmesine geçin.
 
@@ -127,7 +146,7 @@ devreye güç verir (SPICE kuralı).
 ![Osiloskopta akımlar](../screenshots/desktop-tr-scope-currents.png)
 
 **Soru:** R1'i 2 kΩ yaparsanız 1 ms anındaki gerilim ne olur? Şemada R1'e
-tıklayın, sol alttaki **Özellikler** panelinde **Değer** kutusuna `2k` yazıp
+tıklayın, sağdaki **Özellikler** panelinde **Değer** kutusuna `2k` yazıp
 Enter'a basın ve simülasyonu tekrarlayın. Aynı işi konsoldan da yapabilirsiniz:
 
 ```
@@ -136,7 +155,7 @@ schematic.set_value {"ref": "R1", "value": "2k"}
 
 ## 5. Alıştırma 2: Frekans cevabı (AC analizi, Bode)
 
-Aynı devrede alttaki ▶'nin yanındaki düğmeye (**AC taraması 1 Hz – 1 MHz**)
+Aynı devrede araç çubuğunda ▶'nin yanındaki düğmeye (**AC taraması 1 Hz – 1 MHz**)
 basın ve **Bode** sekmesine
 geçin. Grafik, çıkış genliğini desibel (dB) cinsinden frekansa göre gösterir.
 
@@ -186,14 +205,14 @@ cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 
 ## 7. Hazır örnekler ve DC tarama
 
-Üst araç çubuğundaki **Örnekler** menüsü hazır devreleri açar ve her birinin
+**Dosya → Örnekler** menüsü hazır devreleri açar ve her birinin
 asıl simülasyonunu hemen çalıştırır:
 
 | Örnek | Açılınca çalışan analiz | Bakılacak yer |
 |---|---|---|
 | RC alçak geçiren süzgeç | Geçici durum, 5 ms | Osiloskop |
 | Dolu kondansatörün boşalması | Geçici durum (UIC), 5 ms | Osiloskop |
-| Gerilim bölücü | Çalışma noktası | Şema (sarı etiketler) |
+| Gerilim bölücü | Çalışma noktası | Şema (sarı kutucuklar) |
 | Yarım dalga doğrultucu | Geçici durum, 40 ms | Osiloskop |
 | Seri RLC salınımı | Geçici durum, 1 ms | Osiloskop |
 | Diyot akım-gerilim eğrisi | DC tarama, −2 V … 5 V | DC tarama sekmesi |
@@ -206,7 +225,7 @@ sinyali gizleyebilir ya da yeniden gösterebilirsiniz.
 
 ### Alıştırma 4: Diyotun akım-gerilim eğrisi
 
-**Örnekler → Diyot akım-gerilim eğrisi** seçin. **DC tarama** sekmesinde
+**Dosya → Örnekler → Diyot akım-gerilim eğrisi** seçin. **DC tarama** sekmesinde
 **Akımlar** seçiliyken diyot akımı `i(d1)` görünür; seri bağlı olduğu için
 `i(r1)` aynı eğrinin üstündedir.
 
@@ -230,7 +249,7 @@ sinyali gizleyebilir ya da yeniden gösterebilirsiniz.
 
 ### Alıştırma 5: LED ve ön direnç
 
-**Örnekler → Seri dirençli LED** devresini açın: 5 V kaynak, **R1 = 330 Ω**
+**Dosya → Örnekler → Seri dirençli LED** devresini açın: 5 V kaynak, **R1 = 330 Ω**
 ve kırmızı bir **LED1**. Çalışma noktası kendiliğinden hesaplanır; akım
 geçen LED şemada kırmızı parlar (akım arttıkça daha parlak).
 
@@ -250,7 +269,7 @@ bir ürünün değerleri değildir. Özellikler panelinden değiştirilebilir.
 
 ### Alıştırma 6: Eviren op-amp yükselteç
 
-**Örnekler → Eviren op-amp yükselteç** devresini açın: 0,5 V tepe değerli,
+**Dosya → Örnekler → Eviren op-amp yükselteç** devresini açın: 0,5 V tepe değerli,
 1 kHz sinüs giriş, **R1 = 10 kΩ**, geri besleme direnci **R2 = 47 kΩ**,
 op-amp **U1** ve yük **RL = 2 kΩ**.
 
@@ -271,9 +290,9 @@ kaynağı (G) da bulunur.
 
 ### Alıştırma 7: Dolu kondansatörün boşalması (başlangıç koşulu)
 
-**Örnekler → Dolu kondansatörün boşalması** devresini açın: **C1 = 1 µF**,
+**Dosya → Örnekler → Dolu kondansatörün boşalması** devresini açın: **C1 = 1 µF**,
 **R1 = 1 kΩ** ve hiç kaynak yok. C1 seçiliyken Özellikler panelinde
-**Başlangıç gerilimi (V, UIC) = 5** yazar. Simülasyon çubuğunda **UIC**
+**Başlangıç gerilimi (V, UIC) = 5** yazar. Araç çubuğunda **UIC**
 kutusu işaretlidir.
 
 Normalde geçici analiz önce çalışma noktasını (DC çözümü) bulur. Bu devrede
@@ -329,7 +348,8 @@ alınır, sonra şemada istenen yere bırakılır.
    kaynaklar, toprak. Bir parçaya bir kez tıklayınca altında sembolü
    görünür.
 2. Parçayı almak için üzerine **çift tıklayın** ya da **Yerleştir**
-   düğmesine basın. Üst araç çubuğundaki hızlı düğmeler de aynı işi yapar.
+   düğmesine basın. Araç çubuğundaki hızlı düğmeler ve **Yerleştir** menüsü
+   de aynı işi yapar.
 3. Parçanın soluk bir kopyası fareyle birlikte gezer ve ızgaraya oturur.
    Şemada **tıkladığınız yere** yerleşir. Araç açık kalır: tekrar
    tıklayarak aynı parçadan bir tane daha koyabilirsiniz.
@@ -353,27 +373,28 @@ dönüş açısıyla birlikte); **Geri al** bir tıkla geri alır.
 | Parça eklemek | Parça kütüphanesinden parçayı alın, şemada istediğiniz yere tıklayın (yukarıya bakın) |
 | Parçayı taşımak | Parçanın gövdesini sürükleyin (ızgaraya oturur) |
 | Parçayı döndürmek | Parçaya tıklayıp **R** tuşuna basın (ya da paneldeki **Döndür**); her basışta 90° döner |
-| Yakınlaştırmak / kaydırmak | Fare tekerleği yakınlaştırır; sağ (veya orta) tuşla sürükleyince şema kayar; **Sığdır** tüm devreyi yeniden gösterir |
-| Kablo çekmek | Bir pinin üzerine gelin (mavi halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin |
+| Yakınlaştırmak / kaydırmak | Fare tekerleği yakınlaştırır; sağ (veya orta) tuşla sürükleyince şema kayar; **Parçaları sığdır** (Home) tüm devreyi, **Sayfayı sığdır** bütün sayfayı gösterir |
+| Kablo çekmek | Bir pinin üzerine gelin (turuncu halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin |
 | Değer değiştirmek | Parçaya tıklayın, **Özellikler** panelinde `4.7k`, `100n`, `1m` gibi yazın |
 | Kaynağı sinüs/darbe yapmak | Kaynağa tıklayın, **Dalga biçimi** kutusundan **Sinüs** ya da **Darbe** seçin |
 | Silmek | Parçaya ya da kabloya tıklayıp **Delete** tuşuna basın (veya paneldeki **Sil** düğmesi) |
-| Geri almak | **Geri al** (↶) düğmesi; her işlem geri alınabilir |
-| Kaydetmek / açmak | **Kaydet…** / **Aç…** düğmeleri, dosya yolu yazılır (ör. `devre.json`) |
+| Geri almak | **Geri al** (↶) düğmesi ya da Ctrl+Z (Yinele: Ctrl+Y); her işlem geri alınabilir |
+| Kaydetmek / açmak | **Dosya → Kaydet…** / **Aç…** (Ctrl+S / Ctrl+O), dosya yolu yazılır (ör. `devre.json`) |
 
 **Alıştırma:** **Yeni** ile boş bir sayfa açın ve fareyle bir gerilim bölücü
 kurun: gerilim kaynağı (5 V), 4,7 kΩ ve 10 kΩ iki direnç, bir toprak. Kaynağın
 + ucunu (pin 1) R1'e, R1'i R2'ye, R2'yi ve kaynağın − ucunu toprağa bağlayın.
-**Çalışma noktası** düğmesine basın: düğüm gerilimleri şemada sarı etiketlerle
-gösterilir. Orta noktada yaklaşık **3,40 V** görmelisiniz.
+**Çalışma noktası** (Ⓥ) düğmesine basın: düğüm gerilimleri şemada sarı
+kutucuklarla gösterilir. Orta noktada yaklaşık **3,40 V** görmelisiniz.
 
 Her fare işlemi arka planda bir komut çalıştırır (`schematic.move_component`,
-`schematic.connect` ...); alttaki kayıt satırında hangi komutun çalıştığını
+`schematic.connect` ...); alttaki **Çıktı** panelinde hangi komutun çalıştığını
 görebilirsiniz.
 
 ## 9. Komut konsolunu kullanmak
 
-Sağdaki konsola `komut {json}` biçiminde yazılır, Enter ile çalıştırılır:
+**Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
+biçiminde yazılır, Enter ile çalıştırılır:
 
 ```
 document.new {}

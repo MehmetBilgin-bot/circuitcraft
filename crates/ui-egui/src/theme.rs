@@ -1,55 +1,363 @@
 //! Theme tokens. All colours and spacing used by the UI come from here.
+//!
+//! Two palettes of our own design (D20):
+//! * **Light** (default): neutral grey window chrome around a paper-white
+//!   schematic sheet, dark ink for symbols, one colour for wires and one for
+//!   net labels, an amber highlight for the selection.
+//! * **Dark**: the same roles on graphite.
+//!
+//! They follow general drafting and desktop-application conventions only; no
+//! colour scheme, icon or layout is taken from any commercial tool.
 
-use egui::{Color32, CornerRadius, Stroke, Visuals};
+use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Visuals};
 
-pub struct Tokens {
-    pub bg_canvas: Color32,
-    pub bg_panel: Color32,
-    pub grid: Color32,
-    pub ink: Color32,
-    pub wire: Color32,
+/// Which palette the UI uses (stored with the app settings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeKind {
+    Light,
+    Dark,
+}
+
+impl ThemeKind {
+    pub const ALL: [Self; 2] = [Self::Light, Self::Dark];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.code() == code.trim())
+    }
+
+    pub fn palette(self) -> &'static Palette {
+        match self {
+            Self::Light => &LIGHT,
+            Self::Dark => &DARK,
+        }
+    }
+}
+
+/// Colour roles. Chrome is the window around the documents, sheet is the
+/// schematic drawing, plot is the oscilloscope / Bode / DC graphs.
+#[derive(Debug)]
+pub struct Palette {
+    pub dark: bool,
+    // Chrome.
+    pub window: Color32,
+    pub panel: Color32,
+    pub header: Color32,
+    pub field: Color32,
+    pub border: Color32,
+    pub text: Color32,
+    pub text_dim: Color32,
     pub accent: Color32,
     pub ok: Color32,
     pub warn: Color32,
     pub error: Color32,
+    // Schematic sheet.
+    pub desk: Color32,
+    pub paper: Color32,
+    pub frame: Color32,
+    pub grid: Color32,
+    pub ink: Color32,
+    pub pin: Color32,
+    pub wire: Color32,
+    pub net_label: Color32,
+    pub value: Color32,
+    pub select: Color32,
+    pub probe_fill: Color32,
+    pub probe_text: Color32,
+    // Plots.
+    pub plot_bg: Color32,
+    pub plot_grid: Color32,
+    pub plot_axis: Color32,
+    pub cursor: Color32,
     pub traces: [Color32; 6],
-    pub spacing: f32,
-    pub radius: u8,
 }
 
-pub const DARK: Tokens = Tokens {
-    bg_canvas: Color32::from_rgb(18, 22, 28),
-    bg_panel: Color32::from_rgb(26, 31, 38),
-    grid: Color32::from_rgb(40, 48, 58),
-    ink: Color32::from_rgb(220, 226, 232),
-    wire: Color32::from_rgb(90, 200, 140),
-    accent: Color32::from_rgb(0, 170, 230),
-    ok: Color32::from_rgb(90, 200, 120),
-    warn: Color32::from_rgb(240, 180, 40),
-    error: Color32::from_rgb(235, 80, 90),
+impl Palette {
+    /// Colour of plot trace `i` (cycles through [`Palette::traces`]).
+    pub fn trace(&self, i: usize) -> Color32 {
+        self.traces
+            .get(i % self.traces.len().max(1))
+            .copied()
+            .unwrap_or(self.text)
+    }
+}
+
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+pub const LIGHT: Palette = Palette {
+    dark: false,
+    window: rgb(214, 216, 220),
+    panel: rgb(240, 241, 243),
+    header: rgb(226, 228, 232),
+    field: rgb(255, 255, 255),
+    border: rgb(190, 194, 200),
+    text: rgb(30, 33, 38),
+    text_dim: rgb(92, 98, 106),
+    accent: rgb(33, 94, 170),
+    ok: rgb(30, 122, 70),
+    warn: rgb(160, 100, 0),
+    error: rgb(186, 44, 36),
+    desk: rgb(200, 203, 208),
+    paper: rgb(252, 251, 247),
+    frame: rgb(70, 74, 80),
+    grid: rgb(200, 198, 190),
+    ink: rgb(36, 42, 52),
+    pin: rgb(120, 126, 134),
+    wire: rgb(14, 116, 92),
+    net_label: rgb(156, 64, 0),
+    value: rgb(84, 92, 104),
+    select: rgb(214, 110, 0),
+    probe_fill: rgb(255, 241, 196),
+    probe_text: rgb(92, 62, 0),
+    plot_bg: rgb(255, 255, 255),
+    plot_grid: rgb(226, 228, 232),
+    plot_axis: rgb(150, 155, 162),
+    cursor: rgb(200, 90, 0),
     traces: [
-        Color32::from_rgb(255, 196, 0),
-        Color32::from_rgb(0, 190, 255),
-        Color32::from_rgb(255, 90, 120),
-        Color32::from_rgb(140, 230, 90),
-        Color32::from_rgb(200, 140, 255),
-        Color32::from_rgb(255, 140, 60),
+        rgb(31, 104, 196),
+        rgb(200, 52, 70),
+        rgb(30, 136, 78),
+        rgb(128, 78, 196),
+        rgb(184, 112, 0),
+        rgb(0, 132, 146),
     ],
-    spacing: 6.0,
-    radius: 4,
 };
 
-pub fn apply(ctx: &egui::Context, t: &Tokens) {
-    let mut v = Visuals::dark();
-    v.panel_fill = t.bg_panel;
-    v.window_fill = t.bg_panel;
-    v.extreme_bg_color = t.bg_canvas;
-    v.selection.bg_fill = t.accent.gamma_multiply(0.5);
-    v.selection.stroke = Stroke::new(1.0, t.accent);
-    v.widgets.noninteractive.corner_radius = CornerRadius::same(t.radius);
-    v.widgets.inactive.corner_radius = CornerRadius::same(t.radius);
-    v.widgets.hovered.corner_radius = CornerRadius::same(t.radius);
-    v.widgets.active.corner_radius = CornerRadius::same(t.radius);
-    ctx.set_visuals(v);
-    ctx.all_styles_mut(|s| s.spacing.item_spacing = egui::vec2(t.spacing, t.spacing));
+pub const DARK: Palette = Palette {
+    dark: true,
+    window: rgb(30, 31, 34),
+    panel: rgb(40, 42, 46),
+    header: rgb(50, 52, 57),
+    field: rgb(28, 29, 32),
+    border: rgb(66, 69, 75),
+    text: rgb(226, 228, 232),
+    text_dim: rgb(156, 162, 170),
+    accent: rgb(86, 148, 240),
+    ok: rgb(90, 190, 120),
+    warn: rgb(230, 170, 50),
+    error: rgb(240, 100, 100),
+    desk: rgb(17, 18, 20),
+    paper: rgb(33, 35, 39),
+    frame: rgb(150, 156, 165),
+    grid: rgb(62, 65, 71),
+    ink: rgb(214, 219, 226),
+    pin: rgb(150, 156, 165),
+    wire: rgb(72, 196, 150),
+    net_label: rgb(240, 160, 80),
+    value: rgb(165, 172, 182),
+    select: rgb(255, 176, 64),
+    probe_fill: rgb(70, 58, 20),
+    probe_text: rgb(255, 226, 150),
+    plot_bg: rgb(22, 23, 26),
+    plot_grid: rgb(52, 55, 60),
+    plot_axis: rgb(100, 105, 112),
+    cursor: rgb(255, 176, 64),
+    traces: [
+        rgb(90, 160, 255),
+        rgb(255, 110, 130),
+        rgb(110, 210, 120),
+        rgb(190, 150, 255),
+        rgb(255, 180, 60),
+        rgb(60, 210, 220),
+    ],
+};
+
+/// Corner radius of buttons, fields and frames (small: a desktop tool, not
+/// a touch app).
+pub const RADIUS: u8 = 2;
+
+/// `a` mixed with `b`: `t = 0` gives `a`, `t = 1` gives `b`.
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    Color32::from_rgb(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()))
+}
+
+/// WCAG 2 contrast ratio of two opaque colours (1 to 21).
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let lin = |v: u8| {
+            let s = f32::from(v) / 255.0;
+            if s <= 0.040_45 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    };
+    let (la, lb) = (lum(a), lum(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Installs `p` as the egui look: flat, compact widgets with thin borders.
+pub fn apply(ctx: &egui::Context, p: &Palette) {
+    let mut v = if p.dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
+    let radius = CornerRadius::same(RADIUS);
+    v.panel_fill = p.panel;
+    v.window_fill = p.panel;
+    v.window_stroke = Stroke::new(1.0, p.border);
+    v.window_corner_radius = CornerRadius::same(RADIUS + 1);
+    v.menu_corner_radius = CornerRadius::same(RADIUS + 1);
+    let shadow = Shadow {
+        offset: [0, 2],
+        blur: 8,
+        spread: 0,
+        color: Color32::from_black_alpha(if p.dark { 110 } else { 45 }),
+    };
+    v.window_shadow = shadow;
+    v.popup_shadow = shadow;
+    v.faint_bg_color = p.header;
+    v.extreme_bg_color = p.field;
+    v.text_edit_bg_color = Some(p.field);
+    v.hyperlink_color = p.accent;
+    v.warn_fg_color = p.warn;
+    v.error_fg_color = p.error;
+    v.selection.bg_fill = mix(p.panel, p.accent, if p.dark { 0.45 } else { 0.22 });
+    v.selection.stroke = Stroke::new(1.0, p.text);
+    let base = mix(p.panel, p.header, 0.6);
+    let w = &mut v.widgets;
+    w.noninteractive.bg_fill = p.panel;
+    w.noninteractive.weak_bg_fill = p.panel;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
+    w.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
+    w.inactive.bg_fill = base;
+    w.inactive.weak_bg_fill = base;
+    w.inactive.bg_stroke = Stroke::new(1.0, p.border);
+    w.inactive.fg_stroke = Stroke::new(1.0, p.text);
+    w.hovered.bg_fill = mix(p.panel, p.accent, 0.14);
+    w.hovered.weak_bg_fill = mix(p.panel, p.accent, 0.14);
+    w.hovered.bg_stroke = Stroke::new(1.0, mix(p.border, p.accent, 0.6));
+    w.hovered.fg_stroke = Stroke::new(1.0, p.text);
+    w.active.bg_fill = mix(p.panel, p.accent, 0.28);
+    w.active.weak_bg_fill = mix(p.panel, p.accent, 0.28);
+    w.active.bg_stroke = Stroke::new(1.0, p.accent);
+    w.active.fg_stroke = Stroke::new(1.0, p.text);
+    w.open.bg_fill = mix(p.panel, p.accent, 0.18);
+    w.open.weak_bg_fill = mix(p.panel, p.accent, 0.18);
+    w.open.bg_stroke = Stroke::new(1.0, p.border);
+    w.open.fg_stroke = Stroke::new(1.0, p.text);
+    for wv in [
+        &mut w.noninteractive,
+        &mut w.inactive,
+        &mut w.hovered,
+        &mut w.active,
+        &mut w.open,
+    ] {
+        wv.corner_radius = radius;
+        wv.expansion = 0.0;
+    }
+    // Our palette is the whole look: install it for both egui theme slots
+    // and pin the preference, so a light/dark system setting (desktop or
+    // browser) does not swap in egui's default visuals.
+    ctx.set_visuals_of(egui::Theme::Dark, v.clone());
+    ctx.set_visuals_of(egui::Theme::Light, v);
+    ctx.set_theme(if p.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
+    ctx.all_styles_mut(|s| {
+        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        s.spacing.button_padding = egui::vec2(7.0, 2.0);
+        s.spacing.menu_margin = Margin::same(4);
+        s.spacing.interact_size.y = 20.0;
+        s.text_styles = [
+            (
+                TextStyle::Small,
+                FontId::new(10.5, FontFamily::Proportional),
+            ),
+            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+            (
+                TextStyle::Button,
+                FontId::new(13.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Heading,
+                FontId::new(14.5, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Monospace,
+                FontId::new(12.0, FontFamily::Monospace),
+            ),
+        ]
+        .into();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palettes_are_readable() {
+        for kind in ThemeKind::ALL {
+            let p = kind.palette();
+            let name = kind.code();
+            // Body text and drawing ink: WCAG AAA (7:1) or close to it.
+            assert!(contrast(p.text, p.panel) >= 7.0, "{name} text");
+            assert!(contrast(p.text, p.field) >= 7.0, "{name} field text");
+            assert!(contrast(p.ink, p.paper) >= 7.0, "{name} ink");
+            // Secondary text, wires, net labels and values: AA (4.5:1).
+            for (role, c) in [
+                ("text_dim", p.text_dim),
+                ("accent", p.accent),
+                ("error", p.error),
+            ] {
+                assert!(contrast(c, p.panel) >= 4.5, "{name} {role}");
+            }
+            for (role, c) in [
+                ("wire", p.wire),
+                ("net_label", p.net_label),
+                ("value", p.value),
+                ("frame", p.frame),
+                ("probe", p.probe_text),
+            ] {
+                let bg = if role == "probe" {
+                    p.probe_fill
+                } else {
+                    p.paper
+                };
+                assert!(contrast(c, bg) >= 4.5, "{name} {role}");
+            }
+            // Large or thick marks: 3:1 (WCAG non-text contrast).
+            assert!(contrast(p.select, p.paper) >= 3.0, "{name} select");
+            assert!(contrast(p.cursor, p.plot_bg) >= 3.0, "{name} cursor");
+            for (i, c) in p.traces.iter().enumerate() {
+                assert!(contrast(*c, p.plot_bg) >= 3.0, "{name} trace {i}");
+            }
+            // The sheet stands out from the desk around it.
+            assert!(contrast(p.paper, p.desk) >= 1.15, "{name} paper/desk");
+        }
+    }
+
+    #[test]
+    fn theme_codes_round_trip() {
+        for kind in ThemeKind::ALL {
+            assert_eq!(ThemeKind::from_code(kind.code()), Some(kind));
+        }
+        assert_eq!(ThemeKind::from_code("neon"), None);
+    }
+
+    #[test]
+    fn mix_and_contrast_are_sane() {
+        let (b, w) = (Color32::BLACK, Color32::WHITE);
+        assert_eq!(mix(b, w, 0.0), b);
+        assert_eq!(mix(b, w, 1.0), w);
+        assert_eq!(mix(b, w, 7.0), w);
+        assert!((contrast(b, w) - 21.0).abs() < 0.01);
+        assert!((contrast(w, w) - 1.0).abs() < 1e-6);
+    }
 }

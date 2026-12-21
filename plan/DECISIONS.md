@@ -225,3 +225,37 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Reversal / next: store net initial conditions in the document (as a net
   property) if the UI needs them without `uic`; `.nodeset` (a starting guess
   without holding) is not supported yet.
+
+## D20. Professional window chrome and drawing sheet (round 14)
+* Goal: the look of a professional desktop EDA tool. The design is our own,
+  built from general desktop and technical-drawing conventions; no other
+  program's layout, colours, icons or artwork are copied (rule 1).
+* Two palettes in `theme.rs`, every colour a named token: **light** (neutral
+  grey chrome, an off-white "paper" sheet on a grey desk; the default) and
+  **dark** (graphite). A unit test checks WCAG contrast for text (≥ 7:1),
+  dimmed text, wires, labels and the frame (≥ 4.5:1) and traces (≥ 3:1). The
+  palette is installed for both egui theme slots so the OS or browser
+  light/dark setting cannot replace it; the choice is stored with the app
+  settings.
+* Layout: menu bar (File, Edit, View, Place, Simulation, Help) with the usual
+  shortcuts (Ctrl+N/O/S, Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, F5 transient, Home
+  fit), a flat grouped icon toolbar, part library and project tree on the
+  left, properties and the MCP panel on the right, an output panel with the
+  command console at the bottom, and a status bar (hint, cursor X/Y and sheet
+  zone, grid, zoom, selection, revision, MCP state). Menus and toolbar call
+  the same engine commands as before (rule 5).
+* The schematic is drawn on a sheet with a border, zone numbers and letters
+  (I and O skipped) and a title block, in the style of ISO 5457 / ISO 7200
+  drawings. Sheet sizes are ISO 216 A4…A0 landscape; the sheet grows to the
+  smallest size that holds the parts, anchored at grid (−20, −20) and moved
+  in 20-unit steps so it does not jump while editing. The sheet is display
+  only: it is not stored in the document and never affects netlists or
+  simulation (rule 6).
+* Plots: white plot area, round-value ticks (1-2-5 steps), a legend box and
+  the zero line emphasised. Headless captures (`capture.rs`) use the light
+  palette.
+* egui's built-in fonts are kept. Loading system fonts was rejected for now
+  because malformed font data can make the font loader panic (rule 3).
+* Reversal / next: sheet size and title-block fields as document properties
+  (and printing/PDF from the sheet), a dark option for captures, a validated
+  system UI font, user-adjustable panel layout.

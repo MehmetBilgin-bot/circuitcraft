@@ -20,6 +20,16 @@ pub enum Icon {
     Agent,
     Undo,
     Redo,
+    New,
+    Open,
+    Save,
+    Share,
+    Rotate,
+    Delete,
+    Fit,
+    Sheet,
+    OpPoint,
+    Sweep,
 }
 
 /// Paints `icon` inside `rect` with colour `c`.
@@ -171,19 +181,140 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             let d = if icon == Icon::Undo { 0.15 } else { -0.15 };
             line(&[(a + d, 0.3), (a, 0.45), (a + d, 0.6)]);
         }
+        Icon::New => {
+            line(&[
+                (0.24, 0.08),
+                (0.6, 0.08),
+                (0.8, 0.28),
+                (0.8, 0.92),
+                (0.24, 0.92),
+                (0.24, 0.08),
+            ]);
+            line(&[(0.6, 0.08), (0.6, 0.28), (0.8, 0.28)]);
+        }
+        Icon::Open => {
+            line(&[
+                (0.08, 0.84),
+                (0.08, 0.22),
+                (0.38, 0.22),
+                (0.46, 0.32),
+                (0.84, 0.32),
+                (0.84, 0.44),
+            ]);
+            line(&[
+                (0.08, 0.84),
+                (0.24, 0.46),
+                (0.94, 0.46),
+                (0.78, 0.84),
+                (0.08, 0.84),
+            ]);
+        }
+        Icon::Save => {
+            line(&[
+                (0.14, 0.12),
+                (0.74, 0.12),
+                (0.88, 0.26),
+                (0.88, 0.88),
+                (0.14, 0.88),
+                (0.14, 0.12),
+            ]);
+            line(&[(0.3, 0.12), (0.3, 0.36), (0.64, 0.36), (0.64, 0.12)]);
+            line(&[(0.3, 0.88), (0.3, 0.6), (0.72, 0.6), (0.72, 0.88)]);
+        }
+        Icon::Share => {
+            let nodes = [(0.74, 0.22), (0.26, 0.5), (0.74, 0.78)];
+            line(&[nodes[0], nodes[1], nodes[2]]);
+            for (x, y) in nodes {
+                p.circle_filled(at(x, y), rect.width() * 0.1, c);
+            }
+        }
+        Icon::Rotate => {
+            let center = at(0.5, 0.54);
+            let r = rect.width() * 0.32;
+            let pts: Vec<Pos2> = (0..=18)
+                .map(|k| {
+                    let a = -1.2 + 4.6 * k as f32 / 18.0;
+                    center + vec2(a.cos(), a.sin()) * r
+                })
+                .collect();
+            let end = pts.first().copied();
+            p.add(egui::Shape::line(pts, s));
+            if let Some(e) = end {
+                let w = rect.width() * 0.16;
+                p.add(egui::Shape::line(
+                    vec![e + vec2(-w, -w * 0.2), e, e + vec2(w * 0.1, w)],
+                    s,
+                ));
+            }
+        }
+        Icon::Delete => {
+            line(&[(0.24, 0.24), (0.76, 0.76)]);
+            line(&[(0.76, 0.24), (0.24, 0.76)]);
+        }
+        Icon::Fit => {
+            for (x, y, dx, dy) in [
+                (0.12, 0.12, 1.0, 1.0),
+                (0.88, 0.12, -1.0, 1.0),
+                (0.12, 0.88, 1.0, -1.0),
+                (0.88, 0.88, -1.0, -1.0),
+            ] {
+                line(&[(x + 0.26 * dx, y), (x, y), (x, y + 0.26 * dy)]);
+            }
+            p.rect_stroke(
+                Rect::from_min_max(at(0.36, 0.36), at(0.64, 0.64)),
+                1.0,
+                s,
+                egui::StrokeKind::Middle,
+            );
+        }
+        Icon::Sheet => {
+            p.rect_stroke(
+                Rect::from_min_max(at(0.06, 0.16), at(0.94, 0.84)),
+                0.0,
+                s,
+                egui::StrokeKind::Middle,
+            );
+            line(&[(0.5, 0.84), (0.5, 0.66), (0.94, 0.66)]);
+        }
+        Icon::OpPoint => {
+            p.circle_stroke(at(0.5, 0.5), rect.width() * 0.4, s);
+            line(&[(0.34, 0.32), (0.5, 0.7), (0.66, 0.32)]);
+        }
+        Icon::Sweep => {
+            line(&[(0.12, 0.08), (0.12, 0.88), (0.94, 0.88)]);
+            line(&[
+                (0.12, 0.84),
+                (0.4, 0.8),
+                (0.56, 0.68),
+                (0.66, 0.44),
+                (0.72, 0.2),
+                (0.75, 0.08),
+            ]);
+        }
     }
 }
 
-/// A small square button showing `icon`; returns the response.
+/// A flat toolbar button showing `icon` (framed only when hovered or
+/// pressed); returns the response.
 pub fn button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::click());
-    let visuals = ui.style().interact(&resp);
-    ui.painter().rect_filled(rect, 4.0, visuals.weak_bg_fill);
+    tool_button(ui, icon, tooltip, false)
+}
+
+/// Like [`button`], drawn pressed while `active` (an armed tool).
+pub fn tool_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+    let visuals = ui.style().interact_selectable(&resp, active);
+    if active || resp.hovered() || resp.is_pointer_button_down_on() {
+        let radius = crate::theme::RADIUS;
+        ui.painter().rect_filled(rect, radius, visuals.weak_bg_fill);
+        ui.painter()
+            .rect_stroke(rect, radius, visuals.bg_stroke, egui::StrokeKind::Inside);
+    }
     paint(
         ui.painter(),
-        rect.shrink(5.0),
+        rect.shrink(4.0),
         icon,
-        visuals.fg_stroke.color,
+        ui.visuals().widgets.inactive.fg_stroke.color,
     );
     resp.on_hover_text(tooltip)
 }

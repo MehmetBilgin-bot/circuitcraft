@@ -32,6 +32,11 @@ else here.
   UIC checkbox; a "charged capacitor discharging" example. Four new ngspice
   goldens.
 
+## Done (round 14)
+* Professional look (D20): light and dark palettes, menu bar with shortcuts,
+  grouped toolbar, status bar with cursor/zone/zoom, output panel, and the
+  schematic on an ISO-style drawing sheet with zones and a title block.
+
 ## Next, in priority order
 1. **Solver accuracy and speed.**
    * Temperature.

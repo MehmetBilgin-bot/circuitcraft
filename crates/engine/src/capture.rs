@@ -108,17 +108,18 @@ pub fn encode_png(img: &Image) -> Result<Vec<u8>> {
 pub struct CpuRaster;
 
 type Rgba = [u8; 4];
-const BG: Rgba = [18, 22, 28, 255];
-const GRID: Rgba = [40, 48, 58, 255];
-const INK: Rgba = [220, 226, 232, 255];
-const WIRE: Rgba = [90, 200, 140, 255];
+// The light "paper" palette of the UI (D20), so previews look like the app.
+const BG: Rgba = [252, 251, 247, 255];
+const GRID: Rgba = [226, 228, 232, 255];
+const INK: Rgba = [36, 42, 52, 255];
+const WIRE: Rgba = [14, 116, 92, 255];
 const TRACE_COLORS: [Rgba; 6] = [
-    [255, 196, 0, 255],
-    [0, 190, 255, 255],
-    [255, 90, 120, 255],
-    [140, 230, 90, 255],
-    [200, 140, 255, 255],
-    [255, 140, 60, 255],
+    [31, 104, 196, 255],
+    [200, 52, 70, 255],
+    [30, 136, 78, 255],
+    [128, 78, 196, 255],
+    [184, 112, 0, 255],
+    [0, 132, 146, 255],
 ];
 
 struct Canvas {
