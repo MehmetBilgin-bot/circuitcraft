@@ -7,6 +7,7 @@ pub mod complex;
 pub mod error;
 pub mod geom;
 pub mod linalg;
+pub mod sparse;
 pub mod units;
 
 pub use error::MathError;

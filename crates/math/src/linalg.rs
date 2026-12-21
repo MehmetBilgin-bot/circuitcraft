@@ -1,8 +1,9 @@
 //! Linear-algebra helpers for nodal analysis.
 //!
-//! [`SparseBuilder`] accumulates MNA "stamps" as triplets. For the vertical
-//! slice the system is solved with dense LU and partial pivoting; a true sparse
-//! LU (KLU-style) is tracked in `plan/units/math.md`.
+//! [`SparseBuilder`] accumulates MNA "stamps" as triplets. Small systems are
+//! solved by dense Gaussian elimination with partial pivoting
+//! ([`solve_dense`]), larger ones by the sparse LU in [`crate::sparse`]; the
+//! choice depends only on the size, so results stay deterministic.
 
 use crate::MathError;
 use crate::complex::Complex;
@@ -88,6 +89,11 @@ impl<T: Scalar> SparseBuilder<T> {
         self.triplets.len()
     }
 
+    /// The accumulated `(row, col, value)` stamps (duplicates not yet summed).
+    pub fn triplets(&self) -> &[(usize, usize, T)] {
+        &self.triplets
+    }
+
     /// Expands into a dense row-major matrix.
     pub fn to_dense(&self) -> Vec<Vec<T>> {
         let mut m = vec![vec![T::ZERO; self.size]; self.size];
@@ -99,11 +105,21 @@ impl<T: Scalar> SparseBuilder<T> {
         m
     }
 
-    /// Solves `A x = b` for the accumulated matrix.
+    /// Solves `A x = b` for the accumulated matrix: dense elimination up to
+    /// [`DENSE_LIMIT`] unknowns, sparse LU above.
     pub fn solve(&self, b: &[T]) -> Result<Vec<T>, MathError> {
-        solve_dense(self.to_dense(), b.to_vec())
+        if self.size <= DENSE_LIMIT {
+            solve_dense(self.to_dense(), b.to_vec())
+        } else {
+            crate::sparse::SparseLu::factor(self)?.solve(b)
+        }
     }
 }
+
+/// Largest system solved densely. Measured on 2D resistor meshes (a
+/// high-fill worst case for the sparse LU) the two break even near 250
+/// unknowns; typical circuits are sparser, so the switch comes earlier.
+pub const DENSE_LIMIT: usize = 100;
 
 /// Smallest pivot magnitude accepted before a matrix is declared singular.
 pub const PIVOT_EPSILON: f64 = 1e-18;
