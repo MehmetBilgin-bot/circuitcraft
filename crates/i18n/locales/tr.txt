@@ -149,3 +149,12 @@ example.half_wave_rectifier = Yarım dalga doğrultucu (diyot + kondansatör)
 example.rlc_ringing = Seri RLC salınımı
 example.diode_iv = Diyot akım-gerilim eğrisi (DC tarama)
 cmd.document.list_examples = Hazır öğretim örneklerini listeler.
+
+# Hata satırının altında gösterilen ipuçları ({subject}: parça, pin, değer veya sinyal)
+hint.empty_circuit = İpucu: şema boş. Araç çubuğundan parça ekleyin ya da hazır bir örnek açın.
+hint.no_ground = İpucu: bir toprak (GND) sembolü ekleyip devreye bağlayın; tüm gerilimler bu 0 V noktasına göre ölçülür.
+hint.unconnected_pin = İpucu: {subject} pininde kablo yok. Bağlamak için bu pinden başka bir pine sürükleyin.
+hint.missing_value = İpucu: {subject} için değer girilmemiş. Parçayı seçip Özellikler panelinden bir değer yazın.
+hint.bad_value = İpucu: "{subject}" bir değer değil. Sayı ve isteğe bağlı ön ek yazın: 4.7k, 100n, 2m (m = mili, meg = mega).
+hint.floating = İpucu: devre {subject} yakınında çözülemiyor. Yalnızca kondansatör veya akım kaynağı üzerinden bağlanan bir düğüm ya da paralel bağlı iki gerilim kaynağı olup olmadığına bakın.
+hint.no_convergence = İpucu: simülasyon kararlı bir sonuca ulaşamadı. Çok büyük veya çok küçük değerleri kontrol edin ya da zaman adımını küçültün.

@@ -163,6 +163,14 @@ fn hostile_params_are_rejected() {
     )
     .unwrap();
     let err = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap_err();
+    assert_eq!(err.hint().unwrap().0, crate::Diagnosis::NoGround, "{err}");
+    reg.call(
+        &mut s,
+        "schematic.add_component",
+        &json!({ "kind": "ground" }),
+    )
+    .unwrap();
+    let err = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap_err();
     assert!(err.to_string().contains("not connected"), "{err}");
 }
 
@@ -627,4 +635,81 @@ fn export_import_round_trip_without_files() {
     // Import is undoable.
     reg.call(&mut s, "edit.undo", &json!({})).unwrap();
     assert_ne!(s.doc, before);
+}
+
+#[test]
+fn beginner_mistakes_get_stable_hints() {
+    use crate::Diagnosis as D;
+    let reg = Registry::builtin();
+    let hint = |steps: Value| {
+        let mut s = Session::new();
+        reg.batch(&mut s, &steps).unwrap();
+        let err = reg.call(&mut s, "sim.run_op", &json!({})).unwrap_err();
+        let json = err.to_json();
+        let (kind, subject) = err.hint().unwrap_or_else(|| panic!("no hint: {err}"));
+        assert_eq!(json["hint"]["id"], kind.id());
+        assert_eq!(json["code"], err.code());
+        (kind, subject)
+    };
+    let add = |kind: &str, r: &str, value: Option<&str>| {
+        let mut p = json!({ "kind": kind, "ref": r });
+        if let Some(v) = value {
+            p["value"] = json!(v);
+        }
+        json!({ "command": "schematic.add_component", "params": p })
+    };
+    let wire =
+        |a: &str, b: &str| json!({ "command": "schematic.connect", "params": { "a": a, "b": b } });
+
+    assert_eq!(hint(json!([])).0, D::EmptyCircuit);
+    assert_eq!(
+        hint(json!([add("ground", "GND1", None)])).0,
+        D::EmptyCircuit
+    );
+    assert_eq!(
+        hint(json!([add("resistor", "R1", Some("1k"))])).0,
+        D::NoGround
+    );
+    assert_eq!(
+        hint(json!([
+            add("resistor", "R1", Some("1k")),
+            add("ground", "GND1", None),
+            wire("R1.1", "GND1.1")
+        ])),
+        (D::UnconnectedPin, "R1.2".into())
+    );
+    // Bad values are caught as soon as they are typed.
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "schematic.add_component",
+        &json!({ "kind": "resistor", "value": "1k" }),
+    )
+    .unwrap();
+    for (cmd, p) in [
+        (
+            "schematic.add_component",
+            json!({ "kind": "resistor", "value": "abc" }),
+        ),
+        (
+            "schematic.set_value",
+            json!({ "ref": "R1", "value": "abc" }),
+        ),
+    ] {
+        let err = reg.call(&mut s, cmd, &p).unwrap_err();
+        assert_eq!(err.hint(), Some((D::BadValue, "abc".into())), "{cmd}");
+        assert_eq!(err.code(), "invalid_params");
+    }
+    // Two different voltage sources in parallel: a voltage-source loop.
+    let (kind, subject) = hint(json!([
+        add("voltage_source", "V1", Some("5")),
+        add("voltage_source", "V2", Some("3")),
+        add("ground", "GND1", None),
+        wire("V1.1", "V2.1"),
+        wire("V1.2", "GND1.1"),
+        wire("V2.2", "GND1.1")
+    ]));
+    assert_eq!(kind, D::Floating, "{subject}");
+    let ids: std::collections::BTreeSet<_> = D::ALL.iter().map(|d| d.id()).collect();
+    assert_eq!(ids.len(), D::ALL.len());
 }

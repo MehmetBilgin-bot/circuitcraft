@@ -133,10 +133,9 @@ fn solve_system(c: &Circuit, layout: &Layout, sys: mna::System) -> Result<Vec<f6
 
 fn singular_to_error(c: &Circuit, layout: &Layout, e: cc_math::MathError) -> SpiceError {
     match e {
-        cc_math::MathError::Singular { column } => SpiceError::InvalidCircuit(format!(
-            "singular circuit matrix near unknown {} (floating node, voltage-source loop or current-source cut-set?)",
-            unknown_name(c, layout, column)
-        )),
+        cc_math::MathError::Singular { column } => SpiceError::Singular {
+            unknown: unknown_name(c, layout, column),
+        },
         other => SpiceError::Math(other),
     }
 }
@@ -429,7 +428,14 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     let layout = Layout::new(c);
     let op = dc_solve(c, &layout, &[], &[])?;
     let junction = junctions(c, &op);
-    let names = signal_names(c, &layout);
+    // Small-signal device currents are not reported yet: unknowns only.
+    let names: Vec<(String, usize)> = signal_names(c, &layout)
+        .into_iter()
+        .filter_map(|(n, p)| match p {
+            Probe::Unknown(i) => Some((n, i)),
+            Probe::Device(_) => None,
+        })
+        .collect();
     let mut series: Vec<ComplexSeries> = names.iter().map(|_| ComplexSeries::default()).collect();
     for &f in &freqs {
         let (m, rhs) = mna::assemble_ac(c, &layout, std::f64::consts::TAU * f, &junction)?;
@@ -510,7 +516,7 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
         .iter()
         .map(|_| Vec::with_capacity(pts.len()))
         .collect();
-    record(&mut signals, &names, &x0);
+    record(&mut signals, &names, c, &x0, &state);
 
     let mut prev_t = 0.0;
     let mut x_prev = x0;
@@ -566,7 +572,7 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
                 _ => {}
             }
         }
-        record(&mut signals, &names, &x);
+        record(&mut signals, &names, c, &x, &state);
         time.push(t);
         prev_t = t;
         x_prev = x;
@@ -577,25 +583,66 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
     })
 }
 
-fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, usize)> {
-    let mut v: Vec<(String, usize)> = c
+/// Where a recorded transient signal comes from.
+#[derive(Debug, Clone, Copy)]
+enum Probe {
+    /// An entry of the MNA solution vector (node voltage or branch current).
+    Unknown(usize),
+    /// Current through a device without its own branch (element index):
+    /// resistors and diodes from node voltages, capacitors from their
+    /// companion state.
+    Device(usize),
+}
+
+fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
+    let mut v: Vec<(String, Probe)> = c
         .node_names()
         .iter()
         .enumerate()
         .skip(1)
-        .map(|(i, n)| (format!("v({n})"), i - 1))
+        .map(|(i, n)| (format!("v({n})"), Probe::Unknown(i - 1)))
         .collect();
-    for (e, b) in c.elements().iter().zip(&layout.branch) {
-        if let Some(b) = b {
-            v.push((format!("i({})", e.name), *b));
+    for (ei, (e, b)) in c.elements().iter().zip(&layout.branch).enumerate() {
+        match (b, &e.kind) {
+            (Some(b), _) => v.push((format!("i({})", e.name), Probe::Unknown(*b))),
+            (
+                None,
+                ElementKind::Resistor { .. }
+                | ElementKind::Capacitor { .. }
+                | ElementKind::Diode { .. },
+            ) => v.push((format!("i({})", e.name), Probe::Device(ei))),
+            _ => {}
         }
     }
     v
 }
 
-fn record(signals: &mut [Vec<f64>], names: &[(String, usize)], x: &[f64]) {
-    for (sig, (_, i)) in signals.iter_mut().zip(names) {
-        sig.push(x.get(*i).copied().unwrap_or(0.0));
+/// Current from terminal 1 to terminal 2 of element `ei` at solution `x`.
+fn device_current(c: &Circuit, ei: usize, x: &[f64], state: &[ReactiveState]) -> f64 {
+    let Some(e) = c.elements().get(ei) else {
+        return 0.0;
+    };
+    let vd = mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1);
+    match &e.kind {
+        ElementKind::Resistor { ohms } if *ohms != 0.0 => vd / ohms,
+        ElementKind::Diode { model } => mna::diode_iv(vd, model).0,
+        ElementKind::Capacitor { .. } => state.get(ei).map_or(0.0, |s| s.i),
+        _ => 0.0,
+    }
+}
+
+fn record(
+    signals: &mut [Vec<f64>],
+    names: &[(String, Probe)],
+    c: &Circuit,
+    x: &[f64],
+    state: &[ReactiveState],
+) {
+    for (sig, (_, probe)) in signals.iter_mut().zip(names) {
+        sig.push(match *probe {
+            Probe::Unknown(i) => x.get(i).copied().unwrap_or(0.0),
+            Probe::Device(ei) => device_current(c, ei, x, state),
+        });
     }
 }
 

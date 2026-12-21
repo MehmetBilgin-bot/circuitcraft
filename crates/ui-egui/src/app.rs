@@ -191,6 +191,8 @@ fn cc_math_parse(v: &str) -> Option<f64> {
 
 struct LogLine {
     ok: bool,
+    /// Beginner tip under an error (drawn in the warning colour).
+    hint: bool,
     text: String,
 }
 
@@ -213,6 +215,8 @@ pub struct CircuitCraftApp {
     dc_form: DcForm,
     /// DC tab shows currents instead of voltages.
     dc_currents: bool,
+    /// Scope tab shows currents instead of voltages.
+    scope_currents: bool,
     /// Signals switched off in the plots.
     hidden: std::collections::BTreeSet<String>,
     edit: EditBuffer,
@@ -310,6 +314,7 @@ impl CircuitCraftApp {
             dc_open: false,
             dc_form: DcForm::default(),
             dc_currents: false,
+            scope_currents: false,
             hidden: Default::default(),
             edit: EditBuffer::default(),
             file_dialog: None,
@@ -339,6 +344,7 @@ impl CircuitCraftApp {
         match self.registry.call(&mut self.session, id, &params) {
             Ok(v) => {
                 self.log.push(LogLine {
+                    hint: false,
                     ok: true,
                     text: self.tr.tf("log.ok", &[("command", id)]),
                 });
@@ -346,6 +352,7 @@ impl CircuitCraftApp {
             }
             Err(e) => {
                 self.log.push(LogLine {
+                    hint: false,
                     ok: false,
                     text: self.tr.tf(
                         "log.err",
@@ -356,6 +363,15 @@ impl CircuitCraftApp {
                         ],
                     ),
                 });
+                if let Some((kind, subject)) = e.hint() {
+                    self.log.push(LogLine {
+                        hint: true,
+                        ok: false,
+                        text: self
+                            .tr
+                            .tf(&format!("hint.{}", kind.id()), &[("subject", &subject)]),
+                    });
+                }
                 None
             }
         }
@@ -381,10 +397,15 @@ impl CircuitCraftApp {
                         s.truncate(s.char_indices().nth(400).map_or(s.len(), |(i, _)| i));
                         s.push('…');
                     }
-                    self.log.push(LogLine { ok: true, text: s });
+                    self.log.push(LogLine {
+                        hint: false,
+                        ok: true,
+                        text: s,
+                    });
                 }
             }
             Err(e) => self.log.push(LogLine {
+                hint: false,
                 ok: false,
                 text: self
                     .tr
@@ -802,6 +823,7 @@ impl CircuitCraftApp {
             };
             if self.exec(id, json!({ "path": path })).is_some() {
                 self.log.push(LogLine {
+                    hint: false,
                     ok: true,
                     text: self.tr.tf(done, &[("path", &path)]),
                 });
@@ -831,12 +853,14 @@ impl CircuitCraftApp {
                     self.user_view = None;
                     self.file_path = up.name.clone();
                     self.log.push(LogLine {
+                        hint: false,
                         ok: true,
                         text: self.tr.tf("file.opened", &[("path", &up.name)]),
                     });
                 }
             }
             Err(e) => self.log.push(LogLine {
+                hint: false,
                 ok: false,
                 text: self.tr.tf("file.failed", &[("message", &e)]),
             }),
@@ -847,6 +871,7 @@ impl CircuitCraftApp {
     fn browser_open(&mut self, ctx: &egui::Context) {
         if let Err(e) = crate::web_file::pick(&self.upload, ctx) {
             self.log.push(LogLine {
+                hint: false,
                 ok: false,
                 text: self.tr.tf("file.failed", &[("message", &e)]),
             });
@@ -872,10 +897,12 @@ impl CircuitCraftApp {
         };
         let line = match result {
             Ok(()) => LogLine {
+                hint: false,
                 ok: true,
                 text: self.tr.tf("file.saved", &[("path", &name)]),
             },
             Err(e) => LogLine {
+                hint: false,
                 ok: false,
                 text: self.tr.tf("file.failed", &[("message", &e)]),
             },
@@ -1011,6 +1038,7 @@ impl CircuitCraftApp {
                                     );
                                 }
                                 Err(e) => self.log.push(LogLine {
+                                    hint: false,
                                     ok: false,
                                     text: e.to_string(),
                                 }),
@@ -1055,20 +1083,27 @@ impl CircuitCraftApp {
     fn scope(&mut self, ui: &mut egui::Ui) {
         match &self.session.last_tran {
             Some(tran) => {
+                ui.horizontal(|ui| {
+                    ui.label(self.tr.t("dc.show"));
+                    ui.radio_value(&mut self.scope_currents, false, self.tr.t("dc.voltages"));
+                    ui.radio_value(&mut self.scope_currents, true, self.tr.t("dc.currents"));
+                });
+                let prefix = if self.scope_currents { "i(" } else { "v(" };
                 let names: Vec<String> = tran
                     .signals
                     .keys()
-                    .filter(|k| k.starts_with("v("))
+                    .filter(|k| k.starts_with(prefix))
                     .cloned()
                     .collect();
                 signal_toggles(ui, &names, &mut self.hidden);
                 let series: Vec<(String, Vec<f64>)> = tran
                     .signals
                     .iter()
-                    .filter(|(k, _)| k.starts_with("v(") && !self.hidden.contains(*k))
+                    .filter(|(k, _)| k.starts_with(prefix) && !self.hidden.contains(*k))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
-                plot_xy(ui, "", &tran.time, &series, "V", &|t| si_unit(t, "s"));
+                let unit = if self.scope_currents { "A" } else { "V" };
+                plot_xy(ui, "", &tran.time, &series, unit, &|t| si_unit(t, "s"));
             }
             None => plot_xy(ui, &self.t("plot.no_results"), &[], &[], "", &|_| {
                 String::new()
@@ -1476,6 +1511,7 @@ impl eframe::App for CircuitCraftApp {
                                 .map(|(n, i)| format!("i({n}) = {}", si_unit(*i, "A"))),
                         );
                         self.log.push(LogLine {
+                            hint: false,
                             ok: true,
                             text: lines.join("   "),
                         });
@@ -1543,7 +1579,11 @@ impl eframe::App for CircuitCraftApp {
                             .into_iter()
                             .rev()
                         {
-                            let c = if l.ok { DARK.ink } else { DARK.error };
+                            let c = match (l.ok, l.hint) {
+                                (_, true) => DARK.warn,
+                                (true, false) => DARK.ink,
+                                (false, false) => DARK.error,
+                            };
                             ui.label(egui::RichText::new(&l.text).monospace().color(c));
                         }
                     });
@@ -1900,6 +1940,11 @@ mod tests {
                         .map(|(f, _)| format!("field.{f}")),
                 );
             }
+            dynamic.extend(
+                cc_engine::Diagnosis::ALL
+                    .iter()
+                    .map(|d| format!("hint.{}", d.id())),
+            );
             for k in &dynamic {
                 assert!(cat.has(k), "{}: missing run-time key {k}", lang.code());
             }

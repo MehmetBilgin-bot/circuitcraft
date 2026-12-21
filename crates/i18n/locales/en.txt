@@ -148,3 +148,12 @@ example.half_wave_rectifier = Half-wave rectifier (diode + capacitor)
 example.rlc_ringing = Series RLC ringing
 example.diode_iv = Diode I-V curve (DC sweep)
 cmd.document.list_examples = List the built-in teaching examples.
+
+# Beginner hints shown under a failed command ({subject}: part, pin, value or signal)
+hint.empty_circuit = Tip: the schematic is empty. Add parts from the toolbar or open an example.
+hint.no_ground = Tip: add a ground symbol and wire it to the circuit; it is the 0 V reference every voltage is measured from.
+hint.unconnected_pin = Tip: pin {subject} has no wire. Drag from that pin to another pin to connect it.
+hint.missing_value = Tip: {subject} has no value. Select it and type one in the Properties panel.
+hint.bad_value = Tip: "{subject}" is not a value. Write a number with an optional prefix: 4.7k, 100n, 2m (m = milli, meg = mega).
+hint.floating = Tip: the circuit cannot be solved near {subject}. Look for a node connected only through capacitors or current sources, or two voltage sources in parallel.
+hint.no_convergence = Tip: the simulation did not settle. Check for very large or very small values, or shorten the time step.

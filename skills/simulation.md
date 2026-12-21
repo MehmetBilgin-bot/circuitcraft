@@ -35,3 +35,14 @@
 * `.op` and `.dc` report `i(r1)`, `i(d1)` … for resistors and diodes as the
   current from pin 1 to pin 2 (anode to cathode). Source currents `i(v1)`
   keep the SPICE sign (negative when the source delivers power).
+* `.tran` also reports resistor, capacitor and diode currents (`i(c1)` is
+  the capacitor current from its integration companion), checked against
+  ngspice `@dev[i]`. `.ac` reports node voltages and branch currents only.
+
+## Diagnosing failures
+
+Errors may carry `hint: {id, subject}` for common mistakes: `empty_circuit`,
+`no_ground`, `unconnected_pin` (subject `R1.2`), `missing_value`,
+`bad_value` (subject = the text), `floating` (subject = `v(net)`/`i(dev)`
+near the singular matrix entry), `no_convergence`. Fix the cause named by
+the id rather than parsing the English message.

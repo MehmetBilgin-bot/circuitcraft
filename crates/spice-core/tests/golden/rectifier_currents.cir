@@ -1,0 +1,13 @@
+Half-wave rectifier with device currents (diode, capacitor, load)
+* golden-tol: 2e-3
+* golden-itol: 8e-3
+* (capacitor current is dv/dt: ~0.31 A charging peak, so 8 mA is ~2.5 % of peak)
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* golden-currents: d1 c1 r1
+V1 in 0 SIN(0 10 50)
+D1 in out dm
+C1 out 0 100u
+R1 out 0 1k
+.model dm D(IS=1e-14 N=1)
+.tran 10u 40m 0 10u
+.end

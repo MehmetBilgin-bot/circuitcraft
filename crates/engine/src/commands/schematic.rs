@@ -207,7 +207,7 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let value = p.get("value").and_then(Value::as_str).map(str::to_owned);
     if let Some(v) = &value {
-        cc_math::units::parse_si(v).map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+        crate::convert::check_value(v)?;
     }
     let r =
         s.doc
@@ -309,7 +309,7 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
         if kind == ComponentKind::Ground {
             return Err(EngineError::InvalidParams("ground has no value".into()));
         }
-        cc_math::units::parse_si(v).map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+        crate::convert::check_value(v)?;
         if let Some(c) = s.doc.schematic.components.get_mut(&r) {
             c.value = Some(v.to_owned());
         }
