@@ -8,6 +8,36 @@ pub const MAX_ELEMENTS: usize = 100_000;
 pub const MAX_NODES: usize = 100_000;
 pub const MAX_NAME_LEN: usize = 64;
 
+/// Circuit and nominal (model-measurement) temperature when none is given,
+/// in °C, as in SPICE.
+pub const DEFAULT_TEMP_C: f64 = 27.0;
+/// Accepted circuit / nominal temperatures (°C): from liquid-nitrogen
+/// cryogenics to well beyond any silicon device rating. Outside it the
+/// junction equations under- or overflow.
+pub const TEMP_RANGE_C: std::ops::RangeInclusive<f64> = -200.0..=600.0;
+
+const ZERO_CELSIUS_K: f64 = 273.15;
+/// Boltzmann constant (J/K) and elementary charge (C), exact SI 2019 values.
+const BOLTZMANN: f64 = 1.380_649e-23;
+const CHARGE: f64 = 1.602_176_634e-19;
+
+/// Thermal voltage kT/q (V) at `temp_c` °C.
+pub fn thermal_voltage(temp_c: f64) -> f64 {
+    BOLTZMANN * (temp_c + ZERO_CELSIUS_K) / CHARGE
+}
+
+fn check_temperature(what: &str, temp_c: f64) -> Result<()> {
+    if temp_c.is_finite() && TEMP_RANGE_C.contains(&temp_c) {
+        Ok(())
+    } else {
+        Err(SpiceError::InvalidCircuit(format!(
+            "{what} {temp_c} °C outside {}..={} °C",
+            TEMP_RANGE_C.start(),
+            TEMP_RANGE_C.end()
+        )))
+    }
+}
+
 /// Index of a circuit node. `NodeId(0)` is always ground.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NodeId(pub usize);
@@ -68,16 +98,64 @@ pub enum ElementKind {
 /// capacitance, series resistance and breakdown are not modelled yet.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DiodeModel {
-    /// Saturation current (A).
+    /// Saturation current (A) at the nominal temperature.
     pub is: f64,
     /// Emission coefficient.
     pub n: f64,
+    /// Saturation-current temperature exponent (SPICE `XTI`; 3 for a pn
+    /// junction, 2 for a Schottky barrier).
+    #[serde(default = "default_xti")]
+    pub xti: f64,
+    /// Activation energy in eV (SPICE `EG`; 1.11 for silicon, 0.69 for a
+    /// Schottky barrier, 0.67 for germanium).
+    #[serde(default = "default_eg")]
+    pub eg: f64,
+}
+
+fn default_xti() -> f64 {
+    DiodeModel::DEFAULT.xti
+}
+
+fn default_eg() -> f64 {
+    DiodeModel::DEFAULT.eg
+}
+
+impl DiodeModel {
+    /// Classic SPICE defaults: a small silicon junction.
+    pub const DEFAULT: DiodeModel = DiodeModel {
+        is: 1e-14,
+        n: 1.0,
+        xti: 3.0,
+        eg: 1.11,
+    };
+
+    /// Saturation current (A) at `temp_c` for parameters given at `tnom_c`
+    /// (°C), with the textbook SPICE temperature law
+    /// `IS(T) = IS · exp((T/Tnom − 1) · EG / (N·Vt(T))) · (T/Tnom)^(XTI/N)`
+    /// (e.g. P. Antognetti, G. Massobrio, "Semiconductor Device Modeling
+    /// with SPICE", ch. 1). Exactly `IS` when `temp_c == tnom_c`.
+    pub fn saturation_current(&self, temp_c: f64, tnom_c: f64) -> f64 {
+        let ratio = (temp_c + ZERO_CELSIUS_K) / (tnom_c + ZERO_CELSIUS_K);
+        let nvt = self.n * thermal_voltage(temp_c);
+        self.is * ((ratio - 1.0) * self.eg / nvt).exp() * ratio.powf(self.xti / self.n)
+    }
 }
 
 impl Default for DiodeModel {
     fn default() -> Self {
-        Self { is: 1e-14, n: 1.0 }
+        Self::DEFAULT
     }
+}
+
+/// Resistor temperature coefficients (SPICE `TC1`, `TC2`):
+/// `R(T) = R · (1 + TC1·ΔT + TC2·ΔT²)` with `ΔT = T − Tnom`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TempCoeffs {
+    /// Linear coefficient (1/°C).
+    pub tc1: f64,
+    /// Quadratic coefficient (1/°C²).
+    #[serde(default)]
+    pub tc2: f64,
 }
 
 /// Small-signal excitation of an independent source for `.ac`.
@@ -133,14 +211,16 @@ impl ElementKind {
             Self::Inductor { henries } => positive(*henries, "inductance"),
             Self::Diode { model } => {
                 positive(model.is, "saturation current IS")?;
-                if model.n.is_finite() && (0.1..=100.0).contains(&model.n) {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "emission coefficient N must be in 0.1..=100, got {}",
-                        model.n
-                    ))
-                }
+                let within = |v: f64, lo: f64, hi: f64, what: &str| {
+                    if v.is_finite() && (lo..=hi).contains(&v) {
+                        Ok(())
+                    } else {
+                        Err(format!("{what} must be in {lo}..={hi}, got {v}"))
+                    }
+                };
+                within(model.n, 0.1, 100.0, "emission coefficient N")?;
+                within(model.xti, -50.0, 50.0, "temperature exponent XTI")?;
+                within(model.eg, 0.1, 10.0, "activation energy EG (eV)")
             }
             Self::Vcvs { gain: k, .. }
             | Self::Vccs { gm: k, .. }
@@ -190,14 +270,27 @@ pub struct Element {
     /// current (A) at t = 0. Used only by a transient with `uic`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ic: Option<f64>,
+    /// Temperature coefficients (resistors only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tc: Option<TempCoeffs>,
 }
 
-/// A flat circuit: named nodes and two-terminal elements.
+/// A flat circuit: named nodes and two-terminal elements, simulated at one
+/// temperature (SPICE `.temp`, default 27 °C) with device parameters given at
+/// the nominal temperature (SPICE `TNOM`, default 27 °C).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Circuit {
     node_names: Vec<String>,
     lookup: BTreeMap<String, NodeId>,
     elements: Vec<Element>,
+    #[serde(default = "default_temp")]
+    temp_c: f64,
+    #[serde(default = "default_temp")]
+    tnom_c: f64,
+}
+
+fn default_temp() -> f64 {
+    DEFAULT_TEMP_C
 }
 
 impl Default for Circuit {
@@ -232,6 +325,8 @@ impl Circuit {
             node_names: vec!["0".to_owned()],
             lookup,
             elements: Vec::new(),
+            temp_c: DEFAULT_TEMP_C,
+            tnom_c: DEFAULT_TEMP_C,
         }
     }
 
@@ -286,8 +381,135 @@ impl Circuit {
             nodes: (pos, neg),
             ac: None,
             ic: None,
+            tc: None,
         });
         Ok(())
+    }
+
+    /// Circuit temperature (°C) used by every analysis.
+    pub fn temperature(&self) -> f64 {
+        self.temp_c
+    }
+
+    /// Sets the circuit temperature (SPICE `.temp`), in °C.
+    pub fn set_temperature(&mut self, temp_c: f64) -> Result<()> {
+        check_temperature("temperature", temp_c)?;
+        self.temp_c = temp_c;
+        Ok(())
+    }
+
+    /// Temperature (°C) at which device parameters were measured.
+    pub fn nominal_temperature(&self) -> f64 {
+        self.tnom_c
+    }
+
+    /// Sets the nominal temperature (SPICE `.options tnom`), in °C.
+    pub fn set_nominal_temperature(&mut self, tnom_c: f64) -> Result<()> {
+        check_temperature("nominal temperature", tnom_c)?;
+        self.tnom_c = tnom_c;
+        Ok(())
+    }
+
+    /// Thermal voltage kT/q at the circuit temperature.
+    pub fn thermal_voltage(&self) -> f64 {
+        thermal_voltage(self.temp_c)
+    }
+
+    /// Sets the temperature coefficients (SPICE `TC1=`, `TC2=`) of a
+    /// resistor.
+    pub fn set_tc(&mut self, name: &str, tc1: f64, tc2: f64) -> Result<()> {
+        if !(tc1.is_finite() && tc2.is_finite() && tc1.abs() <= 1.0 && tc2.abs() <= 1.0) {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "{name}: temperature coefficients must be finite and at most 1 in magnitude"
+            )));
+        }
+        let e = self
+            .element_mut(name)
+            .ok_or_else(|| SpiceError::InvalidCircuit(format!("no element named {name}")))?;
+        if !matches!(e.kind, ElementKind::Resistor { .. }) {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "not yet supported: temperature coefficients on {name} (resistors only)"
+            )));
+        }
+        e.tc = Some(TempCoeffs { tc1, tc2 });
+        Ok(())
+    }
+
+    /// The same circuit with its device parameters re-expressed for another
+    /// nominal temperature, with identical behaviour at every temperature:
+    /// `IS` becomes its value at `tnom_c` (the `XTI`/`EG` law is unchanged
+    /// by moving its reference point) and a resistor's quadratic
+    /// `R·(1 + TC1·ΔT + TC2·ΔT²)` is expanded around `tnom_c`. The circuit
+    /// temperature is kept.
+    pub fn with_nominal_temperature(&self, tnom_c: f64) -> Result<Circuit> {
+        check_temperature("nominal temperature", tnom_c)?;
+        let mut moved = self.clone();
+        moved.tnom_c = tnom_c;
+        moved.temp_c = tnom_c;
+        // Values at the new nominal temperature, computed with the old one.
+        let mut at_new = self.clone();
+        at_new.temp_c = tnom_c;
+        let at_new = at_new.at_temperature()?;
+        let shift = tnom_c - self.tnom_c;
+        for (e, v) in moved.elements.iter_mut().zip(at_new.elements) {
+            match (&mut e.kind, v.kind) {
+                (ElementKind::Resistor { ohms }, ElementKind::Resistor { ohms: r_new }) => {
+                    if let Some(tc) = e.tc.as_mut() {
+                        let scale = r_new / *ohms;
+                        *tc = TempCoeffs {
+                            tc1: (tc.tc1 + 2.0 * tc.tc2 * shift) / scale,
+                            tc2: tc.tc2 / scale,
+                        };
+                        *ohms = r_new;
+                    }
+                }
+                (ElementKind::Diode { model }, ElementKind::Diode { model: m_new }) => {
+                    model.is = m_new.is;
+                }
+                _ => {}
+            }
+        }
+        moved.temp_c = self.temp_c;
+        Ok(moved)
+    }
+
+    /// The same circuit with every temperature dependence evaluated at the
+    /// circuit temperature: resistances from `TC1`/`TC2`, diode saturation
+    /// currents from `XTI`/`EG`. The result has its nominal temperature set
+    /// to the circuit temperature, so applying it again changes nothing.
+    pub fn at_temperature(&self) -> Result<Circuit> {
+        let mut c = self.clone();
+        let (t, t0) = (self.temp_c, self.tnom_c);
+        let dt = t - t0;
+        for e in &mut c.elements {
+            match &mut e.kind {
+                ElementKind::Resistor { ohms } => {
+                    if let Some(tc) = e.tc.take() {
+                        let r = *ohms * (1.0 + tc.tc1 * dt + tc.tc2 * dt * dt);
+                        if !(r.is_finite() && r > 0.0) {
+                            return Err(SpiceError::InvalidCircuit(format!(
+                                "{}: resistance {r:e} Ω at {t} °C is not positive (check tc1/tc2)",
+                                e.name
+                            )));
+                        }
+                        *ohms = r;
+                    }
+                }
+                ElementKind::Diode { model } => {
+                    let is = model.saturation_current(t, t0);
+                    if !(is.is_finite() && is > 0.0) {
+                        return Err(SpiceError::InvalidCircuit(format!(
+                            "{}: saturation current {is:e} A at {t} °C is out of range (check XTI/EG)",
+                            e.name
+                        )));
+                    }
+                    model.is = is;
+                }
+                _ => {}
+            }
+        }
+        c.tnom_c = t;
+        Ok(c)
     }
 
     /// Sets the initial condition (`IC=`) of a capacitor (volts) or inductor

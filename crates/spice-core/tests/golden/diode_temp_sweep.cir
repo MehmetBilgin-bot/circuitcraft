@@ -1,0 +1,11 @@
+Diode thermometer: forward voltage at 1 mA from -40 C to 125 C (.dc temp)
+* golden-tol: 2e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+I1 0 a DC 1m
+D1 a 0 dm
+V1 in 0 DC 5
+R1 in b 1k tc1=3.9m
+R2 b 0 1k
+.model dm D(IS=1e-14 N=1.05)
+.dc temp -40 125 5
+.end
