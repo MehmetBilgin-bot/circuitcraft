@@ -17,21 +17,12 @@ tree.nets = Nets ({count})
 tree.board = Board
 tree.copper = Copper layers: {layers}
 
-schematic.empty = Empty schematic: add parts from the toolbar
+schematic.empty = Empty schematic: pick a part from the part library on the left
 pcb.unsupported = PCB editor: not yet supported in this build (board model, DRC and Gerber core exist)
 plot.no_results = No results yet: run a simulation from the bottom bar
 
 tool.undo = Undo
 tool.redo = Redo
-tool.add_resistor = Add resistor 1 kΩ
-tool.add_capacitor = Add capacitor 100 nF
-tool.add_diode = Add diode
-tool.add_led = Add LED (red, ≈1.9 V)
-tool.add_opamp = Add op-amp (open-loop gain 1e5)
-tool.controlled = Controlled…
-tool.add_vcvs = Voltage-controlled voltage source (E)
-tool.add_vccs = Voltage-controlled current source (G)
-tool.add_ground = Add ground
 
 sim.title = Simulation
 sim.op = Operating point
@@ -87,9 +78,7 @@ cmd.verify.drc = Design rule check for the board.
 cmd.verify.erc = Electrical rule check for the schematic.
 cmd.schematic.move_component = Move a component to a grid position.
 cmd.schematic.disconnect = Remove the wire between two pins.
-tool.add_inductor = Add inductor (10 mH)
-tool.add_vsource = Add voltage source (5 V DC)
-schematic.hint = Drag: move · pin to pin: wire · R: rotate · Del: delete · wheel: zoom · right-drag: pan · Esc: cancel
+schematic.hint = P: find part · drag: move · pin to pin: wire · R: rotate · Del: delete · wheel: zoom · right-drag: pan · Esc: cancel
 inspector.title = Properties
 inspector.none = Select a part or a wire on the schematic.
 inspector.wire = Wire {a} – {b}
@@ -169,10 +158,38 @@ example.opamp_inverting = Inverting op-amp amplifier (gain −4.7)
 cmd.document.list_examples = List the built-in teaching examples.
 
 # Beginner hints shown under a failed command ({subject}: part, pin, value or signal)
-hint.empty_circuit = Tip: the schematic is empty. Add parts from the toolbar or open an example.
+hint.empty_circuit = Tip: the schematic is empty. Pick a part from the part library (or press P to search) or open an example.
 hint.no_ground = Tip: add a ground symbol and wire it to the circuit; it is the 0 V reference every voltage is measured from.
 hint.unconnected_pin = Tip: pin {subject} has no wire. Drag from that pin to another pin to connect it.
 hint.missing_value = Tip: {subject} has no value. Select it and type one in the Properties panel.
 hint.bad_value = Tip: "{subject}" is not a value. Write a number with an optional prefix: 4.7k, 100n, 2m (m = milli, meg = mega).
 hint.floating = Tip: the circuit cannot be solved near {subject}. Look for a node connected only through capacitors or current sources, or two voltage sources in parallel.
 hint.no_convergence = Tip: the simulation did not settle. Check for very large or very small values, or shorten the time step.
+
+# Part library and placement tool
+lib.title = Part library
+lib.search = Search parts (P)
+lib.no_match = No part matches the search.
+lib.place = Place
+lib.place_hint = pick it up, then click on the schematic to place it (R rotates, Esc finishes)
+lib.placing = Placing {part}: click to place another, R rotates, Esc or right-click finishes.
+lib.cat.passive = Passive
+lib.cat.sources = Sources
+lib.cat.semiconductors = Semiconductors
+lib.cat.analog = Analog ICs
+lib.cat.controlled = Controlled sources
+lib.cat.reference = Ground and references
+part.resistor = Resistor (1 kΩ)
+part.capacitor = Capacitor (100 nF)
+part.inductor = Inductor (10 mH)
+part.vsource_dc = DC voltage source (5 V)
+part.vsource_sine = Sine voltage source (1 V, 1 kHz)
+part.vsource_pulse = Pulse voltage source (0–5 V, 1 ms)
+part.vsource_ac = AC sweep source (1 V small-signal)
+part.isource_dc = DC current source (1 mA)
+part.diode = Diode
+part.led = LED (red, ≈1.9 V)
+part.opamp = Op-amp (open-loop gain 1e5)
+part.vcvs = Voltage-controlled voltage source (E)
+part.vccs = Voltage-controlled current source (G)
+part.ground = Ground (0 V)

@@ -164,6 +164,69 @@ fn signal_toggles(
     });
 }
 
+/// Paints the built-in symbol `kind`; `to` maps symbol-local grid units to
+/// the screen and `scale` is pixels per grid unit.
+fn paint_symbol(
+    p: &egui::Painter,
+    kind: &str,
+    to: &dyn Fn(f32, f32) -> Pos2,
+    scale: f32,
+    stroke: Stroke,
+) {
+    let Some(sym) = symbol::builtin(kind) else {
+        return;
+    };
+    for shape in &sym.shapes {
+        match shape {
+            SymShape::Polyline(pts) => {
+                let pts: Vec<Pos2> = pts.iter().map(|q| to(q.x, q.y)).collect();
+                p.add(egui::Shape::line(pts, stroke));
+            }
+            SymShape::Circle { center, radius } => {
+                p.circle_stroke(to(center.x, center.y), radius * scale, stroke);
+            }
+        }
+    }
+    for pin in &sym.pins {
+        p.circle_stroke(to(pin.at.x, pin.at.y), 2.5, Stroke::new(1.0, stroke.color));
+    }
+}
+
+/// Symbol `kind` scaled to fit `rect` (library preview).
+fn preview_symbol(p: &egui::Painter, rect: Rect, kind: &str) {
+    let Some(sym) = symbol::builtin(kind) else {
+        return;
+    };
+    let mut pts: Vec<(f32, f32)> = sym.pins.iter().map(|q| (q.at.x, q.at.y)).collect();
+    for shape in &sym.shapes {
+        match shape {
+            SymShape::Polyline(v) => pts.extend(v.iter().map(|q| (q.x, q.y))),
+            SymShape::Circle { center, radius } => {
+                pts.push((center.x - radius, center.y - radius));
+                pts.push((center.x + radius, center.y + radius));
+            }
+        }
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (x, y) in pts {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    if x0 > x1 {
+        return;
+    }
+    p.rect_filled(rect, 4.0, DARK.bg_canvas);
+    let scale = ((rect.width() - 16.0) / (x1 - x0).max(1.0))
+        .min((rect.height() - 16.0) / (y1 - y0).max(1.0))
+        .min(14.0);
+    let c = rect.center();
+    let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    let to = |x: f32, y: f32| pos2(c.x + (x - mx) * scale, c.y + (y - my) * scale);
+    paint_symbol(p, kind, &to, scale, Stroke::new(1.8, DARK.ink));
+}
+
 /// Where a component's label goes: right of a vertical symbol, below a
 /// horizontal one.
 fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16, kind: cc_doc::ComponentKind) -> Pos2 {
@@ -230,6 +293,22 @@ pub struct CircuitCraftApp {
     file_path: String,
     /// Browser upload waiting to be imported (web build only).
     upload: crate::web_file::Inbox,
+    /// Part library search text and highlighted entry.
+    lib_query: String,
+    lib_selected: Option<&'static str>,
+    /// Focus the library search box on the next frame (`P` key).
+    lib_focus: bool,
+    /// Scroll the highlighted library entry into view on the next frame.
+    lib_reveal: bool,
+    /// Placement tool: a library preset following the pointer.
+    placing: Option<Placing>,
+}
+
+/// Active placement: preset id and the rotation the next part gets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Placing {
+    part: &'static str,
+    rotation: u16,
 }
 
 /// Settings of the DC sweep window.
@@ -338,6 +417,11 @@ impl CircuitCraftApp {
             file_dialog: None,
             file_path,
             upload: Default::default(),
+            lib_query: String::new(),
+            lib_selected: None,
+            lib_focus: false,
+            lib_reveal: false,
+            placing: None,
         };
         app.exec("document.load_example", json!({ "name": "rc_lowpass" }));
         app
@@ -547,9 +631,37 @@ impl CircuitCraftApp {
         let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
 
         // --- interaction (all edits become engine commands) ---
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        if resp.hovered() && !typing && ui.input(|i| i.key_pressed(egui::Key::P)) {
+            self.lib_focus = true;
+        }
+        // Placement tool: click places (and stays armed), R rotates the
+        // part on the cursor, right click or Esc puts it down.
+        if let Some(mut placing) = self.placing {
+            // Keep the view still while placing: auto-fit would otherwise
+            // jump after every click and move the part under the cursor.
+            if self.frozen_view.is_none() {
+                self.frozen_view = Some(view);
+            }
+            if resp.clicked()
+                && let Some(at) = resp.interact_pointer_pos()
+            {
+                self.place_at(placing, editor::snap(view.to_world(at)));
+            }
+            if resp.hovered() && !typing && ui.input(|i| i.key_pressed(egui::Key::R)) {
+                placing.rotation = (placing.rotation + 90) % 360;
+                self.placing = Some(placing);
+            }
+            if resp.secondary_clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.placing = None;
+                self.frozen_view = None;
+            }
+        }
+        let placing = self.placing;
         // Hit-test where the button went down: egui reports the drag only
         // after the pointer has already moved past its threshold.
-        if resp.drag_started_by(egui::PointerButton::Primary)
+        if placing.is_none()
+            && resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(at) = ui
                 .input(|i| i.pointer.press_origin())
                 .or(resp.interact_pointer_pos())
@@ -608,7 +720,8 @@ impl CircuitCraftApp {
                 _ => {}
             }
         }
-        if resp.clicked()
+        if placing.is_none()
+            && resp.clicked()
             && let Some(at) = resp.interact_pointer_pos()
         {
             let sch = &self.session.doc.schematic;
@@ -621,8 +734,9 @@ impl CircuitCraftApp {
         if resp.hovered() && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
             self.delete_selection();
         }
-        if resp.hovered()
-            && !ui.ctx().egui_wants_keyboard_input()
+        if placing.is_none()
+            && resp.hovered()
+            && !typing
             && ui.input(|i| i.key_pressed(egui::Key::R))
         {
             self.rotate_selection();
@@ -809,15 +923,43 @@ impl CircuitCraftApp {
             .on_hover_text(self.t("view.fit_hint"))
             .clicked()
         {
-            self.user_view = None;
+            self.refit();
         }
         let p = ui.painter_at(rect);
+        // Ghost of the part being placed, snapped like the real one.
+        if let (Some(pl), Some(at)) = (placing, resp.hover_pos())
+            && let Some(part) = crate::library::Part::find(pl.part)
+        {
+            let (gx, gy) = editor::snap(view.to_world(at));
+            let to = |x: f32, y: f32| {
+                let (rx, ry) = cc_doc::rotate_local((x, y), pl.rotation);
+                view.to_screen(gx + rx, gy + ry)
+            };
+            paint_symbol(
+                &p,
+                part.kind,
+                &to,
+                view.scale,
+                Stroke::new(1.5, DARK.accent.gamma_multiply(0.55)),
+            );
+        }
+        let hint = match placing.and_then(|pl| crate::library::Part::find(pl.part)) {
+            Some(part) => self.tr.tf(
+                "lib.placing",
+                &[("part", self.tr.t(&format!("part.{}", part.id)))],
+            ),
+            None => self.tr.t("schematic.hint").to_owned(),
+        };
         p.text(
             rect.left_bottom() + vec2(8.0, -6.0),
             Align2::LEFT_BOTTOM,
-            self.tr.t("schematic.hint"),
+            hint,
             FontId::proportional(12.0),
-            Color32::GRAY,
+            if placing.is_some() {
+                DARK.accent
+            } else {
+                Color32::GRAY
+            },
         );
     }
 
@@ -873,7 +1015,7 @@ impl CircuitCraftApp {
             };
             if let Some(out) = self.exec(id, json!({ "path": path })) {
                 if mode == FileMode::Open {
-                    self.user_view = None;
+                    self.refit();
                     self.run_suggested(&out);
                 }
                 self.log.push(LogLine {
@@ -899,7 +1041,7 @@ impl CircuitCraftApp {
             return false;
         };
         self.selection = None;
-        self.user_view = None;
+        self.refit();
         self.run_suggested(&out);
         true
     }
@@ -939,7 +1081,7 @@ impl CircuitCraftApp {
                 if let Some(out) = out {
                     self.run_suggested(&out);
                     self.selection = None;
-                    self.user_view = None;
+                    self.refit();
                     self.file_path = up.name.clone();
                     self.log.push(LogLine {
                         hint: false,
@@ -1022,18 +1164,161 @@ impl CircuitCraftApp {
     }
 
     /// Places a new component next to the existing ones and selects it.
-    fn add_part(&mut self, mut params: Value) {
-        let (x, y) = editor::free_spot(&self.session.doc.schematic);
+    /// Arms the placement tool with library preset `id`.
+    fn start_placing(&mut self, id: &str) {
+        let Some(part) = crate::library::Part::find(id) else {
+            return;
+        };
+        self.placing = Some(Placing {
+            part: part.id,
+            rotation: 0,
+        });
+        self.lib_selected = Some(part.id);
+        self.lib_reveal = true;
+        self.selection = None;
+        self.drag = Drag::None;
+        self.tab = Tab::Schematic;
+    }
+
+    /// Returns the schematic view to auto-fit (Fit button, new document).
+    fn refit(&mut self) {
+        self.user_view = None;
+        self.frozen_view = None;
+    }
+
+    /// Places the armed preset at grid position `at` (one undoable command).
+    fn place_at(&mut self, placing: Placing, (x, y): (f32, f32)) {
+        let Some(part) = crate::library::Part::find(placing.part) else {
+            return;
+        };
+        let mut params = part.params();
         if let Some(o) = params.as_object_mut() {
             o.insert("x".into(), json!(x));
             o.insert("y".into(), json!(y));
+            o.insert("rotation".into(), json!(placing.rotation));
         }
         if let Some(v) = self.exec("schematic.add_component", params)
             && let Some(r) = v.get("ref").and_then(Value::as_str)
         {
             self.selection = Some(Selection::Component(r.to_owned()));
-            self.tab = Tab::Schematic;
         }
+    }
+
+    /// Part library: categories, search and a symbol preview.
+    fn library(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new(self.t("lib.title"))
+            .default_open(true)
+            .show(ui, |ui| {
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut self.lib_query)
+                        .hint_text(self.tr.t("lib.search"))
+                        .desired_width(f32::INFINITY),
+                );
+                if std::mem::take(&mut self.lib_focus) {
+                    search.request_focus();
+                }
+                let names: Vec<(&'static crate::library::Part, String)> = crate::library::PARTS
+                    .iter()
+                    .map(|p| (p, self.tr.t(&format!("part.{}", p.id)).to_owned()))
+                    .filter(|(p, n)| p.matches(&self.lib_query, n))
+                    .collect();
+                // The highlighted entry: the user's pick while it matches the
+                // search, otherwise the first match. Up/Down in the search
+                // box move it, Enter picks it up for placement.
+                let mut current = names
+                    .iter()
+                    .position(|(p, _)| self.lib_selected == Some(p.id))
+                    .unwrap_or(0);
+                if search.has_focus() && !names.is_empty() {
+                    let (down, up) = ui.input(|i| {
+                        (
+                            i.key_pressed(egui::Key::ArrowDown),
+                            i.key_pressed(egui::Key::ArrowUp),
+                        )
+                    });
+                    if down {
+                        current = (current + 1).min(names.len() - 1);
+                    }
+                    if up {
+                        current = current.saturating_sub(1);
+                    }
+                    if down || up {
+                        self.lib_selected = names.get(current).map(|(p, _)| p.id);
+                        self.lib_reveal = true;
+                    }
+                }
+                let current = names.get(current).map(|(p, _)| p.id);
+                if search.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    && let Some(id) = current
+                {
+                    self.start_placing(id);
+                }
+                if names.is_empty() {
+                    ui.label(egui::RichText::new(self.t("lib.no_match")).color(Color32::GRAY));
+                }
+                let mut place = None;
+                let reveal = std::mem::take(&mut self.lib_reveal);
+                egui::ScrollArea::vertical()
+                    .id_salt("library")
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        for cat in crate::library::CATEGORIES {
+                            let in_cat: Vec<_> =
+                                names.iter().filter(|(p, _)| p.category == cat).collect();
+                            if in_cat.is_empty() {
+                                continue;
+                            }
+                            ui.label(
+                                egui::RichText::new(self.tr.t(&format!("lib.cat.{cat}")))
+                                    .small()
+                                    .color(Color32::GRAY),
+                            );
+                            for (p, name) in in_cat {
+                                ui.horizontal(|ui| {
+                                    let (r, _) = ui.allocate_exact_size(
+                                        vec2(16.0, 16.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    icons::paint(ui.painter(), r, p.icon, DARK.ink);
+                                    let armed = self.placing.is_some_and(|x| x.part == p.id);
+                                    let resp = ui.selectable_label(
+                                        current == Some(p.id) || armed,
+                                        name.as_str(),
+                                    );
+                                    if resp.clicked() {
+                                        self.lib_selected = Some(p.id);
+                                    }
+                                    if reveal && current == Some(p.id) {
+                                        resp.scroll_to_me(None);
+                                    }
+                                    if resp.double_clicked() {
+                                        place = Some(p.id);
+                                    }
+                                });
+                            }
+                        }
+                    });
+                if let Some(id) = current
+                    && let Some(part) = crate::library::Part::find(id)
+                {
+                    let (r, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), 90.0),
+                        egui::Sense::hover(),
+                    );
+                    preview_symbol(ui.painter(), r, part.kind);
+                    if ui
+                        .button(self.t("lib.place"))
+                        .on_hover_text(self.t("lib.place_hint"))
+                        .clicked()
+                    {
+                        place = Some(id);
+                    }
+                }
+                if let Some(id) = place {
+                    self.start_placing(id);
+                }
+            });
     }
 
     /// Property editor for the selected component or wire.
@@ -1315,7 +1600,7 @@ impl CircuitCraftApp {
     /// Loads a teaching example and runs its suggested analysis.
     fn open_example(&mut self, name: &str) {
         self.selection = None;
-        self.user_view = None;
+        self.refit();
         self.hidden.clear();
         let Some(out) = self.exec("document.load_example", json!({ "name": name })) else {
             return;
@@ -1469,7 +1754,11 @@ impl eframe::App for CircuitCraftApp {
                 let web = cfg!(target_arch = "wasm32");
                 if ui
                     .button(self.t("file.open"))
-                    .on_hover_text(if web { "document.import" } else { "document.open" })
+                    .on_hover_text(if web {
+                        "document.import"
+                    } else {
+                        "document.open"
+                    })
                     .clicked()
                 {
                     if web {
@@ -1480,7 +1769,11 @@ impl eframe::App for CircuitCraftApp {
                 }
                 if ui
                     .button(self.t("file.save"))
-                    .on_hover_text(if web { "document.export" } else { "document.save" })
+                    .on_hover_text(if web {
+                        "document.export"
+                    } else {
+                        "document.save"
+                    })
                     .clicked()
                 {
                     if web {
@@ -1511,93 +1804,28 @@ impl eframe::App for CircuitCraftApp {
                     self.open_example(name);
                 }
                 ui.separator();
-                if icons::button(
-                    ui,
-                    Icon::Resistor,
-                    &format!("{} (schematic.add_component)", self.t("tool.add_resistor")),
-                )
-                .clicked()
-                {
-                    self.add_part(json!({ "kind": "resistor", "value": "1k" }));
-                }
-                if icons::button(
-                    ui,
-                    Icon::Capacitor,
-                    &format!("{} (schematic.add_component)", self.t("tool.add_capacitor")),
-                )
-                .clicked()
-                {
-                    self.add_part(json!({ "kind": "capacitor", "value": "100n" }));
-                }
-                if icons::button(
-                    ui,
-                    Icon::Diode,
-                    &format!("{} (schematic.add_component)", self.t("tool.add_diode")),
-                )
-                .clicked()
-                {
-                    self.add_part(json!({ "kind": "diode" }));
-                }
-                if icons::button(
-                    ui,
-                    Icon::Led,
-                    &format!("{} (schematic.add_component)", self.t("tool.add_led")),
-                )
-                .clicked()
-                {
-                    self.add_part(json!({ "kind": "led" }));
-                }
-                if icons::button(
-                    ui,
-                    Icon::OpAmp,
-                    &format!("{} (schematic.add_component)", self.t("tool.add_opamp")),
-                )
-                .clicked()
-                {
-                    self.add_part(json!({ "kind": "opamp" }));
-                }
-                let mut controlled = None;
-                ui.menu_button(self.t("tool.controlled"), |ui| {
-                    if ui.button(self.t("tool.add_vcvs")).clicked() {
-                        controlled = Some(json!({ "kind": "vcvs", "value": "10" }));
-                        ui.close();
+                // Quick-place strip: the most used presets of the library.
+                for id in [
+                    "resistor",
+                    "capacitor",
+                    "inductor",
+                    "diode",
+                    "led",
+                    "opamp",
+                    "vsource_dc",
+                    "ground",
+                ] {
+                    let Some(part) = crate::library::Part::find(id) else {
+                        continue;
+                    };
+                    let tip = format!(
+                        "{} — {}",
+                        self.t(&format!("part.{id}")),
+                        self.t("lib.place_hint")
+                    );
+                    if icons::button(ui, part.icon, &tip).clicked() {
+                        self.start_placing(id);
                     }
-                    if ui.button(self.t("tool.add_vccs")).clicked() {
-                        controlled = Some(json!({ "kind": "vccs", "value": "1m" }));
-                        ui.close();
-                    }
-                })
-                .response
-                .on_hover_text("schematic.add_component");
-                if let Some(part) = controlled {
-                    self.add_part(part);
-                }
-                if icons::button(
-                    ui,
-                    Icon::Ground,
-                    &format!("{} (schematic.add_component)", self.t("tool.add_ground")),
-                )
-                .clicked()
-                {
-                    self.add_part(json!({ "kind": "ground" }));
-                }
-                if icons::button(
-                    ui,
-                    Icon::Inductor,
-                    &format!("{} (schematic.add_component)", self.t("tool.add_inductor")),
-                )
-                .clicked()
-                {
-                    self.add_part(json!({ "kind": "inductor", "value": "10m" }));
-                }
-                if icons::button(
-                    ui,
-                    Icon::Source,
-                    &format!("{} (schematic.add_component)", self.t("tool.add_vsource")),
-                )
-                .clicked()
-                {
-                    self.add_part(json!({ "kind": "voltage_source", "source": { "type": "dc", "value": 5.0 }, "params": { "ac_mag": 1.0 } }));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut lang = self.tr.lang();
@@ -1730,6 +1958,8 @@ impl eframe::App for CircuitCraftApp {
             .default_size(220.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.library(ui);
+                    ui.separator();
                     self.tree(ui);
                     ui.separator();
                     self.inspector(ui);
@@ -2080,6 +2310,16 @@ mod tests {
                 cc_engine::Diagnosis::ALL
                     .iter()
                     .map(|d| format!("hint.{}", d.id())),
+            );
+            dynamic.extend(
+                crate::library::PARTS
+                    .iter()
+                    .map(|p| format!("part.{}", p.id)),
+            );
+            dynamic.extend(
+                crate::library::CATEGORIES
+                    .iter()
+                    .map(|c| format!("lib.cat.{c}")),
             );
             for k in &dynamic {
                 assert!(cat.has(k), "{}: missing run-time key {k}", lang.code());

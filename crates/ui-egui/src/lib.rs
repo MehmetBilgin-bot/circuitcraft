@@ -8,6 +8,7 @@
 mod app;
 pub mod editor;
 pub mod icons;
+pub mod library;
 pub mod theme;
 pub mod web_file;
 

@@ -1,0 +1,233 @@
+//! Part library: the catalogue behind the library panel and the placement
+//! tool. Every entry is a preset for `schematic.add_component` (kind plus
+//! default value, source or parameters); placing one is an ordinary engine
+//! command, so undo, scripting and MCP see exactly the same action.
+
+use crate::icons::Icon;
+use serde_json::{Value, json};
+
+/// One placeable preset.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Part {
+    /// Stable id; UI text is `part.<id>` in the catalogs.
+    pub id: &'static str,
+    /// Category id; UI text is `lib.cat.<category>`.
+    pub category: &'static str,
+    /// `ComponentKind` name (also the symbol name).
+    pub kind: &'static str,
+    pub icon: Icon,
+    /// Extra English search words (the translated name is searched too).
+    pub keywords: &'static str,
+}
+
+/// Category order in the panel.
+pub const CATEGORIES: [&str; 6] = [
+    "passive",
+    "sources",
+    "semiconductors",
+    "analog",
+    "controlled",
+    "reference",
+];
+
+/// The catalogue, in panel order.
+pub const PARTS: [Part; 14] = [
+    Part {
+        id: "resistor",
+        category: "passive",
+        kind: "resistor",
+        icon: Icon::Resistor,
+        keywords: "r resistor ohm",
+    },
+    Part {
+        id: "capacitor",
+        category: "passive",
+        kind: "capacitor",
+        icon: Icon::Capacitor,
+        keywords: "c capacitor farad cap",
+    },
+    Part {
+        id: "inductor",
+        category: "passive",
+        kind: "inductor",
+        icon: Icon::Inductor,
+        keywords: "l inductor coil henry",
+    },
+    Part {
+        id: "vsource_dc",
+        category: "sources",
+        kind: "voltage_source",
+        icon: Icon::Source,
+        keywords: "v voltage source dc battery supply",
+    },
+    Part {
+        id: "vsource_sine",
+        category: "sources",
+        kind: "voltage_source",
+        icon: Icon::Source,
+        keywords: "v voltage source sine sin ac generator",
+    },
+    Part {
+        id: "vsource_pulse",
+        category: "sources",
+        kind: "voltage_source",
+        icon: Icon::Source,
+        keywords: "v voltage source pulse square step clock",
+    },
+    Part {
+        id: "vsource_ac",
+        category: "sources",
+        kind: "voltage_source",
+        icon: Icon::Source,
+        keywords: "v voltage source ac small signal bode",
+    },
+    Part {
+        id: "isource_dc",
+        category: "sources",
+        kind: "current_source",
+        icon: Icon::Source,
+        keywords: "i current source dc",
+    },
+    Part {
+        id: "diode",
+        category: "semiconductors",
+        kind: "diode",
+        icon: Icon::Diode,
+        keywords: "d diode rectifier 1n4148",
+    },
+    Part {
+        id: "led",
+        category: "semiconductors",
+        kind: "led",
+        icon: Icon::Led,
+        keywords: "led light emitting diode red",
+    },
+    Part {
+        id: "opamp",
+        category: "analog",
+        kind: "opamp",
+        icon: Icon::OpAmp,
+        keywords: "u opamp op-amp operational amplifier",
+    },
+    Part {
+        id: "vcvs",
+        category: "controlled",
+        kind: "vcvs",
+        icon: Icon::Controlled,
+        keywords: "e vcvs voltage controlled voltage source gain",
+    },
+    Part {
+        id: "vccs",
+        category: "controlled",
+        kind: "vccs",
+        icon: Icon::Controlled,
+        keywords: "g vccs voltage controlled current source transconductance gm",
+    },
+    Part {
+        id: "ground",
+        category: "reference",
+        kind: "ground",
+        icon: Icon::Ground,
+        keywords: "gnd ground 0 earth reference",
+    },
+];
+
+impl Part {
+    pub fn find(id: &str) -> Option<&'static Part> {
+        PARTS.iter().find(|p| p.id == id)
+    }
+
+    /// `schematic.add_component` parameters for this preset (without the
+    /// position, which the placement tool adds).
+    pub fn params(&self) -> Value {
+        let mut p = json!({ "kind": self.kind });
+        let extra = match self.id {
+            "resistor" => json!({ "value": "1k" }),
+            "capacitor" => json!({ "value": "100n" }),
+            "inductor" => json!({ "value": "10m" }),
+            "vsource_dc" => json!({ "source": { "type": "dc", "value": 5.0 } }),
+            "vsource_sine" => json!({ "source": {
+                "type": "sine", "offset": 0.0, "amplitude": 1.0, "freq": 1000.0, "delay": 0.0, "damping": 0.0
+            } }),
+            "vsource_pulse" => json!({ "source": {
+                "type": "pulse", "v1": 0.0, "v2": 5.0, "delay": 0.0, "rise": 1e-6, "fall": 1e-6,
+                "width": 5e-4, "period": 1e-3
+            } }),
+            "vsource_ac" => json!({
+                "source": { "type": "dc", "value": 0.0 },
+                "params": { "ac_mag": 1.0, "ac_phase": 0.0 }
+            }),
+            "isource_dc" => json!({ "source": { "type": "dc", "value": 1e-3 } }),
+            "vcvs" => json!({ "value": "10" }),
+            "vccs" => json!({ "value": "1m" }),
+            _ => json!({}),
+        };
+        if let (Some(p), Some(extra)) = (p.as_object_mut(), extra.as_object()) {
+            for (k, v) in extra {
+                p.insert(k.clone(), v.clone());
+            }
+        }
+        p
+    }
+
+    /// Case-insensitive match of every word of `query` against the
+    /// translated `name`, the id, the kind and the keywords.
+    pub fn matches(&self, query: &str, name: &str) -> bool {
+        let hay = format!("{} {} {} {}", name, self.id, self.kind, self.keywords).to_lowercase();
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|w| hay.contains(w))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_preset_is_a_valid_add_component_call() {
+        let reg = cc_engine::Registry::builtin();
+        for part in PARTS {
+            let mut s = cc_engine::Session::new();
+            let mut p = part.params();
+            p["x"] = json!(3);
+            p["y"] = json!(-2);
+            p["rotation"] = json!(90);
+            let out = reg
+                .call(&mut s, "schematic.add_component", &p)
+                .unwrap_or_else(|e| panic!("{}: {e}", part.id));
+            let r = out["ref"].as_str().unwrap();
+            let c = &s.doc.schematic.components[r];
+            assert_eq!(c.kind.as_str(), part.kind, "{}", part.id);
+            assert!(
+                cc_pcb_geom::symbol::builtin(part.kind).is_some(),
+                "{}",
+                part.id
+            );
+            assert!(CATEGORIES.contains(&part.category), "{}", part.id);
+        }
+        let ids: std::collections::BTreeSet<_> = PARTS.iter().map(|p| p.id).collect();
+        assert_eq!(ids.len(), PARTS.len(), "duplicate ids");
+        // The panel lists parts in `PARTS` order under `CATEGORIES`
+        // headings, and arrow keys walk `PARTS` order, so both must agree.
+        let rank: Vec<usize> = PARTS
+            .iter()
+            .map(|p| CATEGORIES.iter().position(|c| *c == p.category).unwrap())
+            .collect();
+        assert!(rank.is_sorted(), "PARTS not grouped in CATEGORIES order");
+    }
+
+    #[test]
+    fn search_matches_names_keywords_and_all_words() {
+        let r = Part::find("resistor").unwrap();
+        assert!(r.matches("", "Direnç"));
+        assert!(r.matches("dir", "Direnç"));
+        assert!(r.matches("OHM", "Direnç"));
+        assert!(!r.matches("diode", "Direnç"));
+        let sine = Part::find("vsource_sine").unwrap();
+        assert!(sine.matches("voltage sine", "Sinüs gerilim kaynağı"));
+        assert!(!sine.matches("voltage pulse", "Sinüs gerilim kaynağı"));
+        assert!(sine.matches("sinüs", "Sinüs gerilim kaynağı"));
+    }
+}

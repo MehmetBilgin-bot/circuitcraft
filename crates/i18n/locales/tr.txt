@@ -18,21 +18,12 @@ tree.nets = Düğümler ({count})
 tree.board = Kart
 tree.copper = Bakır katmanlar: {layers}
 
-schematic.empty = Şema boş: araç çubuğundan bileşen ekleyin
+schematic.empty = Şema boş: soldaki parça kütüphanesinden bir parça seçin
 pcb.unsupported = PCB düzenleyici: bu sürümde henüz desteklenmiyor (kart modeli, DRC ve Gerber çekirdeği hazır)
 plot.no_results = Henüz sonuç yok: alttaki çubuktan bir simülasyon çalıştırın
 
 tool.undo = Geri al
 tool.redo = Yinele
-tool.add_resistor = Direnç ekle (1 kΩ)
-tool.add_capacitor = Kondansatör ekle (100 nF)
-tool.add_diode = Diyot ekle
-tool.add_led = LED ekle (kırmızı, ≈1,9 V)
-tool.add_opamp = Op-amp ekle (açık çevrim kazancı 1e5)
-tool.controlled = Bağımlı…
-tool.add_vcvs = Gerilim kontrollü gerilim kaynağı (E)
-tool.add_vccs = Gerilim kontrollü akım kaynağı (G)
-tool.add_ground = Toprak ekle
 
 sim.title = Simülasyon
 sim.op = Çalışma noktası
@@ -88,9 +79,7 @@ cmd.verify.drc = Kart için tasarım kuralı denetimi (DRC).
 cmd.verify.erc = Şema için elektriksel kural denetimi (ERC).
 cmd.schematic.move_component = Bileşeni ızgarada başka bir konuma taşır.
 cmd.schematic.disconnect = İki pin arasındaki kabloyu siler.
-tool.add_inductor = Bobin ekle (10 mH)
-tool.add_vsource = Gerilim kaynağı ekle (5 V DC)
-schematic.hint = Sürükle: taşı · pinden pine: kablo · R: döndür · Del: sil · tekerlek: yakınlaştır · sağ tuş: kaydır · Esc: vazgeç
+schematic.hint = P: parça ara · sürükle: taşı · pinden pine: kablo · R: döndür · Del: sil · tekerlek: yakınlaştır · sağ tuş: kaydır · Esc: vazgeç
 inspector.title = Özellikler
 inspector.none = Şemada bir parça ya da kablo seçin.
 inspector.wire = Kablo {a} – {b}
@@ -170,10 +159,38 @@ example.opamp_inverting = Eviren op-amp yükselteç (kazanç −4,7)
 cmd.document.list_examples = Hazır öğretim örneklerini listeler.
 
 # Hata satırının altında gösterilen ipuçları ({subject}: parça, pin, değer veya sinyal)
-hint.empty_circuit = İpucu: şema boş. Araç çubuğundan parça ekleyin ya da hazır bir örnek açın.
+hint.empty_circuit = İpucu: şema boş. Parça kütüphanesinden bir parça seçin (aramak için P tuşu) ya da hazır bir örnek açın.
 hint.no_ground = İpucu: bir toprak (GND) sembolü ekleyip devreye bağlayın; tüm gerilimler bu 0 V noktasına göre ölçülür.
 hint.unconnected_pin = İpucu: {subject} pininde kablo yok. Bağlamak için bu pinden başka bir pine sürükleyin.
 hint.missing_value = İpucu: {subject} için değer girilmemiş. Parçayı seçip Özellikler panelinden bir değer yazın.
 hint.bad_value = İpucu: "{subject}" bir değer değil. Sayı ve isteğe bağlı ön ek yazın: 4.7k, 100n, 2m (m = mili, meg = mega).
 hint.floating = İpucu: devre {subject} yakınında çözülemiyor. Yalnızca kondansatör veya akım kaynağı üzerinden bağlanan bir düğüm ya da paralel bağlı iki gerilim kaynağı olup olmadığına bakın.
 hint.no_convergence = İpucu: simülasyon kararlı bir sonuca ulaşamadı. Çok büyük veya çok küçük değerleri kontrol edin ya da zaman adımını küçültün.
+
+# Parça kütüphanesi ve yerleştirme aracı
+lib.title = Parça kütüphanesi
+lib.search = Parça ara (P)
+lib.no_match = Aramaya uyan parça yok.
+lib.place = Yerleştir
+lib.place_hint = parçayı alır; şemada tıkladığınız yere yerleştirir (R döndürür, Esc bitirir)
+lib.placing = {part} yerleştiriliyor: tıklayarak bir tane daha koyun, R döndürür, Esc veya sağ tık bitirir.
+lib.cat.passive = Pasif elemanlar
+lib.cat.sources = Kaynaklar
+lib.cat.semiconductors = Yarı iletkenler
+lib.cat.analog = Analog entegreler
+lib.cat.controlled = Bağımlı kaynaklar
+lib.cat.reference = Toprak ve referanslar
+part.resistor = Direnç (1 kΩ)
+part.capacitor = Kondansatör (100 nF)
+part.inductor = Bobin (10 mH)
+part.vsource_dc = DC gerilim kaynağı (5 V)
+part.vsource_sine = Sinüs gerilim kaynağı (1 V, 1 kHz)
+part.vsource_pulse = Kare dalga gerilim kaynağı (0–5 V, 1 ms)
+part.vsource_ac = AC tarama kaynağı (1 V küçük sinyal)
+part.isource_dc = DC akım kaynağı (1 mA)
+part.diode = Diyot
+part.led = LED (kırmızı, ≈1,9 V)
+part.opamp = Op-amp (açık çevrim kazancı 1e5)
+part.vcvs = Gerilim kontrollü gerilim kaynağı (E)
+part.vccs = Gerilim kontrollü akım kaynağı (G)
+part.ground = Toprak (0 V)
