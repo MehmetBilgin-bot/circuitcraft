@@ -62,6 +62,12 @@ Program açıldığında hazır örnek devre yüklüdür: 5 V basamak kaynağı 
 
 ![Osiloskop](../screenshots/desktop-tr-scope.png)
 
+**Ölçüm:** fareyi grafiğin üzerinde gezdirin; imlecin altındaki zaman ve
+her sinyalin değeri bir kutuda gösterilir. İmleci 1 ms'ye getirip v(out)'u
+okuyun.
+
+![Osiloskopta imleçle ölçüm](../screenshots/desktop-tr-scope-cursor.png)
+
 **Beklenen sonuç:** zaman sabiti τ = R·C = 1 ms. Kondansatör gerilimi
 
 v(out)(t) = 5 · (1 − e^(−t/τ))
@@ -101,6 +107,8 @@ cargo run -p circuitcraft-cli -- run examples/scripts/rc_lowpass_ac.json
 | 10 kHz | −36,0 dB | −89,1° |
 
 Frekans 10 kat artınca genlik yaklaşık 20 dB düşer (birinci dereceden süzgeç).
+Bode grafiğinde de fareyle değer okunabilir: genliğin −3 dB olduğu frekansı
+bulun ve 159 Hz ile karşılaştırın.
 
 ## 6. Alıştırma 3: Yarım dalga doğrultucu (diyot)
 
@@ -133,6 +141,8 @@ cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 |---|---|
 | Parça eklemek | Üst araç çubuğundaki simgeye tıklayın; parça mevcut devrenin sağına yerleşir ve seçili olur |
 | Parçayı taşımak | Parçanın gövdesini sürükleyin (ızgaraya oturur) |
+| Parçayı döndürmek | Parçaya tıklayıp **R** tuşuna basın (ya da paneldeki **Döndür**); her basışta 90° döner |
+| Yakınlaştırmak / kaydırmak | Fare tekerleği yakınlaştırır; sağ (veya orta) tuşla sürükleyince şema kayar; **Sığdır** tüm devreyi yeniden gösterir |
 | Kablo çekmek | Bir pinin üzerine gelin (mavi halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin |
 | Değer değiştirmek | Parçaya tıklayın, **Özellikler** panelinde `4.7k`, `100n`, `1m` gibi yazın |
 | Kaynağı sinüs/darbe yapmak | Kaynağa tıklayın, **Dalga biçimi** kutusundan **Sinüs** ya da **Darbe** seçin |
@@ -178,7 +188,6 @@ açıklamalarıyla listelenir. Hatalı komutlarda hata türü Türkçe gösteril
 ## 9. Bilinen sınırlamalar (bu sürüm)
 
 * Kablolar pinden pine L biçiminde çizilir; ara köşe noktası eklenemez.
-* Parçalar döndürülemez.
 * Dosya penceresi basit bir yol kutusudur (sistemin dosya seçicisi henüz yok);
   tarayıcı sürümünde aç/kaydet yoktur.
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.

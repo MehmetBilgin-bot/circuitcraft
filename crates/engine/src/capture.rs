@@ -297,10 +297,8 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
         let c = doc.schematic.components.get(r)?;
         let sym = symbol::builtin(c.kind.as_str())?;
         let p = sym.pins.iter().find(|p| p.name == pin)?;
-        Some(to(
-            f64::from(c.position.0 + p.at.x),
-            f64::from(c.position.1 + p.at.y),
-        ))
+        let (x, y) = c.place((p.at.x, p.at.y));
+        Some(to(f64::from(x), f64::from(y)))
     };
     for conn in &doc.schematic.connections {
         if let (Some(a), Some(b)) = (
@@ -316,22 +314,24 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
         let Some(sym) = symbol::builtin(c.kind.as_str()) else {
             continue;
         };
-        let (ox, oy) = (f64::from(c.position.0), f64::from(c.position.1));
+        let place = |x: f32, y: f32| {
+            let (wx, wy) = c.place((x, y));
+            (f64::from(wx), f64::from(wy))
+        };
         for shape in &sym.shapes {
             match shape {
                 SymShape::Polyline(pts) => {
                     for pair in pts.windows(2) {
                         if let (Some(a), Some(b)) = (pair.first(), pair.get(1)) {
-                            let (a, b) = (
-                                to(ox + f64::from(a.x), oy + f64::from(a.y)),
-                                to(ox + f64::from(b.x), oy + f64::from(b.y)),
-                            );
+                            let (pa, pb) = (place(a.x, a.y), place(b.x, b.y));
+                            let (a, b) = (to(pa.0, pa.1), to(pb.0, pb.1));
                             cv.line(a.0, a.1, b.0, b.1, INK);
                         }
                     }
                 }
                 SymShape::Circle { center, radius } => {
-                    let (cx, cy) = to(ox + f64::from(center.x), oy + f64::from(center.y));
+                    let (px, py) = place(center.x, center.y);
+                    let (cx, cy) = to(px, py);
                     cv.circle(cx, cy, f64::from(*radius) * scale, INK);
                 }
             }

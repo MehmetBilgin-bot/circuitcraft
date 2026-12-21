@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
-pub use schematic::{Component, ComponentKind, Connection, Net, PinRef, Schematic, SourceWave};
+pub use schematic::{
+    Component, ComponentKind, Connection, Net, PinRef, ROTATIONS, Schematic, SourceWave,
+    rotate_local,
+};
 
 /// Current on-disk format version.
 pub const FORMAT_VERSION: u32 = 1;

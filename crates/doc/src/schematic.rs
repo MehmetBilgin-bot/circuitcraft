@@ -124,6 +124,34 @@ pub struct Component {
     /// Kind-specific numeric parameters (see [`ComponentKind::param_names`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, f64>,
+    /// Clockwise rotation in degrees: 0, 90, 180 or 270.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: u16,
+}
+
+fn is_zero(v: &u16) -> bool {
+    *v == 0
+}
+
+/// Rotation angles a component may have.
+pub const ROTATIONS: [u16; 4] = [0, 90, 180, 270];
+
+/// Rotates a symbol-local point clockwise (screen coordinates, y down).
+pub fn rotate_local((x, y): (f32, f32), rotation: u16) -> (f32, f32) {
+    match rotation {
+        90 => (-y, x),
+        180 => (-x, -y),
+        270 => (y, -x),
+        _ => (x, y),
+    }
+}
+
+impl Component {
+    /// Schematic position of a symbol-local point of this component.
+    pub fn place(&self, local: (f32, f32)) -> (f32, f32) {
+        let (x, y) = rotate_local(local, self.rotation);
+        (self.position.0 + x, self.position.1 + y)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -234,6 +262,7 @@ impl Schematic {
                 source,
                 position,
                 params: BTreeMap::new(),
+                rotation: 0,
             },
         );
         Ok(reference)
@@ -298,6 +327,21 @@ impl Schematic {
         Ok(())
     }
 
+    /// Sets a component's rotation (0, 90, 180 or 270 degrees clockwise).
+    pub fn rotate_component(&mut self, reference: &str, rotation: u16) -> Result<()> {
+        if !ROTATIONS.contains(&rotation) {
+            return Err(DocError::Invalid(format!(
+                "rotation {rotation} must be 0, 90, 180 or 270"
+            )));
+        }
+        let c = self
+            .components
+            .get_mut(reference)
+            .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
+        c.rotation = rotation;
+        Ok(())
+    }
+
     /// Removes every connection between pins `a` and `b` (either order).
     /// Returns how many were removed; zero is an error.
     pub fn disconnect(&mut self, a: &PinRef, b: &PinRef) -> Result<usize> {
@@ -358,6 +402,12 @@ impl Schematic {
                 )));
             }
             check_coord(c.position)?;
+            if !ROTATIONS.contains(&c.rotation) {
+                return Err(DocError::Invalid(format!(
+                    "{k}: rotation {} must be 0, 90, 180 or 270",
+                    c.rotation
+                )));
+            }
             for (name, v) in &c.params {
                 if !c.kind.param_names().contains(&name.as_str()) || !v.is_finite() {
                     return Err(DocError::Invalid(format!(
