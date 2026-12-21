@@ -12,6 +12,14 @@
 //! The elimination order is a pure function of the matrix: candidates are
 //! visited in `(count, index)` order and ties are broken by magnitude and then
 //! by the lower index, so identical input gives bit-identical output.
+//!
+//! [`SparseLu::refactor`] reuses a factorisation's pivot order and fill
+//! pattern for a new matrix with the same (or a smaller) sparsity pattern:
+//! Newton iterations and time steps of one simulation only change values. It
+//! is the numeric phase of the classic symbolic / numeric split (Duff,
+//! Erisman, Reid, ch. 10), done row by row with a dense work vector. A pivot
+//! that has become small relative to its row is refused, so the caller
+//! factors afresh with new pivots ([`LuCache`] does this).
 
 use crate::MathError;
 use crate::linalg::{PIVOT_EPSILON, Scalar, SparseBuilder};
@@ -21,6 +29,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// most 10× per step, which MNA matrices (conductances next to ±1 incidence
 /// entries) tolerate well.
 pub const PIVOT_THRESHOLD: f64 = 0.1;
+
+/// A reused pivot must be at least this fraction of the largest entry of its
+/// reduced row, else the order is abandoned and the matrix re-pivoted. Looser
+/// than [`PIVOT_THRESHOLD`] because it guards against growth only, not
+/// against fill.
+pub const REUSE_THRESHOLD: f64 = 1e-3;
 
 /// Number of lowest-count columns searched for a pivot before taking the best
 /// one found (a cost-0 candidate ends the search at once).
@@ -43,6 +57,9 @@ struct Step<T> {
 pub struct SparseLu<T: Scalar = f64> {
     size: usize,
     steps: Vec<Step<T>>,
+    /// Per original row: the earlier steps that eliminate entries of it, as
+    /// `(step, index into that step's lower)`, in step order.
+    updates: Vec<Vec<(usize, usize)>>,
 }
 
 impl<T: Scalar> SparseLu<T> {
@@ -147,7 +164,145 @@ impl<T: Scalar> SparseLu<T> {
         if steps.len() != n {
             return Err(MathError::Singular { column: 0 });
         }
-        Ok(Self { size: n, steps })
+        let mut updates: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+        for (k, s) in steps.iter().enumerate() {
+            for (idx, &(r, _)) in s.lower.iter().enumerate() {
+                if let Some(u) = updates.get_mut(r) {
+                    u.push((k, idx));
+                }
+            }
+        }
+        Ok(Self {
+            size: n,
+            steps,
+            updates,
+        })
+    }
+
+    /// Refactors in place for the values in `a`, keeping the pivot order and
+    /// fill pattern. Returns `false`, leaving the factors unusable, when `a`
+    /// has an entry outside the pattern, a different size, or a pivot that
+    /// fails [`REUSE_THRESHOLD`] (or is not finite); the caller must then
+    /// call [`SparseLu::factor`]. With the pivots a fresh factorisation would
+    /// choose, the result is bit-identical to it: every entry receives the
+    /// same updates in the same order.
+    pub fn refactor(&mut self, a: &SparseBuilder<T>) -> bool {
+        let n = self.size;
+        if a.size() != n {
+            return false;
+        }
+        // Original rows in compressed form (counting sort, no per-row
+        // allocation), duplicates kept in stamp order: they are summed below
+        // in that order, exactly as `factor` sums them.
+        let mut start = vec![0usize; n + 1];
+        for &(r, c, _) in a.triplets() {
+            match start.get_mut(r + 1) {
+                Some(s) if c < n => *s += 1,
+                _ => return false,
+            }
+        }
+        for i in 0..n {
+            let prev = start.get(i).copied().unwrap_or(0);
+            if let Some(s) = start.get_mut(i + 1) {
+                *s += prev;
+            }
+        }
+        let mut fill = start.clone();
+        let mut entries: Vec<(usize, T)> = vec![(0, T::ZERO); a.triplets().len()];
+        for &(r, c, v) in a.triplets() {
+            let Some(pos) = fill.get_mut(r) else {
+                return false;
+            };
+            if let Some(slot) = entries.get_mut(*pos) {
+                *slot = (c, v);
+            }
+            *pos += 1;
+        }
+        let mut w = vec![T::ZERO; n];
+        let mut mark = vec![usize::MAX; n];
+        for i in 0..n {
+            let Some(step) = self.steps.get(i) else {
+                return false;
+            };
+            let (p, q) = (step.row, step.col);
+            let Some(updates) = self.updates.get(p) else {
+                return false;
+            };
+            // The row's pattern: columns later consumed as multipliers, the
+            // pivot, and the upper part.
+            for &(k, _) in updates {
+                if let Some(c) = self.steps.get(k).map(|s| s.col)
+                    && let Some(m) = mark.get_mut(c)
+                {
+                    *m = i;
+                }
+            }
+            for c in std::iter::once(q).chain(step.upper.iter().map(|(c, _)| *c)) {
+                if let Some(m) = mark.get_mut(c) {
+                    *m = i;
+                }
+            }
+            let row = start
+                .get(p)
+                .zip(start.get(p + 1))
+                .and_then(|(&lo, &hi)| entries.get(lo..hi))
+                .unwrap_or(&[]);
+            for &(c, v) in row {
+                if mark.get(c) != Some(&i) {
+                    return false;
+                }
+                if let Some(slot) = w.get_mut(c) {
+                    slot.add_assign(v);
+                }
+            }
+            for ui in 0..updates.len() {
+                let Some(&(k, idx)) = self.updates.get(p).and_then(|u| u.get(ui)) else {
+                    return false;
+                };
+                let Some(sk) = self.steps.get(k) else {
+                    return false;
+                };
+                let wq = w.get(sk.col).copied().unwrap_or(T::ZERO);
+                let f = wq / sk.pivot;
+                if !f.finite() {
+                    return false;
+                }
+                if let Some(slot) = w.get_mut(sk.col) {
+                    *slot = T::ZERO;
+                }
+                for &(c, v) in &sk.upper {
+                    if let Some(slot) = w.get_mut(c) {
+                        *slot = *slot - f * v;
+                    }
+                }
+                match self.steps.get_mut(k).and_then(|s| s.lower.get_mut(idx)) {
+                    Some(slot) => slot.1 = f,
+                    None => return false,
+                }
+            }
+            let Some(step) = self.steps.get_mut(i) else {
+                return false;
+            };
+            let pivot = w.get(q).copied().unwrap_or(T::ZERO);
+            if let Some(slot) = w.get_mut(q) {
+                *slot = T::ZERO;
+            }
+            let mut row_max = pivot.magnitude();
+            for (c, v) in &mut step.upper {
+                if let Some(slot) = w.get_mut(*c) {
+                    *v = *slot;
+                    *slot = T::ZERO;
+                }
+                row_max = row_max.max(v.magnitude());
+            }
+            let m = pivot.magnitude();
+            if !pivot.finite() || m.is_nan() || m <= PIVOT_EPSILON || m < REUSE_THRESHOLD * row_max
+            {
+                return false;
+            }
+            step.pivot = pivot;
+        }
+        true
     }
 
     pub fn size(&self) -> usize {
@@ -199,6 +354,49 @@ impl<T: Scalar> SparseLu<T> {
             }
         }
         Ok(x)
+    }
+}
+
+/// Solves a sequence of systems with the same sparsity pattern, reusing the
+/// sparse pivot order between them ([`SparseLu::refactor`]) and pivoting
+/// afresh whenever reuse is refused. Small systems take the dense path of
+/// [`SparseBuilder::solve`]. One cache belongs to one simulation; results
+/// depend only on the sequence of matrices, so they stay deterministic.
+#[derive(Debug, Clone, Default)]
+pub struct LuCache<T: Scalar = f64> {
+    lu: Option<SparseLu<T>>,
+    /// Fresh factorisations (pivot searches) performed.
+    pub factors: usize,
+    /// Factorisations that reused the previous pivot order.
+    pub refactors: usize,
+}
+
+impl<T: Scalar> LuCache<T> {
+    pub fn new() -> Self {
+        Self {
+            lu: None,
+            factors: 0,
+            refactors: 0,
+        }
+    }
+
+    /// Solves `A x = b`.
+    pub fn solve(&mut self, a: &SparseBuilder<T>, b: &[T]) -> Result<Vec<T>, MathError> {
+        if a.size() <= crate::linalg::DENSE_LIMIT {
+            return a.solve(b);
+        }
+        if let Some(lu) = self.lu.as_mut() {
+            if lu.refactor(a) {
+                self.refactors += 1;
+                return lu.solve(b);
+            }
+            self.lu = None;
+        }
+        let lu = SparseLu::factor(a)?;
+        self.factors += 1;
+        let x = lu.solve(b);
+        self.lu = Some(lu);
+        x
     }
 }
 
@@ -318,6 +516,128 @@ mod tests {
             }
         }
         assert!(compared >= 80, "only {compared} of 100 systems compared");
+    }
+
+    /// A random sparse system on a fixed pattern: diagonal in 4..5 plus
+    /// off-diagonal entries in `-off..off`; each call draws new values.
+    fn patterned(n: usize, pattern: &[(usize, usize)], off: f64, rng: &mut Lcg) -> SparseBuilder {
+        let mut b = SparseBuilder::new(n);
+        for i in 0..n {
+            b.add(i, i, 4.0 + rng.next()).unwrap();
+        }
+        for &(r, c) in pattern {
+            b.add(r, c, (rng.next() * 2.0 - 1.0) * off).unwrap();
+        }
+        b
+    }
+
+    fn residual_ok(b: &SparseBuilder, x: &[f64], rhs: &[f64]) -> bool {
+        b.to_dense().iter().zip(rhs).all(|(row, r)| {
+            let ax: f64 = row.iter().zip(x).map(|(a, x)| a * x).sum();
+            (ax - r).abs() < 1e-10
+        })
+    }
+
+    fn random_pattern(n: usize, per_row: usize, rng: &mut Lcg) -> Vec<(usize, usize)> {
+        (0..n)
+            .flat_map(|i| (0..per_row).map(move |k| (i, k)))
+            .map(|(i, _)| (i, (rng.next() * n as f64) as usize % n))
+            .collect()
+    }
+
+    #[test]
+    fn refactor_reuses_the_order_and_stays_exact() {
+        let mut rng = Lcg(11);
+        let mut accepted = 0;
+        for n in [3usize, 20, 150] {
+            for off in [0.1, 1.0, 3.0] {
+                let pattern = random_pattern(n, 3, &mut rng);
+                let first = patterned(n, &pattern, off, &mut rng);
+                let mut lu = SparseLu::factor(&first).unwrap();
+                // Same matrix: bit-identical factors and solution.
+                let fresh = lu.clone();
+                assert!(lu.refactor(&first));
+                let rhs: Vec<f64> = (0..n).map(|_| rng.next() - 0.5).collect();
+                assert_eq!(lu.solve(&rhs).unwrap(), fresh.solve(&rhs).unwrap());
+                // New values on the same pattern: accurate whenever the old
+                // order is accepted; always accepted when the diagonal
+                // dominates strongly (the pivots stay on it).
+                for _ in 0..10 {
+                    let b = patterned(n, &pattern, off, &mut rng);
+                    if lu.refactor(&b) {
+                        accepted += 1;
+                        assert!(residual_ok(&b, &lu.solve(&rhs).unwrap(), &rhs), "n={n}");
+                    } else {
+                        assert!(off > 0.1, "n={n}: refused a dominant matrix");
+                        lu = SparseLu::factor(&b).unwrap();
+                        assert!(residual_ok(&b, &lu.solve(&rhs).unwrap(), &rhs));
+                    }
+                }
+            }
+        }
+        assert!(accepted >= 60, "{accepted} of 90 accepted");
+    }
+
+    #[test]
+    fn refactor_refuses_new_entries_sizes_and_small_pivots() {
+        // (0, 0) is the first pivot: the largest entry of the first column.
+        let a = builder(2, &[(0, 0, 5.0), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 3.0)]);
+        let mut lu = SparseLu::factor(&a).unwrap();
+        // A subset of the pattern is fine (a zero stays a stored zero).
+        assert!(lu.refactor(&builder(2, &[(0, 0, 5.0), (1, 1, 3.0)])));
+        assert_eq!(lu.solve(&[5.0, 3.0]).unwrap(), vec![1.0, 1.0]);
+        // An entry outside the pattern or another size is refused.
+        let diag = builder(2, &[(0, 0, 1.0), (1, 1, 1.0)]);
+        let mut d = SparseLu::factor(&diag).unwrap();
+        assert!(!d.refactor(&a));
+        assert!(!d.refactor(&builder(3, &[(0, 0, 1.0), (1, 1, 1.0), (2, 2, 1.0)])));
+        // A pivot that has shrunk next to its row is refused.
+        let mut lu = SparseLu::factor(&a).unwrap();
+        assert!(!lu.refactor(&builder(
+            2,
+            &[(0, 0, 1e-9), (0, 1, 1.0), (1, 0, 1.0), (1, 1, 3.0)]
+        )));
+    }
+
+    #[test]
+    fn cache_refactors_and_falls_back() {
+        let mut rng = Lcg(5);
+        let n = 150;
+        let pattern = random_pattern(n, 3, &mut rng);
+        let rhs: Vec<f64> = (0..n).map(|_| rng.next()).collect();
+        let mut cache = LuCache::new();
+        for _ in 0..5 {
+            let b = patterned(n, &pattern, 0.1, &mut rng);
+            let x = cache.solve(&b, &rhs).unwrap();
+            let direct = SparseLu::factor(&b).unwrap().solve(&rhs).unwrap();
+            for (u, v) in x.iter().zip(&direct) {
+                assert!((u - v).abs() < 1e-12, "{u} vs {v}");
+            }
+        }
+        assert_eq!((cache.factors, cache.refactors), (1, 4));
+        // A new pattern forces a fresh pivot search, then reuse resumes.
+        let other = random_pattern(n, 4, &mut rng);
+        for _ in 0..3 {
+            cache
+                .solve(&patterned(n, &other, 0.1, &mut rng), &rhs)
+                .unwrap();
+        }
+        assert_eq!((cache.factors, cache.refactors), (2, 6));
+        // Small systems stay on the dense path and are not counted.
+        let small = builder(2, &[(0, 0, 1.0), (1, 1, 2.0)]);
+        assert_eq!(cache.solve(&small, &[1.0, 2.0]).unwrap(), vec![1.0, 1.0]);
+        assert_eq!((cache.factors, cache.refactors), (2, 6));
+        // A singular matrix is an error and leaves no stale factors.
+        let mut singular = SparseBuilder::new(n);
+        for i in 1..n {
+            singular.add(i, i, 1.0).unwrap();
+        }
+        assert!(cache.solve(&singular, &rhs).is_err());
+        assert!(
+            cache
+                .solve(&patterned(n, &pattern, 0.1, &mut rng), &rhs)
+                .is_ok()
+        );
     }
 
     #[test]
