@@ -1,13 +1,13 @@
 # Status
 
-Last updated: 2026-12-21 — round 11 (part library panel and placement tool; round 10: controlled sources, op-amp, SPICE import/export; see ROADMAP.md).
+Last updated: 2026-12-21 — round 12 (error-controlled transient step, sparse LU, `reltol`; round 11: part library and placement tool; see ROADMAP.md).
 
 | Unit | State | Owner | Notes |
 |------|-------|-------|-------|
 | [workspace](units/workspace.md) | done | — | 13 crates, xtask gates, agent docs |
 | i18n | done | — | `en` + `tr` catalogs, key/placeholder parity tests |
-| [math](units/math.md) | slice | — | units, `Nm`, dense LU; sparse LU pending |
-| [spice-core](units/spice-core.md) | slice | — | R/C/L/V/I/D/E/G/F/H, Newton-Raphson, `.op` `.dc` `.tran` `.ac`; 15 ngspice goldens incl. transient device currents |
+| [math](units/math.md) | slice | — | units, `Nm`, dense LU (small) + sparse Markowitz LU (large) |
+| [spice-core](units/spice-core.md) | slice | — | R/C/L/V/I/D/E/G/F/H, Newton-Raphson, `.op` `.dc` `.tran` (error-controlled step) `.ac`; 19 ngspice goldens incl. device currents |
 | [mcu-vsm](units/mcu-vsm.md) | interfaces | — | traits, scheduler, Intel HEX, AVR NOP/RJMP only |
 | [pcb-geom](units/pcb-geom.md) | interfaces | — | symbols, stackup, trace DRC, ERC, Gerber traces |
 | [doc](units/doc.md) | slice | — | schematic model, nets, JSON format v1, history |
@@ -21,7 +21,7 @@ Professional-use priorities: [ROADMAP.md](ROADMAP.md).
 
 ## Architecture decisions
 Defaults for the round-1 open questions are recorded with reasons and
-reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D17).
+reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D18).
 
 ## Docs for students
 [docs/tr/BASLANGIC.md](../docs/tr/BASLANGIC.md) — Turkish getting-started guide; its example scripts are regression-tested (`guide_example_scripts_run_and_match_the_guide`).

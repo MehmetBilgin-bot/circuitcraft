@@ -171,3 +171,31 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Reversal: the toolbar keeps quick buttons for the most common parts; the
   catalogue can later move to a data file or `engine` command if agents need
   to list presets.
+
+## D18. Error-controlled time step and sparse LU (round 12)
+* `.tran` keeps every `tstep` grid point and source breakpoint as a target
+  and adds internal steps where error estimates ask for them; `tstep` is
+  also the largest step (ngspice's default `tmax` is similar). Estimates come
+  from divided differences over the last points:
+  * capacitor voltages and inductor currents: textbook local truncation
+    error of the rule, h³/12·|x‴| (trapezoidal) or h²/2·|x″| (backward Euler);
+  * node voltages: straight-line interpolation error h²/8·|x″|, so plots,
+    cursor readouts and measurements stay right where a diode switches
+    between two grid points.
+  Tolerance is `reltol·max(|x|) + abstol` (reltol default 1e-3, as SPICE;
+  1e-6 V, 1e-9 A). A rejected step retries with the estimated ideal size
+  (×0.9, between ⅛ and 0.9 of the step); after a breakpoint the history
+  restarts and the first step is 1 % of the next interval. All plain f64
+  arithmetic in a fixed order: still bit-identical across runs and threads.
+* Effect: on the existing goldens 1–4 % more points and 7–50× smaller error;
+  with `tstep` twice the RC time constant the old fixed step was off by
+  0.63 V, now 3 mV (5 V swing), and 0.06 mV with `reltol=1e-5`.
+* `reltol` is a `TranSpec` field, a `sim.run_tran` parameter and the only
+  supported `.options` key (other keys are rejected as not yet supported).
+* Linear solves: dense LU up to 100 unknowns (fastest there, and identical
+  results to earlier rounds), sparse LU above. The sparse LU is right-looking
+  elimination with Markowitz pivot choice and threshold partial pivoting
+  (u = 0.1), from the textbook descriptions (Markowitz 1957; Duff, Erisman,
+  Reid 1986). About 8× faster than dense at 2 000 unknowns, 10 000 in 0.3 s.
+* Reversal / next: reuse the pivot order across Newton iterations and time
+  steps (numeric refactor only) once large-circuit speed matters more.
