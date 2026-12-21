@@ -31,20 +31,41 @@ macro_rules! si_quantity {
     };
 }
 
-si_quantity!(/// Resistance in ohms.
-    Ohms, "Ω");
-si_quantity!(/// Capacitance in farads.
-    Farads, "F");
-si_quantity!(/// Inductance in henries.
-    Henries, "H");
-si_quantity!(/// Electric potential in volts.
-    Volts, "V");
-si_quantity!(/// Current in amperes.
-    Amps, "A");
-si_quantity!(/// Time in seconds.
-    Seconds, "s");
-si_quantity!(/// Frequency in hertz.
-    Hertz, "Hz");
+si_quantity!(
+    /// Resistance in ohms.
+    Ohms,
+    "Ω"
+);
+si_quantity!(
+    /// Capacitance in farads.
+    Farads,
+    "F"
+);
+si_quantity!(
+    /// Inductance in henries.
+    Henries,
+    "H"
+);
+si_quantity!(
+    /// Electric potential in volts.
+    Volts,
+    "V"
+);
+si_quantity!(
+    /// Current in amperes.
+    Amps,
+    "A"
+);
+si_quantity!(
+    /// Time in seconds.
+    Seconds,
+    "s"
+);
+si_quantity!(
+    /// Frequency in hertz.
+    Hertz,
+    "Hz"
+);
 
 /// Fixed-point board length in nanometres.
 #[derive(
