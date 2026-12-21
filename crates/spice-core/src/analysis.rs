@@ -310,7 +310,7 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
         let vd = mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1);
         let i = match &e.kind {
             ElementKind::Resistor { ohms } if *ohms != 0.0 => Some(vd / ohms),
-            ElementKind::Diode { model } => Some(mna::diode_iv(vd, model).0),
+            ElementKind::Diode { model } => Some(mna::diode_iv(vd, model, c.thermal_voltage()).0),
             _ => None,
         };
         if let Some(i) = i {
@@ -326,26 +326,38 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
 /// `.op` — DC operating point (capacitors open, inductors short).
 pub fn run_op(c: &Circuit) -> Result<OpResult> {
     check_nonempty(c)?;
+    let c = &c.at_temperature()?;
     let layout = Layout::new(c);
     let x = dc_solve(c, &layout, &[], &[], &[])?;
     Ok(collect_op(c, &layout, &x))
 }
 
-/// `.dc` — sweep one independent source and record the operating point.
+/// Name of the `.dc` sweep variable that sweeps the circuit temperature (°C)
+/// instead of a source, as in SPICE `.dc temp -40 125 5`.
+pub const TEMP_SWEEP: &str = "temp";
+
+/// `.dc` — sweep one independent source, or the circuit temperature when the
+/// source is [`TEMP_SWEEP`], and record the operating point.
 pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
     check_nonempty(c)?;
     let src = spec.source.trim().to_ascii_lowercase();
-    let ei = c
-        .elements()
-        .iter()
-        .position(|e| {
-            e.name == src
-                && matches!(
-                    e.kind,
-                    ElementKind::VoltageSource { .. } | ElementKind::CurrentSource { .. }
-                )
-        })
-        .ok_or_else(|| SpiceError::InvalidCircuit(format!("no independent source named {src}")))?;
+    let temp_sweep = src == TEMP_SWEEP;
+    let ei = if temp_sweep {
+        0
+    } else {
+        c.elements()
+            .iter()
+            .position(|e| {
+                e.name == src
+                    && matches!(
+                        e.kind,
+                        ElementKind::VoltageSource { .. } | ElementKind::CurrentSource { .. }
+                    )
+            })
+            .ok_or_else(|| {
+                SpiceError::InvalidCircuit(format!("no independent source named {src}"))
+            })?
+    };
     if ![spec.start, spec.stop, spec.step]
         .iter()
         .all(|v| v.is_finite())
@@ -361,7 +373,9 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
             "sweep must produce 1..{MAX_SWEEP_POINTS} points"
         )));
     }
-    let layout = Layout::new(c);
+    let base = c.at_temperature()?;
+    // Temperature changes values, never the structure: one layout serves all.
+    let layout = Layout::new(&base);
     let mut out = DcSweepResult {
         sweep: Vec::new(),
         signals: BTreeMap::new(),
@@ -369,10 +383,20 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
     let mut guess = Vec::new();
     for k in 0..=(n as usize) {
         let v = spec.start + spec.step * k as f64;
-        let x = dc_solve(c, &layout, &[(ei, v)], &[], &guess)?;
-        guess.clone_from(&x);
+        let (x, op) = if temp_sweep {
+            let mut hot = c.clone();
+            hot.set_temperature(v)?;
+            let hot = hot.at_temperature()?;
+            let x = dc_solve(&hot, &layout, &[], &[], &guess)?;
+            let op = collect_op(&hot, &layout, &x);
+            (x, op)
+        } else {
+            let x = dc_solve(&base, &layout, &[(ei, v)], &[], &guess)?;
+            let op = collect_op(&base, &layout, &x);
+            (x, op)
+        };
+        guess = x;
         out.sweep.push(v);
-        let op = collect_op(c, &layout, &x);
         for (name, val) in op.node_voltages {
             out.signals
                 .entry(format!("v({name})"))
@@ -443,6 +467,7 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
         ));
     }
     let freqs = ac_frequencies(spec)?;
+    let c = &c.at_temperature()?;
     let layout = Layout::new(c);
     let op = dc_solve(c, &layout, &[], &[], &[])?;
     let junction = junctions(c, &op);
@@ -816,6 +841,7 @@ const UIC_START_STEP: f64 = 1e-7;
 /// holds the grid plus any extra points the error control added.
 pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
     check_nonempty(c)?;
+    let c = &c.at_temperature()?;
     let layout = Layout::new(c);
     let pts = time_points(c, spec)?;
     let ic_nodes = initial_node_voltages(c, spec)?;
@@ -1015,7 +1041,7 @@ fn device_current(c: &Circuit, ei: usize, x: &[f64], state: &[ReactiveState]) ->
     let vd = mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1);
     match &e.kind {
         ElementKind::Resistor { ohms } if *ohms != 0.0 => vd / ohms,
-        ElementKind::Diode { model } => mna::diode_iv(vd, model).0,
+        ElementKind::Diode { model } => mna::diode_iv(vd, model, c.thermal_voltage()).0,
         ElementKind::Capacitor { .. } => state.get(ei).map_or(0.0, |s| s.i),
         _ => 0.0,
     }
@@ -1521,6 +1547,175 @@ mod tests {
         let spec = tran_spec(true, &[("out", 4.0)]);
         let a = run_tran(&rc_discharge(None), &spec).unwrap();
         let b = run_tran(&rc_discharge(None), &spec).unwrap();
+        assert_eq!(a, b);
+    }
+
+    /// 1 mA into a diode, plus a resistor with temperature coefficients fed
+    /// from 1 V.
+    fn thermometer() -> Circuit {
+        let mut c = Circuit::new();
+        c.add_between(
+            "I1",
+            K::CurrentSource {
+                wave: Waveform::dc(1e-3),
+            },
+            "0",
+            "a",
+        )
+        .unwrap();
+        c.add_between(
+            "D1",
+            K::Diode {
+                model: crate::DiodeModel::default(),
+            },
+            "a",
+            "0",
+        )
+        .unwrap();
+        c.add_between(
+            "V1",
+            K::VoltageSource {
+                wave: Waveform::dc(1.0),
+            },
+            "b",
+            "0",
+        )
+        .unwrap();
+        c.add_between("R1", K::Resistor { ohms: 1e3 }, "b", "0")
+            .unwrap();
+        c.set_tc("R1", 4e-3, 1e-5).unwrap();
+        c
+    }
+
+    #[test]
+    fn nominal_temperature_changes_nothing() {
+        let c = thermometer();
+        let same = c.at_temperature().unwrap();
+        assert_eq!(same.at_temperature().unwrap(), same, "idempotent");
+        // At T = Tnom every parameter keeps its exact value.
+        let d = same.element("D1").unwrap();
+        assert!(matches!(d.kind, K::Diode { model } if model.is == 1e-14));
+        let r = same.element("R1").unwrap();
+        assert!(matches!(r.kind, K::Resistor { ohms } if ohms == 1e3));
+        let op = run_op(&c).unwrap();
+        assert!((op.branch_currents["r1"] - 1e-3).abs() < 1e-15);
+    }
+
+    #[test]
+    fn resistor_follows_tc1_and_tc2() {
+        let mut c = thermometer();
+        c.set_temperature(100.0).unwrap();
+        let dt: f64 = 73.0;
+        let r = 1e3 * (1.0 + 4e-3 * dt + 1e-5 * dt * dt);
+        let op = run_op(&c).unwrap();
+        assert!((op.branch_currents["r1"] - 1.0 / r).abs() < 1e-15);
+        // Coefficients are measured from tnom, not from 27 °C.
+        c.set_nominal_temperature(100.0).unwrap();
+        let op = run_op(&c).unwrap();
+        assert!((op.branch_currents["r1"] - 1e-3).abs() < 1e-15);
+        // A resistance driven negative is an error, not a silent result.
+        c.set_tc("R1", 5e-3, 0.0).unwrap();
+        c.set_temperature(-200.0).unwrap();
+        c.set_nominal_temperature(27.0).unwrap();
+        assert!(matches!(
+            run_op(&c),
+            Err(SpiceError::InvalidCircuit(m)) if m.contains("not positive")
+        ));
+        assert!(c.set_tc("D1", 1e-3, 0.0).is_err(), "resistors only");
+        assert!(c.set_tc("R1", f64::NAN, 0.0).is_err());
+        assert!(c.set_tc("R1", 2.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn diode_voltage_falls_about_two_millivolts_per_degree() {
+        let mut c = thermometer();
+        let v = |c: &Circuit| run_op(c).unwrap().node_voltages["a"];
+        let v27 = v(&c);
+        c.set_temperature(77.0).unwrap();
+        let slope = (v(&c) - v27) / 50.0;
+        assert!((-2.3e-3..-1.6e-3).contains(&slope), "{slope}");
+        // The same law in closed form: V = N·Vt·ln(I/IS(T) + 1).
+        let m = crate::DiodeModel::default();
+        let is = m.saturation_current(77.0, 27.0);
+        let expected = crate::thermal_voltage(77.0) * (1e-3 / is + 1.0).ln();
+        assert!((v(&c) - expected).abs() < 1e-9, "{} vs {expected}", v(&c));
+    }
+
+    #[test]
+    fn temperature_sweep_matches_single_points() {
+        let c = thermometer();
+        let spec = DcSweepSpec {
+            source: "TEMP".into(),
+            start: -40.0,
+            stop: 125.0,
+            step: 15.0,
+        };
+        let r = run_dc_sweep(&c, &spec).unwrap();
+        assert_eq!(r.sweep.len(), 12);
+        let va = &r.signals["v(a)"];
+        assert!(va.windows(2).all(|w| w[1] < w[0]), "falls with T: {va:?}");
+        for (k, t) in r.sweep.iter().enumerate() {
+            let mut at = c.clone();
+            at.set_temperature(*t).unwrap();
+            let op = run_op(&at).unwrap();
+            assert!((op.node_voltages["a"] - va[k]).abs() < 1e-9, "T={t}");
+            assert!((op.branch_currents["r1"] - r.signals["i(r1)"][k]).abs() < 1e-15);
+        }
+        // Out of range temperatures are rejected, not extrapolated.
+        let hot = DcSweepSpec {
+            stop: 700.0,
+            ..spec
+        };
+        assert!(run_dc_sweep(&c, &hot).is_err());
+    }
+
+    #[test]
+    fn moving_the_nominal_temperature_keeps_behaviour() {
+        let mut c = thermometer();
+        c.set_nominal_temperature(25.0).unwrap();
+        let moved = c.with_nominal_temperature(27.0).unwrap();
+        assert_eq!(moved.nominal_temperature(), 27.0);
+        for t in [-40.0, 25.0, 27.0, 85.0, 150.0] {
+            let (mut a, mut b) = (c.clone(), moved.clone());
+            a.set_temperature(t).unwrap();
+            b.set_temperature(t).unwrap();
+            let (a, b) = (run_op(&a).unwrap(), run_op(&b).unwrap());
+            let dv = (a.node_voltages["a"] - b.node_voltages["a"]).abs();
+            let di = (a.branch_currents["r1"] - b.branch_currents["r1"]).abs();
+            assert!(dv < 1e-12 && di < 1e-15, "T={t}: {dv:e} V, {di:e} A");
+        }
+        assert!(c.with_nominal_temperature(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn temperatures_are_validated() {
+        let mut c = thermometer();
+        for t in [f64::NAN, f64::INFINITY, -273.15, -201.0, 601.0] {
+            assert!(c.set_temperature(t).is_err(), "{t}");
+            assert!(c.set_nominal_temperature(t).is_err(), "{t}");
+        }
+        assert_eq!(c.temperature(), 27.0);
+        for t in [-200.0, -40.0, 125.0, 600.0] {
+            c.set_temperature(t).unwrap();
+            if let Err(e) = run_op(&c) {
+                panic!("{t}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn hot_runs_are_deterministic() {
+        let mut c = thermometer();
+        c.set_temperature(85.0).unwrap();
+        let spec = TranSpec {
+            tstep: 1e-6,
+            tstop: 1e-4,
+            ..Default::default()
+        };
+        let a = run_tran(&c, &spec).unwrap();
+        let b = std::thread::spawn(move || run_tran(&c, &spec).unwrap())
+            .join()
+            .unwrap();
         assert_eq!(a, b);
     }
 }

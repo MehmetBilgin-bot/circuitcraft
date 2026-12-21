@@ -16,9 +16,6 @@ use cc_math::linalg::{Scalar, SparseBuilder};
 /// value is placed across every junction.
 pub const GMIN: f64 = 1e-12;
 
-/// Thermal voltage kT/q at the nominal temperature 27 °C (300.15 K).
-pub const VT_NOM: f64 = 1.380_649e-23 * 300.15 / 1.602_176_634e-19;
-
 pub struct Layout {
     pub nodes: usize,
     /// Branch index (into the unknown vector) per element, if any.
@@ -220,18 +217,19 @@ pub fn cap_companion(c: f64, h: f64, method: IntegrationMethod, s: ReactiveState
     }
 }
 
-/// Critical voltage above which junction voltage steps are limited.
-fn vcrit(model: &DiodeModel) -> f64 {
-    let nvt = model.n * VT_NOM;
+/// Critical voltage above which junction voltage steps are limited. `vt` is
+/// the thermal voltage kT/q at the circuit temperature.
+fn vcrit(model: &DiodeModel, vt: f64) -> f64 {
+    let nvt = model.n * vt;
     nvt * (nvt / (std::f64::consts::SQRT_2 * model.is)).ln()
 }
 
 /// Limits a proposed junction voltage step to keep the exponential well
 /// behaved (logarithmic damping above the critical voltage, as described in
 /// L. W. Nagel's SPICE2 thesis, 1975). Returns `(voltage, limited)`.
-pub fn limit_junction(vnew: f64, vold: f64, model: &DiodeModel) -> (f64, bool) {
-    let nvt = model.n * VT_NOM;
-    let vc = vcrit(model);
+pub fn limit_junction(vnew: f64, vold: f64, model: &DiodeModel, vt: f64) -> (f64, bool) {
+    let nvt = model.n * vt;
+    let vc = vcrit(model, vt);
     if vnew > vc && (vnew - vold).abs() > 2.0 * nvt {
         let v = if vold > 0.0 {
             let arg = 1.0 + (vnew - vold) / nvt;
@@ -245,15 +243,25 @@ pub fn limit_junction(vnew: f64, vold: f64, model: &DiodeModel) -> (f64, bool) {
     }
 }
 
+/// Junction current (A) above which the diode exponential is continued
+/// linearly: far beyond any real device, so only wild Newton iterates reach
+/// it. Expressed as a current rather than a fixed exponent because a cold
+/// junction's tiny `IS` needs a larger exponent for ordinary currents.
+const LINEAR_ABOVE_A: f64 = 1e20;
+
 /// Diode current and small-signal conductance at junction voltage `vd`.
-/// The exponential is continued linearly beyond `exp(80)` to stay finite.
-pub fn diode_iv(vd: f64, model: &DiodeModel) -> (f64, f64) {
-    let nvt = model.n * VT_NOM;
+/// The exponential is continued linearly where the current would exceed
+/// [`LINEAR_ABOVE_A`] (but never before `exp(80)` nor after `exp(700)`), to
+/// stay finite.
+/// `model.is` must already be the saturation current at the circuit
+/// temperature (see `Circuit::at_temperature`) and `vt` is kT/q there.
+pub fn diode_iv(vd: f64, model: &DiodeModel, vt: f64) -> (f64, f64) {
+    let nvt = model.n * vt;
     let arg = vd / nvt;
-    const MAX_ARG: f64 = 80.0;
-    let (e, de) = if arg > MAX_ARG {
-        let em = MAX_ARG.exp();
-        (em * (1.0 + arg - MAX_ARG), em)
+    let max_arg = (LINEAR_ABOVE_A / model.is).ln().clamp(80.0, 700.0);
+    let (e, de) = if arg > max_arg {
+        let em = max_arg.exp();
+        (em * (1.0 + arg - max_arg), em)
     } else {
         let e = arg.exp();
         (e, e)
@@ -279,6 +287,7 @@ pub fn assemble(
 ) -> Result<System> {
     let mut m = SparseBuilder::new(layout.size);
     let mut rhs = vec![0.0; layout.size];
+    let vt = c.thermal_voltage();
     let (t, gshunt, scale) = match mode {
         Mode::Dc {
             t,
@@ -353,12 +362,12 @@ pub fn assemble(
             ElementKind::Diode { model } => {
                 let proposed = node_voltage(guess, e.nodes.0) - node_voltage(guess, e.nodes.1);
                 let old = junction.get(ei).copied().unwrap_or(0.0);
-                let (vd, lim) = limit_junction(proposed, old, model);
+                let (vd, lim) = limit_junction(proposed, old, model, vt);
                 limited |= lim;
                 if let Some(slot) = junction.get_mut(ei) {
                     *slot = vd;
                 }
-                let (id, gd) = diode_iv(vd, model);
+                let (id, gd) = diode_iv(vd, model, vt);
                 let ieq = id - gd * vd;
                 stamp_g(&mut m, a, b, gd)?;
                 add_rhs(&mut rhs, a, -ieq);
@@ -426,7 +435,7 @@ pub fn assemble_ac(
             }
             ElementKind::Diode { model } => {
                 let vd = junction.get(ei).copied().unwrap_or(0.0);
-                let (_, gd) = diode_iv(vd, model);
+                let (_, gd) = diode_iv(vd, model, c.thermal_voltage());
                 stamp_g(&mut m, a, b, Complex::from(gd))?;
             }
             kind => {
@@ -441,26 +450,28 @@ pub fn assemble_ac(
 mod tests {
     use super::*;
 
+    const VT: f64 = 0.025_864;
+
     #[test]
     fn diode_iv_is_finite_and_monotonic() {
         let m = DiodeModel::default();
         let mut last = f64::NEG_INFINITY;
         for k in -100..=400 {
             let v = k as f64 * 0.01;
-            let (i, g) = diode_iv(v, &m);
+            let (i, g) = diode_iv(v, &m, VT);
             assert!(i.is_finite() && g > 0.0 && i > last, "v={v}");
             last = i;
         }
-        let (i, _) = diode_iv(1e6, &m);
+        let (i, _) = diode_iv(1e6, &m, VT);
         assert!(i.is_finite());
     }
 
     #[test]
     fn limiting_damps_large_steps() {
         let m = DiodeModel::default();
-        let (v, lim) = limit_junction(10.0, 0.0, &m);
+        let (v, lim) = limit_junction(10.0, 0.0, &m, VT);
         assert!(lim && v < 1.0, "{v}");
-        let (v, lim) = limit_junction(0.3, 0.29, &m);
+        let (v, lim) = limit_junction(0.3, 0.29, &m, VT);
         assert!(!lim && v == 0.3);
     }
 }

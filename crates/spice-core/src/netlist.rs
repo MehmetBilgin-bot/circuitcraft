@@ -9,10 +9,12 @@
 //! `.op`, `.tran tstep tstop [tstart [tmax]]`, `.dc src start stop step`,
 //! `.options reltol=<value>` (transient step-control tolerance), `IC=` on
 //! capacitors and inductors, `.ic v(node)=value ...` and `.tran ... uic`,
+//! temperature: `.temp <°C>`, `.options temp=<°C> tnom=<°C>`, resistor
+//! `TC1=`/`TC2=`, diode `XTI`/`EG` and `.dc temp start stop step`,
 //! `.control ... .endc` (skipped), `.end`.
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
-use crate::circuit::{Circuit, DiodeModel, ElementKind};
+use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, TempCoeffs};
 use crate::error::{Result, SpiceError};
 use crate::waveform::Waveform;
 use cc_math::units::parse_si;
@@ -93,7 +95,8 @@ pub fn parse(text: &str) -> Result<Netlist> {
 
     let mut circuit = Circuit::new();
     let mut analyses = Vec::new();
-    let mut reltol: Option<f64> = None;
+    let mut options = Options::default();
+    let mut temp: Option<f64> = None;
     let mut node_ic: BTreeMap<String, f64> = BTreeMap::new();
     let mut in_control = false;
     for (ln, card) in cards {
@@ -120,11 +123,17 @@ pub fn parse(text: &str) -> Result<Netlist> {
                 ".ac" => analyses.push(Directive::Ac(parse_ac(ln, &tokens)?)),
                 ".model" => {}
                 ".ic" => parse_ic(ln, &lower, &mut node_ic)?,
-                ".options" | ".option" | ".opt" => {
-                    if let Some(r) = parse_options(ln, &tokens)? {
-                        reltol = Some(r);
+                ".options" | ".option" | ".opt" => parse_options(ln, &tokens, &mut options)?,
+                ".temp" => match tokens.get(1..).unwrap_or(&[]) {
+                    [t] => temp = Some(value(ln, t)?),
+                    [] => return Err(perr(ln, ".temp needs a temperature in °C")),
+                    _ => {
+                        return Err(perr(
+                            ln,
+                            "not yet supported: several .temp values (use .dc temp to sweep)",
+                        ));
                     }
-                }
+                },
                 other => return Err(perr(ln, format!("not yet supported: directive {other}"))),
             }
             continue;
@@ -136,10 +145,13 @@ pub fn parse(text: &str) -> Result<Netlist> {
         let rest = tokens.get(3..).unwrap_or(&[]);
         let mut ac = None;
         let mut ic = None;
+        let mut tc = None;
         let kind = match name.chars().next() {
-            Some('r') => ElementKind::Resistor {
-                ohms: single_value(ln, rest)?,
-            },
+            Some('r') => {
+                let (ohms, coeffs) = resistor_value(ln, rest)?;
+                tc = coeffs;
+                ElementKind::Resistor { ohms }
+            }
             Some('c') => {
                 let (v, i) = value_with_ic(ln, rest)?;
                 ic = i;
@@ -231,12 +243,24 @@ pub fn parse(text: &str) -> Result<Netlist> {
                 .set_ic(name, v)
                 .map_err(|e| perr(ln, e.to_string()))?;
         }
+        if let Some(c) = tc {
+            circuit
+                .set_tc(name, c.tc1, c.tc2)
+                .map_err(|e| perr(ln, e.to_string()))?;
+        }
+    }
+    // `.temp` wins over `.options temp=`; both apply wherever they stand.
+    if let Some(t) = temp.or(options.temp) {
+        circuit.set_temperature(t)?;
+    }
+    if let Some(t) = options.tnom {
+        circuit.set_nominal_temperature(t)?;
     }
     // `.options` and `.ic` apply to every transient, wherever they stand.
     for a in &mut analyses {
         if let Directive::Tran(t) = a {
-            if reltol.is_some() {
-                t.reltol = reltol;
+            if options.reltol.is_some() {
+                t.reltol = options.reltol;
             }
             t.ic.clone_from(&node_ic);
         }
@@ -248,9 +272,19 @@ pub fn parse(text: &str) -> Result<Netlist> {
     })
 }
 
-/// `.options key=value ...`: only `reltol` is supported (it sets the
-/// transient step-control tolerance). Returns the last `reltol` given.
-fn parse_options(ln: usize, tokens: &[String]) -> Result<Option<f64>> {
+/// Supported `.options` keys; the last value of each wins.
+#[derive(Debug, Default)]
+struct Options {
+    /// Transient step-control tolerance.
+    reltol: Option<f64>,
+    /// Circuit temperature (°C).
+    temp: Option<f64>,
+    /// Nominal temperature (°C) of the device parameters.
+    tnom: Option<f64>,
+}
+
+/// `.options key=value ...` with the keys of [`Options`].
+fn parse_options(ln: usize, tokens: &[String], out: &mut Options) -> Result<()> {
     // Accept `reltol=1e-4` as well as `reltol = 1e-4`.
     let joined = tokens
         .get(1..)
@@ -258,7 +292,6 @@ fn parse_options(ln: usize, tokens: &[String]) -> Result<Option<f64>> {
         .join(" ")
         .replace(" =", "=")
         .replace("= ", "=");
-    let mut reltol = None;
     for item in joined.split_whitespace() {
         let (key, v) = item
             .split_once('=')
@@ -269,12 +302,46 @@ fn parse_options(ln: usize, tokens: &[String]) -> Result<Option<f64>> {
                 if !(1e-9..=0.1).contains(&r) {
                     return Err(perr(ln, format!("reltol {r:e} outside 1e-9..=0.1")));
                 }
-                reltol = Some(r);
+                out.reltol = Some(r);
             }
+            "temp" => out.temp = Some(value(ln, v)?),
+            "tnom" => out.tnom = Some(value(ln, v)?),
             other => return Err(perr(ln, format!("not yet supported: .options {other}"))),
         }
     }
-    Ok(reltol)
+    Ok(())
+}
+
+/// `value [TC1=x] [TC2=y]` of a resistor card (whitespace around `=`
+/// allowed).
+fn resistor_value(ln: usize, rest: &[String]) -> Result<(f64, Option<TempCoeffs>)> {
+    let Some((first, extra)) = rest.split_first() else {
+        return Err(perr(ln, "missing value"));
+    };
+    let ohms = value(ln, first)?;
+    let joined = extra.join(" ").replace(" =", "=").replace("= ", "=");
+    let mut tc: Option<TempCoeffs> = None;
+    for item in joined.split_whitespace() {
+        let (key, v) = item.split_once('=').ok_or_else(|| {
+            perr(
+                ln,
+                format!("not yet supported: resistor parameter {item:?}"),
+            )
+        })?;
+        let v = value(ln, v)?;
+        let c = tc.get_or_insert(TempCoeffs { tc1: 0.0, tc2: 0.0 });
+        match key {
+            "tc1" => c.tc1 = v,
+            "tc2" => c.tc2 = v,
+            other => {
+                return Err(perr(
+                    ln,
+                    format!("not yet supported: resistor parameter {other}"),
+                ));
+            }
+        }
+    }
+    Ok((ohms, tc))
 }
 
 fn value(ln: usize, tok: &str) -> Result<f64> {
@@ -331,14 +398,6 @@ fn parse_ic(ln: usize, lower: &str, out: &mut BTreeMap<String, f64>) -> Result<(
         out.insert(node.to_owned(), value(ln, v)?);
     }
     Ok(())
-}
-
-fn single_value(ln: usize, rest: &[String]) -> Result<f64> {
-    match rest {
-        [v] => value(ln, v),
-        [] => Err(perr(ln, "missing value")),
-        _ => Err(perr(ln, "not yet supported: element model parameters")),
-    }
 }
 
 fn values(ln: usize, toks: &[String], min: usize, max: usize, what: &str) -> Result<Vec<f64>> {
@@ -441,7 +500,8 @@ fn parse_source(ln: usize, toks: &[String]) -> Result<(Waveform, Option<(f64, f6
     Ok((wave, ac))
 }
 
-/// `.model NAME D(IS=.. N=..)` — only diode models are supported.
+/// `.model NAME D(IS=.. N=.. XTI=.. EG=..)` — only diode models are
+/// supported.
 fn parse_model(ln: usize, lower: &str) -> Result<(String, DiodeModel)> {
     let norm = lower.replace(['(', ')', ','], " ").replace('=', " = ");
     let t: Vec<&str> = norm.split_whitespace().collect();
@@ -467,6 +527,8 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, DiodeModel)> {
         match *k {
             "is" => model.is = v,
             "n" => model.n = v,
+            "xti" => model.xti = v,
+            "eg" => model.eg = v,
             other => {
                 return Err(perr(
                     ln,
@@ -553,6 +615,48 @@ mod tests {
         assert_eq!(n.title, "title");
         assert_eq!(n.circuit.elements().len(), 3);
         assert_eq!(n.analyses.len(), 2);
+    }
+
+    #[test]
+    fn parses_temperature_cards() {
+        let n = parse(
+            "t\nV1 a 0 1\nR1 a b 1k tc1 = 3m TC2=1u\nR2 b 0 1k\nD1 b 0 dm\n\
+             .model dm D(IS=1e-15 N=1.2 XTI=2 EG=0.69)\n.options tnom=25 temp=50\n\
+             .temp 85\n.dc temp -40 125 5\n.end",
+        )
+        .unwrap();
+        let c = &n.circuit;
+        assert_eq!(c.temperature(), 85.0, ".temp wins over .options temp");
+        assert_eq!(c.nominal_temperature(), 25.0);
+        assert_eq!(
+            c.element("r1").unwrap().tc,
+            Some(TempCoeffs {
+                tc1: 3e-3,
+                tc2: 1e-6
+            })
+        );
+        assert_eq!(c.element("r2").unwrap().tc, None);
+        let ElementKind::Diode { model } = c.element("d1").unwrap().kind else {
+            panic!("diode")
+        };
+        assert_eq!((model.xti, model.eg), (2.0, 0.69));
+        assert!(matches!(&n.analyses[..], [Directive::Dc(d)] if d.source == "temp"));
+        let only_options = parse("t\nR1 a 0 1\n.options temp=-10\n.op\n.end").unwrap();
+        assert_eq!(only_options.circuit.temperature(), -10.0);
+        for bad in [
+            "t\nR1 a 0 1 tc3=1\n.end",
+            "t\nR1 a 0 1 tc1\n.end",
+            "t\nR1 a 0 1 tc1=5\n.end",
+            "t\nC1 a 0 1u tc1=1m\n.end",
+            "t\nR1 a 0 1\n.temp\n.end",
+            "t\nR1 a 0 1\n.temp 0 50\n.end",
+            "t\nR1 a 0 1\n.temp 900\n.end",
+            "t\nR1 a 0 1\n.options tnom=nan\n.end",
+            "t\nD1 a 0 dm\n.model dm D(EG=0)\n.end",
+            "t\nD1 a 0 dm\n.model dm D(XTI=1e9)\n.end",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -693,7 +797,10 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
         let (p, n) = (node(e.nodes.0), node(e.nodes.1));
         let ctrl_name = |c: &str| names.get(c).cloned().unwrap_or_else(|| c.to_owned());
         let body = match &e.kind {
-            ElementKind::Resistor { ohms } => format!("{ohms:e}"),
+            ElementKind::Resistor { ohms } => match e.tc {
+                Some(tc) => format!("{ohms:e} TC1={:e} TC2={:e}", tc.tc1, tc.tc2),
+                None => format!("{ohms:e}"),
+            },
             ElementKind::Capacitor { farads } => match e.ic {
                 Some(ic) => format!("{farads:e} IC={ic:e}"),
                 None => format!("{farads:e}"),
@@ -731,7 +838,14 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
             }
             ElementKind::Diode { model } => {
                 let m = format!("dm_{}", e.name);
-                let _ = writeln!(models, ".model {m} D(IS={:e} N={:e})", model.is, model.n);
+                let mut params = format!("IS={:e} N={:e}", model.is, model.n);
+                if model.xti != DiodeModel::DEFAULT.xti {
+                    let _ = write!(params, " XTI={:e}", model.xti);
+                }
+                if model.eg != DiodeModel::DEFAULT.eg {
+                    let _ = write!(params, " EG={:e}", model.eg);
+                }
+                let _ = writeln!(models, ".model {m} D({params})");
                 m
             }
             ElementKind::Vcvs { gain, ctrl } | ElementKind::Vccs { gm: gain, ctrl } => {
@@ -744,6 +858,12 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
         let _ = writeln!(out, "{name} {p} {n} {body}");
     }
     out.push_str(&models);
+    if circuit.temperature() != DEFAULT_TEMP_C {
+        let _ = writeln!(out, ".temp {:e}", circuit.temperature());
+    }
+    if circuit.nominal_temperature() != DEFAULT_TEMP_C {
+        let _ = writeln!(out, ".options tnom={:e}", circuit.nominal_temperature());
+    }
     if let Some(r) = analyses.iter().find_map(|a| match a {
         Directive::Tran(t) => t.reltol,
         _ => None,

@@ -1,0 +1,18 @@
+Diodes at 125 C with parameters measured at 25 C (operating point)
+* golden-tol: 2e-6
+* (k/q constants differ in the 7th digit from ngspice's)
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+V1 in 0 DC 5
+R1 in a 1k
+D1 a 0 dsi
+R2 in b 2.2k
+D2 b 0 dsch
+I1 0 c DC 100u
+D3 c 0 dled
+.model dsi D(IS=1e-14 N=1)
+.model dsch D(IS=2e-8 N=1.05 XTI=2 EG=0.69)
+.model dled D(IS=1e-18 N=2)
+.options tnom=25
+.temp 125
+.op
+.end

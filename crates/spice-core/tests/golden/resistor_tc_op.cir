@@ -1,0 +1,10 @@
+Resistor temperature coefficients at 85 C (operating point)
+* golden-tol: 1e-8
+V1 in 0 DC 10
+R1 in a 1k tc1=3.9m tc2=0.6u
+R2 a 0 2.2k tc1=-0.5m
+R3 a b 470
+R4 b 0 330 tc1=1m tc2=-2u
+.temp 85
+.op
+.end

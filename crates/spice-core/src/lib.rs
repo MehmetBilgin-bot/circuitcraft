@@ -9,6 +9,9 @@
 //!   controlled sources and junction diodes (Newton-Raphson with junction
 //!   limiting, gmin and source stepping); `.ac` small-signal. Linear systems
 //!   above 100 unknowns use a sparse LU.
+//! * Temperature: one circuit temperature (`.temp`) and nominal temperature
+//!   (`tnom`); resistor `TC1`/`TC2`, diode `IS(T)` with `XTI`/`EG` and the
+//!   thermal voltage follow it, and `.dc temp` sweeps it.
 #![forbid(unsafe_code)]
 
 pub mod analysis;
@@ -21,8 +24,11 @@ pub mod waveform;
 
 pub use analysis::{
     AcResult, AcSpec, AcSweep, ComplexSeries, DcSweepResult, DcSweepSpec, IntegrationMethod,
-    OpResult, TranResult, TranSpec, run_ac, run_dc_sweep, run_op, run_tran,
+    OpResult, TEMP_SWEEP, TranResult, TranSpec, run_ac, run_dc_sweep, run_op, run_tran,
 };
-pub use circuit::{AcExcitation, Circuit, DiodeModel, Element, ElementKind, NodeId};
+pub use circuit::{
+    AcExcitation, Circuit, DEFAULT_TEMP_C, DiodeModel, Element, ElementKind, NodeId, TEMP_RANGE_C,
+    TempCoeffs, thermal_voltage,
+};
 pub use error::SpiceError;
 pub use waveform::Waveform;

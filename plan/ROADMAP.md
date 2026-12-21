@@ -37,9 +37,14 @@ else here.
   grouped toolbar, status bar with cursor/zone/zoom, output panel, and the
   schematic on an ISO-style drawing sheet with zones and a title block.
 
+## Done (round 15)
+* Temperature (D21): `.temp` / `tnom`, resistor TC1/TC2, the SPICE diode
+  `IS(T)` law with XTI/EG, `.dc temp` sweeps; a `temp` parameter on every
+  analysis, a toolbar field and a diode-thermometer example. Four new ngspice
+  goldens.
+
 ## Next, in priority order
 1. **Solver accuracy and speed.**
-   * Temperature.
    * Reuse the sparse pivot order across Newton iterations and time steps.
 2. **Semiconductor models.**
    * Diode RS/CJO/TT/BV.

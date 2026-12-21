@@ -1,0 +1,13 @@
+Half-wave rectifier at 100 C (nonlinear transient with temperature)
+* golden-tol: 3e-4
+* (near diode turn-on ngspice at 10u steps is itself 1.2e-4 off a 0.5u run,
+*  and we are 1.2e-4 off the other way; the 27 C rectifier happens to agree)
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+V1 in 0 SIN(0 10 50)
+D1 in out dm
+C1 out 0 100u
+R1 out 0 1k tc1=2m
+.model dm D(IS=1e-14 N=1 XTI=3 EG=1.11)
+.temp 100
+.tran 10u 40m 0 10u
+.end
