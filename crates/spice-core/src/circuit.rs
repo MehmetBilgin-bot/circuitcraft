@@ -186,6 +186,10 @@ pub struct Element {
     /// AC excitation (independent sources only).
     #[serde(default)]
     pub ac: Option<AcExcitation>,
+    /// Initial condition (SPICE `IC=`): capacitor voltage (V) or inductor
+    /// current (A) at t = 0. Used only by a transient with `uic`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ic: Option<f64>,
 }
 
 /// A flat circuit: named nodes and two-terminal elements.
@@ -281,7 +285,31 @@ impl Circuit {
             kind,
             nodes: (pos, neg),
             ac: None,
+            ic: None,
         });
+        Ok(())
+    }
+
+    /// Sets the initial condition (`IC=`) of a capacitor (volts) or inductor
+    /// (amps).
+    pub fn set_ic(&mut self, name: &str, value: f64) -> Result<()> {
+        if !value.is_finite() {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "{name}: initial condition must be finite"
+            )));
+        }
+        let e = self
+            .element_mut(name)
+            .ok_or_else(|| SpiceError::InvalidCircuit(format!("no element named {name}")))?;
+        if !matches!(
+            e.kind,
+            ElementKind::Capacitor { .. } | ElementKind::Inductor { .. }
+        ) {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "{name}: only capacitors and inductors take an initial condition"
+            )));
+        }
+        e.ic = Some(value);
         Ok(())
     }
 

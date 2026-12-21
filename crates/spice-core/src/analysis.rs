@@ -34,7 +34,7 @@ pub struct OpResult {
     pub branch_currents: BTreeMap<String, f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct TranSpec {
     /// Output / maximum internal step (seconds).
     pub tstep: f64,
@@ -46,6 +46,16 @@ pub struct TranSpec {
     /// `None` means [`LTE_RELTOL`]. Smaller is more accurate and slower.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reltol: Option<f64>,
+    /// SPICE `uic`: skip the operating point and start from the elements'
+    /// `IC=` values (capacitor voltages / inductor currents, 0 when unset);
+    /// capacitors without `IC=` take the difference of their nodes' `ic`
+    /// values.
+    #[serde(default)]
+    pub uic: bool,
+    /// SPICE `.ic`: node name → initial voltage. Without `uic` these nodes
+    /// are held during the operating point and released at t = 0.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ic: BTreeMap<String, f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -203,9 +213,10 @@ fn dc_solve(
     c: &Circuit,
     layout: &Layout,
     overrides: &[(usize, f64)],
+    clamps: &[(usize, f64)],
     guess: &[f64],
 ) -> Result<Vec<f64>> {
-    let first = match newton(c, layout, &Mode::dc(0.0, overrides), guess) {
+    let first = match newton(c, layout, &Mode::dc(0.0, overrides, clamps), guess) {
         Ok(x) => return Ok(x),
         Err(SpiceError::NoConvergence(m)) => m,
         Err(e) => return Err(e),
@@ -223,6 +234,7 @@ fn dc_solve(
                 overrides,
                 gshunt,
                 source_scale: 1.0,
+                clamps,
             },
             &x,
         ) {
@@ -249,6 +261,7 @@ fn dc_solve(
                 overrides,
                 gshunt: 0.0,
                 source_scale,
+                clamps,
             },
             &x,
         ) {
@@ -314,7 +327,7 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
 pub fn run_op(c: &Circuit) -> Result<OpResult> {
     check_nonempty(c)?;
     let layout = Layout::new(c);
-    let x = dc_solve(c, &layout, &[], &[])?;
+    let x = dc_solve(c, &layout, &[], &[], &[])?;
     Ok(collect_op(c, &layout, &x))
 }
 
@@ -356,7 +369,7 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
     let mut guess = Vec::new();
     for k in 0..=(n as usize) {
         let v = spec.start + spec.step * k as f64;
-        let x = dc_solve(c, &layout, &[(ei, v)], &guess)?;
+        let x = dc_solve(c, &layout, &[(ei, v)], &[], &guess)?;
         guess.clone_from(&x);
         out.sweep.push(v);
         let op = collect_op(c, &layout, &x);
@@ -431,7 +444,7 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     }
     let freqs = ac_frequencies(spec)?;
     let layout = Layout::new(c);
-    let op = dc_solve(c, &layout, &[], &[])?;
+    let op = dc_solve(c, &layout, &[], &[], &[])?;
     let junction = junctions(c, &op);
     // Small-signal device currents are not reported yet: unknowns only.
     let names: Vec<(String, usize)> = signal_names(c, &layout)
@@ -658,7 +671,144 @@ fn step_check(
     out
 }
 
-/// `.tran` — transient analysis starting from the DC operating point.
+/// Capacitor / inductor states after an accepted step of size `h` that
+/// ended at solution `x`.
+fn advance_state(
+    c: &Circuit,
+    layout: &Layout,
+    x: &[f64],
+    h: f64,
+    method: IntegrationMethod,
+    state: &mut [ReactiveState],
+) {
+    for (ei, e) in c.elements().iter().enumerate() {
+        let v = mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1);
+        let Some(s) = state.get_mut(ei) else { continue };
+        match e.kind {
+            ElementKind::Capacitor { farads } => {
+                let (g, ieq) = mna::cap_companion(farads, h, method, *s);
+                *s = ReactiveState { v, i: g * v - ieq };
+            }
+            ElementKind::Inductor { .. } => {
+                let i = layout
+                    .branch
+                    .get(ei)
+                    .copied()
+                    .flatten()
+                    .and_then(|b| x.get(b).copied())
+                    .unwrap_or(0.0);
+                *s = ReactiveState { v, i };
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `.ic` node voltages as `(unknown index, volts)`, checked.
+fn initial_node_voltages(c: &Circuit, spec: &TranSpec) -> Result<Vec<(usize, f64)>> {
+    if spec.ic.len() > crate::circuit::MAX_NODES {
+        return Err(SpiceError::Limit("too many .ic entries".into()));
+    }
+    spec.ic
+        .iter()
+        .map(|(name, &v)| {
+            if !v.is_finite() {
+                return Err(SpiceError::InvalidCircuit(format!(
+                    ".ic v({name}) must be finite"
+                )));
+            }
+            let node = c.find_node(name).ok_or_else(|| {
+                SpiceError::InvalidCircuit(format!(".ic names unknown node {name:?}"))
+            })?;
+            let i = mna::idx(node).ok_or_else(|| {
+                SpiceError::InvalidCircuit(".ic cannot set the ground node".into())
+            })?;
+            Ok((i, v))
+        })
+        .collect()
+}
+
+/// Start of a `uic` transient: no operating point. Capacitors start at their
+/// `IC=` voltage (else the difference of their nodes' `.ic` values, else
+/// 0 V), inductors at their `IC=` current (else 0 A). The t = 0 solution is
+/// made consistent with that state by one backward-Euler step of negligible
+/// length, in which capacitors act as stiff voltage sources and inductors as
+/// stiff current sources; it also yields the capacitor currents at t = 0+
+/// that the trapezoidal rule needs.
+fn uic_start(
+    c: &Circuit,
+    layout: &Layout,
+    spec: &TranSpec,
+    ic_nodes: &[(usize, f64)],
+) -> Result<(Vec<f64>, Vec<ReactiveState>)> {
+    let node_ic = |n: crate::NodeId| {
+        mna::idx(n)
+            .and_then(|i| ic_nodes.iter().find(|(j, _)| *j == i))
+            .map_or(0.0, |(_, v)| *v)
+    };
+    let mut state: Vec<ReactiveState> = c
+        .elements()
+        .iter()
+        .map(|e| {
+            if e.ic.is_some_and(|v| !v.is_finite()) {
+                return Err(SpiceError::InvalidCircuit(format!(
+                    "{}: initial condition must be finite",
+                    e.name
+                )));
+            }
+            Ok(match e.kind {
+                ElementKind::Capacitor { .. } => ReactiveState {
+                    v: e.ic
+                        .unwrap_or_else(|| node_ic(e.nodes.0) - node_ic(e.nodes.1)),
+                    i: 0.0,
+                },
+                ElementKind::Inductor { .. } => ReactiveState {
+                    v: 0.0,
+                    i: e.ic.unwrap_or(0.0),
+                },
+                _ => ReactiveState::default(),
+            })
+        })
+        .collect::<Result<_>>()?;
+    // `.ic` node values double as the Newton starting point, which helps
+    // nonlinear circuits find the intended solution.
+    let mut guess = vec![0.0; layout.size];
+    for &(i, v) in ic_nodes {
+        if let Some(g) = guess.get_mut(i) {
+            *g = v;
+        }
+    }
+    let h = spec.tstep * UIC_START_STEP;
+    let mode = Mode::Tran {
+        t: 0.0,
+        h,
+        method: IntegrationMethod::BackwardEuler,
+        state: &state,
+    };
+    let x0 = newton(c, layout, &mode, &guess).map_err(|e| match e {
+        SpiceError::NoConvergence(m) => {
+            SpiceError::NoConvergence(format!("initial conditions (uic): {m}"))
+        }
+        other => other,
+    })?;
+    advance_state(
+        c,
+        layout,
+        &x0,
+        h,
+        IntegrationMethod::BackwardEuler,
+        &mut state,
+    );
+    Ok((x0, state))
+}
+
+/// Length of the consistency step at the start of a `uic` transient, as a
+/// fraction of `tstep`: short enough that the states do not move measurably,
+/// long enough that capacitor currents keep ~8 significant digits.
+const UIC_START_STEP: f64 = 1e-7;
+
+/// `.tran` — transient analysis starting from the DC operating point (or,
+/// with `uic`, from the elements' initial conditions).
 ///
 /// The internal step adapts to the local truncation error (D18): it shrinks
 /// where signals bend sharply and grows back up to `tstep`. Every `tstep`
@@ -668,25 +818,30 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
     check_nonempty(c)?;
     let layout = Layout::new(c);
     let pts = time_points(c, spec)?;
-    let x0 = dc_solve(c, &layout, &[], &[])?;
-
-    // Reactive state from the operating point.
-    let mut state: Vec<ReactiveState> = c
-        .elements()
-        .iter()
-        .zip(&layout.branch)
-        .map(|(e, b)| match e.kind {
-            ElementKind::Capacitor { .. } => ReactiveState {
-                v: mna::node_voltage(&x0, e.nodes.0) - mna::node_voltage(&x0, e.nodes.1),
-                i: 0.0,
-            },
-            ElementKind::Inductor { .. } => ReactiveState {
-                v: 0.0,
-                i: b.and_then(|b| x0.get(b).copied()).unwrap_or(0.0),
-            },
-            _ => ReactiveState::default(),
-        })
-        .collect();
+    let ic_nodes = initial_node_voltages(c, spec)?;
+    let (x0, mut state) = if spec.uic {
+        uic_start(c, &layout, spec, &ic_nodes)?
+    } else {
+        // Operating point, with `.ic` nodes held at their values.
+        let x0 = dc_solve(c, &layout, &[], &ic_nodes, &[])?;
+        let state = c
+            .elements()
+            .iter()
+            .zip(&layout.branch)
+            .map(|(e, b)| match e.kind {
+                ElementKind::Capacitor { .. } => ReactiveState {
+                    v: mna::node_voltage(&x0, e.nodes.0) - mna::node_voltage(&x0, e.nodes.1),
+                    i: 0.0,
+                },
+                ElementKind::Inductor { .. } => ReactiveState {
+                    v: 0.0,
+                    i: b.and_then(|b| x0.get(b).copied()).unwrap_or(0.0),
+                },
+                _ => ReactiveState::default(),
+            })
+            .collect();
+        (x0, state)
+    };
 
     // Quantities under step control: capacitor voltages and inductor
     // currents (truncation error), node voltages (interpolation error).
@@ -787,27 +942,7 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
             }
             h_next = h_next.min(hmax);
 
-            for (ei, e) in c.elements().iter().enumerate() {
-                let v = mna::node_voltage(&x, e.nodes.0) - mna::node_voltage(&x, e.nodes.1);
-                let Some(s) = state.get_mut(ei) else { continue };
-                match e.kind {
-                    ElementKind::Capacitor { farads } => {
-                        let (g, ieq) = mna::cap_companion(farads, h, spec.method, *s);
-                        *s = ReactiveState { v, i: g * v - ieq };
-                    }
-                    ElementKind::Inductor { .. } => {
-                        let i = layout
-                            .branch
-                            .get(ei)
-                            .copied()
-                            .flatten()
-                            .and_then(|b| x.get(b).copied())
-                            .unwrap_or(0.0);
-                        *s = ReactiveState { v, i };
-                    }
-                    _ => {}
-                }
-            }
+            advance_state(c, &layout, &x, h, spec.method, &mut state);
             record(&mut signals, &names, c, &x, &state);
             time.push(t_new);
             if time.len() > MAX_TRAN_POINTS {
@@ -963,7 +1098,7 @@ mod tests {
                     tstep: 1e-6,
                     tstop: 5e-3,
                     method,
-                    reltol: None,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1009,7 +1144,7 @@ mod tests {
                 tstep: 1e-6,
                 tstop: 5e-3,
                 method: IntegrationMethod::Trapezoidal,
-                reltol: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1025,7 +1160,7 @@ mod tests {
             tstep: 1e-5,
             tstop: 2e-3,
             method: IntegrationMethod::Trapezoidal,
-            reltol: None,
+            ..Default::default()
         };
         let a = run_tran(&c, &spec).unwrap();
         let handles: Vec<_> = (0..4)
@@ -1054,7 +1189,7 @@ mod tests {
                     tstep: 0.0,
                     tstop: 1.0,
                     method: IntegrationMethod::Trapezoidal,
-                    reltol: None,
+                    ..Default::default()
                 }
             )
             .is_err()
@@ -1066,7 +1201,7 @@ mod tests {
                     tstep: 1e-12,
                     tstop: 1.0,
                     method: IntegrationMethod::Trapezoidal,
-                    reltol: None,
+                    ..Default::default()
                 }
             )
             .is_err()
@@ -1078,7 +1213,7 @@ mod tests {
                     tstep: f64::NAN,
                     tstop: 1.0,
                     method: IntegrationMethod::Trapezoidal,
-                    reltol: None,
+                    ..Default::default()
                 }
             )
             .is_err()
@@ -1092,6 +1227,7 @@ mod tests {
                         tstop: 1e-3,
                         method: IntegrationMethod::Trapezoidal,
                         reltol: Some(bad),
+                        ..Default::default()
                     }
                 )
                 .is_err(),
@@ -1272,5 +1408,119 @@ mod tests {
         for text in ["t\nE1 a 0 b 0 inf\n", "t\nG1 a 0 b\n", "t\nF1 a 0\n"] {
             assert!(crate::netlist::parse(text).is_err(), "{text}");
         }
+    }
+
+    fn rc_discharge(ic: Option<f64>) -> Circuit {
+        let mut c = Circuit::new();
+        c.add_between("C1", K::Capacitor { farads: 1e-6 }, "out", "0")
+            .unwrap();
+        c.add_between("R1", K::Resistor { ohms: 1000.0 }, "out", "0")
+            .unwrap();
+        if let Some(v) = ic {
+            c.set_ic("C1", v).unwrap();
+        }
+        c
+    }
+
+    fn tran_spec(uic: bool, ic: &[(&str, f64)]) -> TranSpec {
+        TranSpec {
+            tstep: 10e-6,
+            tstop: 3e-3,
+            uic,
+            ic: ic.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn uic_capacitor_discharges_from_its_ic() {
+        let r = run_tran(&rc_discharge(Some(5.0)), &tran_spec(true, &[])).unwrap();
+        for t in [0.0, 0.5e-3, 1e-3, 2e-3] {
+            let expected = 5.0 * (-t / 1e-3_f64).exp();
+            let got = r.sample("v(out)", t).unwrap();
+            assert!((got - expected).abs() < 5e-3, "t={t}: {got} vs {expected}");
+        }
+        // Without uic the operating point discharges the capacitor first.
+        let r = run_tran(&rc_discharge(Some(5.0)), &tran_spec(false, &[])).unwrap();
+        assert!(r.sample("v(out)", 1e-3).unwrap().abs() < 1e-9);
+    }
+
+    #[test]
+    fn uic_takes_capacitor_voltage_from_node_ics() {
+        // No IC= on C1: its voltage comes from the .ic node values, and an
+        // element IC= overrides them.
+        let spec = tran_spec(true, &[("out", 3.0)]);
+        let r = run_tran(&rc_discharge(None), &spec).unwrap();
+        assert!((r.sample("v(out)", 0.0).unwrap() - 3.0).abs() < 1e-6);
+        let r = run_tran(&rc_discharge(Some(1.0)), &spec).unwrap();
+        assert!((r.sample("v(out)", 0.0).unwrap() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn uic_inductor_current_decays_from_its_ic() {
+        let mut c = Circuit::new();
+        c.add_between("L1", K::Inductor { henries: 10e-3 }, "a", "0")
+            .unwrap();
+        c.add_between("R1", K::Resistor { ohms: 10.0 }, "a", "0")
+            .unwrap();
+        c.set_ic("L1", 0.1).unwrap();
+        let r = run_tran(&c, &tran_spec(true, &[])).unwrap();
+        for t in [0.0, 1e-3, 2e-3] {
+            let expected = 0.1 * (-t / 1e-3_f64).exp();
+            let got = r.sample("i(l1)", t).unwrap();
+            assert!((got - expected).abs() < 1e-4, "t={t}: {got} vs {expected}");
+        }
+        // The inductor drives its current down through R1: v(a) = -R·i.
+        assert!((r.sample("v(a)", 0.0).unwrap() + 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn ic_without_uic_holds_nodes_for_the_operating_point() {
+        let mut c = crate::examples::rc_lowpass();
+        let spec = TranSpec {
+            tstep: 1e-6,
+            tstop: 2e-3,
+            ic: [("out".to_owned(), 2.0)].into_iter().collect(),
+            ..Default::default()
+        };
+        let r = run_tran(&c, &spec).unwrap();
+        assert!((r.sample("v(out)", 0.0).unwrap() - 2.0).abs() < 1e-5);
+        // Released at t = 0, out charges from 2 V towards the 5 V input.
+        let t = 1e-3;
+        let expected = 5.0 - 3.0 * (-(t - 1e-9) / 1e-3_f64).exp();
+        let got = r.sample("v(out)", t).unwrap();
+        assert!((got - expected).abs() < 5e-3, "{got} vs {expected}");
+        // Element IC= is ignored without uic (as in SPICE).
+        c.set_ic("C1", 4.0).unwrap();
+        let again = run_tran(&c, &spec).unwrap();
+        assert_eq!(again.sample("v(out)", t), r.sample("v(out)", t));
+    }
+
+    #[test]
+    fn bad_initial_conditions_are_rejected() {
+        let c = rc_discharge(None);
+        for ic in [
+            ("nowhere", 1.0),
+            ("0", 1.0),
+            ("out", f64::NAN),
+            ("out", f64::INFINITY),
+        ] {
+            for uic in [false, true] {
+                let e = run_tran(&c, &tran_spec(uic, &[ic])).unwrap_err();
+                assert!(matches!(e, SpiceError::InvalidCircuit(_)), "{ic:?}: {e}");
+            }
+        }
+        let mut c = rc_discharge(None);
+        assert!(c.set_ic("R1", 1.0).is_err());
+        assert!(c.set_ic("C1", f64::NAN).is_err());
+        assert!(c.set_ic("C9", 1.0).is_err());
+    }
+
+    #[test]
+    fn uic_runs_are_deterministic() {
+        let spec = tran_spec(true, &[("out", 4.0)]);
+        let a = run_tran(&rc_discharge(None), &spec).unwrap();
+        let b = run_tran(&rc_discharge(None), &spec).unwrap();
+        assert_eq!(a, b);
     }
 }

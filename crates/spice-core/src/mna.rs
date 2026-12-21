@@ -84,6 +84,8 @@ pub enum Mode<'a> {
         gshunt: f64,
         /// Multiplier on all independent sources (source stepping), normally 1.
         source_scale: f64,
+        /// Nodes held at a voltage (`.ic` without `uic`): (unknown, volts).
+        clamps: &'a [(usize, f64)],
     },
     /// One transient step of size `h` ending at time `t`.
     Tran {
@@ -94,16 +96,21 @@ pub enum Mode<'a> {
     },
 }
 
-impl Mode<'_> {
-    pub fn dc(t: f64, overrides: &[(usize, f64)]) -> Mode<'_> {
+impl<'a> Mode<'a> {
+    pub fn dc(t: f64, overrides: &'a [(usize, f64)], clamps: &'a [(usize, f64)]) -> Mode<'a> {
         Mode::Dc {
             t,
             overrides,
             gshunt: 0.0,
             source_scale: 1.0,
+            clamps,
         }
     }
 }
+
+/// Conductance (S) that holds an `.ic` node during the operating point: a
+/// 1 µΩ Norton source, stiff next to any real circuit impedance.
+pub const CLAMP_G: f64 = 1e6;
 
 pub struct System {
     pub matrix: SparseBuilder,
@@ -283,6 +290,14 @@ pub fn assemble(
     };
     for n in 0..layout.nodes {
         m.add(n, n, GMIN + gshunt)?;
+    }
+    if let Mode::Dc { clamps, .. } = mode {
+        for &(n, v) in *clamps {
+            m.add(n, n, CLAMP_G)?;
+            if let Some(r) = rhs.get_mut(n) {
+                *r += CLAMP_G * v * scale;
+            }
+        }
     }
     let mut limited = false;
     for (ei, e) in c.elements().iter().enumerate() {

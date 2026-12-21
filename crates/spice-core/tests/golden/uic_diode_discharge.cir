@@ -1,0 +1,16 @@
+Capacitors set by .ic node voltages discharging through a diode (uic)
+* golden-tol: 5e-4
+* golden-ref-tmax: 2u
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* With uic, C1 takes v(a) - v(m) = 3 V and C2 takes v(m) = 2 V from .ic; the
+* diode conducts until a falls to about one diode drop above m. v(k) has no
+* capacitor; its .ic value only gives ngspice's first solve a sane start.
+C1 a m 10u
+C2 m 0 10u
+D1 a k dm
+R1 k m 100
+R2 m 0 1k
+.model dm D(IS=1e-14 N=1)
+.ic v(a)=5 v(m)=2 v(k)=4.3
+.tran 20u 10m 0 20u uic
+.end

@@ -1,0 +1,14 @@
+Series RLC released with an inductor current and a capacitor voltage (uic)
+* golden-tol: 2e-3
+* golden-ref-tmax: 1u
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* golden-currents: l1
+* golden-itol: 2e-5
+* L starts at 10 mA, C at 1 V; the loop rings down (f0 ~ 1.6 kHz).
+* tol/itol = 0.15 % / 0.2 % of the 1.4 V / 10 mA peaks (default reltol 1e-3;
+* phase error builds up over six ringing cycles).
+R1 a 0 20
+L1 a b 10m IC=10m
+C1 b 0 1u IC=1
+.tran 5u 4m 0 5u uic
+.end
