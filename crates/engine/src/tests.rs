@@ -72,6 +72,58 @@ fn rc_vertical_slice_via_commands() {
 }
 
 #[test]
+fn tran_reltol_trades_points_for_accuracy() {
+    // A 20 us output step on a 10 us time constant: the error control adds
+    // the internal steps, more of them for a tighter reltol, and the result
+    // follows the analytic charging curve accordingly.
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    build_rc(&reg, &mut s);
+    // 10 us time constant; the source steps 0 -> 5 V at t = 20 us (the
+    // operating point at t = 0 has the capacitor empty).
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "C1", "value": "10n" }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "V1", "source": { "type": "pulse", "v1": 0, "v2": 5, "delay": 2e-5,
+                 "rise": 1e-7, "fall": 1e-7, "width": 1, "period": 0 } }),
+    )
+    .unwrap();
+    let run = |s: &mut Session, extra: Value| {
+        let mut p = json!({ "tstop": 2e-4, "tstep": 2e-5, "max_points": 1_000_000 });
+        if let (Some(o), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+            o.extend(e.clone());
+        }
+        let r = reg.call(s, "sim.run_tran", &p).unwrap();
+        let t = floats(&r["time"]);
+        let v = floats(&r["signals"]["v(out)"]);
+        let worst = t
+            .iter()
+            .zip(&v)
+            .filter(|(t, _)| **t > 2.02e-5)
+            .map(|(t, v)| (v - 5.0 * (1.0 - (-(t - 2.005e-5) / 1e-5).exp())).abs())
+            .fold(0.0, f64::max);
+        (t.len(), worst)
+    };
+    let (n_default, err_default) = run(&mut s, json!({}));
+    let (n_tight, err_tight) = run(&mut s, json!({ "reltol": 1e-5 }));
+    assert!(
+        n_default > 11 && n_tight > n_default,
+        "{n_default} {n_tight}"
+    );
+    assert!(err_default < 2e-2, "{err_default}");
+    assert!(
+        err_tight < err_default / 10.0,
+        "{err_tight} vs {err_default}"
+    );
+}
+
+#[test]
 fn matches_example_document() {
     let reg = Registry::builtin();
     let mut a = Session::new();
@@ -141,6 +193,8 @@ fn hostile_params_are_rejected() {
         ("schematic.connect", json!({ "a": "nodot", "b": "x.1" })),
         ("sim.run_tran", json!({ "tstop": -1 })),
         ("sim.run_tran", json!({ "tstop": 1, "tstep": 1e-12 })),
+        ("sim.run_tran", json!({ "tstop": 1e-3, "reltol": 0.5 })),
+        ("sim.run_tran", json!({ "tstop": 1e-3, "reltol": "tight" })),
         ("sim.run_op", json!({})),
         ("capture.render", json!({ "view": "scope" })),
         (

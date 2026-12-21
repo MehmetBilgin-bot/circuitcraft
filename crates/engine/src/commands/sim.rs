@@ -38,7 +38,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 "required": ["tstop"],
                 "properties": {
                     "tstop": { "type": "number", "exclusiveMinimum": 0, "description": "Stop time in seconds" },
-                    "tstep": { "type": "number", "exclusiveMinimum": 0, "description": "Max step in seconds (default tstop/1000)" },
+                    "tstep": { "type": "number", "exclusiveMinimum": 0, "description": "Output step and largest internal step in seconds (default tstop/1000); the solver adds smaller steps where its error control needs them" },
+                    "reltol": { "type": "number", "minimum": 1e-9, "maximum": 0.1,
+                                "description": "Relative tolerance of the time-step error control (default 1e-3, as SPICE reltol); smaller is more accurate and slower" },
                     "method": { "type": "string", "enum": ["trapezoidal", "backward_euler"] },
                     "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256,
                                  "description": "Subset of signals to return (default all)" },
@@ -131,6 +133,13 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         Some("backward_euler") => IntegrationMethod::BackwardEuler,
         _ => IntegrationMethod::Trapezoidal,
     };
+    let reltol = match p.get("reltol") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_f64()
+                .ok_or_else(|| EngineError::InvalidParams("reltol must be a number".into()))?,
+        ),
+    };
     let max_points = p
         .get("max_points")
         .and_then(Value::as_u64)
@@ -143,6 +152,7 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
             tstep,
             tstop,
             method,
+            reltol,
         },
     )?;
     let wanted: Option<Vec<String>> = p.get("signals").and_then(Value::as_array).map(|a| {

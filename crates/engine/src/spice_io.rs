@@ -75,10 +75,13 @@ fn number(v: f64) -> String {
 fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
     match d {
         Directive::Op => json!({ "command": "sim.run_op", "params": {} }),
-        Directive::Tran(t) => json!({
-            "command": "sim.run_tran",
-            "params": { "tstop": t.tstop, "tstep": t.tstep }
-        }),
+        Directive::Tran(t) => {
+            let mut params = json!({ "tstop": t.tstop, "tstep": t.tstep });
+            if let (Some(r), Some(o)) = (t.reltol, params.as_object_mut()) {
+                o.insert("reltol".into(), json!(r));
+            }
+            json!({ "command": "sim.run_tran", "params": params })
+        }
         Directive::Dc(d) => json!({
             "command": "sim.run_dc",
             "params": {
