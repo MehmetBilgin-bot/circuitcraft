@@ -269,6 +269,8 @@ pub struct CircuitCraftApp {
     session: Session,
     tab: Tab,
     tstop_ms: f64,
+    /// Transient starts from the parts' initial conditions (SPICE `uic`).
+    uic: bool,
     mcp: McpStatus,
     console: String,
     log: Vec<LogLine>,
@@ -400,6 +402,7 @@ impl CircuitCraftApp {
             session: Session::new(),
             tab: Tab::Schematic,
             tstop_ms: 5.0,
+            uic: false,
             mcp: McpStatus::probe(),
             console: String::new(),
             log: Vec::new(),
@@ -1424,9 +1427,17 @@ impl CircuitCraftApp {
                         let mut v = current.unwrap_or(match *name {
                             "is" => 1e-14,
                             "n" => 1.0,
+                            "gain" => cc_engine::OPAMP_GAIN,
                             _ => 0.0,
                         });
-                        ui.label(self.t(&format!("field.{name}")));
+                        let label = match (c.kind, *name) {
+                            // An inductor's initial condition is a current.
+                            (cc_doc::ComponentKind::Inductor, "ic") => {
+                                "field.ic_current".to_owned()
+                            }
+                            _ => format!("field.{name}"),
+                        };
+                        ui.label(self.t(&label));
                         let resp = si_drag(ui, &mut v);
                         if (resp.drag_stopped() || (resp.changed() && !resp.dragged()))
                             && Some(v) != current
@@ -1625,6 +1636,7 @@ impl CircuitCraftApp {
                 if let Some(t) = params.get("tstop").and_then(Value::as_f64) {
                     self.tstop_ms = t * 1e3;
                 }
+                self.uic = params.get("uic").and_then(Value::as_bool).unwrap_or(false);
                 if self.exec(&cmd, params).is_some() {
                     self.tab = Tab::Scope;
                 }
@@ -1887,6 +1899,9 @@ impl eframe::App for CircuitCraftApp {
                             .range(0.001..=10_000.0)
                             .speed(0.1),
                     );
+                    let (uic_label, uic_hint) = (self.t("sim.uic"), self.t("sim.uic_hint"));
+                    ui.checkbox(&mut self.uic, uic_label)
+                        .on_hover_text(uic_hint);
                     if icons::button(
                         ui,
                         Icon::Play,
@@ -1895,10 +1910,8 @@ impl eframe::App for CircuitCraftApp {
                     .clicked()
                     {
                         let tstop = self.tstop_ms * 1e-3;
-                        if self
-                            .exec("sim.run_tran", json!({ "tstop": tstop, "max_points": 2 }))
-                            .is_some()
-                        {
+                        let params = json!({ "tstop": tstop, "max_points": 2, "uic": self.uic });
+                        if self.exec("sim.run_tran", params).is_some() {
                             self.tab = Tab::Scope;
                         }
                     }
@@ -2292,6 +2305,7 @@ mod tests {
                 dynamic.push(format!("kind.{}", k.as_str()));
                 dynamic.extend(k.param_names().iter().map(|p| format!("field.{p}")));
             }
+            dynamic.push("field.ic_current".to_owned());
             dynamic.extend(
                 cc_engine::examples::NAMES
                     .iter()
