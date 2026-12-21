@@ -173,7 +173,9 @@ pub fn run(root: &Path, check: bool) -> Result {
     }
     let path = root.join(OUTPUT);
     if check {
-        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        let current = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
         if current != text {
             return Err(format!(
                 "{OUTPUT} is out of date; run `cargo xtask licences`"

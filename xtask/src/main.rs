@@ -181,6 +181,7 @@ fn assets(root: &Path) -> Result {
 }
 
 fn frontmatter_field(text: &str, key: &str) -> Option<String> {
+    let text = text.replace("\r\n", "\n");
     let body = text.strip_prefix("---\n")?;
     let end = body.find("\n---")?;
     body.get(..end)?
@@ -243,5 +244,20 @@ fn skills(root: &Path) -> Result {
         Ok(())
     } else {
         Err(problems.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frontmatter_field;
+
+    #[test]
+    fn frontmatter_accepts_crlf_checkouts() {
+        let lf = "---\nname: a\ndescription: b\n---\nbody\n";
+        let crlf = lf.replace('\n', "\r\n");
+        for t in [lf.to_owned(), crlf] {
+            assert_eq!(frontmatter_field(&t, "name").as_deref(), Some("a"));
+            assert_eq!(frontmatter_field(&t, "description").as_deref(), Some("b"));
+        }
     }
 }
