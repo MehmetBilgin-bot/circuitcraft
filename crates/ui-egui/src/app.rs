@@ -1,7 +1,10 @@
+use crate::editor::{self, View};
 use crate::icons::{self, Icon};
 use crate::theme::{self, DARK};
+use cc_doc::{PinRef, SourceWave};
 use cc_engine::{Registry, Session};
 use cc_i18n::{Catalog, Lang};
+use cc_math::units::format_si;
 use cc_mcp::{McpServer, ServerConfig};
 use cc_pcb_geom::symbol::{self, SymShape};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
@@ -46,6 +49,106 @@ impl McpStatus {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum Selection {
+    Component(String),
+    Wire(PinRef, PinRef),
+}
+
+#[derive(Debug, Clone, Default)]
+enum Drag {
+    #[default]
+    None,
+    /// Moving component `r`; `grab` is the pointer offset from its origin.
+    Move { r: String, grab: (f32, f32) },
+    /// Drawing a wire from pin `from`.
+    Wire { from: PinRef },
+}
+
+/// Text being edited in the inspector, reset when the selection or the
+/// document revision changes.
+#[derive(Debug, Clone, Default)]
+struct EditBuffer {
+    for_ref: String,
+    revision: u64,
+    value: String,
+}
+
+/// Default waveform when the user switches a source to `kind`.
+fn default_wave(kind: &str, dc: f64) -> SourceWave {
+    match kind {
+        "pulse" => SourceWave::Pulse {
+            v1: 0.0,
+            v2: dc,
+            delay: 0.0,
+            rise: 1e-6,
+            fall: 1e-6,
+            width: 5e-4,
+            period: 1e-3,
+        },
+        "sine" => SourceWave::Sine {
+            offset: 0.0,
+            amplitude: dc,
+            freq: 1000.0,
+            delay: 0.0,
+            damping: 0.0,
+        },
+        _ => SourceWave::Dc { value: dc },
+    }
+}
+
+/// Named numeric fields of a waveform, for the inspector.
+fn wave_fields(w: &mut SourceWave) -> Vec<(&'static str, &mut f64)> {
+    match w {
+        SourceWave::Dc { value } => vec![("value", value)],
+        SourceWave::Pulse {
+            v1,
+            v2,
+            delay,
+            rise,
+            fall,
+            width,
+            period,
+        } => vec![
+            ("v1", v1),
+            ("v2", v2),
+            ("delay", delay),
+            ("rise", rise),
+            ("fall", fall),
+            ("width", width),
+            ("period", period),
+        ],
+        SourceWave::Sine {
+            offset,
+            amplitude,
+            freq,
+            delay,
+            damping,
+        } => vec![
+            ("offset", offset),
+            ("amplitude", amplitude),
+            ("freq", freq),
+            ("delay", delay),
+            ("damping", damping),
+        ],
+    }
+}
+
+/// Numeric field shown and typed in engineering notation (`4.7k`, `1n`).
+fn si_drag(ui: &mut egui::Ui, v: &mut f64) -> egui::Response {
+    let speed = (v.abs() * 0.005).max(1e-12);
+    ui.add(
+        egui::DragValue::new(v)
+            .speed(speed)
+            .custom_formatter(|n, _| format_si(n))
+            .custom_parser(|t| cc_math::units::parse_si(t.trim()).ok()),
+    )
+}
+
+fn cc_math_parse(v: &str) -> Option<f64> {
+    cc_math::units::parse_si(v).ok()
+}
+
 struct LogLine {
     ok: bool,
     text: String,
@@ -60,7 +163,24 @@ pub struct CircuitCraftApp {
     console: String,
     log: Vec<LogLine>,
     tr: Catalog,
+    selection: Option<Selection>,
+    drag: Drag,
+    /// View transform kept fixed while a drag is in progress.
+    frozen_view: Option<View>,
+    edit: EditBuffer,
+    /// Open/save window, when shown.
+    file_dialog: Option<FileMode>,
+    file_path: String,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileMode {
+    Open,
+    Save,
+}
+
+const LANG_KEY: &str = "circuitcraft.lang";
+const PATH_KEY: &str = "circuitcraft.file_path";
 
 /// Language from `CIRCUITCRAFT_LANG`, `LC_ALL`, `LC_MESSAGES` or `LANG`, then
 /// `system_locale` (the OS or browser locale, supplied by the app shell);
@@ -82,8 +202,18 @@ impl CircuitCraftApp {
         Self::with_language(cc, detect_language(None))
     }
 
+    /// Starts with `lang` unless `CIRCUITCRAFT_LANG` is set or the user
+    /// picked a language in an earlier session (remembered by eframe).
     pub fn with_language(cc: &eframe::CreationContext<'_>, lang: Lang) -> Self {
         theme::apply(&cc.egui_ctx, &DARK);
+        let forced = std::env::var("CIRCUITCRAFT_LANG")
+            .ok()
+            .and_then(|v| Lang::from_code(&v));
+        let stored = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        let lang = forced
+            .or_else(|| stored(LANG_KEY).and_then(|v| Lang::from_code(&v)))
+            .unwrap_or(lang);
+        let file_path = stored(PATH_KEY).unwrap_or_else(|| "devre.json".to_owned());
         let mut app = Self {
             registry: Registry::builtin(),
             session: Session::new(),
@@ -93,6 +223,12 @@ impl CircuitCraftApp {
             console: String::new(),
             log: Vec::new(),
             tr: Catalog::new(lang),
+            selection: None,
+            drag: Drag::None,
+            frozen_view: None,
+            edit: EditBuffer::default(),
+            file_dialog: None,
+            file_path,
         };
         app.exec("document.load_example", json!({ "name": "rc_lowpass" }));
         app
@@ -183,22 +319,29 @@ impl CircuitCraftApp {
         ))
         .default_open(true)
         .show(ui, |ui| {
+            let mut pick = None;
             for c in self.session.doc.schematic.components.values() {
                 let icon = match c.kind.as_str() {
-                    "resistor" | "inductor" => Icon::Resistor,
+                    "resistor" => Icon::Resistor,
+                    "inductor" => Icon::Inductor,
                     "capacitor" => Icon::Capacitor,
                     "ground" => Icon::Ground,
+                    "diode" => Icon::Diode,
                     _ => Icon::Source,
                 };
+                let selected =
+                    matches!(&self.selection, Some(Selection::Component(r)) if *r == c.reference);
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
                     icons::paint(ui.painter(), r, icon, DARK.ink);
-                    ui.label(format!(
-                        "{}  {}",
-                        c.reference,
-                        c.value.as_deref().unwrap_or("")
-                    ));
+                    let text = format!("{}  {}", c.reference, c.value.as_deref().unwrap_or(""));
+                    if ui.selectable_label(selected, text).clicked() {
+                        pick = Some(c.reference.clone());
+                    }
                 });
+            }
+            if let Some(r) = pick {
+                self.selection = Some(Selection::Component(r));
             }
         });
         let nets = self.session.doc.schematic.nets();
@@ -233,22 +376,110 @@ impl CircuitCraftApp {
         });
     }
 
-    fn schematic(&self, ui: &mut egui::Ui) {
-        let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+    fn schematic(&mut self, ui: &mut egui::Ui) {
+        let (rect, resp) =
+            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, DARK.bg_canvas);
-        let step = 20.0;
-        let mut x = rect.left();
-        while x < rect.right() {
-            let mut y = rect.top();
-            while y < rect.bottom() {
-                p.circle_filled(pos2(x, y), 0.8, DARK.grid);
-                y += step;
+        let view = self
+            .frozen_view
+            .unwrap_or_else(|| View::fit(rect, &self.session.doc.schematic));
+        // Grid dots on whole grid units (or every 5 when zoomed out).
+        let step = if view.scale < 8.0 { 5.0 } else { 1.0 };
+        let (x0, y0) = view.to_world(rect.min);
+        let (x1, y1) = view.to_world(rect.max);
+        let mut gx = (x0 / step).floor() * step;
+        let mut dots = 0;
+        while gx <= x1 && dots < 20_000 {
+            let mut gy = (y0 / step).floor() * step;
+            while gy <= y1 && dots < 20_000 {
+                p.circle_filled(view.to_screen(gx, gy), 0.8, DARK.grid);
+                gy += step;
+                dots += 1;
             }
-            x += step;
+            gx += step;
         }
-        let comps: Vec<_> = self.session.doc.schematic.components.values().collect();
-        if comps.is_empty() {
+        let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
+
+        // --- interaction (all edits become engine commands) ---
+        // Hit-test where the button went down: egui reports the drag only
+        // after the pointer has already moved past its threshold.
+        if resp.drag_started()
+            && let Some(at) = ui
+                .input(|i| i.pointer.press_origin())
+                .or(resp.interact_pointer_pos())
+        {
+            let sch = &self.session.doc.schematic;
+            if let Some(pin) = editor::hit_pin(sch, &view, at, 9.0) {
+                self.drag = Drag::Wire { from: pin };
+                self.frozen_view = Some(view);
+            } else if let Some(r) = editor::hit_component(sch, &view, at) {
+                if let Some(c) = sch.components.get(&r) {
+                    let (wx, wy) = view.to_world(at);
+                    self.drag = Drag::Move {
+                        grab: (wx - c.position.0, wy - c.position.1),
+                        r: r.clone(),
+                    };
+                    self.frozen_view = Some(view);
+                }
+                self.selection = Some(Selection::Component(r));
+            }
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.drag = Drag::None;
+            self.frozen_view = None;
+        }
+        if resp.drag_stopped() {
+            let drag = std::mem::replace(&mut self.drag, Drag::None);
+            self.frozen_view = None;
+            match (drag, pointer) {
+                (Drag::Move { r, grab }, Some(at)) => {
+                    let (wx, wy) = view.to_world(at);
+                    let (x, y) = editor::snap((wx - grab.0, wy - grab.1));
+                    let moved = self
+                        .session
+                        .doc
+                        .schematic
+                        .components
+                        .get(&r)
+                        .is_some_and(|c| c.position != (x, y));
+                    if moved {
+                        self.exec(
+                            "schematic.move_component",
+                            json!({ "ref": r, "x": x, "y": y }),
+                        );
+                    }
+                }
+                (Drag::Wire { from }, Some(at)) => {
+                    if let Some(to) = editor::hit_pin(&self.session.doc.schematic, &view, at, 9.0)
+                        && to != from
+                    {
+                        self.exec(
+                            "schematic.connect",
+                            json!({ "a": from.to_string(), "b": to.to_string() }),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        if resp.clicked()
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            let sch = &self.session.doc.schematic;
+            self.selection = editor::hit_component(sch, &view, at)
+                .map(Selection::Component)
+                .or_else(|| {
+                    editor::hit_wire(sch, &view, at, 5.0).map(|(a, b)| Selection::Wire(a, b))
+                });
+        }
+        if resp.hovered() && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+            self.delete_selection();
+        }
+
+        // --- drawing ---
+        let sch = &self.session.doc.schematic;
+        if sch.components.is_empty() {
             p.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -256,34 +487,41 @@ impl CircuitCraftApp {
                 FontId::proportional(16.0),
                 DARK.ink,
             );
-            return;
         }
-        let (mut min, mut max) = (pos2(f32::MAX, f32::MAX), pos2(f32::MIN, f32::MIN));
-        for c in &comps {
-            min = min.min(pos2(c.position.0 - 5.0, c.position.1 - 5.0));
-            max = max.max(pos2(c.position.0 + 5.0, c.position.1 + 5.0));
-        }
-        let scale = ((rect.width() - 60.0) / (max.x - min.x))
-            .min((rect.height() - 60.0) / (max.y - min.y))
-            .clamp(2.0, 40.0);
-        let origin =
-            rect.center() - vec2((min.x + max.x) * 0.5 * scale, (min.y + max.y) * 0.5 * scale);
-        let to = |x: f32, y: f32| -> Pos2 { origin + vec2(x * scale, y * scale) };
-        let sch = &self.session.doc.schematic;
-        let pin_pos = |r: &str, pin: &str| -> Option<Pos2> {
-            let c = sch.components.get(r)?;
-            let s = symbol::builtin(c.kind.as_str())?;
-            let pp = s.pins.iter().find(|q| q.name == pin)?;
-            Some(to(c.position.0 + pp.at.x, c.position.1 + pp.at.y))
+        let moving: Option<(&str, (f32, f32))> = match (&self.drag, pointer) {
+            (Drag::Move { r, grab }, Some(at)) => {
+                let (wx, wy) = view.to_world(at);
+                Some((r.as_str(), editor::snap((wx - grab.0, wy - grab.1))))
+            }
+            _ => None,
         };
-        let wire = Stroke::new(2.0, DARK.wire);
+        let pos_of = |c: &cc_doc::Component| -> (f32, f32) {
+            match moving {
+                Some((r, at)) if r == c.reference => at,
+                _ => c.position,
+            }
+        };
+        let pin_at = |pin: &cc_doc::PinRef| -> Option<(f32, f32)> {
+            let c = sch.components.get(&pin.component)?;
+            let (wx, wy) = editor::pin_world(sch, pin)?;
+            let (px, py) = pos_of(c);
+            Some((wx - c.position.0 + px, wy - c.position.1 + py))
+        };
+        let pin_screen = |pin: &cc_doc::PinRef| -> Option<Pos2> {
+            pin_at(pin).map(|(x, y)| view.to_screen(x, y))
+        };
         for conn in &sch.connections {
-            if let (Some(a), Some(b)) = (
-                pin_pos(&conn.a.component, &conn.a.pin),
-                pin_pos(&conn.b.component, &conn.b.pin),
-            ) {
-                p.line_segment([a, pos2(b.x, a.y)], wire);
-                p.line_segment([pos2(b.x, a.y), b], wire);
+            if let (Some(wa), Some(wb)) = (pin_at(&conn.a), pin_at(&conn.b)) {
+                let (a, b) = (view.to_screen(wa.0, wa.1), view.to_screen(wb.0, wb.1));
+                let selected = matches!(&self.selection,
+                    Some(Selection::Wire(x, y)) if (*x == conn.a && *y == conn.b) || (*x == conn.b && *y == conn.a));
+                let stroke = Stroke::new(
+                    if selected { 3.5 } else { 2.0 },
+                    if selected { DARK.accent } else { DARK.wire },
+                );
+                for (s0, s1) in editor::wire_screen(sch, &view, wa, wb) {
+                    p.line_segment([s0, s1], stroke);
+                }
                 p.circle_filled(a, 2.5, DARK.wire);
                 p.circle_filled(b, 2.5, DARK.wire);
                 if let Some(n) = &conn.net {
@@ -297,37 +535,302 @@ impl CircuitCraftApp {
                 }
             }
         }
-        let ink = Stroke::new(1.8, DARK.ink);
-        for c in comps {
+        for c in sch.components.values() {
             let Some(sym) = symbol::builtin(c.kind.as_str()) else {
                 continue;
             };
+            let (cx, cy) = pos_of(c);
+            let selected =
+                matches!(&self.selection, Some(Selection::Component(r)) if *r == c.reference);
+            let ink = Stroke::new(
+                if selected { 2.6 } else { 1.8 },
+                if selected { DARK.accent } else { DARK.ink },
+            );
+            let to = |x: f32, y: f32| view.to_screen(cx + x, cy + y);
             for shape in &sym.shapes {
                 match shape {
                     SymShape::Polyline(pts) => {
-                        let pts: Vec<Pos2> = pts
-                            .iter()
-                            .map(|q| to(c.position.0 + q.x, c.position.1 + q.y))
-                            .collect();
+                        let pts: Vec<Pos2> = pts.iter().map(|q| to(q.x, q.y)).collect();
                         p.add(egui::Shape::line(pts, ink));
                     }
                     SymShape::Circle { center, radius } => {
-                        p.circle_stroke(
-                            to(c.position.0 + center.x, c.position.1 + center.y),
-                            radius * scale,
-                            ink,
-                        );
+                        p.circle_stroke(to(center.x, center.y), radius * view.scale, ink);
                     }
                 }
             }
+            for pin in &sym.pins {
+                p.circle_stroke(
+                    to(pin.at.x, pin.at.y),
+                    3.0,
+                    Stroke::new(1.0, DARK.grid.gamma_multiply(3.0)),
+                );
+            }
             let label = format!("{} {}", c.reference, c.value.as_deref().unwrap_or(""));
             p.text(
-                to(c.position.0 + 2.0, c.position.1),
+                to(2.0, 0.0),
                 Align2::LEFT_CENTER,
                 label.trim(),
                 FontId::monospace(12.0),
-                DARK.ink,
+                if selected { DARK.accent } else { DARK.ink },
             );
+        }
+        // Operating-point voltages next to each net (cleared on any edit).
+        if let Some(op) = &self.session.last_op {
+            for net in sch.nets() {
+                let (Some(v), Some(first)) = (op.node_voltages.get(&net.name), net.pins.first())
+                else {
+                    continue;
+                };
+                if let Some(at) = pin_screen(first) {
+                    let text = format!("{} = {}V", net.name, format_si(*v));
+                    let galley = p.layout_no_wrap(text, FontId::monospace(12.0), DARK.bg_canvas);
+                    let r = Rect::from_min_size(at + vec2(6.0, 6.0), galley.size()).expand(3.0);
+                    p.rect_filled(r, 3.0, DARK.warn);
+                    p.galley(r.min + vec2(3.0, 3.0), galley, DARK.bg_canvas);
+                }
+            }
+        }
+        // Hovered pin and the wire being drawn.
+        if let Some(at) = pointer {
+            if let Some(pin) = editor::hit_pin(sch, &view, at, 9.0)
+                && let Some(ps) = pin_screen(&pin)
+            {
+                p.circle_stroke(ps, 6.0, Stroke::new(2.0, DARK.accent));
+                p.text(
+                    ps + vec2(8.0, -8.0),
+                    Align2::LEFT_BOTTOM,
+                    pin.to_string(),
+                    FontId::monospace(11.0),
+                    DARK.accent,
+                );
+            }
+            if let Drag::Wire { from } = &self.drag
+                && let Some(a) = pin_screen(from)
+            {
+                for (s0, s1) in editor::wire_segments(a, at) {
+                    p.line_segment([s0, s1], Stroke::new(2.0, DARK.accent));
+                }
+            }
+        }
+        p.text(
+            rect.left_bottom() + vec2(8.0, -6.0),
+            Align2::LEFT_BOTTOM,
+            self.tr.t("schematic.hint"),
+            FontId::proportional(12.0),
+            Color32::GRAY,
+        );
+    }
+
+    /// Path prompt for `document.open` / `document.save`.
+    fn file_window(&mut self, ctx: &egui::Context) {
+        let Some(mode) = self.file_dialog else {
+            return;
+        };
+        let title = match mode {
+            FileMode::Open => self.t("file.open"),
+            FileMode::Save => self.t("file.save"),
+        };
+        let mut open = true;
+        let mut go = false;
+        let mut cancel = false;
+        egui::Window::new(title)
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(self.t("file.path"));
+                let resp =
+                    ui.add(egui::TextEdit::singleline(&mut self.file_path).desired_width(360.0));
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    go = true;
+                }
+                ui.label(
+                    egui::RichText::new(self.t("file.path_hint"))
+                        .small()
+                        .color(Color32::GRAY),
+                );
+                ui.horizontal(|ui| {
+                    go |= ui.button(self.t("file.ok")).clicked();
+                    cancel = ui.button(self.t("file.cancel")).clicked();
+                });
+            });
+        if go {
+            let path = self.file_path.trim().to_owned();
+            let (id, done) = match mode {
+                FileMode::Open => ("document.open", "file.opened"),
+                FileMode::Save => ("document.save", "file.saved"),
+            };
+            if self.exec(id, json!({ "path": path })).is_some() {
+                self.log.push(LogLine {
+                    ok: true,
+                    text: self.tr.tf(done, &[("path", &path)]),
+                });
+                if mode == FileMode::Open {
+                    self.selection = None;
+                }
+                self.file_dialog = None;
+            }
+        }
+        if cancel || !open {
+            self.file_dialog = None;
+        }
+    }
+
+    fn delete_selection(&mut self) {
+        match self.selection.take() {
+            Some(Selection::Component(r)) => {
+                self.exec("schematic.remove_component", json!({ "ref": r }));
+            }
+            Some(Selection::Wire(a, b)) => {
+                self.exec(
+                    "schematic.disconnect",
+                    json!({ "a": a.to_string(), "b": b.to_string() }),
+                );
+            }
+            None => {}
+        }
+    }
+
+    /// Places a new component next to the existing ones and selects it.
+    fn add_part(&mut self, mut params: Value) {
+        let (x, y) = editor::free_spot(&self.session.doc.schematic);
+        if let Some(o) = params.as_object_mut() {
+            o.insert("x".into(), json!(x));
+            o.insert("y".into(), json!(y));
+        }
+        if let Some(v) = self.exec("schematic.add_component", params)
+            && let Some(r) = v.get("ref").and_then(Value::as_str)
+        {
+            self.selection = Some(Selection::Component(r.to_owned()));
+            self.tab = Tab::Schematic;
+        }
+    }
+
+    /// Property editor for the selected component or wire.
+    fn inspector(&mut self, ui: &mut egui::Ui) {
+        ui.heading(self.t("inspector.title"));
+        let sel = self.selection.clone();
+        match sel {
+            None => {
+                ui.label(egui::RichText::new(self.t("inspector.none")).color(Color32::GRAY));
+            }
+            Some(Selection::Wire(a, b)) => {
+                ui.label(self.tr.tf(
+                    "inspector.wire",
+                    &[("a", &a.to_string()), ("b", &b.to_string())],
+                ));
+                if ui.button(self.t("inspector.delete_wire")).clicked() {
+                    self.delete_selection();
+                }
+            }
+            Some(Selection::Component(r)) => {
+                let Some(c) = self.session.doc.schematic.components.get(&r).cloned() else {
+                    self.selection = None;
+                    return;
+                };
+                if self.edit.for_ref != r || self.edit.revision != self.session.revision {
+                    self.edit = EditBuffer {
+                        for_ref: r.clone(),
+                        revision: self.session.revision,
+                        value: c.value.clone().unwrap_or_default(),
+                    };
+                }
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{}  ·  {}",
+                        r,
+                        self.t(&format!("kind.{}", c.kind.as_str()))
+                    ))
+                    .strong(),
+                );
+                egui::Grid::new("inspector").num_columns(2).show(ui, |ui| {
+                    if c.kind.needs_value() || (c.kind.is_source() && c.source.is_none()) {
+                        ui.label(self.t("field.value"));
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.edit.value).desired_width(90.0),
+                        );
+                        if resp.lost_focus()
+                            && self.edit.value != c.value.clone().unwrap_or_default()
+                        {
+                            let v = self.edit.value.clone();
+                            self.exec("schematic.set_value", json!({ "ref": r, "value": v }));
+                        }
+                        ui.end_row();
+                    }
+                    if c.kind.is_source() {
+                        let mut wave = c.source.clone();
+                        let current = match &wave {
+                            None | Some(SourceWave::Dc { .. }) => "dc",
+                            Some(SourceWave::Pulse { .. }) => "pulse",
+                            Some(SourceWave::Sine { .. }) => "sine",
+                        };
+                        let mut pick = current;
+                        ui.label(self.t("inspector.wave"));
+                        egui::ComboBox::from_id_salt("wave")
+                            .selected_text(self.t(&format!("wave.{current}")))
+                            .show_ui(ui, |ui| {
+                                for w in ["dc", "pulse", "sine"] {
+                                    ui.selectable_value(&mut pick, w, self.t(&format!("wave.{w}")));
+                                }
+                            });
+                        ui.end_row();
+                        if pick != current {
+                            let dc = c.value.as_deref().and_then(cc_math_parse).unwrap_or(5.0);
+                            wave = Some(default_wave(pick, dc));
+                        }
+                        let mut changed = pick != current;
+                        if let Some(w) = wave.as_mut() {
+                            for (name, v) in wave_fields(w) {
+                                ui.label(self.t(&format!("field.{name}")));
+                                let resp = si_drag(ui, v);
+                                changed |=
+                                    resp.drag_stopped() || (resp.changed() && !resp.dragged());
+                                ui.end_row();
+                            }
+                        }
+                        if changed && let Some(w) = wave {
+                            match serde_json::to_value(&w) {
+                                Ok(src) => {
+                                    self.exec(
+                                        "schematic.set_value",
+                                        json!({ "ref": r, "source": src }),
+                                    );
+                                }
+                                Err(e) => self.log.push(LogLine {
+                                    ok: false,
+                                    text: e.to_string(),
+                                }),
+                            }
+                        }
+                    }
+                    for name in c.kind.param_names() {
+                        let current = c.params.get(*name).copied();
+                        let mut v = current.unwrap_or(match *name {
+                            "is" => 1e-14,
+                            "n" => 1.0,
+                            _ => 0.0,
+                        });
+                        ui.label(self.t(&format!("field.{name}")));
+                        let resp = si_drag(ui, &mut v);
+                        if (resp.drag_stopped() || (resp.changed() && !resp.dragged()))
+                            && Some(v) != current
+                        {
+                            self.exec(
+                                "schematic.set_value",
+                                json!({ "ref": r, "params": { *name: v } }),
+                            );
+                        }
+                        ui.end_row();
+                    }
+                    ui.label(self.t("field.position"));
+                    ui.label(format!("({}, {})", c.position.0 + 0.0, c.position.1 + 0.0));
+                    ui.end_row();
+                });
+                if ui.button(self.t("inspector.delete")).clicked() {
+                    self.delete_selection();
+                }
+            }
         }
     }
 
@@ -421,7 +924,13 @@ impl CircuitCraftApp {
 }
 
 impl eframe::App for CircuitCraftApp {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(LANG_KEY, self.tr.lang().code().to_owned());
+        storage.set_string(PATH_KEY, self.file_path.clone());
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.file_window(ui.ctx());
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
@@ -449,6 +958,31 @@ impl eframe::App for CircuitCraftApp {
                     self.exec("edit.redo", json!({}));
                 }
                 ui.separator();
+                if ui
+                    .button(self.t("file.new"))
+                    .on_hover_text("document.new")
+                    .clicked()
+                {
+                    self.selection = None;
+                    self.exec("document.new", json!({}));
+                }
+                if cfg!(not(target_arch = "wasm32")) {
+                    if ui
+                        .button(self.t("file.open"))
+                        .on_hover_text("document.open")
+                        .clicked()
+                    {
+                        self.file_dialog = Some(FileMode::Open);
+                    }
+                    if ui
+                        .button(self.t("file.save"))
+                        .on_hover_text("document.save")
+                        .clicked()
+                    {
+                        self.file_dialog = Some(FileMode::Save);
+                    }
+                }
+                ui.separator();
                 if icons::button(
                     ui,
                     Icon::Resistor,
@@ -456,10 +990,7 @@ impl eframe::App for CircuitCraftApp {
                 )
                 .clicked()
                 {
-                    self.exec(
-                        "schematic.add_component",
-                        json!({ "kind": "resistor", "value": "1k" }),
-                    );
+                    self.add_part(json!({ "kind": "resistor", "value": "1k" }));
                 }
                 if icons::button(
                     ui,
@@ -468,10 +999,7 @@ impl eframe::App for CircuitCraftApp {
                 )
                 .clicked()
                 {
-                    self.exec(
-                        "schematic.add_component",
-                        json!({ "kind": "capacitor", "value": "100n" }),
-                    );
+                    self.add_part(json!({ "kind": "capacitor", "value": "100n" }));
                 }
                 if icons::button(
                     ui,
@@ -480,7 +1008,7 @@ impl eframe::App for CircuitCraftApp {
                 )
                 .clicked()
                 {
-                    self.exec("schematic.add_component", json!({ "kind": "diode" }));
+                    self.add_part(json!({ "kind": "diode" }));
                 }
                 if icons::button(
                     ui,
@@ -489,7 +1017,25 @@ impl eframe::App for CircuitCraftApp {
                 )
                 .clicked()
                 {
-                    self.exec("schematic.add_component", json!({ "kind": "ground" }));
+                    self.add_part(json!({ "kind": "ground" }));
+                }
+                if icons::button(
+                    ui,
+                    Icon::Inductor,
+                    &format!("{} (schematic.add_component)", self.t("tool.add_inductor")),
+                )
+                .clicked()
+                {
+                    self.add_part(json!({ "kind": "inductor", "value": "10m" }));
+                }
+                if icons::button(
+                    ui,
+                    Icon::Source,
+                    &format!("{} (schematic.add_component)", self.t("tool.add_vsource")),
+                )
+                .clicked()
+                {
+                    self.add_part(json!({ "kind": "voltage_source", "source": { "type": "dc", "value": 5.0 }, "params": { "ac_mag": 1.0 } }));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut lang = self.tr.lang();
@@ -525,12 +1071,24 @@ impl eframe::App for CircuitCraftApp {
                 ui.horizontal(|ui| {
                     ui.strong(self.t("sim.title"));
                     if ui.button(self.t("sim.op")).clicked()
-                        && let Some(v) = self.exec("sim.run_op", json!({}))
+                        && self.exec("sim.run_op", json!({})).is_some()
+                        && let Some(op) = &self.session.last_op
                     {
+                        let mut lines: Vec<String> = op
+                            .node_voltages
+                            .iter()
+                            .map(|(n, v)| format!("v({n}) = {}V", format_si(*v)))
+                            .collect();
+                        lines.extend(
+                            op.branch_currents
+                                .iter()
+                                .map(|(n, i)| format!("i({n}) = {}A", format_si(*i))),
+                        );
                         self.log.push(LogLine {
                             ok: true,
-                            text: v.to_string(),
+                            text: lines.join("   "),
                         });
+                        self.tab = Tab::Schematic;
                     }
                     ui.label(self.t("sim.tstop"));
                     ui.add(
@@ -597,7 +1155,11 @@ impl eframe::App for CircuitCraftApp {
             .resizable(true)
             .default_size(220.0)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.tree(ui));
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.tree(ui);
+                    ui.separator();
+                    self.inspector(ui);
+                });
             });
 
         egui::Panel::right("agent")
@@ -794,6 +1356,7 @@ fn plot_xy(
 
 #[cfg(test)]
 mod tests {
+    use super::{default_wave, wave_fields};
     use cc_i18n::{Catalog, Lang};
 
     /// Every `t("key")` / `tf("key", …)` literal used by the UI must exist in
@@ -805,8 +1368,14 @@ mod tests {
         for marker in ["t(\"", "tf(\n            \"", "tf(\""] {
             let mut rest = src;
             while let Some(i) = rest.find(marker) {
+                // `t(` must be a call of our own helper, not the tail of
+                // e.g. `hover_text(`.
+                let own = rest[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
                 let after = &rest[i + marker.len()..];
-                if let Some(end) = after.find('"') {
+                if own && let Some(end) = after.find('"') {
                     keys.push(after[..end].to_owned());
                 }
                 rest = after;
@@ -818,6 +1387,24 @@ mod tests {
             let cat = Catalog::new(lang);
             for k in &keys {
                 assert!(cat.has(k), "{}: missing UI key {k}", lang.code());
+            }
+            // Keys built at run time.
+            let mut dynamic: Vec<String> = Vec::new();
+            for k in cc_doc::ComponentKind::ALL {
+                dynamic.push(format!("kind.{}", k.as_str()));
+                dynamic.extend(k.param_names().iter().map(|p| format!("field.{p}")));
+            }
+            for w in ["dc", "pulse", "sine"] {
+                dynamic.push(format!("wave.{w}"));
+                let mut wave = default_wave(w, 1.0);
+                dynamic.extend(
+                    wave_fields(&mut wave)
+                        .into_iter()
+                        .map(|(f, _)| format!("field.{f}")),
+                );
+            }
+            for k in &dynamic {
+                assert!(cat.has(k), "{}: missing run-time key {k}", lang.code());
             }
             for c in cc_engine::Registry::builtin().list() {
                 assert!(

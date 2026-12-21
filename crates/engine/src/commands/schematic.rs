@@ -62,7 +62,9 @@ pub fn specs() -> Vec<CommandSpec> {
                     "ref": { "type": "string", "maxLength": 32, "description": "Reference designator; auto-assigned if omitted." },
                     "value": { "type": "string", "maxLength": 64, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value." },
                     "source": source_schema(),
-                    "params": params_schema()
+                    "params": params_schema(),
+                    "x": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Grid position; automatic if omitted." },
+                    "y": { "type": "number", "minimum": -10000, "maximum": 10000 }
                 },
                 "additionalProperties": false
             }),
@@ -129,6 +131,39 @@ pub fn specs() -> Vec<CommandSpec> {
             output_schema: json!({ "type": "object", "properties": { "removed": { "type": "string" } } }),
             handler: remove_component,
         },
+        CommandSpec {
+            id: "schematic.move_component",
+            category: "schematic",
+            summary: "Move a component to a grid position (x, y).",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["ref", "x", "y"],
+                "properties": {
+                    "ref": { "type": "string", "maxLength": 32 },
+                    "x": { "type": "number", "minimum": -10000, "maximum": 10000 },
+                    "y": { "type": "number", "minimum": -10000, "maximum": 10000 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "ref": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" } } }),
+            handler: move_component,
+        },
+        CommandSpec {
+            id: "schematic.disconnect",
+            category: "schematic",
+            summary: "Remove the wire(s) between two pins (\"R1.2\" and \"C1.1\").",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["a", "b"],
+                "properties": {
+                    "a": { "type": "string", "maxLength": 64 },
+                    "b": { "type": "string", "maxLength": 64 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "removed": { "type": "integer" } } }),
+            handler: disconnect,
+        },
     ]
 }
 
@@ -163,8 +198,39 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
             .schematic
             .add_component(kind, p.get("ref").and_then(Value::as_str), value, source)?;
     apply_params(s, &r, p)?;
+    if let Some(pos) = position(p)? {
+        s.doc.schematic.move_component(&r, pos)?;
+    }
     let pins: Vec<String> = kind.pins().iter().map(|pin| format!("{r}.{pin}")).collect();
     Ok(json!({ "ref": r, "pins": pins }))
+}
+
+/// Optional `x`/`y` pair; both or neither.
+fn position(p: &Value) -> Result<Option<(f32, f32)>> {
+    match (
+        p.get("x").and_then(Value::as_f64),
+        p.get("y").and_then(Value::as_f64),
+    ) {
+        (Some(x), Some(y)) => Ok(Some((x as f32, y as f32))),
+        (None, None) => Ok(None),
+        _ => Err(EngineError::InvalidParams(
+            "give both x and y, or neither".into(),
+        )),
+    }
+}
+
+fn move_component(s: &mut Session, p: &Value) -> Result<Value> {
+    let r = str_param(p, "ref")?;
+    let pos =
+        position(p)?.ok_or_else(|| EngineError::InvalidParams("x and y are required".into()))?;
+    s.doc.schematic.move_component(r, pos)?;
+    Ok(json!({ "ref": r, "x": pos.0, "y": pos.1 }))
+}
+
+fn disconnect(s: &mut Session, p: &Value) -> Result<Value> {
+    let (a, b) = (pin(p, "a")?, pin(p, "b")?);
+    let removed = s.doc.schematic.disconnect(&a, &b)?;
+    Ok(json!({ "removed": removed }))
 }
 
 fn pin(p: &Value, key: &str) -> Result<PinRef> {

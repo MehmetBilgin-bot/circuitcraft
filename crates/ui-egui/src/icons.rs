@@ -6,6 +6,7 @@ use egui::{Color32, Painter, Pos2, Rect, Stroke, vec2};
 pub enum Icon {
     Resistor,
     Capacitor,
+    Inductor,
     Source,
     Ground,
     Diode,
@@ -46,6 +47,20 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             line(&[(0.42, 0.15), (0.42, 0.85)]);
             line(&[(0.58, 0.15), (0.58, 0.85)]);
             line(&[(0.58, 0.5), (1.0, 0.5)]);
+        }
+        Icon::Inductor => {
+            line(&[(0.0, 0.6), (0.12, 0.6)]);
+            for i in 0..4 {
+                let x0 = 0.12 + i as f32 * 0.19;
+                let pts: Vec<(f32, f32)> = (0..=8)
+                    .map(|k| {
+                        let a = std::f32::consts::PI * k as f32 / 8.0;
+                        (x0 + 0.095 * (1.0 - a.cos()), 0.6 - 0.3 * a.sin())
+                    })
+                    .collect();
+                line(&pts);
+            }
+            line(&[(0.88, 0.6), (1.0, 0.6)]);
         }
         Icon::Source => {
             p.circle_stroke(rect.center(), rect.width().min(rect.height()) * 0.4, s);

@@ -40,8 +40,9 @@ karşılaştırın.
 
 | Bölge | Ne işe yarar |
 |---|---|
-| Üst araç çubuğu | Geri al / Yinele, direnç, kondansatör, diyot ve toprak ekleme |
+| Üst araç çubuğu | Geri al / Yinele, Yeni / Aç / Kaydet, direnç, kondansatör, diyot, toprak, bobin ve gerilim kaynağı ekleme |
 | **Proje** (sol) | Bileşenler, düğümler (net) ve kart bilgisi |
+| **Özellikler** (sol alt) | Seçili parçanın değeri, dalga biçimi ve parametreleri; parçayı ya da kabloyu silme |
 | **Şema / PCB / Osiloskop / Bode** sekmeleri | Devre çizimi, kart, zaman grafiği, frekans grafiği |
 | **Simülasyon** (alt) | Çalışma noktası, bitiş zamanı, geçici durum (▶) ve AC taraması düğmeleri (fareyle üzerine gelince adı görünür) |
 | **Yapay Zekâ Ajanı / MCP** (sağ) | Komut konsolu: her işlem bir komutla da yapılabilir |
@@ -68,8 +69,9 @@ v(out)(t) = 5 · (1 − e^(−t/τ))
 formülüyle yükselir; t = 1 ms anında yaklaşık **3,16 V** (son değerin %63'ü),
 t = 5 ms anında ise yaklaşık **4,97 V** olur.
 
-**Soru:** R1'i 2 kΩ yaparsanız 1 ms anındaki gerilim ne olur? Konsola şunu
-yazıp (Enter) simülasyonu tekrarlayın:
+**Soru:** R1'i 2 kΩ yaparsanız 1 ms anındaki gerilim ne olur? Şemada R1'e
+tıklayın, sol alttaki **Özellikler** panelinde **Değer** kutusuna `2k` yazıp
+Enter'a basın ve simülasyonu tekrarlayın. Aynı işi konsoldan da yapabilirsiniz:
 
 ```
 schematic.set_value {"ref": "R1", "value": "2k"}
@@ -123,7 +125,32 @@ cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 2. Dalgalanmayı yaklaşık olarak V_tepe / (f · R · C) formülüyle hesaplayıp
    simülasyonla karşılaştırın.
 
-## 7. Komut konsolunu kullanmak
+## 7. Fareyle devre kurmak
+
+![Şema düzenleyici](../screenshots/desktop-tr-editor.png)
+
+| Ne yapmak istiyorsunuz? | Nasıl? |
+|---|---|
+| Parça eklemek | Üst araç çubuğundaki simgeye tıklayın; parça mevcut devrenin sağına yerleşir ve seçili olur |
+| Parçayı taşımak | Parçanın gövdesini sürükleyin (ızgaraya oturur) |
+| Kablo çekmek | Bir pinin üzerine gelin (mavi halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin |
+| Değer değiştirmek | Parçaya tıklayın, **Özellikler** panelinde `4.7k`, `100n`, `1m` gibi yazın |
+| Kaynağı sinüs/darbe yapmak | Kaynağa tıklayın, **Dalga biçimi** kutusundan **Sinüs** ya da **Darbe** seçin |
+| Silmek | Parçaya ya da kabloya tıklayıp **Delete** tuşuna basın (veya paneldeki **Sil** düğmesi) |
+| Geri almak | **Geri al** (↶) düğmesi; her işlem geri alınabilir |
+| Kaydetmek / açmak | **Kaydet…** / **Aç…** düğmeleri, dosya yolu yazılır (ör. `devre.json`) |
+
+**Alıştırma:** **Yeni** ile boş bir sayfa açın ve fareyle bir gerilim bölücü
+kurun: gerilim kaynağı (5 V), 4,7 kΩ ve 10 kΩ iki direnç, bir toprak. Kaynağın
++ ucunu (pin 1) R1'e, R1'i R2'ye, R2'yi ve kaynağın − ucunu toprağa bağlayın.
+**Çalışma noktası** düğmesine basın: düğüm gerilimleri şemada sarı etiketlerle
+gösterilir. Orta noktada yaklaşık **3,40 V** görmelisiniz.
+
+Her fare işlemi arka planda bir komut çalıştırır (`schematic.move_component`,
+`schematic.connect` ...); alttaki kayıt satırında hangi komutun çalıştığını
+görebilirsiniz.
+
+## 8. Komut konsolunu kullanmak
 
 Sağdaki konsola `komut {json}` biçiminde yazılır, Enter ile çalıştırılır:
 
@@ -148,10 +175,12 @@ GND1 ...) eklenme sırasına göre kendiliğinden verilir.
 açıklamalarıyla listelenir. Hatalı komutlarda hata türü Türkçe gösterilir
 (örneğin "geçersiz parametre"); ayrıntı metni şimdilik İngilizcedir.
 
-## 8. Bilinen sınırlamalar (bu sürüm)
+## 9. Bilinen sınırlamalar (bu sürüm)
 
-* Şema üzerinde fareyle kablo çekme henüz yok; bağlantılar komutla
-  (`schematic.connect`) yapılır.
+* Kablolar pinden pine L biçiminde çizilir; ara köşe noktası eklenemez.
+* Parçalar döndürülemez.
+* Dosya penceresi basit bir yol kutusudur (sistemin dosya seçicisi henüz yok);
+  tarayıcı sürümünde aç/kaydet yoktur.
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.
 * Diyot modeli yalnızca IS ve N parametrelerini destekler.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
