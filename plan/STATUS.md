@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-21 — round 3 (Turkish language support, student guide).
+Last updated: 2026-12-21 — round 4 (mouse editing: move, wire, inspector, open/save).
 
 | Unit | State | Owner | Notes |
 |------|-------|-------|-------|
@@ -11,14 +11,14 @@ Last updated: 2026-12-21 — round 3 (Turkish language support, student guide).
 | [mcu-vsm](units/mcu-vsm.md) | interfaces | — | traits, scheduler, Intel HEX, AVR NOP/RJMP only |
 | [pcb-geom](units/pcb-geom.md) | interfaces | — | symbols, stackup, trace DRC, ERC, Gerber traces |
 | [doc](units/doc.md) | slice | — | schematic model, nets, JSON format v1, history |
-| [engine](units/engine.md) | slice | — | 19 commands, schemas, undo/redo, batch, capture (schematic/scope/bode) |
+| [engine](units/engine.md) | slice | — | 21 commands, schemas, undo/redo, batch, capture (schematic/scope/bode) |
 | [mcp](units/mcp.md) | slice | — | 11 tools, sandbox; `run_script` unsupported |
-| [ui](units/ui.md) | slice | — | tree, schematic, scope, Bode, MCP status, console; EN/TR |
+| [ui](units/ui.md) | slice | — | tree, schematic, scope, Bode, MCP status, console; EN/TR; interactive editor + inspector |
 | [web](units/web.md) | compiles | — | wasm32 check passes; bundling not set up |
 
 ## Architecture decisions
 Defaults for the round-1 open questions are recorded with reasons and
-reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D9).
+reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D10).
 
 ## Docs for students
 [docs/tr/BASLANGIC.md](../docs/tr/BASLANGIC.md) — Turkish getting-started guide; its example scripts are regression-tested (`guide_example_scripts_run_and_match_the_guide`).

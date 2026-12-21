@@ -62,3 +62,17 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Engine error *details* stay English (they are also the MCP/agent contract);
   only the category is translated in the UI.
 * Reverse: swap the catalog backend for Fluent if plural rules become needed.
+
+## D10. Schematic editing UX (round 4)
+* Mouse gestures map 1:1 to engine commands (`schematic.move_component`,
+  `schematic.connect`, `schematic.disconnect`, `schematic.remove_component`,
+  `schematic.set_value`), so every edit is undoable and scriptable.
+* Wires stay pin-to-pin connections drawn as an L; the router picks the L
+  that crosses fewer part bodies. No stored wire geometry yet (keeps the
+  document format unchanged).
+* The view auto-fits and is frozen while dragging; zoom/pan later.
+* Files: a path prompt instead of a native dialog crate (avoids a large
+  dependency tree and portal/GTK runtime needs); desktop only.
+* Language and last file path are remembered with eframe's `persistence`
+  feature (RON in the platform data dir / browser localStorage);
+  `CIRCUITCRAFT_LANG` still wins.

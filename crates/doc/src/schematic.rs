@@ -168,6 +168,19 @@ pub struct Schematic {
     pub connections: Vec<Connection>,
 }
 
+/// Largest absolute schematic coordinate accepted (grid units).
+pub const MAX_COORD: f32 = 10_000.0;
+
+fn check_coord((x, y): (f32, f32)) -> Result<()> {
+    if x.is_finite() && y.is_finite() && x.abs() <= MAX_COORD && y.abs() <= MAX_COORD {
+        Ok(())
+    } else {
+        Err(DocError::Invalid(format!(
+            "position ({x}, {y}) must be finite and within ±{MAX_COORD}"
+        )))
+    }
+}
+
 fn valid_ident(s: &str) -> bool {
     !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -273,6 +286,31 @@ impl Schematic {
         Ok(c)
     }
 
+    /// Moves a component to `position` (schematic grid units). Coordinates
+    /// must be finite and within ±[`MAX_COORD`].
+    pub fn move_component(&mut self, reference: &str, position: (f32, f32)) -> Result<()> {
+        check_coord(position)?;
+        let c = self
+            .components
+            .get_mut(reference)
+            .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
+        c.position = position;
+        Ok(())
+    }
+
+    /// Removes every connection between pins `a` and `b` (either order).
+    /// Returns how many were removed; zero is an error.
+    pub fn disconnect(&mut self, a: &PinRef, b: &PinRef) -> Result<usize> {
+        let before = self.connections.len();
+        self.connections
+            .retain(|k| !((k.a == *a && k.b == *b) || (k.a == *b && k.b == *a)));
+        let removed = before - self.connections.len();
+        if removed == 0 {
+            return Err(DocError::NotFound(format!("connection {a} - {b}")));
+        }
+        Ok(removed)
+    }
+
     fn check_pin(&self, p: &PinRef) -> Result<()> {
         let c = self
             .components
@@ -292,6 +330,9 @@ impl Schematic {
     pub fn connect(&mut self, a: PinRef, b: PinRef, net: Option<String>) -> Result<()> {
         self.check_pin(&a)?;
         self.check_pin(&b)?;
+        if a == b {
+            return Err(DocError::Invalid(format!("cannot connect {a} to itself")));
+        }
         if let Some(n) = &net
             && !valid_ident(n)
         {
@@ -316,6 +357,7 @@ impl Schematic {
                     "component key {k:?} mismatches reference"
                 )));
             }
+            check_coord(c.position)?;
             for (name, v) in &c.params {
                 if !c.kind.param_names().contains(&name.as_str()) || !v.is_finite() {
                     return Err(DocError::Invalid(format!(

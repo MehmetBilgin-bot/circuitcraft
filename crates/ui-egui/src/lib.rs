@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+pub mod editor;
 pub mod icons;
 pub mod theme;
 

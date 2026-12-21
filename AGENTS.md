@@ -54,7 +54,7 @@ Code, comments, commit messages and technical docs are written in English.
 | 2 | `crates/doc` — document model, nets, history (no commands, no UI) | math, pcb-geom |
 | 3 | `crates/engine` — command registry, schemas, undo/redo, headless capture | layers 0–2 |
 | 4 | `crates/mcp` — JSON-RPC 2.0 MCP server | engine |
-| 5 | `crates/ui-egui` — egui + wgpu UI, theme tokens, code-drawn icons | engine, mcp, pcb-geom, i18n |
+| 5 | `crates/ui-egui` — egui + wgpu UI, theme tokens, code-drawn icons | engine, mcp, pcb-geom, doc (read-only model), math, i18n |
 | 6 | `apps/circuitcraft`, `apps/circuitcraft-web` | ui-egui |
 | 6 | `apps/circuitcraft-cli` | engine, mcp |
 

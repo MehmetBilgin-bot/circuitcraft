@@ -318,3 +318,85 @@ fn guide_example_scripts_run_and_match_the_guide() {
     assert!((db + 1.445).abs() < 0.01, "{db}");
     assert!((ph + 32.14).abs() < 0.05, "{ph}");
 }
+
+#[test]
+fn move_and_disconnect_are_undoable_and_validated() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    build_rc(&reg, &mut s);
+    reg.call(
+        &mut s,
+        "schematic.move_component",
+        &json!({ "ref": "R1", "x": 12.0, "y": -4.0 }),
+    )
+    .unwrap();
+    assert_eq!(s.doc.schematic.components["R1"].position, (12.0, -4.0));
+    reg.call(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_ne!(s.doc.schematic.components["R1"].position, (12.0, -4.0));
+
+    // Hostile coordinates are rejected by the schema or the model.
+    for bad in [
+        json!({ "ref": "R1", "x": 1e9, "y": 0 }),
+        json!({ "ref": "R1", "x": 0 }),
+        json!({ "ref": "Q7", "x": 0, "y": 0 }),
+    ] {
+        assert!(
+            reg.call(&mut s, "schematic.move_component", &bad).is_err(),
+            "{bad}"
+        );
+    }
+
+    let n = s.doc.schematic.connections.len();
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.disconnect",
+            &json!({ "a": "C1.1", "b": "R1.2" }),
+        )
+        .unwrap();
+    assert_eq!(out["removed"], 1);
+    assert_eq!(s.doc.schematic.connections.len(), n - 1);
+    assert!(
+        reg.call(
+            &mut s,
+            "schematic.disconnect",
+            &json!({ "a": "C1.1", "b": "R1.2" })
+        )
+        .is_err()
+    );
+    assert!(
+        reg.call(
+            &mut s,
+            "schematic.connect",
+            &json!({ "a": "R1.1", "b": "R1.1" })
+        )
+        .is_err()
+    );
+
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.add_component",
+            &json!({ "kind": "resistor", "value": "2k", "x": 3.0, "y": 4.0 }),
+        )
+        .unwrap();
+    let r = out["ref"].as_str().unwrap();
+    assert_eq!(s.doc.schematic.components[r].position, (3.0, 4.0));
+}
+
+#[test]
+fn documents_with_hostile_positions_are_rejected() {
+    let mut doc = cc_doc::Document::default();
+    doc.schematic
+        .add_component(
+            cc_doc::ComponentKind::Resistor,
+            None,
+            Some("1k".into()),
+            None,
+        )
+        .unwrap();
+    let mut text = serde_json::to_value(&doc).unwrap();
+    text["schematic"]["components"]["R1"]["position"] = json!([1e30, 0.0]);
+    let parsed: cc_doc::Document = serde_json::from_value(text).unwrap();
+    assert!(parsed.schematic.validate().is_err());
+}
