@@ -199,3 +199,29 @@ are reversible; anything that changes the product's goal goes to the owner.
   Reid 1986). About 8× faster than dense at 2 000 unknowns, 10 000 in 0.3 s.
 * Reversal / next: reuse the pivot order across Newton iterations and time
   steps (numeric refactor only) once large-circuit speed matters more.
+
+## D19. Initial conditions: `IC=`, `.ic` and `uic` (round 13)
+* Semantics follow the usual SPICE convention, checked against ngspice as a
+  black box (four goldens):
+  * without `uic` the transient starts from the operating point. `.ic`
+    nodes are held at their value while it is solved (a 1 MS conductance to
+    the value, the textbook "hold" method) and released at t = 0. Element
+    `IC=` is ignored.
+  * with `uic` there is no operating point. A capacitor starts at its `IC=`
+    voltage, else at the difference of its nodes' `.ic` values (an unset node
+    counts as 0 V), else at 0 V; an inductor at its `IC=` current, else 0 A.
+* The t = 0 solution under `uic` comes from one backward-Euler step of
+  1e-7·`tstep`, in which capacitors act as stiff voltage sources and
+  inductors as stiff current sources. That makes node voltages and the
+  capacitor currents the trapezoidal rule needs consistent with the given
+  state (they move by less than 1e-7 relative). `.ic` values double as the
+  Newton starting point, which helps diode circuits.
+* In the document, `ic` is a numeric parameter of capacitors (V) and
+  inductors (A); `sim.run_tran` takes `uic` (bool) and `ic` (net → volts).
+  The UI has a UIC checkbox in the simulation bar and an inspector field for
+  `ic`. Net `.ic` values live only in the command parameters: when a deck
+  with `uic` is imported they are folded into the `ic` of capacitors that
+  have no `IC=`, so the document reproduces the deck on its own.
+* Reversal / next: store net initial conditions in the document (as a net
+  property) if the UI needs them without `uic`; `.nodeset` (a starting guess
+  without holding) is not supported yet.

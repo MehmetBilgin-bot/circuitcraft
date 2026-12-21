@@ -1,0 +1,11 @@
+Capacitor charged to 5 V (IC=) discharging into a resistor (uic)
+* golden-tol: 1e-3
+* golden-ref-tmax: 2u
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* No source and no operating point: the transient starts from IC=5 V.
+* tol = 0.02 % of 5 V (the default reltol allows ~reltol·|v| of
+* interpolation error between our 20 us output points).
+C1 out 0 1u IC=5
+R1 out 0 1k
+.tran 20u 5m 0 20u uic
+.end

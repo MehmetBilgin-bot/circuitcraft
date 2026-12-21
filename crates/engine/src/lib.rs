@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 pub mod examples;
+/// Open-loop gain of an op-amp without a `gain` parameter.
+pub use convert::OPAMP_GAIN;
 pub use registry::{CommandSpec, Registry};
 
 #[derive(Debug, Clone, PartialEq, Error)]

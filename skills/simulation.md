@@ -4,10 +4,18 @@
   Returns `node_voltages` (by net name) and `branch_currents` (voltage
   sources and inductors; positive = current entering the `1` pin).
 * `sim.run_tran {"tstop": s, "tstep": s, "method": "trapezoidal"}` — transient
-  from the operating point. `tstep` is the maximum internal step; source
-  corners (pulse edges) are always hit exactly. Output is decimated to
-  `max_points` (default 2000); the full-resolution result stays in the session
-  for `probe_signals` and `screenshot`.
+  from the operating point. `tstep` is the output step and the largest
+  internal step; the error control adds smaller steps where signals bend
+  (`"reltol": 1e-5` for more accuracy, default 1e-3), and source corners
+  (pulse edges) are always hit exactly. Output is decimated to `max_points`
+  (default 2000); the full-resolution result stays in the session for
+  `probe_signals` and `screenshot`.
+* Initial conditions: `schematic.set_value {"ref": "C1", "params": {"ic": 5}}`
+  (capacitor volts; inductor amperes), then `sim.run_tran {"tstop": s,
+  "uic": true}` skips the operating point and starts from them (SPICE `uic`).
+  `"ic": {"out": 2}` sets net voltages (SPICE `.ic`): without `uic` they hold
+  the nets during the operating point, with `uic` they give capacitors that
+  have no `ic` their starting voltage. Without `uic`, component `ic` is ignored.
 * `sim.run_dc {"source": "V1", "start": 0, "stop": 5, "step": 0.1}` — DC
   sweep of one independent source.
 * `sim.run_ac {"fstart": 1, "fstop": 1e6, "sweep": "dec", "points": 20}` —

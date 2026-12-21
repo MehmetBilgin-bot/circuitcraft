@@ -7,7 +7,8 @@
 //! `E n+ n- nc+ nc- gain`, `G n+ n- nc+ nc- gm`, `F n+ n- vctrl gain`,
 //! `H n+ n- vctrl r`, `DC`, `PULSE(...)`, `SIN(...)` sources,
 //! `.op`, `.tran tstep tstop [tstart [tmax]]`, `.dc src start stop step`,
-//! `.options reltol=<value>` (transient step-control tolerance),
+//! `.options reltol=<value>` (transient step-control tolerance), `IC=` on
+//! capacitors and inductors, `.ic v(node)=value ...` and `.tran ... uic`,
 //! `.control ... .endc` (skipped), `.end`.
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
@@ -93,6 +94,7 @@ pub fn parse(text: &str) -> Result<Netlist> {
     let mut circuit = Circuit::new();
     let mut analyses = Vec::new();
     let mut reltol: Option<f64> = None;
+    let mut node_ic: BTreeMap<String, f64> = BTreeMap::new();
     let mut in_control = false;
     for (ln, card) in cards {
         let lower = card.to_ascii_lowercase();
@@ -117,6 +119,7 @@ pub fn parse(text: &str) -> Result<Netlist> {
                 ".dc" => analyses.push(Directive::Dc(parse_dc(ln, &tokens)?)),
                 ".ac" => analyses.push(Directive::Ac(parse_ac(ln, &tokens)?)),
                 ".model" => {}
+                ".ic" => parse_ic(ln, &lower, &mut node_ic)?,
                 ".options" | ".option" | ".opt" => {
                     if let Some(r) = parse_options(ln, &tokens)? {
                         reltol = Some(r);
@@ -132,16 +135,21 @@ pub fn parse(text: &str) -> Result<Netlist> {
         };
         let rest = tokens.get(3..).unwrap_or(&[]);
         let mut ac = None;
+        let mut ic = None;
         let kind = match name.chars().next() {
             Some('r') => ElementKind::Resistor {
                 ohms: single_value(ln, rest)?,
             },
-            Some('c') => ElementKind::Capacitor {
-                farads: single_value(ln, rest)?,
-            },
-            Some('l') => ElementKind::Inductor {
-                henries: single_value(ln, rest)?,
-            },
+            Some('c') => {
+                let (v, i) = value_with_ic(ln, rest)?;
+                ic = i;
+                ElementKind::Capacitor { farads: v }
+            }
+            Some('l') => {
+                let (v, i) = value_with_ic(ln, rest)?;
+                ic = i;
+                ElementKind::Inductor { henries: v }
+            }
             Some('v') | Some('i') => {
                 let (wave, excitation) = parse_source(ln, rest)?;
                 ac = excitation;
@@ -218,13 +226,19 @@ pub fn parse(text: &str) -> Result<Netlist> {
                 .set_ac(name, mag, phase)
                 .map_err(|e| perr(ln, e.to_string()))?;
         }
+        if let Some(v) = ic {
+            circuit
+                .set_ic(name, v)
+                .map_err(|e| perr(ln, e.to_string()))?;
+        }
     }
-    // `.options` applies to every analysis, wherever the card stands.
-    if reltol.is_some() {
-        for a in &mut analyses {
-            if let Directive::Tran(t) = a {
+    // `.options` and `.ic` apply to every transient, wherever they stand.
+    for a in &mut analyses {
+        if let Directive::Tran(t) = a {
+            if reltol.is_some() {
                 t.reltol = reltol;
             }
+            t.ic.clone_from(&node_ic);
         }
     }
     Ok(Netlist {
@@ -265,6 +279,58 @@ fn parse_options(ln: usize, tokens: &[String]) -> Result<Option<f64>> {
 
 fn value(ln: usize, tok: &str) -> Result<f64> {
     parse_si(tok).map_err(|e| perr(ln, e.to_string()))
+}
+
+/// `value [IC=x]` of a capacitor or inductor card.
+fn value_with_ic(ln: usize, rest: &[String]) -> Result<(f64, Option<f64>)> {
+    let Some((first, extra)) = rest.split_first() else {
+        return Err(perr(ln, "missing value"));
+    };
+    let v = value(ln, first)?;
+    let joined = extra.join("").replace(' ', "");
+    if joined.is_empty() {
+        return Ok((v, None));
+    }
+    match joined.strip_prefix("ic=") {
+        Some(x) => Ok((v, Some(value(ln, x)?))),
+        None => Err(perr(ln, "not yet supported: element model parameters")),
+    }
+}
+
+/// `.ic v(node)=value ...` (whitespace around `(`, `)` and `=` allowed).
+fn parse_ic(ln: usize, lower: &str, out: &mut BTreeMap<String, f64>) -> Result<()> {
+    // Drop whitespace next to `(`, `)` and `=` so each entry is one word
+    // (the space after `)` separates entries and stays).
+    let mut squeezed = lower.get(3..).unwrap_or("").to_owned();
+    loop {
+        let next = squeezed
+            .replace(" =", "=")
+            .replace("= ", "=")
+            .replace(" (", "(")
+            .replace("( ", "(")
+            .replace(" )", ")");
+        if next == squeezed {
+            break;
+        }
+        squeezed = next;
+    }
+    for item in squeezed.split_whitespace() {
+        let parsed = item
+            .strip_prefix("v(")
+            .and_then(|r| r.split_once(")="))
+            .filter(|(node, _)| !node.is_empty() && !node.contains(['(', ')', '=']));
+        let Some((node, v)) = parsed else {
+            return Err(perr(
+                ln,
+                format!("not yet supported: .ic entry {item:?} (use v(node)=value)"),
+            ));
+        };
+        if node.contains(',') {
+            return Err(perr(ln, "not yet supported: differential .ic"));
+        }
+        out.insert(node.to_owned(), value(ln, v)?);
+    }
+    Ok(())
 }
 
 fn single_value(ln: usize, rest: &[String]) -> Result<f64> {
@@ -433,7 +499,14 @@ fn parse_ac(ln: usize, t: &[String]) -> Result<AcSpec> {
 }
 
 fn parse_tran(ln: usize, t: &[String]) -> Result<TranSpec> {
-    let v = values(ln, t.get(1..).unwrap_or(&[]), 2, 4, ".tran")?;
+    let args = t.get(1..).unwrap_or(&[]);
+    let uic = args.last().is_some_and(|a| a == "uic");
+    let args = if uic {
+        args.get(..args.len() - 1).unwrap_or(&[])
+    } else {
+        args
+    };
+    let v = values(ln, args, 2, 4, ".tran")?;
     let (tstep, tstop) = (
         v.first().copied().unwrap_or(0.0),
         v.get(1).copied().unwrap_or(0.0),
@@ -447,7 +520,8 @@ fn parse_tran(ln: usize, t: &[String]) -> Result<TranSpec> {
         tstep,
         tstop,
         method: IntegrationMethod::Trapezoidal,
-        reltol: None,
+        uic,
+        ..Default::default()
     })
 }
 
@@ -514,6 +588,37 @@ mod tests {
         .unwrap();
         assert_eq!(n.circuit.element("v1").unwrap().ac.unwrap().phase_deg, 90.0);
         assert!(matches!(n.analyses[0], Directive::Ac(_)));
+    }
+
+    #[test]
+    fn initial_conditions_parse_and_round_trip() {
+        let n = parse(
+            "t\nV1 in 0 5\nR1 in out 1k\nC1 out 0 1u IC=2\nL1 out x 1m ic = 1m\nR2 x 0 10\n\
+             .ic v(out)=2 V( x ) = 0.5\n.tran 10u 2m 0 10u UIC\n",
+        )
+        .unwrap();
+        assert_eq!(n.circuit.element("c1").unwrap().ic, Some(2.0));
+        assert_eq!(n.circuit.element("l1").unwrap().ic, Some(1e-3));
+        let Directive::Tran(t) = &n.analyses[0] else {
+            panic!("no .tran");
+        };
+        assert!(t.uic);
+        assert_eq!(t.ic.get("out"), Some(&2.0));
+        assert_eq!(t.ic.get("x"), Some(&0.5));
+        let again = parse(&write("t", &n.circuit, &n.analyses)).unwrap();
+        assert_eq!(again.analyses, n.analyses);
+        assert_eq!(again.circuit, n.circuit);
+        for bad in [
+            "t\nC1 a 0 1u IC\n",
+            "t\nC1 a 0 1u TC=2\n",
+            "t\nR1 a 0 1k IC=1\n",
+            "t\nC1 a 0 1u\n.ic v(a,b)=1\n",
+            "t\nC1 a 0 1u\n.ic i(a)=1\n",
+            "t\nC1 a 0 1u\n.ic v(a)\n",
+            "t\nC1 a 0 1u\n.ic v(a)=x\n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?} should be rejected");
+        }
     }
 
     #[test]
@@ -589,8 +694,14 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
         let ctrl_name = |c: &str| names.get(c).cloned().unwrap_or_else(|| c.to_owned());
         let body = match &e.kind {
             ElementKind::Resistor { ohms } => format!("{ohms:e}"),
-            ElementKind::Capacitor { farads } => format!("{farads:e}"),
-            ElementKind::Inductor { henries } => format!("{henries:e}"),
+            ElementKind::Capacitor { farads } => match e.ic {
+                Some(ic) => format!("{farads:e} IC={ic:e}"),
+                None => format!("{farads:e}"),
+            },
+            ElementKind::Inductor { henries } => match e.ic {
+                Some(ic) => format!("{henries:e} IC={ic:e}"),
+                None => format!("{henries:e}"),
+            },
             ElementKind::VoltageSource { wave } | ElementKind::CurrentSource { wave } => {
                 let mut b = match *wave {
                     Waveform::Dc { value } => format!("DC {value:e}"),
@@ -639,10 +750,28 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
     }) {
         let _ = writeln!(out, ".options reltol={r:e}");
     }
+    if let Some(ic) = analyses.iter().find_map(|a| match a {
+        Directive::Tran(t) if !t.ic.is_empty() => Some(&t.ic),
+        _ => None,
+    }) {
+        let items: Vec<String> = ic.iter().map(|(n, v)| format!("v({n})={v:e}")).collect();
+        let _ = writeln!(out, ".ic {}", items.join(" "));
+    }
     for a in analyses {
         let _ = match a {
             Directive::Op => writeln!(out, ".op"),
-            Directive::Tran(t) => writeln!(out, ".tran {:e} {:e}", t.tstep, t.tstop),
+            Directive::Tran(t) => writeln!(
+                out,
+                ".tran {:e} {:e}{}",
+                t.tstep,
+                t.tstop,
+                if t.uic {
+                    // tstart 0 and tmax = tstep, so `uic` lands in its slot.
+                    format!(" 0 {:e} uic", t.tstep)
+                } else {
+                    String::new()
+                }
+            ),
             Directive::Dc(d) => writeln!(
                 out,
                 ".dc {} {:e} {:e} {:e}",

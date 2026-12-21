@@ -192,6 +192,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Örnek | Açılınca çalışan analiz | Bakılacak yer |
 |---|---|---|
 | RC alçak geçiren süzgeç | Geçici durum, 5 ms | Osiloskop |
+| Dolu kondansatörün boşalması | Geçici durum (UIC), 5 ms | Osiloskop |
 | Gerilim bölücü | Çalışma noktası | Şema (sarı etiketler) |
 | Yarım dalga doğrultucu | Geçici durum, 40 ms | Osiloskop |
 | Seri RLC salınımı | Geçici durum, 1 ms | Osiloskop |
@@ -267,6 +268,52 @@ Op-amp modeli sonlu kazançlı ideal bir yükselteçtir: besleme sınırı, bant
 genişliği ve eğim hızı (slew rate) henüz modellenmez. Parça kütüphanesinin
 **Bağımlı kaynaklar** grubunda gerilim kontrollü gerilim kaynağı (E) ve akım
 kaynağı (G) da bulunur.
+
+### Alıştırma 7: Dolu kondansatörün boşalması (başlangıç koşulu)
+
+**Örnekler → Dolu kondansatörün boşalması** devresini açın: **C1 = 1 µF**,
+**R1 = 1 kΩ** ve hiç kaynak yok. C1 seçiliyken Özellikler panelinde
+**Başlangıç gerilimi (V, UIC) = 5** yazar. Simülasyon çubuğunda **UIC**
+kutusu işaretlidir.
+
+Normalde geçici analiz önce çalışma noktasını (DC çözümü) bulur. Bu devrede
+kaynak olmadığı için çalışma noktasında her yer 0 V'tur. **UIC** (use initial
+conditions, başlangıç koşullarını kullan) işaretliyken çalışma noktası
+atlanır; kondansatör 5 V ile, bobinler de **Başlangıç akımı (A, UIC)**
+değeriyle başlar.
+
+![Kondansatörün boşalması](../screenshots/desktop-tr-uic-discharge.png)
+
+**Beklenen sonuç:** v(out) = 5 · e^(−t/τ), zaman sabiti τ = R·C = **1 ms**.
+
+| t | v(out) |
+|---|---|
+| 0 | 5,000 V |
+| 1 ms | 1,839 V |
+| 2 ms | 0,677 V |
+| 5 ms | 0,034 V |
+
+**Sorular:**
+
+1. **UIC** kutusunu kaldırıp ▶ ile yeniden çalıştırın. Neden düz bir 0 V
+   çizgisi görürsünüz?
+2. R1'i 2 kΩ yapın. Yeni τ değerini hesaplayın ve gerilimin 1,84 V'a indiği
+   anı imleçle ölçün.
+3. Kütüphaneden bir bobin (10 mH) ve ona paralel bir direnç (10 Ω) kurun.
+   Bobinin başlangıç akımını 0,1 A yapın ve **UIC** ile çalıştırın. Akım
+   hangi zaman sabitiyle sönümlenir? (τ = L/R)
+
+Konsoldan aynı işler:
+
+```
+schematic.set_value {"ref": "C1", "params": {"ic": 5}}
+sim.run_tran {"tstop": 0.005, "uic": true}
+```
+
+Düğüm gerilimleri için SPICE'taki `.ic` karşılığı `ic` parametresidir:
+`sim.run_tran {"tstop": 0.005, "ic": {"out": 2}}`. UIC olmadan bu değerler
+çalışma noktası hesaplanırken düğümü sabit tutar ve t = 0'da serbest bırakır.
+UIC ile ise kendi başlangıç gerilimi verilmemiş kondansatörlere uygulanır.
 
 ## 8. Fareyle devre kurmak
 
@@ -379,7 +426,8 @@ document.export_spice {}
 ```
 
 Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G (F ve H yalnızca
-netlist simülasyonunda) ve `.options reltol=...`. Alt devreler (`.subckt`) ve
+netlist simülasyonunda), kondansatör ve bobinde `IC=...`, `.ic v(düğüm)=...`,
+`.tran ... uic` ve `.options reltol=...`. Alt devreler (`.subckt`) ve
 transistör modelleri henüz yoktur.
 
 ### Zaman adımı ve doğruluk
