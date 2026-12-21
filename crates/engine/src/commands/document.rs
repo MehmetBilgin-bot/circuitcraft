@@ -64,6 +64,31 @@ pub fn specs() -> Vec<CommandSpec> {
             handler: open,
         },
         CommandSpec {
+            id: "document.export",
+            category: "document",
+            summary: "Return the document as CircuitCraft JSON text (no file access; used by the browser download).",
+            mutates: false,
+            input_schema: no_params(),
+            output_schema: json!({
+                "type": "object",
+                "properties": { "json": { "type": "string" }, "bytes": { "type": "integer" } }
+            }),
+            handler: export,
+        },
+        CommandSpec {
+            id: "document.import",
+            category: "document",
+            summary: "Replace the document with CircuitCraft JSON text (undoable; used by the browser upload).",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["json"],
+                "properties": { "json": { "type": "string", "maxLength": cc_doc::MAX_DOC_BYTES } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object" }),
+            handler: import,
+        },
+        CommandSpec {
             id: "edit.undo",
             category: "edit",
             summary: "Undo the last document change.",
@@ -134,6 +159,17 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let text =
         std::fs::read_to_string(path).map_err(|e| EngineError::Io(format!("{path}: {e}")))?;
     s.doc = Document::from_json(&text)?;
+    Ok(json!({ "title": s.doc.title, "components": s.doc.schematic.components.len() }))
+}
+
+fn export(s: &mut Session, _p: &Value) -> Result<Value> {
+    let text = s.doc.to_json()?;
+    Ok(json!({ "bytes": text.len(), "json": text }))
+}
+
+fn import(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = str_param(p, "json")?;
+    s.doc = Document::from_json(text)?;
     Ok(json!({ "title": s.doc.title, "components": s.doc.schematic.components.len() }))
 }
 

@@ -597,3 +597,34 @@ fn examples_match_ngspice_goldens() {
         }
     }
 }
+
+#[test]
+fn export_import_round_trip_without_files() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    build_rc(&reg, &mut s);
+    let out = reg.call(&mut s, "document.export", &json!({})).unwrap();
+    let text = out["json"].as_str().unwrap().to_owned();
+    assert_eq!(out["bytes"].as_u64().unwrap() as usize, text.len());
+    let before = s.doc.clone();
+
+    reg.call(&mut s, "document.new", &json!({})).unwrap();
+    let out = reg
+        .call(&mut s, "document.import", &json!({ "json": text }))
+        .unwrap();
+    assert_eq!(out["components"], json!(before.schematic.components.len()));
+    assert_eq!(s.doc, before);
+
+    // Hostile text is rejected and leaves the document untouched.
+    for bad in ["", "{", "[1,2,3]", "{\"schematic\": 5}"] {
+        assert!(
+            reg.call(&mut s, "document.import", &json!({ "json": bad }))
+                .is_err(),
+            "{bad:?} accepted"
+        );
+    }
+    assert_eq!(s.doc, before);
+    // Import is undoable.
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    assert_ne!(s.doc, before);
+}
