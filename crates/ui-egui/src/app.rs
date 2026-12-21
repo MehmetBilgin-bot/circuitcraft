@@ -134,6 +134,16 @@ fn wave_fields(w: &mut SourceWave) -> Vec<(&'static str, &mut f64)> {
     }
 }
 
+/// Where a component's label goes: right of a vertical symbol, below a
+/// horizontal one.
+fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16) -> Pos2 {
+    if rotation.is_multiple_of(180) {
+        view.to_screen(cx + 2.0, cy)
+    } else {
+        view.to_screen(cx - 1.5, cy + 2.0)
+    }
+}
+
 /// Numeric field shown and typed in engineering notation (`4.7k`, `1n`).
 fn si_drag(ui: &mut egui::Ui, v: &mut f64) -> egui::Response {
     let speed = (v.abs() * 0.005).max(1e-12);
@@ -167,6 +177,8 @@ pub struct CircuitCraftApp {
     drag: Drag,
     /// View transform kept fixed while a drag is in progress.
     frozen_view: Option<View>,
+    /// View chosen by zooming/panning; `None` means auto-fit.
+    user_view: Option<View>,
     edit: EditBuffer,
     /// Open/save window, when shown.
     file_dialog: Option<FileMode>,
@@ -226,6 +238,7 @@ impl CircuitCraftApp {
             selection: None,
             drag: Drag::None,
             frozen_view: None,
+            user_view: None,
             edit: EditBuffer::default(),
             file_dialog: None,
             file_path,
@@ -381,9 +394,26 @@ impl CircuitCraftApp {
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, DARK.bg_canvas);
-        let view = self
-            .frozen_view
+        let mut view = self
+            .user_view
+            .or(self.frozen_view)
             .unwrap_or_else(|| View::fit(rect, &self.session.doc.schematic));
+        // Zoom (wheel / pinch) around the pointer, pan with the right or
+        // middle button. Any of these switches off auto-fit until "Fit".
+        if let Some(at) = resp.hover_pos() {
+            let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+            let factor = pinch * (scroll * 0.002).exp();
+            if (factor - 1.0).abs() > 1e-4 {
+                view = view.zoomed(at, factor);
+                self.user_view = Some(view);
+            }
+        }
+        if resp.dragged_by(egui::PointerButton::Secondary)
+            || resp.dragged_by(egui::PointerButton::Middle)
+        {
+            view.origin += resp.drag_delta();
+            self.user_view = Some(view);
+        }
         // Grid dots on whole grid units (or every 5 when zoomed out).
         let step = if view.scale < 8.0 { 5.0 } else { 1.0 };
         let (x0, y0) = view.to_world(rect.min);
@@ -404,7 +434,7 @@ impl CircuitCraftApp {
         // --- interaction (all edits become engine commands) ---
         // Hit-test where the button went down: egui reports the drag only
         // after the pointer has already moved past its threshold.
-        if resp.drag_started()
+        if resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(at) = ui
                 .input(|i| i.pointer.press_origin())
                 .or(resp.interact_pointer_pos())
@@ -429,7 +459,7 @@ impl CircuitCraftApp {
             self.drag = Drag::None;
             self.frozen_view = None;
         }
-        if resp.drag_stopped() {
+        if resp.drag_stopped_by(egui::PointerButton::Primary) {
             let drag = std::mem::replace(&mut self.drag, Drag::None);
             self.frozen_view = None;
             match (drag, pointer) {
@@ -475,6 +505,12 @@ impl CircuitCraftApp {
         }
         if resp.hovered() && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
             self.delete_selection();
+        }
+        if resp.hovered()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::R))
+        {
+            self.rotate_selection();
         }
 
         // --- drawing ---
@@ -525,8 +561,16 @@ impl CircuitCraftApp {
                 p.circle_filled(a, 2.5, DARK.wire);
                 p.circle_filled(b, 2.5, DARK.wire);
                 if let Some(n) = &conn.net {
+                    // Label the longer segment of the routed wire, at its middle.
+                    let [s0, s1] = editor::wire_screen(sch, &view, wa, wb);
+                    let seg = if s0.0.distance(s0.1) >= s1.0.distance(s1.1) {
+                        s0
+                    } else {
+                        s1
+                    };
+                    let mid = pos2((seg.0.x + seg.1.x) * 0.5, (seg.0.y + seg.1.y) * 0.5);
                     p.text(
-                        pos2((a.x + b.x) * 0.5, a.y - 4.0),
+                        mid - vec2(0.0, 4.0),
                         Align2::CENTER_BOTTOM,
                         n,
                         FontId::monospace(12.0),
@@ -540,13 +584,17 @@ impl CircuitCraftApp {
                 continue;
             };
             let (cx, cy) = pos_of(c);
+            let rot = c.rotation;
             let selected =
                 matches!(&self.selection, Some(Selection::Component(r)) if *r == c.reference);
             let ink = Stroke::new(
                 if selected { 2.6 } else { 1.8 },
                 if selected { DARK.accent } else { DARK.ink },
             );
-            let to = |x: f32, y: f32| view.to_screen(cx + x, cy + y);
+            let to = |x: f32, y: f32| {
+                let (rx, ry) = cc_doc::rotate_local((x, y), rot);
+                view.to_screen(cx + rx, cy + ry)
+            };
             for shape in &sym.shapes {
                 match shape {
                     SymShape::Polyline(pts) => {
@@ -567,7 +615,7 @@ impl CircuitCraftApp {
             }
             let label = format!("{} {}", c.reference, c.value.as_deref().unwrap_or(""));
             p.text(
-                to(2.0, 0.0),
+                label_at(view, (cx, cy), rot),
                 Align2::LEFT_CENTER,
                 label.trim(),
                 FontId::monospace(12.0),
@@ -582,7 +630,7 @@ impl CircuitCraftApp {
                     continue;
                 };
                 if let Some(at) = pin_screen(first) {
-                    let text = format!("{} = {}V", net.name, format_si(*v));
+                    let text = format!("{} = {}", net.name, si_unit(*v, "V"));
                     let galley = p.layout_no_wrap(text, FontId::monospace(12.0), DARK.bg_canvas);
                     let r = Rect::from_min_size(at + vec2(6.0, 6.0), galley.size()).expand(3.0);
                     p.rect_filled(r, 3.0, DARK.warn);
@@ -612,6 +660,15 @@ impl CircuitCraftApp {
                 }
             }
         }
+        let fit = Rect::from_min_size(rect.right_top() + vec2(-80.0, 8.0), vec2(72.0, 22.0));
+        if ui
+            .put(fit, egui::Button::new(self.t("view.fit")))
+            .on_hover_text(self.t("view.fit_hint"))
+            .clicked()
+        {
+            self.user_view = None;
+        }
+        let p = ui.painter_at(rect);
         p.text(
             rect.left_bottom() + vec2(8.0, -6.0),
             Align2::LEFT_BOTTOM,
@@ -674,6 +731,13 @@ impl CircuitCraftApp {
         }
         if cancel || !open {
             self.file_dialog = None;
+        }
+    }
+
+    fn rotate_selection(&mut self) {
+        if let Some(Selection::Component(r)) = &self.selection {
+            let r = r.clone();
+            self.exec("schematic.rotate_component", json!({ "ref": r }));
         }
     }
 
@@ -827,9 +891,14 @@ impl CircuitCraftApp {
                     ui.label(format!("({}, {})", c.position.0 + 0.0, c.position.1 + 0.0));
                     ui.end_row();
                 });
-                if ui.button(self.t("inspector.delete")).clicked() {
-                    self.delete_selection();
-                }
+                ui.horizontal(|ui| {
+                    if ui.button(self.t("tool.rotate")).clicked() {
+                        self.rotate_selection();
+                    }
+                    if ui.button(self.t("inspector.delete")).clicked() {
+                        self.delete_selection();
+                    }
+                });
             }
         }
     }
@@ -843,24 +912,11 @@ impl CircuitCraftApp {
                     .filter(|(k, _)| k.starts_with("v("))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
-                let t_end = tran.time.last().copied().unwrap_or(0.0);
-                plot_xy(
-                    ui,
-                    "",
-                    &tran.time,
-                    &series,
-                    "V",
-                    (String::from("0"), format!("{:.3} ms", t_end * 1e3)),
-                );
+                plot_xy(ui, "", &tran.time, &series, "V", &|t| si_unit(t, "s"));
             }
-            None => plot_xy(
-                ui,
-                &self.t("plot.no_results"),
-                &[],
-                &[],
-                "",
-                (String::new(), String::new()),
-            ),
+            None => plot_xy(ui, &self.t("plot.no_results"), &[], &[], "", &|_| {
+                String::new()
+            }),
         }
     }
 
@@ -882,24 +938,13 @@ impl CircuitCraftApp {
                         )
                     })
                     .collect();
-                let f = |v: Option<&f64>| v.map_or(String::new(), |f| format!("{f:.3e} Hz"));
-                plot_xy(
-                    ui,
-                    "",
-                    &xs,
-                    &series,
-                    "dB",
-                    (f(ac.freq.first()), f(ac.freq.last())),
-                );
+                plot_xy(ui, "", &xs, &series, "dB", &|x| {
+                    si_unit(10f64.powf(x), "Hz")
+                });
             }
-            None => plot_xy(
-                ui,
-                &self.t("plot.no_results"),
-                &[],
-                &[],
-                "",
-                (String::new(), String::new()),
-            ),
+            None => plot_xy(ui, &self.t("plot.no_results"), &[], &[], "", &|_| {
+                String::new()
+            }),
         }
     }
 
@@ -1077,12 +1122,12 @@ impl eframe::App for CircuitCraftApp {
                         let mut lines: Vec<String> = op
                             .node_voltages
                             .iter()
-                            .map(|(n, v)| format!("v({n}) = {}V", format_si(*v)))
+                            .map(|(n, v)| format!("v({n}) = {}", si_unit(*v, "V")))
                             .collect();
                         lines.extend(
                             op.branch_currents
                                 .iter()
-                                .map(|(n, i)| format!("i({n}) = {}A", format_si(*i))),
+                                .map(|(n, i)| format!("i({n}) = {}", si_unit(*i, "A"))),
                         );
                         self.log.push(LogLine {
                             ok: true,
@@ -1250,15 +1295,47 @@ impl eframe::App for CircuitCraftApp {
 
 /// Draws an auto-scaled line plot of `series` over `xs` with axis labels
 /// `x_labels` (left, right) and unit `y_unit`.
+/// `v` in engineering notation with a space before prefix and unit:
+/// `si_unit(0.00316, "V")` → `"3.16 mV"`.
+fn si_unit(v: f64, unit: &str) -> String {
+    let s = format_si(v);
+    let split = s
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| c.is_alphabetic())
+        .last()
+        .map_or(s.len(), |(i, _)| i);
+    let (num, prefix) = s.split_at(split);
+    format!("{num} {prefix}{unit}")
+}
+
+/// Index of the sample in `xs` (sorted ascending) closest to `x`.
+fn nearest_index(xs: &[f64], x: f64) -> Option<usize> {
+    if xs.is_empty() || !x.is_finite() {
+        return None;
+    }
+    let i = xs.partition_point(|v| *v < x);
+    let candidates = [i.checked_sub(1), Some(i)];
+    candidates
+        .into_iter()
+        .flatten()
+        .filter_map(|k| xs.get(k).map(|v| (k, (v - x).abs())))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(k, _)| k)
+}
+
+/// Draws an auto-scaled line plot of `series` over `xs`. `x_fmt` formats an
+/// x value for the axis ends and the hover cursor, which reads every series
+/// at the nearest sample.
 fn plot_xy(
     ui: &mut egui::Ui,
     empty_msg: &str,
     xs: &[f64],
     series: &[(String, Vec<f64>)],
     y_unit: &str,
-    x_labels: (String, String),
+    x_fmt: &dyn Fn(f64) -> String,
 ) {
-    let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, DARK.bg_canvas);
     let plot = rect.shrink2(vec2(76.0, 24.0));
@@ -1300,13 +1377,14 @@ fn plot_xy(
             plot.bottom() - plot.height() * ((v - lo) / (hi - lo)) as f32,
         )
     };
+    let color = |i: usize| {
+        DARK.traces
+            .get(i % DARK.traces.len().max(1))
+            .copied()
+            .unwrap_or(DARK.ink)
+    };
     let stride = (xs.len() / (plot.width().max(1.0) as usize * 2)).max(1);
     for (i, (name, v)) in series.iter().enumerate() {
-        let c = DARK
-            .traces
-            .get(i % DARK.traces.len())
-            .copied()
-            .unwrap_or(DARK.ink);
         let pts: Vec<Pos2> = xs
             .iter()
             .zip(v.iter())
@@ -1314,49 +1392,108 @@ fn plot_xy(
             .filter(|(_, y)| y.is_finite())
             .map(|(x, y)| map(*x, *y))
             .collect();
-        p.add(egui::Shape::line(pts, Stroke::new(1.8, c)));
+        p.add(egui::Shape::line(pts, Stroke::new(1.8, color(i))));
         p.text(
             pos2(plot.right() - 4.0, plot.top() + 4.0 + 16.0 * i as f32),
             Align2::RIGHT_TOP,
             name.as_str(),
             FontId::monospace(12.0),
-            c,
+            color(i),
         );
     }
     let axis = FontId::monospace(11.0);
     p.text(
         pos2(plot.left() - 4.0, plot.top()),
         Align2::RIGHT_TOP,
-        format!("{hi:.2} {y_unit}"),
+        si_unit(hi, y_unit),
         axis.clone(),
         DARK.ink,
     );
     p.text(
         pos2(plot.left() - 4.0, plot.bottom()),
         Align2::RIGHT_BOTTOM,
-        format!("{lo:.2} {y_unit}"),
+        si_unit(lo, y_unit),
         axis.clone(),
         DARK.ink,
     );
     p.text(
         pos2(plot.left(), plot.bottom() + 4.0),
         Align2::LEFT_TOP,
-        x_labels.0,
+        x_fmt(x0),
         axis.clone(),
         DARK.ink,
     );
     p.text(
         pos2(plot.right(), plot.bottom() + 4.0),
         Align2::RIGHT_TOP,
-        x_labels.1,
+        x_fmt(x1),
         axis,
         DARK.ink,
     );
+    // Hover cursor: vertical line, a dot on every trace and a value box.
+    if let Some(at) = resp.hover_pos().filter(|at| plot.contains(*at)) {
+        let x = x0 + span * f64::from((at.x - plot.left()) / plot.width().max(1.0));
+        if let Some(i) = nearest_index(xs, x)
+            && let Some(xi) = xs.get(i).copied()
+        {
+            let cx = map(xi, lo).x;
+            p.line_segment(
+                [pos2(cx, plot.top()), pos2(cx, plot.bottom())],
+                Stroke::new(1.0, DARK.warn),
+            );
+            let mut lines = vec![(x_fmt(xi), DARK.warn)];
+            for (k, (name, v)) in series.iter().enumerate() {
+                if let Some(y) = v.get(i).copied().filter(|y| y.is_finite()) {
+                    p.circle_filled(map(xi, y), 3.5, color(k));
+                    lines.push((format!("{name} = {}", si_unit(y, y_unit)), color(k)));
+                }
+            }
+            let font = FontId::monospace(12.0);
+            let w = lines
+                .iter()
+                .map(|(t, _)| t.chars().count() as f32 * 7.5)
+                .fold(0.0, f32::max)
+                + 12.0;
+            let h = lines.len() as f32 * 16.0 + 8.0;
+            let left = if cx + 12.0 + w < plot.right() {
+                cx + 12.0
+            } else {
+                cx - 12.0 - w
+            };
+            let r = Rect::from_min_size(pos2(left, plot.top() + 8.0), vec2(w, h));
+            p.rect_filled(r, 4.0, DARK.bg_panel);
+            for (k, (t, c)) in lines.into_iter().enumerate() {
+                p.text(
+                    r.min + vec2(6.0, 4.0 + 16.0 * k as f32),
+                    Align2::LEFT_TOP,
+                    t,
+                    font.clone(),
+                    c,
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{default_wave, wave_fields};
+    use super::{default_wave, nearest_index, si_unit, wave_fields};
+
+    #[test]
+    fn readouts_are_formatted_and_sampled_correctly() {
+        assert_eq!(si_unit(5.0, "V"), "5 V");
+        assert_eq!(si_unit(0.00316, "V"), "3.16 mV");
+        assert_eq!(si_unit(-1e-11, "A"), "-10 pA");
+        assert_eq!(si_unit(1590.0, "Hz"), "1.59 kHz");
+        assert_eq!(si_unit(0.0, "V"), "0 V");
+        let xs = [0.0, 1.0, 2.0, 4.0];
+        assert_eq!(nearest_index(&xs, -3.0), Some(0));
+        assert_eq!(nearest_index(&xs, 1.4), Some(1));
+        assert_eq!(nearest_index(&xs, 3.1), Some(3));
+        assert_eq!(nearest_index(&xs, 99.0), Some(3));
+        assert_eq!(nearest_index(&[], 1.0), None);
+        assert_eq!(nearest_index(&xs, f64::NAN), None);
+    }
     use cc_i18n::{Catalog, Lang};
 
     /// Every `t("key")` / `tf("key", …)` literal used by the UI must exist in

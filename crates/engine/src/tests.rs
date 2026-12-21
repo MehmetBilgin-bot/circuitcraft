@@ -400,3 +400,64 @@ fn documents_with_hostile_positions_are_rejected() {
     let parsed: cc_doc::Document = serde_json::from_value(text).unwrap();
     assert!(parsed.schematic.validate().is_err());
 }
+
+#[test]
+fn rotation_moves_pins_and_round_trips() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    build_rc(&reg, &mut s);
+    let pin = |s: &Session| {
+        let c = &s.doc.schematic.components["R1"];
+        let sym = cc_pcb_geom::symbol::builtin("resistor").unwrap();
+        let p = sym.pins.iter().find(|p| p.name == "1").unwrap();
+        c.place((p.at.x, p.at.y))
+    };
+    let before = pin(&s);
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.rotate_component",
+            &json!({ "ref": "R1" }),
+        )
+        .unwrap();
+    assert_eq!(out["rotation"], 90);
+    let after = pin(&s);
+    assert_ne!(before, after);
+    // Four quarter turns bring the pin back.
+    for _ in 0..3 {
+        reg.call(
+            &mut s,
+            "schematic.rotate_component",
+            &json!({ "ref": "R1" }),
+        )
+        .unwrap();
+    }
+    assert_eq!(s.doc.schematic.components["R1"].rotation, 0);
+    assert_eq!(pin(&s), before);
+    for bad in [
+        json!({ "ref": "R1", "rotation": 45 }),
+        json!({ "ref": "R1", "rotation": 70000 }),
+    ] {
+        assert!(
+            reg.call(&mut s, "schematic.rotate_component", &bad)
+                .is_err(),
+            "{bad}"
+        );
+    }
+    // Rotation survives save/load, and a hostile value is rejected on load.
+    reg.call(
+        &mut s,
+        "schematic.rotate_component",
+        &json!({ "ref": "C1", "rotation": 270 }),
+    )
+    .unwrap();
+    let text = s.doc.to_json().unwrap();
+    let back = cc_doc::Document::from_json(&text).unwrap();
+    assert_eq!(back.schematic.components["C1"].rotation, 270);
+    let bad = text.replace("\"rotation\": 270", "\"rotation\": 45");
+    assert_ne!(bad, text);
+    assert!(cc_doc::Document::from_json(&bad).is_err());
+    // Simulation results do not depend on drawing rotation.
+    let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    assert!(op.is_object());
+}

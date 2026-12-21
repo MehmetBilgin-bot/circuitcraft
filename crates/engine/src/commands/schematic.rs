@@ -52,7 +52,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.add_component",
             category: "schematic",
-            summary: "Place a component (resistor, capacitor, inductor, voltage/current source, ground) on the schematic.",
+            summary: "Place a component (resistor, capacitor, inductor, diode, voltage/current source, ground) on the schematic.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -149,6 +149,22 @@ pub fn specs() -> Vec<CommandSpec> {
             handler: move_component,
         },
         CommandSpec {
+            id: "schematic.rotate_component",
+            category: "schematic",
+            summary: "Rotate a component clockwise to 0/90/180/270 degrees; without rotation, turn it a further 90 degrees.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["ref"],
+                "properties": {
+                    "ref": { "type": "string", "maxLength": 32 },
+                    "rotation": { "type": "integer", "enum": [0, 90, 180, 270] }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "ref": { "type": "string" }, "rotation": { "type": "integer" } } }),
+            handler: rotate_component,
+        },
+        CommandSpec {
             id: "schematic.disconnect",
             category: "schematic",
             summary: "Remove the wire(s) between two pins (\"R1.2\" and \"C1.1\").",
@@ -225,6 +241,25 @@ fn move_component(s: &mut Session, p: &Value) -> Result<Value> {
         position(p)?.ok_or_else(|| EngineError::InvalidParams("x and y are required".into()))?;
     s.doc.schematic.move_component(r, pos)?;
     Ok(json!({ "ref": r, "x": pos.0, "y": pos.1 }))
+}
+
+fn rotate_component(s: &mut Session, p: &Value) -> Result<Value> {
+    let r = str_param(p, "ref")?;
+    let current = s
+        .doc
+        .schematic
+        .components
+        .get(r)
+        .map(|c| c.rotation)
+        .ok_or_else(|| EngineError::InvalidParams(format!("no component {r:?}")))?;
+    let rotation = match p.get("rotation").and_then(Value::as_u64) {
+        Some(v) => u16::try_from(v).map_err(|_| {
+            EngineError::InvalidParams(format!("rotation {v} must be 0, 90, 180 or 270"))
+        })?,
+        None => (current + 90) % 360,
+    };
+    s.doc.schematic.rotate_component(r, rotation)?;
+    Ok(json!({ "ref": r, "rotation": rotation }))
 }
 
 fn disconnect(s: &mut Session, p: &Value) -> Result<Value> {

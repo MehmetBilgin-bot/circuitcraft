@@ -76,3 +76,9 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Language and last file path are remembered with eframe's `persistence`
   feature (RON in the platform data dir / browser localStorage);
   `CIRCUITCRAFT_LANG` still wins.
+
+## D11. Component rotation (round 5)
+* `Component.rotation` ∈ {0, 90, 180, 270} (clockwise, y down), serde
+  default 0 and omitted when 0, so v1 files stay valid without a format bump.
+  `Component::place` is the single symbol→schematic transform used by the
+  UI, hit testing and headless capture. Mirroring is not modelled yet.
