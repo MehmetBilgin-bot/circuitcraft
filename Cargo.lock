@@ -323,6 +323,7 @@ version = "0.1.0"
 dependencies = [
  "circuitcraft-ui-egui",
  "eframe",
+ "sys-locale",
 ]
 
 [[package]]
@@ -361,6 +362,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "circuitcraft-i18n"
+version = "0.1.0"
 
 [[package]]
 name = "circuitcraft-math"
@@ -410,6 +415,7 @@ name = "circuitcraft-ui-egui"
 version = "0.1.0"
 dependencies = [
  "circuitcraft-engine",
+ "circuitcraft-i18n",
  "circuitcraft-mcp",
  "circuitcraft-pcb-geom",
  "eframe",
@@ -2469,6 +2475,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

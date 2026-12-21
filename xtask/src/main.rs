@@ -110,8 +110,9 @@ fn ci() -> Result {
 }
 
 /// Crates that must build for `wasm32-unknown-unknown`.
-const WASM_CRATES: [&str; 9] = [
+const WASM_CRATES: [&str; 10] = [
     "circuitcraft-math",
+    "circuitcraft-i18n",
     "circuitcraft-spice-core",
     "circuitcraft-mcu-vsm",
     "circuitcraft-pcb-geom",

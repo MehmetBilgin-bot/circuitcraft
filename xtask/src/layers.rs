@@ -7,8 +7,9 @@ use std::path::Path;
 use std::process::Command;
 
 /// Allowed workspace dependencies per crate (normal + build deps).
-const ALLOWED: [(&str, &[&str]); 12] = [
+const ALLOWED: [(&str, &[&str]); 13] = [
     ("circuitcraft-math", &[]),
+    ("circuitcraft-i18n", &[]),
     ("circuitcraft-spice-core", &["circuitcraft-math"]),
     ("circuitcraft-mcu-vsm", &[]),
     ("circuitcraft-pcb-geom", &["circuitcraft-math"]),
@@ -33,6 +34,7 @@ const ALLOWED: [(&str, &[&str]); 12] = [
             "circuitcraft-engine",
             "circuitcraft-mcp",
             "circuitcraft-pcb-geom",
+            "circuitcraft-i18n",
         ],
     ),
     ("circuitcraft", &["circuitcraft-ui-egui"]),

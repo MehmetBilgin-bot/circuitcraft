@@ -20,7 +20,13 @@ fn main() {
             .start(
                 canvas,
                 eframe::WebOptions::default(),
-                Box::new(|cc| Ok(Box::new(cc_ui_egui::CircuitCraftApp::new(cc)))),
+                Box::new(|cc| {
+                    let locale = web_sys::window().and_then(|w| w.navigator().language());
+                    let lang = cc_ui_egui::detect_language(locale.as_deref());
+                    Ok(Box::new(cc_ui_egui::CircuitCraftApp::with_language(
+                        cc, lang,
+                    )))
+                }),
             )
             .await;
     });
