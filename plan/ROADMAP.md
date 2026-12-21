@@ -13,6 +13,12 @@ else here.
   * `.cir/.sp/.spi/.spice/.net/.ckt` paths in `document.save` / `document.open`;
   * every golden netlist re-imports and reproduces ngspice.
 
+## Done (round 11)
+* Part library panel (categories, search, symbol preview) and a placement
+  tool: the part follows the pointer, a click places it, `R` rotates, `Esc`
+  ends (D17). Placement takes position and rotation in one undoable
+  `schematic.add_component` call.
+
 ## Next, in priority order
 1. **Solver accuracy and speed.**
    * Adaptive time step with local-truncation-error control.

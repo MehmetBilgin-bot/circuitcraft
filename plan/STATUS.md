@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-21 — round 10 (professional track: controlled sources, op-amp, SPICE import/export; see ROADMAP.md).
+Last updated: 2026-12-21 — round 11 (part library panel and placement tool; round 10: controlled sources, op-amp, SPICE import/export; see ROADMAP.md).
 
 | Unit | State | Owner | Notes |
 |------|-------|-------|-------|
@@ -13,7 +13,7 @@ Last updated: 2026-12-21 — round 10 (professional track: controlled sources, o
 | [doc](units/doc.md) | slice | — | schematic model, nets, JSON format v1, history |
 | [engine](units/engine.md) | slice | — | 29 commands, schemas, undo/redo, batch, capture (schematic/scope/bode) |
 | [mcp](units/mcp.md) | slice | — | 11 tools, sandbox; `run_script` unsupported |
-| [ui](units/ui.md) | slice | — | tree, schematic, scope, Bode, MCP status, console; EN/TR; interactive editor + inspector |
+| [ui](units/ui.md) | slice | — | part library + placement tool, tree, schematic, scope, Bode, MCP status, console; EN/TR; interactive editor + inspector |
 | [web](units/web.md) | slice | — | trunk bundle, GitHub Pages workflow, download/upload files |
 
 ## Roadmap
@@ -21,7 +21,7 @@ Professional-use priorities: [ROADMAP.md](ROADMAP.md).
 
 ## Architecture decisions
 Defaults for the round-1 open questions are recorded with reasons and
-reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D16).
+reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D17).
 
 ## Docs for students
 [docs/tr/BASLANGIC.md](../docs/tr/BASLANGIC.md) — Turkish getting-started guide; its example scripts are regression-tested (`guide_example_scripts_run_and_match_the_guide`).

@@ -150,3 +150,24 @@ are reversible; anything that changes the product's goal goes to the owner.
   * F/H have no schematic part yet, so importing them returns
     "not yet supported".
   * File extensions select the format in `document.save` / `document.open`.
+
+## D17. Part library and placement tool (round 11)
+* Parts are placed the way schematic editors generally work: pick a part
+  from a categorised, searchable library, a ghost follows the pointer on the
+  grid, a click places it, `R` rotates the ghost, `Esc` or a right click ends
+  the tool. The tool stays armed after a click so several copies can be
+  placed in a row. `P` focuses the search box; arrow keys and Enter pick from
+  the keyboard.
+* This follows common EDA conventions only (clean-room rule 1): layout,
+  wording, icons, categories and shortcuts are our own and nothing is taken
+  from any commercial tool's UI, libraries or files.
+* The catalogue (`ui-egui/src/library.rs`) is a list of presets for
+  `schematic.add_component`. Placing is one command with `x`, `y` and the new
+  optional `rotation`, so undo, scripts and MCP see a single action. The
+  catalogue is UI data, not a component model; new device kinds still start
+  in `doc`/`spice-core`.
+* The schematic view is frozen while the tool is armed, so auto-fit does not
+  move the drawing after each click. `Fit` or loading a document unfreezes it.
+* Reversal: the toolbar keeps quick buttons for the most common parts; the
+  catalogue can later move to a data file or `engine` command if agents need
+  to list presets.

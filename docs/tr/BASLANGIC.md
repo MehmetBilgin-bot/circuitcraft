@@ -81,7 +81,8 @@ işletim sisteminize uygun `.zip` dosyasını indirin, açın ve `circuitcraft`
 
 | Bölge | Ne işe yarar |
 |---|---|
-| Üst araç çubuğu | Geri al / Yinele, Yeni / Aç / Kaydet, Örnekler, direnç, kondansatör, diyot, toprak, bobin ve gerilim kaynağı ekleme |
+| Üst araç çubuğu | Geri al / Yinele, Yeni / Aç / Kaydet, Örnekler ve sık kullanılan parçalar için hızlı yerleştirme düğmeleri |
+| **Parça kütüphanesi** (sol üst) | Kategorilere ayrılmış, aranabilir parça listesi ve seçili parçanın sembol önizlemesi |
 | **Proje** (sol) | Bileşenler, düğümler (net) ve kart bilgisi |
 | **Özellikler** (sol alt) | Seçili parçanın değeri, dalga biçimi ve parametreleri; parçayı ya da kabloyu silme |
 | **Şema / PCB / Osiloskop / Bode / DC tarama** sekmeleri | Devre çizimi, kart, zaman grafiği, frekans grafiği, DC tarama grafiği |
@@ -240,7 +241,7 @@ gerilim 5 − 1,90 = 3,10 V olduğundan akım I = 3,10 V / 330 Ω ≈ **9,4 mA**
 1. LED akımını yaklaşık 20 mA yapmak için R1 kaç ohm olmalı? Hesaplayın,
    değeri girin ve **Çalışma noktası** ile kontrol edin.
 2. R1 = 10 kΩ yapın. LED neden artık parlamıyor? (Akımı hesaplayın.)
-3. Araç çubuğundaki LED düğmesiyle kendi devrenizi kurun. LED'i ters
+3. Parça kütüphanesinden (**Yarı iletkenler → LED**) kendi devrenizi kurun. LED'i ters
    bağlarsanız ne olur?
 
 Not: LED modeli genel bir kırmızı LED'dir (IS = 1e-18 A, N = 2); belirli
@@ -263,17 +264,46 @@ neredeyse sıfırdır (birkaç µV). Buna "sanal toprak" denir.
    Kazanç neden artık tam −4,7 değil?
 
 Op-amp modeli sonlu kazançlı ideal bir yükselteçtir: besleme sınırı, bant
-genişliği ve eğim hızı (slew rate) henüz modellenmez. Araç çubuğundaki
-**Bağımlı…** menüsünde gerilim kontrollü gerilim kaynağı (E) ve akım
+genişliği ve eğim hızı (slew rate) henüz modellenmez. Parça kütüphanesinin
+**Bağımlı kaynaklar** grubunda gerilim kontrollü gerilim kaynağı (E) ve akım
 kaynağı (G) da bulunur.
 
 ## 8. Fareyle devre kurmak
+
+### Parça kütüphanesi ve yerleştirme
+
+Profesyonel şema programlarında olduğu gibi parçalar önce kütüphaneden
+alınır, sonra şemada istenen yere bırakılır.
+
+![Parça kütüphanesi ve yerleştirme](../screenshots/desktop-tr-library-placing.png)
+
+1. Soldaki **Parça kütüphanesi** parçaları gruplar halinde gösterir: pasif
+   elemanlar, kaynaklar, yarı iletkenler, analog entegreler, bağımlı
+   kaynaklar, toprak. Bir parçaya bir kez tıklayınca altında sembolü
+   görünür.
+2. Parçayı almak için üzerine **çift tıklayın** ya da **Yerleştir**
+   düğmesine basın. Üst araç çubuğundaki hızlı düğmeler de aynı işi yapar.
+3. Parçanın soluk bir kopyası fareyle birlikte gezer ve ızgaraya oturur.
+   Şemada **tıkladığınız yere** yerleşir. Araç açık kalır: tekrar
+   tıklayarak aynı parçadan bir tane daha koyabilirsiniz.
+4. Yerleştirmeden önce **R** tuşu parçayı 90° döndürür.
+5. **Esc** tuşu ya da **sağ tık** yerleştirmeyi bitirir.
+
+Klavyeyle daha hızlı: fare şemanın üzerindeyken **P** tuşuna basın, arama
+kutusuna parçanın adını yazın (ör. `kond`, `sinüs`, `led`, `op`). **↑ / ↓**
+ile listede gezinin, **Enter** ile parçayı alın. Arama Türkçe adlarla
+olduğu kadar İngilizce adlarla da (`resistor`, `pulse`) çalışır.
+
+Her yerleştirme tek bir `schematic.add_component` komutudur (konum ve
+dönüş açısıyla birlikte); **Geri al** bir tıkla geri alır.
+
+### Diğer fare işlemleri
 
 ![Şema düzenleyici](../screenshots/desktop-tr-editor.png)
 
 | Ne yapmak istiyorsunuz? | Nasıl? |
 |---|---|
-| Parça eklemek | Üst araç çubuğundaki simgeye tıklayın; parça mevcut devrenin sağına yerleşir ve seçili olur |
+| Parça eklemek | Parça kütüphanesinden parçayı alın, şemada istediğiniz yere tıklayın (yukarıya bakın) |
 | Parçayı taşımak | Parçanın gövdesini sürükleyin (ızgaraya oturur) |
 | Parçayı döndürmek | Parçaya tıklayıp **R** tuşuna basın (ya da paneldeki **Döndür**); her basışta 90° döner |
 | Yakınlaştırmak / kaydırmak | Fare tekerleği yakınlaştırır; sağ (veya orta) tuşla sürükleyince şema kayar; **Sığdır** tüm devreyi yeniden gösterir |
