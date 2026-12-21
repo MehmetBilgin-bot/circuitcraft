@@ -1,7 +1,7 @@
 use super::{no_params, str_param};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
-use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
+use cc_doc::Document;
 use serde_json::{Value, json};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -26,15 +26,24 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "document.load_example",
             category: "document",
-            summary: "Replace the document with a built-in example (rc_lowpass).",
+            summary: "Replace the document with a built-in teaching example; returns its suggested analysis.",
             mutates: true,
             input_schema: json!({
                 "type": "object", "required": ["name"],
-                "properties": { "name": { "type": "string", "enum": ["rc_lowpass"] } },
+                "properties": { "name": { "type": "string", "enum": crate::examples::NAMES } },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object" }),
             handler: load_example,
+        },
+        CommandSpec {
+            id: "document.list_examples",
+            category: "document",
+            summary: "List the built-in teaching examples with their suggested analysis.",
+            mutates: false,
+            input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            output_schema: json!({ "type": "object", "properties": { "examples": { "type": "array" } } }),
+            handler: list_examples,
         },
         CommandSpec {
             id: "document.save",
@@ -82,59 +91,31 @@ fn new_doc(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Builds the RC low-pass example through the same schematic API the
 /// `schematic.*` commands use.
-pub fn rc_lowpass_doc() -> Result<Document> {
-    let mut d = Document::new("RC low-pass example");
-    let sch = &mut d.schematic;
-    let step = SourceWave::Pulse {
-        v1: 0.0,
-        v2: 5.0,
-        delay: 0.0,
-        rise: 1e-9,
-        fall: 1e-9,
-        width: 1.0,
-        period: 0.0,
-    };
-    sch.add_component(ComponentKind::VoltageSource, Some("V1"), None, Some(step))?;
-    sch.set_param("V1", "ac_mag", Some(1.0))?;
-    sch.add_component(ComponentKind::Resistor, Some("R1"), Some("1k".into()), None)?;
-    sch.add_component(
-        ComponentKind::Capacitor,
-        Some("C1"),
-        Some("1u".into()),
-        None,
-    )?;
-    sch.add_component(ComponentKind::Ground, Some("GND1"), None, None)?;
-    let pr = |c: &str, p: &str| PinRef {
-        component: c.into(),
-        pin: p.into(),
-    };
-    sch.connect(pr("V1", "1"), pr("R1", "1"), Some("in".into()))?;
-    sch.connect(pr("R1", "2"), pr("C1", "1"), Some("out".into()))?;
-    sch.connect(pr("C1", "2"), pr("GND1", "1"), None)?;
-    sch.connect(pr("V1", "2"), pr("GND1", "1"), None)?;
-    for (r, pos) in [
-        ("V1", (0.0, 0.0)),
-        ("R1", (10.0, -6.0)),
-        ("C1", (20.0, 0.0)),
-        ("GND1", (10.0, 8.0)),
-    ] {
-        if let Some(c) = sch.components.get_mut(r) {
-            c.position = pos;
-        }
-    }
-    Ok(d)
+fn load_example(s: &mut Session, p: &Value) -> Result<Value> {
+    let name = str_param(p, "name")?;
+    s.doc = crate::examples::build(name)?;
+    let suggest =
+        crate::examples::info(name).map(|i| json!({ "command": i.command, "params": i.params }));
+    Ok(json!({
+        "title": s.doc.title,
+        "components": s.doc.schematic.components.len(),
+        "suggested_analysis": suggest
+    }))
 }
 
-fn load_example(s: &mut Session, p: &Value) -> Result<Value> {
-    match str_param(p, "name")? {
-        "rc_lowpass" => s.doc = rc_lowpass_doc()?,
-        other => {
-            return Err(EngineError::InvalidParams(format!(
-                "unknown example {other:?}"
-            )));
-        }
-    }
-    Ok(json!({ "title": s.doc.title, "components": s.doc.schematic.components.len() }))
+fn list_examples(_s: &mut Session, _p: &Value) -> Result<Value> {
+    let list: Vec<Value> = crate::examples::NAMES
+        .iter()
+        .filter_map(|n| crate::examples::info(n))
+        .map(|i| {
+            json!({
+                "name": i.name,
+                "title": i.title,
+                "suggested_analysis": { "command": i.command, "params": i.params }
+            })
+        })
+        .collect();
+    Ok(json!({ "examples": list }))
 }
 
 fn save(s: &mut Session, p: &Value) -> Result<Value> {

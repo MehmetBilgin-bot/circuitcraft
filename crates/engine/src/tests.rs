@@ -461,3 +461,139 @@ fn rotation_moves_pins_and_round_trips() {
     let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
     assert!(op.is_object());
 }
+
+/// Reads an ngspice golden table: header names and rows of numbers.
+fn golden(name: &str) -> (Vec<String>, Vec<Vec<f64>>) {
+    let path = format!(
+        "{}/../spice-core/tests/golden/{name}.ngspice.txt",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    let header: Vec<String> = lines
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let rows = lines
+        .map(|l| l.split_whitespace().map(|v| v.parse().unwrap()).collect())
+        .collect();
+    (header, rows)
+}
+
+fn interp(xs: &[f64], ys: &[f64], x: f64) -> f64 {
+    let i = xs.partition_point(|v| *v < x).clamp(1, xs.len() - 1);
+    let (x0, x1, y0, y1) = (xs[i - 1], xs[i], ys[i - 1], ys[i]);
+    if x1 == x0 {
+        y1
+    } else {
+        y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    }
+}
+
+fn floats(v: &Value) -> Vec<f64> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap())
+        .collect()
+}
+
+/// Every teaching example loads, validates, runs its suggested analysis and
+/// agrees with the ngspice golden output of the equivalent netlist.
+#[test]
+fn examples_match_ngspice_goldens() {
+    let reg = Registry::builtin();
+    let listed = reg
+        .call(&mut Session::new(), "document.list_examples", &json!({}))
+        .unwrap();
+    assert_eq!(
+        listed["examples"].as_array().unwrap().len(),
+        crate::examples::NAMES.len()
+    );
+
+    for (example, golden_name, x_key) in [
+        ("rc_lowpass", None, "time"),
+        ("voltage_divider", None, ""),
+        ("half_wave_rectifier", Some("rectifier"), "time"),
+        ("rlc_ringing", Some("rlc_ring"), "time"),
+        ("diode_iv", Some("diode_dc"), "sweep"),
+    ] {
+        let mut s = Session::new();
+        let out = reg
+            .call(&mut s, "document.load_example", &json!({ "name": example }))
+            .unwrap();
+        s.doc.schematic.validate().unwrap();
+        let cmd = out["suggested_analysis"]["command"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut params = out["suggested_analysis"]["params"].clone();
+        if cmd == "sim.run_tran" {
+            params["max_points"] = json!(1_000_000);
+        }
+        let res = reg
+            .call(&mut s, &cmd, &params)
+            .unwrap_or_else(|e| panic!("{example}: {e}"));
+        let Some(g) = golden_name else {
+            if example == "voltage_divider" {
+                // 5 V * 10k / 14.7k.
+                let v = res["node_voltages"]["out"].as_f64().unwrap();
+                assert!((v - 5.0 * 10.0 / 14.7).abs() < 1e-6, "{v}");
+            } else {
+                // RC step: 5 V * (1 - exp(-t / 1 ms)).
+                let t = floats(&res["time"]);
+                let v = floats(&res["signals"]["v(out)"]);
+                for tt in [5e-4, 1e-3, 2e-3, 4e-3] {
+                    let want = 5.0 * (1.0 - (-tt / 1e-3_f64).exp());
+                    let got = interp(&t, &v, tt);
+                    assert!(
+                        (got - want).abs() < 5e-3,
+                        "{example} at {tt}: {got} vs {want}"
+                    );
+                }
+            }
+            continue;
+        };
+        let (header, rows) = golden(g);
+        let xs = floats(&res[x_key]);
+        let mut checked = 0;
+        for (col, name) in header.iter().enumerate().skip(1) {
+            let Some(ys) = res["signals"].get(name) else {
+                continue;
+            };
+            let ys = floats(ys);
+            let peak = rows
+                .iter()
+                .map(|r| r[col].abs())
+                .fold(0.0, f64::max)
+                .max(1e-9);
+            for r in rows.iter().step_by(7) {
+                let got = interp(&xs, &ys, r[0]);
+                assert!(
+                    (got - r[col]).abs() <= 2e-3 * peak,
+                    "{example} {name} at {}: engine {got} vs ngspice {}",
+                    r[0],
+                    r[col]
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 20, "{example}: only {checked} points compared");
+        if example == "diode_iv" {
+            // The diode current is reported directly (anode to cathode) and
+            // equals the current delivered by the source.
+            let id = floats(&res["signals"]["i(d1)"]);
+            let iv = floats(&res["signals"]["i(v1)"]);
+            let ir = floats(&res["signals"]["i(r1)"]);
+            for k in 0..id.len() {
+                assert!(
+                    (id[k] + iv[k]).abs() < 1e-9 && (id[k] - ir[k]).abs() < 1e-9,
+                    "{k}"
+                );
+            }
+            assert!(id.last().unwrap() > &0.03, "forward current at 5 V");
+        }
+    }
+}

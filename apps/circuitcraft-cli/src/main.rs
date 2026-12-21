@@ -38,6 +38,23 @@ struct Source {
 #[derive(Clone, Copy, ValueEnum)]
 enum Example {
     RcLowpass,
+    VoltageDivider,
+    HalfWaveRectifier,
+    RlcRinging,
+    DiodeIv,
+}
+
+impl Example {
+    /// Engine name (`document.load_example`).
+    fn name(self) -> &'static str {
+        match self {
+            Self::RcLowpass => "rc_lowpass",
+            Self::VoltageDivider => "voltage_divider",
+            Self::HalfWaveRectifier => "half_wave_rectifier",
+            Self::RlcRinging => "rlc_ringing",
+            Self::DiodeIv => "diode_iv",
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum, PartialEq)]
@@ -156,8 +173,8 @@ fn print(v: &Value) {
 
 fn load(reg: &Registry, s: &mut Session, src: &Source) -> Result<(), CliError> {
     match (&src.example, &src.doc) {
-        (Some(Example::RcLowpass), _) => {
-            reg.call(s, "document.load_example", &json!({ "name": "rc_lowpass" }))?;
+        (Some(e), _) => {
+            reg.call(s, "document.load_example", &json!({ "name": e.name() }))?;
         }
         (None, Some(path)) => {
             reg.call(s, "document.open", &json!({ "path": path }))?;
@@ -311,4 +328,16 @@ fn run(cli: Cli) -> Result<(), CliError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Example;
+    use clap::ValueEnum;
+
+    #[test]
+    fn every_engine_example_is_reachable_from_the_cli() {
+        let cli: Vec<&str> = Example::value_variants().iter().map(|e| e.name()).collect();
+        assert_eq!(cli, cc_engine::examples::NAMES);
+    }
 }

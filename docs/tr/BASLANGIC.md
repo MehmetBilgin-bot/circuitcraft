@@ -40,11 +40,11 @@ karşılaştırın.
 
 | Bölge | Ne işe yarar |
 |---|---|
-| Üst araç çubuğu | Geri al / Yinele, Yeni / Aç / Kaydet, direnç, kondansatör, diyot, toprak, bobin ve gerilim kaynağı ekleme |
+| Üst araç çubuğu | Geri al / Yinele, Yeni / Aç / Kaydet, Örnekler, direnç, kondansatör, diyot, toprak, bobin ve gerilim kaynağı ekleme |
 | **Proje** (sol) | Bileşenler, düğümler (net) ve kart bilgisi |
 | **Özellikler** (sol alt) | Seçili parçanın değeri, dalga biçimi ve parametreleri; parçayı ya da kabloyu silme |
-| **Şema / PCB / Osiloskop / Bode** sekmeleri | Devre çizimi, kart, zaman grafiği, frekans grafiği |
-| **Simülasyon** (alt) | Çalışma noktası, bitiş zamanı, geçici durum (▶) ve AC taraması düğmeleri (fareyle üzerine gelince adı görünür) |
+| **Şema / PCB / Osiloskop / Bode / DC tarama** sekmeleri | Devre çizimi, kart, zaman grafiği, frekans grafiği, DC tarama grafiği |
+| **Simülasyon** (alt) | Çalışma noktası, bitiş zamanı, geçici durum (▶), AC taraması ve **DC tarama…** düğmeleri (fareyle üzerine gelince adı görünür) |
 | **Yapay Zekâ Ajanı / MCP** (sağ) | Komut konsolu: her işlem bir komutla da yapılabilir |
 | Alt kayıt satırı | Çalışan komutlar ve hata mesajları |
 
@@ -133,7 +133,50 @@ cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 2. Dalgalanmayı yaklaşık olarak V_tepe / (f · R · C) formülüyle hesaplayıp
    simülasyonla karşılaştırın.
 
-## 7. Fareyle devre kurmak
+## 7. Hazır örnekler ve DC tarama
+
+Üst araç çubuğundaki **Örnekler** menüsü hazır devreleri açar ve her birinin
+asıl simülasyonunu hemen çalıştırır:
+
+| Örnek | Açılınca çalışan analiz | Bakılacak yer |
+|---|---|---|
+| RC alçak geçiren süzgeç | Geçici durum, 5 ms | Osiloskop |
+| Gerilim bölücü | Çalışma noktası | Şema (sarı etiketler) |
+| Yarım dalga doğrultucu | Geçici durum, 40 ms | Osiloskop |
+| Seri RLC salınımı | Geçici durum, 1 ms | Osiloskop |
+| Diyot akım-gerilim eğrisi | DC tarama, −2 V … 5 V | DC tarama sekmesi |
+
+Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
+(fark tepe değerin %0,2'sinden küçük).
+
+Grafiklerin üstündeki sinyal adlarına (`v(out)`, `i(d1)` …) tıklayarak bir
+sinyali gizleyebilir ya da yeniden gösterebilirsiniz.
+
+### Alıştırma 4: Diyotun akım-gerilim eğrisi
+
+**Örnekler → Diyot akım-gerilim eğrisi** seçin. **DC tarama** sekmesinde
+**Akımlar** seçiliyken diyot akımı `i(d1)` görünür; seri bağlı olduğu için
+`i(r1)` aynı eğrinin üstündedir.
+
+![Diyot I-V eğrisi](../screenshots/desktop-tr-diode-iv.png)
+
+**Beklenen sonuç** (R1 = 100 Ω, IS = 10 fA, N = 1,05):
+
+| V1 | Diyot gerilimi v(a) | Diyot akımı i(d1) |
+|---|---|---|
+| 1 V | 0,716 V | 2,84 mA |
+| 2 V | 0,756 V | 12,4 mA |
+| 5 V | 0,789 V | 42,1 mA |
+
+**Sorular:**
+
+1. **Gerilimler**'e geçin ve v(a)'nın V1 büyüdükçe neden neredeyse sabit
+   kaldığını açıklayın.
+2. V1 negatifken akım neden neredeyse sıfırdır?
+3. **DC tarama…** düğmesiyle taramayı 0–1 V aralığında, 0,01 V adımla tekrar
+   edin ve diyotun "iletime geçtiği" gerilimi bulun.
+
+## 8. Fareyle devre kurmak
 
 ![Şema düzenleyici](../screenshots/desktop-tr-editor.png)
 
@@ -160,7 +203,7 @@ Her fare işlemi arka planda bir komut çalıştırır (`schematic.move_componen
 `schematic.connect` ...); alttaki kayıt satırında hangi komutun çalıştığını
 görebilirsiniz.
 
-## 8. Komut konsolunu kullanmak
+## 9. Komut konsolunu kullanmak
 
 Sağdaki konsola `komut {json}` biçiminde yazılır, Enter ile çalıştırılır:
 
@@ -185,7 +228,7 @@ GND1 ...) eklenme sırasına göre kendiliğinden verilir.
 açıklamalarıyla listelenir. Hatalı komutlarda hata türü Türkçe gösterilir
 (örneğin "geçersiz parametre"); ayrıntı metni şimdilik İngilizcedir.
 
-## 9. Bilinen sınırlamalar (bu sürüm)
+## 10. Bilinen sınırlamalar (bu sürüm)
 
 * Kablolar pinden pine L biçiminde çizilir; ara köşe noktası eklenemez.
 * Dosya penceresi basit bir yol kutusudur (sistemin dosya seçicisi henüz yok);
@@ -209,4 +252,5 @@ açıklamalarıyla listelenir. Hatalı komutlarda hata türü Türkçe gösteril
 | Çalışma noktası | operating point (`sim.run_op`) |
 | Geçici durum analizi | transient (`sim.run_tran`) |
 | DC tarama | DC sweep (`sim.run_dc`) |
+| Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |
