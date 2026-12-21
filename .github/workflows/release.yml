@@ -1,0 +1,58 @@
+name: release
+
+# Builds ready-to-run desktop packages (no Rust needed) for Linux, Windows
+# and macOS. Pushing a tag such as `v0.1.0` attaches them to a GitHub
+# release; "Run workflow" builds them as downloadable workflow artefacts.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: package (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x86_64, exe: "" }
+          - { os: windows-latest, name: windows-x86_64, exe: ".exe" }
+          - { os: macos-latest, name: macos-arm64, exe: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked -p circuitcraft -p circuitcraft-cli
+      - name: Assemble
+        shell: bash
+        run: |
+          dir="circuitcraft-${{ matrix.name }}"
+          mkdir -p "$dir/examples"
+          cp "target/release/circuitcraft${{ matrix.exe }}" "target/release/circuitcraft-cli${{ matrix.exe }}" "$dir/"
+          cp README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.txt "$dir/"
+          cp docs/tr/BASLANGIC.md "$dir/BASLANGIC.md"
+          cp examples/scripts/*.json "$dir/examples/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$dir.zip" "$dir" > /dev/null
+          else
+            zip -qr "$dir.zip" "$dir"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: circuitcraft-${{ matrix.name }}
+          path: circuitcraft-${{ matrix.name }}.zip
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: circuitcraft-${{ matrix.name }}.zip

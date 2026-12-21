@@ -9,4 +9,5 @@
 * Mutating commands are recorded in undo history; a failing command never
   leaves a half-applied change.
 * File commands (`document.save`, `document.open`) only work inside directories
-  passed to the server with `--allow-path`.
+  passed to the server with `--allow-path`. `document.export` /
+  `document.import` move the same JSON as text and need no file access.

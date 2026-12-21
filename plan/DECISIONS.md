@@ -91,3 +91,16 @@ are reversible; anything that changes the product's goal goes to the owner.
 * `.op`/`.dc` results now also report resistor and diode currents (terminal
   1 → 2, i.e. anode → cathode), computed from node voltages; sources keep the
   SPICE sign. Transient results still report source/inductor currents only.
+
+## D13. Distribution without Rust (round 7)
+* Web: trunk (D4) builds `apps/circuitcraft-web`; GitHub Pages deploys it from
+  `main` via `actions/deploy-pages`. trunk is a pinned release binary in CI.
+* Browser files use two new commands, `document.export` (JSON text out) and
+  `document.import` (JSON text in, undoable, same validation as
+  `document.open`), so the browser path stays inside the command model and
+  needs no file system. The UI turns them into a download / file picker.
+* Desktop: `.github/workflows/release.yml` builds unsigned zips (Linux x86_64,
+  Windows x86_64, macOS arm64) on `v*` tags; each holds the app, CLI,
+  licences, the Turkish guide and example scripts. Release Windows builds use
+  the GUI subsystem (no console). Reverse: add signing/notarisation or
+  installers (MSI/DMG) when a signing identity exists.
