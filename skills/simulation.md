@@ -46,3 +46,13 @@ Errors may carry `hint: {id, subject}` for common mistakes: `empty_circuit`,
 `bad_value` (subject = the text), `floating` (subject = `v(net)`/`i(dev)`
 near the singular matrix entry), `no_convergence`. Fix the cause named by
 the id rather than parsing the English message.
+
+## Controlled sources and SPICE decks
+
+* Parts `opamp` (pins 1 = +in, 2 = -in, 3 = out; param `gain`, default 1e5),
+  `vcvs` / `vccs` (pins 1/2 output, 3/4 control; value = gain or gm).
+* `document.export_spice` returns the exact deck CircuitCraft simulates;
+  `document.import_spice` accepts R C L V I D E G cards, `.model D` and one
+  analysis card (returned as `suggested_analysis`). F/H simulate in
+  netlists but cannot be imported into a schematic yet.
+* `document.save` / `document.open` use SPICE for `.cir .sp .spi .spice .net .ckt`.

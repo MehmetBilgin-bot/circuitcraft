@@ -246,6 +246,27 @@ gerilim 5 − 1,90 = 3,10 V olduğundan akım I = 3,10 V / 330 Ω ≈ **9,4 mA**
 Not: LED modeli genel bir kırmızı LED'dir (IS = 1e-18 A, N = 2); belirli
 bir ürünün değerleri değildir. Özellikler panelinden değiştirilebilir.
 
+### Alıştırma 6: Eviren op-amp yükselteç
+
+**Örnekler → Eviren op-amp yükselteç** devresini açın: 0,5 V tepe değerli,
+1 kHz sinüs giriş, **R1 = 10 kΩ**, geri besleme direnci **R2 = 47 kΩ**,
+op-amp **U1** ve yük **RL = 2 kΩ**.
+
+![Op-amp osiloskopu](../screenshots/desktop-tr-opamp-scope.png)
+
+**Beklenen sonuç:** kazanç −R2/R1 = **−4,7**. Çıkış girişin ters işaretlisidir
+ve tepe değeri 0,5 · 4,7 ≈ **2,35 V** olur. Eviren girişteki gerilim v(inv)
+neredeyse sıfırdır (birkaç µV). Buna "sanal toprak" denir.
+
+1. R2'yi 100 kΩ yapın; yeni kazancı hesaplayıp ölçün.
+2. U1'i seçin ve **Açık çevrim kazancı** değerini 1e5'ten 100'e düşürün.
+   Kazanç neden artık tam −4,7 değil?
+
+Op-amp modeli sonlu kazançlı ideal bir yükselteçtir: besleme sınırı, bant
+genişliği ve eğim hızı (slew rate) henüz modellenmez. Araç çubuğundaki
+**Bağımlı…** menüsünde gerilim kontrollü gerilim kaynağı (E) ve akım
+kaynağı (G) da bulunur.
+
 ## 8. Fareyle devre kurmak
 
 ![Şema düzenleyici](../screenshots/desktop-tr-editor.png)
@@ -313,6 +334,24 @@ Sık yapılan hatalarda kırmızı hata satırının altına sarı renkte Türk�
 
 ![Hata ipucu](../screenshots/desktop-tr-hint.png)
 
+### SPICE dosyalarıyla çalışmak
+
+CircuitCraft, birçok devre simülatörünün okuduğu standart **SPICE netlist**
+biçimini okur ve yazar. Masaüstünde **Kaydet…** kutusuna `.cir` (ya da
+`.sp`, `.net`) uzantılı bir ad yazarsanız devre SPICE netlist olarak
+kaydedilir. **Aç…** ile böyle bir dosya açıldığında parçalar şemaya bir
+ızgara düzeninde yerleştirilir ve dosyadaki analiz (örneğin `.tran`)
+çalıştırılır. Tarayıcı sürümünde de **Aç…** ile `.cir` dosyası seçilebilir.
+Konsoldan:
+
+```
+document.export_spice {}
+```
+
+Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G (F ve H yalnızca
+netlist simülasyonunda). Alt devreler (`.subckt`) ve transistör modelleri
+henüz yoktur.
+
 ## 10. Bilinen sınırlamalar (bu sürüm)
 
 * Kablolar pinden pine L biçiminde çizilir; ara köşe noktası eklenemez.
@@ -333,6 +372,8 @@ Sık yapılan hatalarda kırmızı hata satırının altına sarı renkte Türk�
 | Bobin | inductor |
 | Diyot | diode |
 | LED (ışık yayan diyot) | led |
+| İşlemsel yükselteç (op-amp) | opamp |
+| Gerilim/akım kontrollü kaynak | vcvs (E) / vccs (G) |
 | Gerilim kaynağı | voltage_source |
 | Toprak | ground |
 | Düğüm | net |

@@ -129,3 +129,24 @@ are reversible; anything that changes the product's goal goes to the owner.
   (IS = 1e-18 A, N = 2 → ≈1.9 V at 10 mA; `engine::convert::LED_MODEL`).
   Checked against ngspice (`led_op.cir`). The schematic glow after `.op`
   is display-only (rule 6).
+
+## D16. Professional track: controlled sources and SPICE interchange (round 10)
+* The project now targets industry use as well as teaching (see
+  plan/ROADMAP.md).
+* `ElementKind::{Vcvs, Vccs, Cccs, Ccvs}` use textbook MNA stamps. F/H name
+  their controlling branch element, which is resolved through
+  `Layout::ctrl_branch` and checked by `Circuit::check_references` before
+  every analysis.
+* The op-amp part is a finite-gain VCVS (default 1e5) from the output to
+  ground. That is enough for linear negative-feedback circuits. GBW, swing and
+  slew are on the roadmap.
+* SPICE export writes the *simulated* circuit (`to_circuit`), so the deck
+  matches the simulation exactly.
+  * Numbers use `{:e}`, which is exact and unambiguous: SPICE reads `M` as
+    milli, so SI suffixes are avoided.
+  * Card names get a type letter when needed (`LED1` → `dled1`, `U1` → `eu1`).
+* SPICE import places parts on an 8-wide grid. Connectivity is exact and
+  layout is only for editing.
+  * F/H have no schematic part yet, so importing them returns
+    "not yet supported".
+  * File extensions select the format in `document.save` / `document.open`.

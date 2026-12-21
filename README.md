@@ -5,7 +5,7 @@ mixed-signal / MCU circuit simulation and PCB design — desktop and browser,
 with a built-in MCP server so AI agents can design and verify circuits using
 the same commands as the UI.
 
-> Status: round-7 vertical slice. See `plan/STATUS.md`.
+> Status: round-10 vertical slice. See `plan/STATUS.md`.
 >
 > Türkçe: arayüz Türkçe desteklidir; öğrenci rehberi için
 > [docs/tr/BASLANGIC.md](docs/tr/BASLANGIC.md).
@@ -26,5 +26,9 @@ cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 cargo xtask ci                                   # all gates
 (cd apps/circuitcraft-web && trunk build --release --public-url ./)  # browser bundle → dist/
 ```
+
+Interoperates with other SPICE tools: designs save/open as classic SPICE
+netlists (`.cir`, `.sp`, `.net`, …), validated against ngspice. Professional
+priorities: [plan/ROADMAP.md](plan/ROADMAP.md).
 
 Contributors and agents: start with [AGENTS.md](AGENTS.md).
