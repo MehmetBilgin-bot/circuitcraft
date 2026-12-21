@@ -18,10 +18,12 @@ pub enum ComponentKind {
     CurrentSource,
     Ground,
     Diode,
+    /// Light-emitting diode: a diode with LED default parameters.
+    Led,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 7] = [
+    pub const ALL: [ComponentKind; 8] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -29,6 +31,7 @@ impl ComponentKind {
         Self::CurrentSource,
         Self::Ground,
         Self::Diode,
+        Self::Led,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -40,6 +43,7 @@ impl ComponentKind {
             Self::CurrentSource => "current_source",
             Self::Ground => "ground",
             Self::Diode => "diode",
+            Self::Led => "led",
         }
     }
 
@@ -57,6 +61,7 @@ impl ComponentKind {
             Self::CurrentSource => "I",
             Self::Ground => "GND",
             Self::Diode => "D",
+            Self::Led => "LED",
         }
     }
 
@@ -79,7 +84,7 @@ impl ComponentKind {
     /// Numeric parameters this kind accepts in [`Component::params`].
     pub fn param_names(self) -> &'static [&'static str] {
         match self {
-            Self::Diode => &["is", "n"],
+            Self::Diode | Self::Led => &["is", "n"],
             Self::VoltageSource | Self::CurrentSource => &["ac_mag", "ac_phase"],
             _ => &[],
         }

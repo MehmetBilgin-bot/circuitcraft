@@ -1,0 +1,9 @@
+Red LED with series resistor (CircuitCraft default LED model, operating point)
+* golden-tol: 1e-6
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+V1 in 0 DC 5
+R1 in a 330
+D1 a 0 dled
+.model dled D(IS=1e-18 N=2)
+.op
+.end

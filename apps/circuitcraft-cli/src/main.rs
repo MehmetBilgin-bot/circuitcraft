@@ -39,6 +39,7 @@ struct Source {
 enum Example {
     RcLowpass,
     VoltageDivider,
+    LedResistor,
     HalfWaveRectifier,
     RlcRinging,
     DiodeIv,
@@ -50,6 +51,7 @@ impl Example {
         match self {
             Self::RcLowpass => "rc_lowpass",
             Self::VoltageDivider => "voltage_divider",
+            Self::LedResistor => "led_resistor",
             Self::HalfWaveRectifier => "half_wave_rectifier",
             Self::RlcRinging => "rlc_ringing",
             Self::DiodeIv => "diode_iv",

@@ -42,6 +42,11 @@ fn wave(w: &SourceWave) -> Waveform {
     }
 }
 
+/// Default LED model: a generic red LED, about 1.9 V at 10 mA
+/// (`V = N·Vt·ln(I/IS)` with IS = 1e-18 A, N = 2). Teaching value, not a
+/// specific part; students can override `is` / `n`.
+pub const LED_MODEL: DiodeModel = DiodeModel { is: 1e-18, n: 2.0 };
+
 /// Parses an engineering value, reporting a [`Diagnosis::BadValue`] whose
 /// subject is the offending text.
 pub fn check_value(v: &str) -> Result<f64> {
@@ -144,8 +149,12 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
             ComponentKind::Inductor => ElementKind::Inductor { henries: value()? },
             ComponentKind::VoltageSource => ElementKind::VoltageSource { wave: source()? },
             ComponentKind::CurrentSource => ElementKind::CurrentSource { wave: source()? },
-            ComponentKind::Diode => {
-                let d = DiodeModel::default();
+            ComponentKind::Diode | ComponentKind::Led => {
+                let d = if comp.kind == ComponentKind::Led {
+                    LED_MODEL
+                } else {
+                    DiodeModel::default()
+                };
                 ElementKind::Diode {
                     model: DiodeModel {
                         is: comp.params.get("is").copied().unwrap_or(d.is),

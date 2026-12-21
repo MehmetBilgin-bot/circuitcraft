@@ -11,9 +11,10 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 5] = [
+pub const NAMES: [&str; 6] = [
     "rc_lowpass",
     "voltage_divider",
+    "led_resistor",
     "half_wave_rectifier",
     "rlc_ringing",
     "diode_iv",
@@ -35,6 +36,7 @@ pub fn info(name: &str) -> Option<Info> {
             json!({ "tstop": 0.005 }),
         ),
         "voltage_divider" => ("Voltage divider", "sim.run_op", json!({})),
+        "led_resistor" => ("LED with series resistor", "sim.run_op", json!({})),
         "half_wave_rectifier" => (
             "Half-wave rectifier",
             "sim.run_tran",
@@ -148,6 +150,23 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("V1.1", "R1.1", Some("in"))?
             .wire("R1.2", "R2.1", Some("out"))?
             .wire("R2.2", "GND1.1", None)?
+            .wire("V1.2", "GND1.1", None)?;
+        }
+        "led_resistor" => {
+            b.part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(SourceWave::Dc { value: 5.0 }),
+                (0.0, 0.0),
+                0,
+            )?
+            .part(K::Resistor, "R1", Some("330"), None, (6.0, -6.0), 270)?
+            .part(K::Led, "LED1", None, None, (12.0, 0.0), 0)?
+            .part(K::Ground, "GND1", None, None, (6.0, 7.0), 0)?
+            .wire("V1.1", "R1.1", Some("in"))?
+            .wire("R1.2", "LED1.1", Some("a"))?
+            .wire("LED1.2", "GND1.1", None)?
             .wire("V1.2", "GND1.1", None)?;
         }
         "half_wave_rectifier" => {
