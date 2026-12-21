@@ -31,11 +31,20 @@ impl View {
         let b = bounds
             .unwrap_or_else(|| Rect::from_center_size(Pos2::ZERO, vec2(10.0, 10.0)))
             .expand(3.0);
+        Self::fit_world(rect, b, 4.0, 40.0)
+    }
+
+    /// Shows all of `world` (grid units), e.g. the drawing sheet.
+    pub fn fit_rect(rect: Rect, world: Rect) -> Self {
+        Self::fit_world(rect, world, MIN_SCALE, MAX_SCALE)
+    }
+
+    fn fit_world(rect: Rect, b: Rect, lo: f32, hi: f32) -> Self {
         let w = b.width().max(1.0);
         let h = b.height().max(1.0);
         let scale = ((rect.width() - 40.0) / w)
             .min((rect.height() - 40.0) / h)
-            .clamp(4.0, 40.0);
+            .clamp(lo, hi);
         let origin = rect.center() - b.center().to_vec2() * scale;
         Self { origin, scale }
     }
@@ -230,6 +239,149 @@ pub fn free_spot(sch: &Schematic) -> (f32, f32) {
     }
 }
 
+/// Millimetres per schematic grid unit (0.1 in).
+pub const MM_PER_UNIT: f32 = 2.54;
+
+/// Standard drawing sheets (ISO 216 A series, landscape).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetSize {
+    A4,
+    A3,
+    A2,
+    A1,
+    A0,
+}
+
+impl SheetSize {
+    pub const ALL: [Self; 5] = [Self::A4, Self::A3, Self::A2, Self::A1, Self::A0];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::A4 => "A4",
+            Self::A3 => "A3",
+            Self::A2 => "A2",
+            Self::A1 => "A1",
+            Self::A0 => "A0",
+        }
+    }
+
+    /// Width and height in millimetres, landscape.
+    pub fn mm(self) -> (f32, f32) {
+        match self {
+            Self::A4 => (297.0, 210.0),
+            Self::A3 => (420.0, 297.0),
+            Self::A2 => (594.0, 420.0),
+            Self::A1 => (841.0, 594.0),
+            Self::A0 => (1189.0, 841.0),
+        }
+    }
+
+    /// Width and height in grid units.
+    pub fn units(self) -> (f32, f32) {
+        let (w, h) = self.mm();
+        (w / MM_PER_UNIT, h / MM_PER_UNIT)
+    }
+}
+
+/// Inset of the drawing frame from the sheet edge (10 mm).
+pub const FRAME_INSET: f32 = 10.0 / MM_PER_UNIT;
+/// Width of one reference zone along the frame (50 mm).
+pub const ZONE: f32 = 50.0 / MM_PER_UNIT;
+/// Title block in the lower right corner of the frame (170 mm x 32 mm;
+/// ISO 7200 asks for at most 180 mm width).
+pub const TITLE_BLOCK: (f32, f32) = (170.0 / MM_PER_UNIT, 32.0 / MM_PER_UNIT);
+/// Zone row letters: capitals without I and O, which read like 1 and 0.
+const ZONE_LETTERS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+/// Default top-left corner of the sheet (grid units). Parts further left or
+/// up move it in steps of [`SHEET_STEP`], so the sheet stays put while
+/// parts are edited inside it.
+const SHEET_ANCHOR: f32 = -20.0;
+const SHEET_STEP: f32 = 20.0;
+/// Clearance between the parts and the drawing frame.
+const SHEET_CLEARANCE: f32 = 2.0;
+
+/// The drawing sheet shown behind the schematic (display only: the sheet
+/// is not part of the document and never affects netlists or checks).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sheet {
+    pub size: SheetSize,
+    /// Sheet outline in grid units.
+    pub rect: Rect,
+}
+
+impl Sheet {
+    /// Drawing frame (border line inside the sheet edge).
+    pub fn frame(&self) -> Rect {
+        self.rect.shrink(FRAME_INSET)
+    }
+
+    pub fn title_block(&self) -> Rect {
+        let f = self.frame();
+        Rect::from_min_max(
+            pos2(f.max.x - TITLE_BLOCK.0, f.max.y - TITLE_BLOCK.1),
+            f.max,
+        )
+    }
+
+    /// Number of reference zones across and down the frame.
+    pub fn zones(&self) -> (usize, usize) {
+        let f = self.frame();
+        let n = |len: f32| ((len / ZONE).round() as usize).max(1);
+        (n(f.width()), n(f.height()))
+    }
+
+    /// Zone reference (`"B3"`) of a world position inside the frame.
+    pub fn zone_of(&self, (x, y): (f32, f32)) -> Option<String> {
+        let f = self.frame();
+        if !f.contains(pos2(x, y)) {
+            return None;
+        }
+        let (cols, rows) = self.zones();
+        let col = (((x - f.min.x) / f.width()) * cols as f32) as usize;
+        let row = (((y - f.min.y) / f.height()) * rows as f32) as usize;
+        Some(format!(
+            "{}{}",
+            zone_letter(row.min(rows.saturating_sub(1)))?,
+            col.min(cols.saturating_sub(1)) + 1
+        ))
+    }
+}
+
+/// Letter of zone row `i` (`A` at the top).
+pub fn zone_letter(i: usize) -> Option<char> {
+    ZONE_LETTERS.get(i).map(|b| char::from(*b))
+}
+
+/// The smallest standard sheet that holds every part with a margin.
+pub fn sheet_for(sch: &Schematic) -> Sheet {
+    let bounds = sch
+        .components
+        .values()
+        .map(component_bounds)
+        .reduce(|a, b| a.union(b));
+    let pad = FRAME_INSET + SHEET_CLEARANCE;
+    let mut min = pos2(SHEET_ANCHOR, SHEET_ANCHOR);
+    if let Some(b) = bounds {
+        let down = |v: f32| (v / SHEET_STEP).floor() * SHEET_STEP;
+        min.x = min.x.min(down(b.min.x - pad));
+        min.y = min.y.min(down(b.min.y - pad));
+    }
+    let fits = |size: SheetSize| {
+        let (w, h) = size.units();
+        bounds.is_none_or(|b| b.max.x + pad <= min.x + w && b.max.y + pad <= min.y + h)
+    };
+    let size = SheetSize::ALL
+        .into_iter()
+        .find(|s| fits(*s))
+        .unwrap_or(SheetSize::A0);
+    let (w, h) = size.units();
+    Sheet {
+        size,
+        rect: Rect::from_min_size(min, vec2(w, h)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,5 +497,64 @@ mod tests {
             .fold(f32::MIN, f32::max);
         assert!(x > right);
         assert_eq!(free_spot(&Schematic::default()), (0.0, 0.0));
+    }
+
+    #[test]
+    fn sheet_grows_to_hold_the_parts_and_stays_put() {
+        let mut sch = rc();
+        let a = sheet_for(&sch);
+        assert_eq!(a.size, SheetSize::A4);
+        for c in sch.components.values() {
+            assert!(
+                a.frame().contains_rect(component_bounds(c)),
+                "{}",
+                c.reference
+            );
+        }
+        // Moving a part inside the sheet does not move the sheet.
+        sch.move_component("R1", (30.0, 20.0)).unwrap();
+        assert_eq!(sheet_for(&sch), a);
+        // Far to the right: a larger sheet; far up-left: the corner moves.
+        sch.move_component("R1", (120.0, 20.0)).unwrap();
+        assert_eq!(sheet_for(&sch).size, SheetSize::A3);
+        sch.move_component("R1", (150.0, 20.0)).unwrap();
+        assert_eq!(sheet_for(&sch).size, SheetSize::A2);
+        sch.move_component("R1", (-60.0, -45.0)).unwrap();
+        let b = sheet_for(&sch);
+        assert!(b.rect.min.x <= -60.0 - FRAME_INSET && b.rect.min.y <= -45.0 - FRAME_INSET);
+        assert_eq!((b.rect.min.x % 20.0, b.rect.min.y % 20.0), (0.0, 0.0));
+        // Beyond A0 the largest sheet is used rather than failing.
+        sch.move_component("R1", (5000.0, 0.0)).unwrap();
+        assert_eq!(sheet_for(&sch).size, SheetSize::A0);
+        // An empty schematic gets the default A4 sheet.
+        assert_eq!(sheet_for(&Schematic::default()).size, SheetSize::A4);
+    }
+
+    #[test]
+    fn sheet_zones_and_title_block() {
+        let s = sheet_for(&Schematic::default());
+        // A4: 277 x 190 mm inside the frame, 50 mm zones.
+        assert_eq!(s.zones(), (6, 4));
+        let f = s.frame();
+        assert_eq!(
+            s.zone_of((f.min.x + 0.1, f.min.y + 0.1)).as_deref(),
+            Some("A1")
+        );
+        assert_eq!(
+            s.zone_of((f.max.x - 0.1, f.max.y - 0.1)).as_deref(),
+            Some("D6")
+        );
+        assert_eq!(s.zone_of((f.min.x - 1.0, f.min.y)), None);
+        assert!(f.contains_rect(s.title_block()));
+        // Row letters skip I and O.
+        let letters: String = (0..16).filter_map(zone_letter).collect();
+        assert_eq!(letters, "ABCDEFGHJKLMNPQR");
+        for size in SheetSize::ALL {
+            let (w, h) = size.mm();
+            assert!(
+                w > h && (w / h - std::f32::consts::SQRT_2).abs() < 0.01,
+                "{size:?}"
+            );
+        }
     }
 }
