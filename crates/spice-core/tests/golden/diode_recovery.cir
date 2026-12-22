@@ -1,0 +1,14 @@
+Diode reverse recovery: stored charge (TT) and junction capacitance switched off hard
+* golden-tol: 1e-2
+* golden-itol: 1e-4
+* (the snap-off edge falls 5 V in ~0.3 ns: 1 ps of timing is 1.5e-2 V;
+*  ngspice at 1n steps is itself ~5 ps late, hence the dense reference)
+* golden-ref-tmax: 0.05n
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* golden-currents: d1
+V1 in 0 PULSE(5 -5 20n 10n 10n 200n 400n)
+R1 in a 100
+D1 a 0 dsw
+.model dsw D(IS=1e-14 N=1 RS=1 CJO=5p VJ=0.75 M=0.4 TT=100n)
+.tran 1n 150n 0 1n
+.end

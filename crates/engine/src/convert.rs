@@ -181,6 +181,12 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                         n: param("n", d.n),
                         xti: param("xti", d.xti),
                         eg: param("eg", d.eg),
+                        rs: param("rs", d.rs),
+                        cjo: param("cjo", d.cjo),
+                        vj: param("vj", d.vj),
+                        m: param("m", d.m),
+                        fc: param("fc", d.fc),
+                        tt: param("tt", d.tt),
                     },
                 }
             }

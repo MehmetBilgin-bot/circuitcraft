@@ -689,6 +689,7 @@ fn examples_match_ngspice_goldens() {
         ("rlc_ringing", Some("rlc_ring"), "time"),
         ("diode_iv", Some("diode_dc"), "sweep"),
         ("diode_thermometer", Some("diode_temp_sweep"), "sweep"),
+        ("diode_recovery", Some("diode_recovery"), "time"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
     ] {
         let mut s = Session::new();
@@ -778,6 +779,70 @@ fn examples_match_ngspice_goldens() {
             assert!(id.last().unwrap() > &0.03, "forward current at 5 V");
         }
     }
+}
+
+/// The numbers quoted in Exercise 9 of `docs/tr/BASLANGIC.md`.
+#[test]
+fn diode_recovery_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "diode_recovery" }),
+    )
+    .unwrap();
+    // (forward current, peak reverse current, storage time from the
+    // source's zero crossing at 25 ns to the junction snapping off)
+    let run = |s: &mut Session| {
+        let r = reg
+            .call(
+                s,
+                "sim.run_tran",
+                &json!({ "tstop": 1.5e-7, "max_points": 100_000 }),
+            )
+            .unwrap();
+        let t = floats(&r["time"]);
+        let id = floats(&r["signals"]["i(d1)"]);
+        let va = floats(&r["signals"]["v(a)"]);
+        let off = t
+            .iter()
+            .zip(&va)
+            .find(|(t, v)| **t > 2.5e-8 && **v < 0.0)
+            .map(|(t, _)| *t)
+            .unwrap();
+        let reverse = id.iter().copied().fold(f64::MAX, f64::min);
+        (interp(&t, &id, 1e-8), reverse, off - 2.5e-8)
+    };
+    let (fwd, rev, ts) = run(&mut s);
+    assert!((0.041..0.043).contains(&fwd), "{fwd}");
+    assert!((-0.058..-0.056).contains(&rev), "{rev}");
+    assert!((5.2e-8..6e-8).contains(&ts), "{ts:e}");
+    // Question 2: ten times less current, about the same storage time.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "R1", "value": "1k" }),
+    )
+    .unwrap();
+    let (fwd_1k, _, ts_1k) = run(&mut s);
+    assert!((fwd / fwd_1k - 10.0).abs() < 0.5, "{fwd_1k}");
+    assert!((ts_1k / ts - 1.0).abs() < 0.1, "{ts_1k:e} vs {ts:e}");
+    // Question 1: TT = 10 ns stores a tenth of the charge.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "R1", "value": "100" }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "D1", "params": { "tt": 1e-8 } }),
+    )
+    .unwrap();
+    let (_, _, ts_fast) = run(&mut s);
+    assert!(ts_fast < 1e-8, "{ts_fast:e}");
 }
 
 #[test]

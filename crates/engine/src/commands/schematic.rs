@@ -26,12 +26,18 @@ pub fn source_schema() -> Value {
 pub fn params_schema() -> Value {
     json!({
         "type": "object",
-        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic",
+        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic",
         "properties": {
             "is": { "type": "number", "exclusiveMinimum": 0 },
             "n": { "type": "number", "minimum": 0.1, "maximum": 100 },
             "xti": { "type": "number", "minimum": -50, "maximum": 50 },
             "eg": { "type": "number", "minimum": 0.1, "maximum": 10 },
+            "rs": { "type": "number", "minimum": 0, "maximum": 1e9 },
+            "cjo": { "type": "number", "minimum": 0, "maximum": 1 },
+            "vj": { "type": "number", "minimum": 0.01, "maximum": 10 },
+            "m": { "type": "number", "minimum": 0.01, "maximum": 0.99 },
+            "fc": { "type": "number", "minimum": 0, "maximum": 0.95 },
+            "tt": { "type": "number", "minimum": 0, "maximum": 1 },
             "tc1": { "type": "number", "minimum": -1, "maximum": 1 },
             "tc2": { "type": "number", "minimum": -1, "maximum": 1 },
             "gain": { "type": "number" },
@@ -98,6 +104,9 @@ pub fn specs() -> Vec<CommandSpec> {
                         "properties": {
                             "is": { "type": ["number", "null"] }, "n": { "type": ["number", "null"] },
                             "xti": { "type": ["number", "null"] }, "eg": { "type": ["number", "null"] },
+                            "rs": { "type": ["number", "null"] }, "cjo": { "type": ["number", "null"] },
+                            "vj": { "type": ["number", "null"] }, "m": { "type": ["number", "null"] },
+                            "fc": { "type": ["number", "null"] }, "tt": { "type": ["number", "null"] },
                             "tc1": { "type": ["number", "null"] }, "tc2": { "type": ["number", "null"] },
                             "gain": { "type": ["number", "null"] },
                             "ac_mag": { "type": ["number", "null"] }, "ac_phase": { "type": ["number", "null"] },

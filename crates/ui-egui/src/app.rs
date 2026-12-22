@@ -445,7 +445,8 @@ pub struct CircuitCraftApp {
     registry: Registry,
     session: Session,
     tab: Tab,
-    tstop_ms: f64,
+    /// Transient stop time (s), entered with SI prefixes (`150n`, `5m`).
+    tstop_s: f64,
     /// Circuit temperature (°C) passed to every analysis.
     temp_c: f64,
     /// Transient starts from the parts' initial conditions (SPICE `uic`).
@@ -604,7 +605,7 @@ impl CircuitCraftApp {
             registry: Registry::builtin(),
             session: Session::new(),
             tab: Tab::Schematic,
-            tstop_ms: 5.0,
+            tstop_s: 5e-3,
             temp_c: cc_engine::DEFAULT_TEMP_C,
             uic: false,
             mcp: McpStatus::probe(),
@@ -1666,6 +1667,8 @@ impl CircuitCraftApp {
                             "n" => 1.0,
                             "xti" => 3.0,
                             "eg" => 1.11,
+                            "vj" => 1.0,
+                            "m" | "fc" => 0.5,
                             "gain" => cc_engine::OPAMP_GAIN,
                             _ => 0.0,
                         });
@@ -1920,7 +1923,7 @@ impl CircuitCraftApp {
         match cmd.as_str() {
             "sim.run_tran" => {
                 if let Some(t) = params.get("tstop").and_then(Value::as_f64) {
-                    self.tstop_ms = t * 1e3;
+                    self.tstop_s = t;
                 }
                 self.uic = params.get("uic").and_then(Value::as_bool).unwrap_or(false);
                 if self.exec(&cmd, params).is_some() {
@@ -2211,7 +2214,7 @@ impl CircuitCraftApp {
     }
 
     fn run_tran(&mut self) {
-        let params = json!({ "tstop": self.tstop_ms * 1e-3, "max_points": 2, "uic": self.uic,
+        let params = json!({ "tstop": self.tstop_s, "max_points": 2, "uic": self.uic,
                              "temp": self.temp_c });
         if self.exec("sim.run_tran", params).is_some() {
             self.tab = Tab::Scope;
@@ -2470,12 +2473,18 @@ impl CircuitCraftApp {
             if icons::button(ui, Icon::OpPoint, &tip(self, "sim.op", "sim.run_op")).clicked() {
                 self.run_op();
             }
-            ui.label(egui::RichText::new(self.t("sim.tstop")).color(self.pal().text_dim));
+            let tstop_hint = self.t("sim.tstop_hint");
+            ui.label(egui::RichText::new(self.t("sim.tstop")).color(self.pal().text_dim))
+                .on_hover_text(&tstop_hint);
+            let speed = self.tstop_s * 0.01;
             ui.add(
-                egui::DragValue::new(&mut self.tstop_ms)
-                    .range(0.001..=10_000.0)
-                    .speed(0.1),
-            );
+                egui::DragValue::new(&mut self.tstop_s)
+                    .range(1e-9..=10.0)
+                    .speed(speed)
+                    .custom_formatter(|v, _| si_unit(v, "s"))
+                    .custom_parser(|s| cc_math::units::parse_si(&s.replace(' ', "")).ok()),
+            )
+            .on_hover_text(tstop_hint);
             let (uic_label, uic_hint) = (self.t("sim.uic"), self.t("sim.uic_hint"));
             ui.checkbox(&mut self.uic, uic_label)
                 .on_hover_text(uic_hint);
@@ -2696,8 +2705,6 @@ impl CircuitCraftApp {
     }
 }
 
-/// `v` in engineering notation with a space before prefix and unit:
-/// `si_unit(0.00316, "V")` → `"3.16 mV"`.
 /// Temperature entry (°C), bounded to what the simulator accepts.
 fn temp_drag(ui: &mut egui::Ui, v: &mut f64) -> egui::Response {
     let (lo, hi) = (
@@ -2721,6 +2728,8 @@ fn trim_decimal(v: f64) -> String {
     }
 }
 
+/// `v` in engineering notation with a space before prefix and unit:
+/// `si_unit(0.00316, "V")` → `"3.16 mV"`.
 fn si_unit(v: f64, unit: &str) -> String {
     let s = format_si(v);
     let split = s

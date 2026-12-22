@@ -84,7 +84,7 @@ işletim sisteminize uygun `.zip` dosyasını indirin, açın ve `circuitcraft`
 | Bölge | Ne işe yarar |
 |---|---|
 | **Menü çubuğu** (en üst) | **Dosya** (Yeni, Aç, Kaydet, Bağlantı paylaş, Örnekler), **Düzen** (Geri al, Yinele, Döndür, Sil), **Görünüm** (sığdırma, tema, dil), **Yerleştir** (bütün parçalar, gruplar halinde), **Simülasyon**, **Yardım** |
-| **Araç çubuğu** | Dosya ve düzenleme simgeleri, sık kullanılan parçalar, sığdırma düğmeleri ve simülasyon grubu: **Çalışma noktası** (Ⓥ), **Bitiş zamanı (ms)**, **UIC**, geçici durum (▶, F5), AC taraması ve **DC tarama…** (fareyle üzerine gelince adı görünür) |
+| **Araç çubuğu** | Dosya ve düzenleme simgeleri, sık kullanılan parçalar, sığdırma düğmeleri ve simülasyon grubu: **Çalışma noktası** (Ⓥ), **Bitiş zamanı**, **UIC**, geçici durum (▶, F5), AC taraması ve **DC tarama…** (fareyle üzerine gelince adı görünür) |
 | **Parça kütüphanesi** (sol üst) | Kategorilere ayrılmış, aranabilir parça listesi ve seçili parçanın sembol önizlemesi |
 | **Proje** (sol alt) | Bileşenler, düğümler (net) ve kart bilgisi |
 | **Şema / PCB / Osiloskop / Bode / DC tarama** sekmeleri | Devre çizimi, kart, zaman grafiği, frekans grafiği, DC tarama grafiği |
@@ -117,7 +117,9 @@ alınan şema ve grafik görüntüleri) her zaman açık temadadır.
 Program açıldığında hazır örnek devre yüklüdür: 5 V basamak kaynağı **V1**,
 **R1 = 1 kΩ** ve **C1 = 1 µF**.
 
-1. Araç çubuğundaki **Bitiş zamanı (ms)** kutusuna `5` yazın.
+1. Araç çubuğundaki **Bitiş zamanı** kutusuna tıklayıp `5m` yazın ve Enter'a
+   basın (5 milisaniye; kutu `5 ms` gösterir). Kutu SI öneklerini anlar:
+   `150n` = 150 ns, `2.5u` = 2,5 µs, `1` = 1 s.
 2. ▶ düğmesine (**Geçici durum analizini çalıştır**) basın.
 3. **Osiloskop** sekmesine geçin.
 
@@ -217,6 +219,9 @@ asıl simülasyonunu hemen çalıştırır:
 | Seri RLC salınımı | Geçici durum, 1 ms | Osiloskop |
 | Diyot akım-gerilim eğrisi | DC tarama, −2 V … 5 V | DC tarama sekmesi |
 | Diyot termometre | Sıcaklık taraması, −40 °C … 125 °C | DC tarama sekmesi |
+| Diyodun ters toparlanması | Geçici durum, 150 ns | Osiloskop (Akımlar) |
+| Seri dirençli LED | Çalışma noktası | Şema (sarı kutucuklar) |
+| Eviren op-amp yükselteç | Geçici durum, 2 ms | Osiloskop |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -389,6 +394,62 @@ SPICE dosyalarındaki `.temp 85`, `.options tnom=25`, `R1 a b 1k tc1=3.9m`,
 okunur. Parametreleri başka bir sıcaklıkta (TNOM) verilmiş bir dosya içe
 aktarılırken değerler 27 °C'ye çevrilir; devrenin davranışı değişmez.
 
+### Alıştırma 9: Diyodun ters toparlanması (depolanan yük)
+
+Gerçek bir diyot iletimdeyken jonksiyonda yük depolar. Gerilim aniden ters
+çevrildiğinde bu yük boşalana kadar diyot bir süre **ters yönde** de akım
+geçirir; buna **ters toparlanma** denir. Hızlı anahtarlamalı devrelerde
+(anahtarlamalı güç kaynakları, motor sürücüleri) kayıpların ve gürültünün
+önemli bir kaynağıdır.
+
+**Dosya → Örnekler → Diyodun ters toparlanması** devresini açın. Kare dalga
+kaynağı **V1**, 20 ns'de +5 V'tan −5 V'a iner; **R1 = 100 Ω** üzerinden
+**D1** diyotunu sürer. D1'in Özellikler panelinde yeni parametreler var:
+
+![Diyot parametreleri](../screenshots/desktop-tr-diode-params.png)
+
+| Parametre | Anlamı | Örnekteki değer |
+|---|---|---|
+| **RS** | Seri direnç (gövde ve bağlantı direnci) | 1 Ω |
+| **CJO** | Sıfır gerilimdeki jonksiyon kapasitesi | 5 pF |
+| **VJ**, **M** | Jonksiyon potansiyeli ve derecelenme katsayısı: ters gerilim arttıkça kapasite CJO / (1 + V/VJ)^M olarak azalır | 0,75 V; 0,4 |
+| **FC** | İleri yönde kapasite formülünün doğrusallaştırıldığı nokta (FC·VJ) | 0,5 |
+| **TT** | Geçiş süresi: depolanan yük Q = TT · I | 100 ns |
+
+Örnek açılınca geçici durum analizi çalışır. **Osiloskop** sekmesinde
+**Akımlar**'ı seçin:
+
+![Ters toparlanma](../screenshots/desktop-tr-recovery.png)
+
+**Beklenen sonuç:** İletimde yaklaşık **+42 mA** akar. Kaynak −5 V'a inince
+akım hemen sıfırlanmaz: yaklaşık **−57 mA** ters akım yaklaşık **56 ns**
+sürer, sonra diyot birden kesime geçer ve v(a) −5 V'a iner. Bu süre
+yaklaşık ts ≈ TT · ln(1 + I_ileri / I_ters) = 100 ns · ln(1 + 42/57) ≈ 55 ns
+formülüyle bulunur. (Görüntüdeki gibi her iki geçişi görmek için **Bitiş
+zamanı**'nı `300n` yapıp F5'e basın.)
+
+**Sorular:**
+
+1. D1'in **TT** değerini `10n` yapın ve F5'e basın. Ters akım ne kadar sürdü?
+   TT = 0 olunca ne olur? (Hızlı ve Schottky diyotların TT'si çok küçüktür.)
+2. R1'i `1k` yapın. Akımlar kaç kat küçüldü? Toparlanma süresi neden
+   neredeyse aynı kaldı? İpucu: formüldeki akım oranına bakın.
+3. TT'yi 0 yapıp **CJO**'yu `100p` yapın. Kesime geçiş neden artık ani değil
+   de RC eğrisi gibi yuvarlak?
+
+Konsoldan aynı işler:
+
+```
+document.load_example {"name": "diode_recovery"}
+schematic.set_value {"ref": "D1", "params": {"tt": 1e-8}}
+sim.run_tran {"tstop": 3e-7}
+```
+
+SPICE dosyalarında `.model dsw D(IS=1e-14 RS=1 CJO=5p VJ=0.75 M=0.4 TT=100n)`
+satırı okunur (`CJ0`, `PB`, `MJ` yazımları da kabul edilir). Sonuçlar
+ngspice ile karşılaştırılarak test edilir. Seri direnç simülatörde ayrı bir
+iç düğümle (`d1:a`) çözülür; bu düğüm sonuçlarda gösterilmez.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -530,8 +591,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   seçicisi henüz yok); tarayıcıda ise indirme / dosya seçme kullanılır.
 * Tarayıcı sürümünde MCP sunucusu (yapay zekâ ajanları) çalışmaz.
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.
-* Diyot modeli IS, N, XTI ve EG parametrelerini destekler; jonksiyon
-  kapasitesi, seri direnç ve kırılma gerilimi henüz yok.
+* Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI ve EG parametrelerini
+  destekler; ters kırılma gerilimi (BV, zener diyotlar) henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
@@ -555,5 +616,9 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | DC tarama | DC sweep (`sim.run_dc`) |
 | Sıcaklık | temperature (`temp`, °C) |
 | Sıcaklık katsayısı | temperature coefficient (`tc1`, `tc2`) |
+| Seri direnç (diyot) | series resistance (`rs`) |
+| Jonksiyon kapasitesi | junction capacitance (`cjo`, `vj`, `m`, `fc`) |
+| Geçiş süresi | transit time (`tt`) |
+| Ters toparlanma | reverse recovery |
 | Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |

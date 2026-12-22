@@ -280,6 +280,56 @@ pub fn diode_iv(vd: f64, model: &DiodeModel, vt: f64) -> (f64, f64) {
     (id, gd)
 }
 
+/// Junction charge (C) and incremental capacitance (F) at junction voltage
+/// `vd`: depletion charge with the SPICE2 forward-bias linearisation above
+/// `FC·VJ`, plus the diffusion charge `TT·Id` (L. W. Nagel, SPICE2 thesis,
+/// 1975; P. Antognetti, G. Massobrio, "Semiconductor Device Modeling with
+/// SPICE", ch. 1). Continuous with a continuous derivative at `FC·VJ`.
+pub fn diode_charge(vd: f64, model: &DiodeModel, vt: f64) -> (f64, f64) {
+    let (cjo, vj, m, fc) = (model.cjo, model.vj, model.m, model.fc);
+    let (mut q, mut cap) = (0.0, 0.0);
+    if cjo > 0.0 {
+        let fcv = fc * vj;
+        if vd < fcv {
+            let arg = 1.0 - vd / vj;
+            let s = arg.powf(-m);
+            q = cjo * vj * (1.0 - arg * s) / (1.0 - m);
+            cap = cjo * s;
+        } else {
+            let f1 = vj * (1.0 - (1.0 - fc).powf(1.0 - m)) / (1.0 - m);
+            let f2 = (1.0 - fc).powf(1.0 + m);
+            let f3 = 1.0 - fc * (1.0 + m);
+            q = cjo * (f1 + (f3 * (vd - fcv) + m / (2.0 * vj) * (vd * vd - fcv * fcv)) / f2);
+            cap = cjo * (f3 + m * vd / vj) / f2;
+        }
+    }
+    if model.tt > 0.0 {
+        let (id, gd) = diode_iv(vd, model, vt);
+        q += model.tt * id;
+        cap += model.tt * gd;
+    }
+    (q, cap)
+}
+
+/// Charging current and its conductance at `vd` for one integration step
+/// of size `h` from the previous state `s` (junction voltage and charging
+/// current): the nonlinear-capacitor form of [`cap_companion`].
+pub fn charge_companion(
+    model: &DiodeModel,
+    vt: f64,
+    vd: f64,
+    h: f64,
+    method: IntegrationMethod,
+    s: ReactiveState,
+) -> (f64, f64) {
+    let (q, cap) = diode_charge(vd, model, vt);
+    let (q0, _) = diode_charge(s.v, model, vt);
+    match method {
+        IntegrationMethod::BackwardEuler => ((q - q0) / h, cap / h),
+        IntegrationMethod::Trapezoidal => (2.0 * (q - q0) / h - s.i, 2.0 * cap / h),
+    }
+}
+
 pub fn node_voltage(x: &[f64], n: NodeId) -> f64 {
     idx(n).and_then(|i| x.get(i).copied()).unwrap_or(0.0)
 }
@@ -376,7 +426,17 @@ pub fn assemble(
                 if let Some(slot) = junction.get_mut(ei) {
                     *slot = vd;
                 }
-                let (id, gd) = diode_iv(vd, model, vt);
+                let (mut id, mut gd) = diode_iv(vd, model, vt);
+                if let Mode::Tran {
+                    h, method, state, ..
+                } = mode
+                    && model.has_charge()
+                {
+                    let s = state.get(ei).copied().unwrap_or_default();
+                    let (iq, gq) = charge_companion(model, vt, vd, *h, *method, s);
+                    id += iq;
+                    gd += gq;
+                }
                 let ieq = id - gd * vd;
                 stamp_g(&mut m, a, b, gd)?;
                 add_rhs(&mut rhs, a, -ieq);
@@ -444,8 +504,10 @@ pub fn assemble_ac(
             }
             ElementKind::Diode { model } => {
                 let vd = junction.get(ei).copied().unwrap_or(0.0);
-                let (_, gd) = diode_iv(vd, model, c.thermal_voltage());
-                stamp_g(&mut m, a, b, Complex::from(gd))?;
+                let vt = c.thermal_voltage();
+                let (_, gd) = diode_iv(vd, model, vt);
+                let (_, cap) = diode_charge(vd, model, vt);
+                stamp_g(&mut m, a, b, Complex::new(gd, omega * cap))?;
             }
             kind => {
                 stamp_controlled(&mut m, layout, ei, kind, (a, b))?;
@@ -460,6 +522,44 @@ mod tests {
     use super::*;
 
     const VT: f64 = 0.025_864;
+
+    #[test]
+    fn junction_charge_is_smooth_and_its_derivative_is_the_capacitance() {
+        let m = DiodeModel {
+            cjo: 5e-12,
+            vj: 0.75,
+            m: 0.4,
+            fc: 0.5,
+            tt: 1e-7,
+            ..DiodeModel::DEFAULT
+        };
+        let fcv = m.fc * m.vj;
+        // Continuous charge and capacitance where the forward-bias
+        // linearisation takes over.
+        let (ql, cl) = diode_charge(fcv - 1e-12, &m, VT);
+        let (qr, cr) = diode_charge(fcv + 1e-12, &m, VT);
+        assert!(
+            (ql - qr).abs() < 1e-22 && (cl - cr).abs() < 1e-20,
+            "{ql} {qr} {cl} {cr}"
+        );
+        assert_eq!(diode_charge(0.0, &DiodeModel::DEFAULT, VT), (0.0, 0.0));
+        for k in -200..=90 {
+            let v = k as f64 * 0.01;
+            let (q, c) = diode_charge(v, &m, VT);
+            let dv = 1e-7;
+            let slope =
+                (diode_charge(v + dv, &m, VT).0 - diode_charge(v - dv, &m, VT).0) / (2.0 * dv);
+            assert!(q.is_finite() && c > 0.0, "v={v}");
+            assert!(
+                (slope - c).abs() <= 1e-5 * c,
+                "v={v}: dq/dv {slope:e} vs C {c:e}"
+            );
+        }
+        // Zero bias: the depletion capacitance is CJO plus TT·gd.
+        let (_, c0) = diode_charge(0.0, &m, VT);
+        let (_, g0) = diode_iv(0.0, &m, VT);
+        assert!((c0 - (m.cjo + m.tt * g0)).abs() < 1e-24);
+    }
 
     #[test]
     fn diode_iv_is_finite_and_monotonic() {

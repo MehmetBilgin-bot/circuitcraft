@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 9] = [
+pub const NAMES: [&str; 10] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -20,6 +20,7 @@ pub const NAMES: [&str; 9] = [
     "rlc_ringing",
     "diode_iv",
     "diode_thermometer",
+    "diode_recovery",
     "opamp_inverting",
 ];
 
@@ -64,6 +65,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Diode thermometer (temperature sweep)",
             "sim.run_dc",
             json!({ "source": crate::TEMP_SWEEP, "start": -40.0, "stop": 125.0, "step": 5.0 }),
+        ),
+        "diode_recovery" => (
+            "Diode reverse recovery (stored charge)",
+            "sim.run_tran",
+            json!({ "tstop": 1.5e-7, "tstep": 1e-9 }),
         ),
         "opamp_inverting" => (
             "Inverting op-amp amplifier (gain -4.7)",
@@ -259,6 +265,35 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("R1.2", "D1.1", Some("a"))?
             .wire("D1.2", "GND1.1", None)?
             .wire("V1.2", "GND1.1", None)?;
+        }
+        "diode_recovery" => {
+            // A diode conducting 43 mA is driven hard into reverse at
+            // 20 ns: the charge stored by TT keeps it conducting backwards
+            // for ~60 ns before it snaps off (`diode_recovery.cir`).
+            let pulse = SourceWave::Pulse {
+                v1: 5.0,
+                v2: -5.0,
+                delay: 2e-8,
+                rise: 1e-8,
+                fall: 1e-8,
+                width: 2e-7,
+                period: 4e-7,
+            };
+            b.part(K::VoltageSource, "V1", None, Some(pulse), (0.0, 0.0), 0)?
+                .part(K::Resistor, "R1", Some("100"), None, (6.0, -6.0), 270)?
+                .part(K::Diode, "D1", None, None, (12.0, 0.0), 0)?
+                .param("D1", "is", 1e-14)?
+                .param("D1", "n", 1.0)?
+                .param("D1", "rs", 1.0)?
+                .param("D1", "cjo", 5e-12)?
+                .param("D1", "vj", 0.75)?
+                .param("D1", "m", 0.4)?
+                .param("D1", "tt", 1e-7)?
+                .part(K::Ground, "GND1", None, None, (6.0, 7.0), 0)?
+                .wire("V1.1", "R1.1", Some("in"))?
+                .wire("R1.2", "D1.1", Some("a"))?
+                .wire("D1.2", "GND1.1", None)?
+                .wire("V1.2", "GND1.1", None)?;
         }
         "diode_thermometer" => {
             // 1 mA into a diode: its forward voltage falls by about 2 mV/°C.

@@ -108,9 +108,12 @@ impl ComponentKind {
     /// Numeric parameters this kind accepts in [`Component::params`].
     pub fn param_names(self) -> &'static [&'static str] {
         match self {
-            // Saturation current, emission coefficient, and the
-            // temperature exponent / activation energy of `is`.
-            Self::Diode | Self::Led => &["is", "n", "xti", "eg"],
+            // Saturation current, emission coefficient, the temperature
+            // exponent / activation energy of `is`, series resistance,
+            // depletion capacitance (cjo, vj, m, fc) and transit time.
+            Self::Diode | Self::Led => {
+                &["is", "n", "xti", "eg", "rs", "cjo", "vj", "m", "fc", "tt"]
+            }
             // Temperature coefficients (1/°C, 1/°C²) around 27 °C.
             Self::Resistor => &["tc1", "tc2"],
             Self::OpAmp => &["gain"],
