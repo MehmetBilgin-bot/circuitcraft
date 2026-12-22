@@ -63,10 +63,19 @@ pub enum ComponentKind {
     /// [`ComponentKind::BehaviouralVoltage`]; the current flows from pin 1
     /// through the source to pin 2.
     BehaviouralCurrent,
+    /// Power port: a one-pin supply symbol whose value names its net
+    /// (`VCC`, `+5V`, `-12V`). Every power port and net label with the
+    /// same name is on that net, and `GND` or `0` is the ground net. It
+    /// is a name only and supplies no voltage: a source must drive it.
+    PowerPort,
+    /// Net label: a one-pin flag whose value names the net it is wired
+    /// to. Labels and power ports with the same name are connected
+    /// without a wire.
+    NetLabel,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 21] = [
+    pub const ALL: [ComponentKind; 23] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -88,6 +97,8 @@ impl ComponentKind {
         Self::Subcircuit,
         Self::BehaviouralVoltage,
         Self::BehaviouralCurrent,
+        Self::PowerPort,
+        Self::NetLabel,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -113,6 +124,8 @@ impl ComponentKind {
             Self::Subcircuit => "subcircuit",
             Self::BehaviouralVoltage => "behavioural_voltage",
             Self::BehaviouralCurrent => "behavioural_current",
+            Self::PowerPort => "power_port",
+            Self::NetLabel => "net_label",
         }
     }
 
@@ -139,6 +152,8 @@ impl ComponentKind {
             Self::Vccs => "G",
             Self::Subcircuit => "X",
             Self::BehaviouralVoltage | Self::BehaviouralCurrent => "B",
+            Self::PowerPort => "PWR",
+            Self::NetLabel => "LBL",
         }
     }
 
@@ -148,7 +163,7 @@ impl ComponentKind {
     pub fn pins(self) -> &'static [&'static str] {
         match self {
             Self::Subcircuit => &[],
-            Self::Ground => &["1"],
+            Self::Ground | Self::PowerPort | Self::NetLabel => &["1"],
             Self::OpAmp => &["1", "2", "3"],
             Self::Npn | Self::Pnp => &["C", "B", "E"],
             Self::Nmos | Self::Pmos => &["D", "G", "S"],
@@ -169,7 +184,20 @@ impl ComponentKind {
                 | Self::Subcircuit
                 | Self::BehaviouralVoltage
                 | Self::BehaviouralCurrent
+                | Self::PowerPort
+                | Self::NetLabel
         )
+    }
+
+    /// Symbols that only name a net (ground, power ports, net labels):
+    /// no circuit element, no current, not a part of the bill of materials.
+    pub fn is_net_symbol(self) -> bool {
+        matches!(self, Self::Ground | Self::PowerPort | Self::NetLabel)
+    }
+
+    /// Symbols whose value is a net name (power ports, net labels).
+    pub fn names_net(self) -> bool {
+        matches!(self, Self::PowerPort | Self::NetLabel)
     }
 
     /// MOSFET parts, with or without a bulk pin.
@@ -191,6 +219,8 @@ impl ComponentKind {
     pub fn max_value_len(self) -> usize {
         if self.has_expression() {
             MAX_EXPRESSION_LEN
+        } else if self.names_net() {
+            MAX_NET_NAME_LEN
         } else {
             MAX_VALUE_LEN
         }
@@ -244,9 +274,33 @@ pub const MAX_VALUE_LEN: usize = 64;
 /// Longest expression of a behavioural source (bytes).
 pub const MAX_EXPRESSION_LEN: usize = 1024;
 
+/// Longest net name (bytes).
+pub const MAX_NET_NAME_LEN: usize = 32;
+
+/// A net name: 1-32 ASCII letters, digits, `_`, `+` or `-`, with at
+/// least one letter or digit (`VCC`, `+5V`, `-12V`, `V_REF`).
+pub fn valid_net_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_NET_NAME_LEN
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-'))
+        && s.chars().any(|c| c.is_ascii_alphanumeric())
+}
+
+/// Net names that stand for the ground net: `0` and `GND` (any case).
+pub fn is_ground_name(s: &str) -> bool {
+    s == "0" || s.eq_ignore_ascii_case("gnd")
+}
+
 /// Checks the length and characters of a component value.
 pub fn check_value_text(kind: ComponentKind, value: Option<&str>) -> Result<()> {
     let Some(v) = value else { return Ok(()) };
+    if kind.names_net() && !valid_net_name(v) {
+        return Err(DocError::Invalid(format!(
+            "net name {:?} must be 1-{MAX_NET_NAME_LEN} ASCII letters/digits/_/+/-",
+            v.chars().take(40).collect::<String>()
+        )));
+    }
     let max = kind.max_value_len();
     if v.len() > max {
         return Err(DocError::Invalid(format!(
@@ -701,40 +755,29 @@ impl Schematic {
     /// net is called exactly this. Returns the net's name.
     pub fn label_wire(&mut self, a: &PinRef, b: &PinRef, net: Option<String>) -> Result<String> {
         if let Some(n) = &net
-            && (!valid_ident(n) || n == "0" || n.eq_ignore_ascii_case("gnd"))
+            && (!valid_net_name(n) || is_ground_name(n))
         {
             return Err(DocError::Invalid(format!(
-                "net label {n:?} must be 1-32 ASCII letters/digits/_ (and not 0 or gnd)"
+                "net label {n:?} must be 1-32 ASCII letters/digits/_/+/- (and not 0 or gnd)"
             )));
         }
         let wire = |k: &Connection| (k.a == *a && k.b == *b) || (k.a == *b && k.b == *a);
         if !self.connections.iter().any(wire) {
             return Err(DocError::NotFound(format!("connection {a} - {b}")));
         }
-        let nets = self.nets();
-        let members: Vec<PinRef> = nets
+        if self
+            .nets()
             .iter()
-            .find(|n| n.pins.contains(a))
-            .map(|n| {
-                if n.name == "0" {
-                    Err(DocError::Invalid(
-                        "the ground net is always called 0".into(),
-                    ))
-                } else {
-                    Ok(n.pins.clone())
-                }
-            })
-            .transpose()?
-            .unwrap_or_default();
-        if let Some(n) = &net
-            && nets
-                .iter()
-                .any(|o| o.name.eq_ignore_ascii_case(n) && !o.pins.contains(a))
+            .any(|n| n.name == "0" && n.pins.contains(a))
         {
-            return Err(DocError::Invalid(format!(
-                "net name {n} is already used by another net"
-            )));
+            return Err(DocError::Invalid(
+                "the ground net is always called 0".into(),
+            ));
         }
+        // The wires drawn together with this one lose their labels; pins
+        // joined only by name keep theirs. A name another net has joins
+        // the two nets, as two labels with the same name do.
+        let members = self.wired_to(a);
         let mut named = false;
         for k in &mut self.connections {
             if members.contains(&k.a) {
@@ -751,6 +794,25 @@ impl Schematic {
             .find(|n| n.pins.contains(a))
             .map(|n| n.name)
             .unwrap_or_default())
+    }
+
+    /// Pins joined to `start` by wires alone (not by names), `start` included.
+    fn wired_to(&self, start: &PinRef) -> std::collections::BTreeSet<PinRef> {
+        let mut next: BTreeMap<&PinRef, Vec<&PinRef>> = BTreeMap::new();
+        for k in &self.connections {
+            next.entry(&k.a).or_default().push(&k.b);
+            next.entry(&k.b).or_default().push(&k.a);
+        }
+        let mut seen = std::collections::BTreeSet::from([start.clone()]);
+        let mut todo = vec![start];
+        while let Some(p) = todo.pop() {
+            for &other in next.get(p).into_iter().flatten() {
+                if seen.insert(other.clone()) {
+                    todo.push(other);
+                }
+            }
+        }
+        seen
     }
 
     fn check_pin(&self, p: &PinRef) -> Result<()> {
@@ -870,10 +932,10 @@ impl Schematic {
             return Err(DocError::Invalid(format!("cannot connect {a} to itself")));
         }
         if let Some(n) = &net
-            && !valid_ident(n)
+            && !valid_net_name(n)
         {
             return Err(DocError::Invalid(format!(
-                "net label {n:?} must be 1-32 ASCII letters/digits/_"
+                "net label {n:?} must be 1-32 ASCII letters/digits/_/+/-"
             )));
         }
         if self.connections.len() >= MAX_CONNECTIONS {
@@ -969,9 +1031,14 @@ impl Schematic {
             .collect()
     }
 
-    /// Derives nets with union-find. Ground pins form net `0`; labelled nets
-    /// take their label; others are named `N<k>` in deterministic order.
-    /// Pins that touch no connection (and are not ground) are omitted.
+    /// Derives nets with union-find. Wires join their pins; ground
+    /// symbols, and power ports or net labels named `GND` or `0`, form net
+    /// `0`; power ports, net labels and wire labels with the same name
+    /// (ASCII case ignored, as in SPICE) join their nets. A net is called
+    /// by its power port name, else its net label name (alphabetically
+    /// first of each), else its first wire label, else `N<k>` in
+    /// deterministic order, skipping names in use. Pins that touch no
+    /// connection (and are no net symbol) are omitted.
     pub fn nets(&self) -> Vec<Net> {
         let pins = self.all_pins();
         let index: BTreeMap<&PinRef, usize> =
@@ -990,43 +1057,74 @@ impl Schematic {
             }
             x
         }
-        let mut connected = vec![false; pins.len()];
-        for c in &self.connections {
-            let (Some(&a), Some(&b)) = (index.get(&c.a), index.get(&c.b)) else {
-                continue;
-            };
-            for i in [a, b] {
-                if let Some(s) = connected.get_mut(i) {
-                    *s = true;
-                }
-            }
-            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+        fn union(parent: &mut [usize], a: usize, b: usize) {
+            let (ra, rb) = (find(parent, a), find(parent, b));
             if let Some(slot) = parent.get_mut(ra.max(rb)) {
                 *slot = ra.min(rb);
             }
         }
-        // Union all ground pins together.
-        let grounds: Vec<usize> = pins
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| {
-                self.components
-                    .get(&p.component)
-                    .is_some_and(|c| c.kind == ComponentKind::Ground)
-            })
-            .map(|(i, _)| i)
-            .collect();
-        if let Some((&first, rest)) = grounds.split_first() {
-            for &g in rest {
-                let (ra, rb) = (find(&mut parent, first), find(&mut parent, g));
-                if let Some(slot) = parent.get_mut(ra.max(rb)) {
-                    *slot = ra.min(rb);
+        let mut connected = vec![false; pins.len()];
+        let mark = |connected: &mut Vec<bool>, i: usize| {
+            if let Some(s) = connected.get_mut(i) {
+                *s = true;
+            }
+        };
+        for c in &self.connections {
+            let (Some(&a), Some(&b)) = (index.get(&c.a), index.get(&c.b)) else {
+                continue;
+            };
+            mark(&mut connected, a);
+            mark(&mut connected, b);
+            union(&mut parent, a, b);
+        }
+        // Net symbols, and wire labels, by name: (priority, name, pin).
+        // Priority 0 = power port, 1 = net label, 2 = wire label.
+        let mut grounds: Vec<usize> = Vec::new();
+        let mut named: Vec<(u8, &str, usize)> = Vec::new();
+        for (i, p) in pins.iter().enumerate() {
+            let Some(c) = self.components.get(&p.component) else {
+                continue;
+            };
+            let priority = match c.kind {
+                ComponentKind::Ground => {
+                    grounds.push(i);
+                    continue;
+                }
+                ComponentKind::PowerPort => 0,
+                ComponentKind::NetLabel => 1,
+                _ => continue,
+            };
+            mark(&mut connected, i);
+            match c.value.as_deref() {
+                Some(n) if is_ground_name(n) => grounds.push(i),
+                Some(n) if !n.is_empty() => named.push((priority, n, i)),
+                _ => {}
+            }
+        }
+        for c in &self.connections {
+            if let (Some(n), Some(&a)) = (c.net.as_deref(), index.get(&c.a)) {
+                if is_ground_name(n) {
+                    grounds.push(a);
+                } else {
+                    named.push((2, n, a));
                 }
             }
-            for &g in &grounds {
-                if let Some(s) = connected.get_mut(g) {
-                    *s = true;
+        }
+        let mut first_of_name: BTreeMap<String, usize> = BTreeMap::new();
+        for &(_, n, i) in &named {
+            match first_of_name.get(&n.to_ascii_lowercase()) {
+                Some(&f) => union(&mut parent, f, i),
+                None => {
+                    first_of_name.insert(n.to_ascii_lowercase(), i);
                 }
+            }
+        }
+        if let Some((&first, rest)) = grounds.split_first() {
+            for &g in rest {
+                union(&mut parent, first, g);
+            }
+            for &g in &grounds {
+                mark(&mut connected, g);
             }
         }
         let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -1036,14 +1134,22 @@ impl Schematic {
                 groups.entry(r).or_default().push(i);
             }
         }
-        let mut labels: BTreeMap<usize, String> = BTreeMap::new();
-        for c in &self.connections {
-            if let (Some(n), Some(&a)) = (&c.net, index.get(&c.a)) {
-                labels
-                    .entry(find(&mut parent, a))
-                    .or_insert_with(|| n.clone());
+        // Ports and labels: the alphabetically first name of the best
+        // kind; wire labels: the first in connection order.
+        let mut labels: BTreeMap<usize, (u8, String)> = BTreeMap::new();
+        for &(priority, n, i) in &named {
+            let root = find(&mut parent, i);
+            let better = labels.get(&root).is_none_or(|(p, old)| {
+                priority < *p || (priority == *p && priority < 2 && n < old.as_str())
+            });
+            if better {
+                labels.insert(root, (priority, n.to_owned()));
             }
         }
+        let used: std::collections::BTreeSet<String> = labels
+            .values()
+            .map(|(_, n)| n.to_ascii_lowercase())
+            .collect();
         let ground_root = grounds.first().map(|&g| find(&mut parent, g));
         let mut auto = 0;
         groups
@@ -1051,11 +1157,16 @@ impl Schematic {
             .map(|(root, members)| {
                 let name = if Some(root) == ground_root {
                     "0".to_owned()
-                } else if let Some(l) = labels.get(&root) {
+                } else if let Some((_, l)) = labels.get(&root) {
                     l.clone()
                 } else {
-                    auto += 1;
-                    format!("N{auto}")
+                    loop {
+                        auto += 1;
+                        let n = format!("N{auto}");
+                        if !used.contains(&n.to_ascii_lowercase()) {
+                            break n;
+                        }
+                    }
                 };
                 Net {
                     name,
@@ -1084,6 +1195,128 @@ mod tests {
 
     fn pr(s: &str) -> PinRef {
         PinRef::parse(s).unwrap()
+    }
+
+    fn net_of<'a>(nets: &'a [Net], pin: &str) -> &'a Net {
+        nets.iter().find(|n| n.pins.contains(&pr(pin))).unwrap()
+    }
+
+    #[test]
+    fn power_ports_and_net_labels_join_nets_by_name() {
+        use ComponentKind as K;
+        let mut s = Schematic::default();
+        let add = |s: &mut Schematic, k, v: Option<&str>| {
+            s.add_component(k, None, v.map(str::to_owned), None)
+                .unwrap()
+        };
+        add(&mut s, K::VoltageSource, None); // V1
+        add(&mut s, K::Resistor, Some("1k")); // R1
+        add(&mut s, K::Resistor, Some("1k")); // R2
+        add(&mut s, K::Ground, None); // GND1
+        assert_eq!(add(&mut s, K::PowerPort, Some("+5V")), "PWR1");
+        add(&mut s, K::PowerPort, Some("+5v")); // PWR2: same net, any case
+        add(&mut s, K::PowerPort, Some("GND")); // PWR3: the ground net
+        assert_eq!(add(&mut s, K::NetLabel, Some("MID")), "LBL1");
+        add(&mut s, K::NetLabel, Some("MID")); // LBL2
+        for (a, b) in [
+            ("PWR1.1", "V1.1"),
+            ("V1.2", "GND1.1"),
+            ("PWR2.1", "R1.1"),
+            ("R1.2", "LBL1.1"),
+            ("LBL2.1", "R2.1"),
+            ("R2.2", "PWR3.1"),
+        ] {
+            s.connect(pr(a), pr(b), None).unwrap();
+        }
+        let nets = s.nets();
+        assert_eq!(nets.len(), 3, "{nets:?}");
+        let supply = net_of(&nets, "V1.1");
+        assert_eq!(supply.name, "+5V");
+        assert!(supply.pins.contains(&pr("R1.1")));
+        let mid = net_of(&nets, "R1.2");
+        assert_eq!(mid.name, "MID");
+        assert!(mid.pins.contains(&pr("R2.1")));
+        let ground = net_of(&nets, "R2.2");
+        assert_eq!(ground.name, "0");
+        assert!(ground.pins.contains(&pr("V1.2")));
+        assert!(s.unconnected_pins().is_empty());
+        // A lone label is a net of its own; nothing else is unconnected.
+        add(&mut s, K::NetLabel, Some("SPARE"));
+        assert_eq!(net_of(&s.nets(), "LBL3.1").pins.len(), 1);
+        s.validate().unwrap();
+    }
+
+    #[test]
+    fn net_names_prefer_ports_then_labels_then_wires_and_skip_used_names() {
+        use ComponentKind as K;
+        let mut s = Schematic::default();
+        for _ in 0..4 {
+            s.add_component(K::Resistor, None, Some("1k".into()), None)
+                .unwrap();
+        }
+        s.add_component(K::NetLabel, None, Some("ANODE".into()), None)
+            .unwrap();
+        s.add_component(K::PowerPort, None, Some("VCC".into()), None)
+            .unwrap();
+        s.connect(pr("R1.1"), pr("R2.1"), Some("w".into())).unwrap();
+        s.connect(pr("R2.1"), pr("LBL1.1"), None).unwrap();
+        assert_eq!(net_of(&s.nets(), "R1.1").name, "ANODE");
+        s.connect(pr("R1.1"), pr("PWR1.1"), None).unwrap();
+        assert_eq!(net_of(&s.nets(), "R1.1").name, "VCC");
+        // An automatic name never repeats a label.
+        s.connect(pr("R3.1"), pr("R4.1"), Some("N1".into()))
+            .unwrap();
+        s.connect(pr("R3.2"), pr("R4.2"), None).unwrap();
+        let nets = s.nets();
+        assert_eq!(net_of(&nets, "R3.1").name, "N1");
+        assert_eq!(net_of(&nets, "R3.2").name, "N2");
+    }
+
+    #[test]
+    fn net_names_are_checked_and_wire_labels_join_by_name() {
+        use ComponentKind as K;
+        let mut s = Schematic::default();
+        for bad in ["5 V", "+", "-", "a.b", "v(x)", &"x".repeat(33)] {
+            assert!(
+                s.add_component(K::PowerPort, None, Some(bad.into()), None)
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(s.add_component(K::NetLabel, None, None, None).is_err());
+        for good in ["+12V", "-12V", "+3V3", "V_REF", "vdd"] {
+            s.add_component(K::PowerPort, None, Some(good.into()), None)
+                .unwrap();
+        }
+        for _ in 0..4 {
+            s.add_component(K::Resistor, None, Some("1k".into()), None)
+                .unwrap();
+        }
+        s.connect(pr("R1.1"), pr("R2.1"), None).unwrap();
+        s.connect(pr("R3.1"), pr("R4.1"), None).unwrap();
+        assert!(
+            s.label_wire(&pr("R1.1"), &pr("R2.1"), Some("gnd".into()))
+                .is_err()
+        );
+        assert_eq!(
+            s.label_wire(&pr("R1.1"), &pr("R2.1"), Some("+3V3".into()))
+                .unwrap(),
+            "+3V3"
+        );
+        // The same name on another wire joins the nets (and the port).
+        s.label_wire(&pr("R3.1"), &pr("R4.1"), Some("X".into()))
+            .unwrap();
+        s.label_wire(&pr("R1.1"), &pr("R2.1"), Some("X".into()))
+            .unwrap();
+        let nets = s.nets();
+        assert_eq!(net_of(&nets, "R1.1").name, "X");
+        assert!(net_of(&nets, "R1.1").pins.contains(&pr("R4.1")));
+        // Renaming one wire again leaves the other its name.
+        s.label_wire(&pr("R1.1"), &pr("R2.1"), Some("Y".into()))
+            .unwrap();
+        let nets = s.nets();
+        assert_eq!(net_of(&nets, "R1.1").name, "Y");
+        assert_eq!(net_of(&nets, "R3.1").name, "X");
     }
 
     #[test]

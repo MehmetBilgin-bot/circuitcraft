@@ -322,7 +322,11 @@ impl Schematic {
             taken.insert(name.to_ascii_lowercase());
             renamed.insert(c.reference.clone(), name);
         }
-        let used: BTreeSet<String> = self.nets().into_iter().map(|n| n.name).collect();
+        let used: BTreeSet<String> = self
+            .nets()
+            .into_iter()
+            .map(|n| n.name.to_ascii_lowercase())
+            .collect();
         let rename = |p: &PinRef| -> Result<PinRef> {
             let component = renamed
                 .get(&p.component)
@@ -352,7 +356,10 @@ impl Schematic {
             connections.push(Connection {
                 a: rename(&k.a)?,
                 b: rename(&k.b)?,
-                net: k.net.clone().filter(|n| !used.contains(n)),
+                net: k
+                    .net
+                    .clone()
+                    .filter(|n| !used.contains(&n.to_ascii_lowercase())),
                 corners: shifted(&k.corners, offset)?,
             });
         }
