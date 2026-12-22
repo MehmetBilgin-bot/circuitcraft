@@ -1258,7 +1258,7 @@ dönüş açısıyla birlikte); **Geri al** bir tıkla geri alır.
 | Parçayı taşımak | Parçanın gövdesini sürükleyin (ızgaraya oturur) |
 | Parçayı döndürmek | Parçaya tıklayıp **R** tuşuna basın (ya da paneldeki **Döndür**); her basışta 90° döner. Birden çok parça seçiliyse hepsi birlikte döner |
 | Yakınlaştırmak / kaydırmak | Fare tekerleği yakınlaştırır; sağ (veya orta) tuşla sürükleyince şema kayar; **Parçaları sığdır** (Home) tüm devreyi, **Sayfayı sığdır** bütün sayfayı gösterir |
-| Kablo çekmek | Bir pinin üzerine gelin (turuncu halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin; ya da pine tıklayın, köşe istediğiniz yerlere tıklayın ve öbür pine tıklayın (aşağıya bakın) |
+| Kablo çekmek | Bir pinin üzerine gelin (mavi halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin; ya da pine tıklayın, köşe istediğiniz yerlere tıklayın ve öbür pine tıklayın (aşağıya bakın) |
 | Birden çok parça seçmek | Boş bir yerden kutu çizin (sağa doğru: tamamen içindekiler, sola doğru: kutunun değdiği her parça); **Shift**+tık bir parçayı ekler ya da çıkarır; **Ctrl+A** hepsini seçer |
 | Kopyalamak / yapıştırmak | **Ctrl+C** / **Ctrl+X** / **Ctrl+V** (yapıştırılan parçalar farenin olduğu yere gelir); **Ctrl+D** seçimi hemen altına çoğaltır; **Düzen** menüsünde de var |
 | Değer değiştirmek | Parçaya tıklayın, **Özellikler** panelinde `4.7k`, `100n`, `1m` gibi yazın |
@@ -1286,7 +1286,7 @@ açılıştaki RC süzgecinden **iki katlı** bir süzgeç yapacağız.
    sola, **R1**'in üstüne doğru çekin. Sola doğru çizilen kutu kesik
    çizgilidir ve **değdiği** her parçayı seçer (sağa doğru çizilen düz
    çizgili kutu yalnızca **tamamen içinde** kalanları seçer). R1 ve C1
-   turuncu olur; **Özellikler** panelinde "2 parça seçili" yazar.
+   mavi olur; **Özellikler** panelinde "2 parça seçili" yazar.
 
    ![Kutu ile seçim](../screenshots/desktop-tr-select.png)
 
