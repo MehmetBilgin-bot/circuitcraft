@@ -57,9 +57,9 @@ impl Source for NoFiles {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expanded {
     pub text: String,
-    /// For each line of `text`: the line of the deck it comes from (from
-    /// 1) and, for an inserted line, its file (index into `files`) and
-    /// line there.
+    /// For each line of `text`: the deck line it comes from (counted
+    /// from 1) and, for an inserted line, its file (index into `files`)
+    /// and its line there.
     origins: Vec<(usize, Option<(usize, usize)>)>,
     files: Vec<String>,
 }

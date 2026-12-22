@@ -2931,6 +2931,28 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
 mod writer_tests {
     use super::*;
 
+    /// Included files of the golden decks, relative to the including file.
+    struct Golden;
+
+    impl Source for Golden {
+        fn read(
+            &mut self,
+            from: Option<&str>,
+            path: &str,
+        ) -> std::result::Result<(String, String), String> {
+            let dir = from.and_then(|f| f.rsplit_once('/')).map_or("", |(d, _)| d);
+            let name = if dir.is_empty() {
+                path.to_owned()
+            } else {
+                format!("{dir}/{path}")
+            };
+            let full = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/");
+            let text =
+                std::fs::read_to_string(format!("{full}{name}")).map_err(|e| e.to_string())?;
+            Ok((name, text))
+        }
+    }
+
     #[test]
     fn written_netlists_parse_back_to_the_same_circuit() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
@@ -2941,7 +2963,7 @@ mod writer_tests {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
-            let a = parse(&text).unwrap();
+            let a = parse_with(&text, &mut Golden).unwrap();
             let written = write(&a.title, &a.circuit, &a.analyses);
             let b =
                 parse(&written).unwrap_or_else(|e| panic!("{}: {e}\n{written}", path.display()));
