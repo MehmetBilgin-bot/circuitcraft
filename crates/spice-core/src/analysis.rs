@@ -1223,8 +1223,7 @@ fn device_current(c: &Circuit, ei: usize, x: &[f64], state: &[ReactiveState]) ->
 
 /// Index of the hidden drain-bulk junction diode of MOSFET `name`.
 fn drain_junction(c: &Circuit, name: &str) -> Option<usize> {
-    let tag = format!("{name}:dbd");
-    c.elements().iter().position(|e| e.name == tag)
+    c.element_index(&format!("{name}:dbd"))
 }
 
 /// Conduction current into the drain of MOSFET `e` at solution `x`: the

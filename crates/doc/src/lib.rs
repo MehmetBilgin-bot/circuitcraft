@@ -12,7 +12,7 @@ use thiserror::Error;
 
 pub use schematic::{
     Component, ComponentKind, Connection, Net, PinRef, ROTATIONS, Schematic, SourceWave,
-    rotate_local,
+    SubcircuitDef, rotate_local,
 };
 
 /// Current on-disk format version.

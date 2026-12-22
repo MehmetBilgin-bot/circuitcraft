@@ -6,7 +6,7 @@
 //! `schematic.connect`, `schematic.disconnect`, `schematic.remove_component`).
 
 use cc_doc::{Component, PinRef, Schematic};
-use cc_pcb_geom::symbol::{self, SymShape};
+use cc_pcb_geom::symbol::SymShape;
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 /// Smallest and largest zoom (screen points per grid unit).
@@ -25,7 +25,7 @@ impl View {
     pub fn fit(rect: Rect, sch: &Schematic) -> Self {
         let mut bounds: Option<Rect> = None;
         for c in sch.components.values() {
-            let b = component_bounds(c);
+            let b = component_bounds(sch, c);
             bounds = Some(bounds.map_or(b, |a| a.union(b)));
         }
         let b = bounds
@@ -81,14 +81,14 @@ pub fn snap((x, y): (f32, f32)) -> (f32, f32) {
 }
 
 /// World-space bounding box of a component's symbol (shapes and pins).
-pub fn component_bounds(c: &Component) -> Rect {
+pub fn component_bounds(sch: &Schematic, c: &Component) -> Rect {
     let (cx, cy) = c.position;
     let at = |x: f32, y: f32| {
         let (wx, wy) = c.place((x, y));
         pos2(wx, wy)
     };
     let mut r = Rect::from_center_size(pos2(cx, cy), vec2(1.0, 1.0));
-    if let Some(s) = symbol::builtin(c.kind.as_str()) {
+    if let Some(s) = cc_engine::component_symbol(sch, c) {
         for shape in &s.shapes {
             match shape {
                 SymShape::Polyline(pts) | SymShape::Fill(pts) => {
@@ -100,6 +100,8 @@ pub fn component_bounds(c: &Component) -> Rect {
                     let m = at(center.x, center.y);
                     r = r.union(Rect::from_center_size(m, Vec2::splat(radius * 2.0)));
                 }
+                // Labels sit inside the outline.
+                SymShape::Text { .. } => {}
             }
         }
         for p in &s.pins {
@@ -112,7 +114,7 @@ pub fn component_bounds(c: &Component) -> Rect {
 /// World position of `component.pin`, if both exist.
 pub fn pin_world(sch: &Schematic, pin: &PinRef) -> Option<(f32, f32)> {
     let c = sch.components.get(&pin.component)?;
-    let s = symbol::builtin(c.kind.as_str())?;
+    let s = cc_engine::component_symbol(sch, c)?;
     let pp = s.pins.iter().find(|q| q.name == pin.pin)?;
     Some(c.place((pp.at.x, pp.at.y)))
 }
@@ -121,10 +123,10 @@ pub fn pin_world(sch: &Schematic, pin: &PinRef) -> Option<(f32, f32)> {
 pub fn all_pins(sch: &Schematic) -> Vec<(PinRef, (f32, f32))> {
     let mut out = Vec::new();
     for c in sch.components.values() {
-        for pin in c.kind.pins() {
+        for pin in sch.pins_of(c) {
             let r = PinRef {
                 component: c.reference.clone(),
-                pin: (*pin).to_owned(),
+                pin: pin.to_owned(),
             };
             if let Some(w) = pin_world(sch, &r) {
                 out.push((r, w));
@@ -149,9 +151,9 @@ pub fn hit_component(sch: &Schematic, view: &View, at: Pos2) -> Option<String> {
     let (x, y) = view.to_world(at);
     sch.components
         .values()
-        .filter(|c| component_bounds(c).expand(0.3).contains(pos2(x, y)))
+        .filter(|c| component_bounds(sch, c).expand(0.3).contains(pos2(x, y)))
         .min_by(|a, b| {
-            let (ra, rb) = (component_bounds(a), component_bounds(b));
+            let (ra, rb) = (component_bounds(sch, a), component_bounds(sch, b));
             ra.area().total_cmp(&rb.area())
         })
         .map(|c| c.reference.clone())
@@ -179,7 +181,7 @@ pub fn route(sch: &Schematic, a: (f32, f32), b: (f32, f32)) -> [Pos2; 3] {
     let cost = |r: &[Pos2; 3]| -> usize {
         sch.components
             .values()
-            .map(|c| component_bounds(c).shrink(0.4))
+            .map(|c| component_bounds(sch, c).shrink(0.4))
             .filter(|b| b.is_positive())
             .map(|b| usize::from(crosses(b, (r[0], r[1]))) + usize::from(crosses(b, (r[1], r[2]))))
             .sum()
@@ -230,7 +232,7 @@ pub fn hit_wire(sch: &Schematic, view: &View, at: Pos2, tol_px: f32) -> Option<(
 pub fn free_spot(sch: &Schematic) -> (f32, f32) {
     let mut bounds: Option<Rect> = None;
     for c in sch.components.values() {
-        let b = component_bounds(c);
+        let b = component_bounds(sch, c);
         bounds = Some(bounds.map_or(b, |a| a.union(b)));
     }
     match bounds {
@@ -358,7 +360,7 @@ pub fn sheet_for(sch: &Schematic) -> Sheet {
     let bounds = sch
         .components
         .values()
-        .map(component_bounds)
+        .map(|c| component_bounds(sch, c))
         .reduce(|a, b| a.union(b));
     let pad = FRAME_INSET + SHEET_CLEARANCE;
     let mut min = pos2(SHEET_ANCHOR, SHEET_ANCHOR);
@@ -415,7 +417,7 @@ mod tests {
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
         let v = View::fit(rect, &s);
         for c in s.components.values() {
-            let b = component_bounds(c);
+            let b = component_bounds(&s, c);
             assert!(rect.contains(v.to_screen(b.min.x, b.min.y)));
             assert!(rect.contains(v.to_screen(b.max.x, b.max.y)));
         }
@@ -476,7 +478,7 @@ mod tests {
         let a = pin_world(&s, &PinRef::parse("R2.1").unwrap()).unwrap();
         let b = pin_world(&s, &PinRef::parse("C1.1").unwrap()).unwrap();
         let r = route(&s, a, b);
-        let c1 = component_bounds(&s.components["C1"]).shrink(0.4);
+        let c1 = component_bounds(&s, &s.components["C1"]).shrink(0.4);
         assert!(
             !crosses(c1, (r[0], r[1])) && !crosses(c1, (r[1], r[2])),
             "{r:?}"
@@ -493,7 +495,7 @@ mod tests {
         let right = s
             .components
             .values()
-            .map(|c| component_bounds(c).right())
+            .map(|c| component_bounds(&s, c).right())
             .fold(f32::MIN, f32::max);
         assert!(x > right);
         assert_eq!(free_spot(&Schematic::default()), (0.0, 0.0));
@@ -506,7 +508,7 @@ mod tests {
         assert_eq!(a.size, SheetSize::A4);
         for c in sch.components.values() {
             assert!(
-                a.frame().contains_rect(component_bounds(c)),
+                a.frame().contains_rect(component_bounds(&sch, c)),
                 "{}",
                 c.reference
             );

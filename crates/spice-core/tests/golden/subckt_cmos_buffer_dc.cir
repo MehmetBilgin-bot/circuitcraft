@@ -1,0 +1,21 @@
+CMOS buffer from two instances of an inverter subcircuit with local MOSFET models (DC sweep)
+* golden-tol: 1e-6
+* golden-itol: 1e-10
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-nodes: in mid out
+* golden-currents: x1.mn x2.mn
+VDD vdd 0 DC 5
+VIN in 0 DC 0
+X1 in mid vdd inv
+X2 mid out vdd inv
+* A load capacitor (open in DC) so the output is a wired net when the
+* deck is imported into a schematic.
+CL out 0 1p
+.subckt inv a y vdd
+MP y a vdd vdd pm L=1u W=25u
+MN y a 0 0 nm L=1u W=10u
+.model nm NMOS(LEVEL=1 VTO=0.8 KP=100u GAMMA=0.4 PHI=0.7 LAMBDA=0.02)
+.model pm PMOS(LEVEL=1 VTO=-0.8 KP=40u GAMMA=0.5 PHI=0.7 LAMBDA=0.04)
+.ends inv
+.dc VIN 0 5 0.05
+.end

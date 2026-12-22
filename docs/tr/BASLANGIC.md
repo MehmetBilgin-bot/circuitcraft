@@ -222,7 +222,10 @@ asıl simülasyonunu hemen çalıştırır:
 | Diyodun ters toparlanması | Geçici durum, 150 ns | Osiloskop (Akımlar) |
 | Zener regülatör | DC tarama, 0 V … 20 V | DC tarama sekmesi |
 | Seri dirençli LED | Çalışma noktası | Şema (sarı kutucuklar) |
+| Ortak emetörlü yükselteç | Geçici durum, 3 ms | Osiloskop |
+| CMOS evirici | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Eviren op-amp yükselteç | Geçici durum, 2 ms | Osiloskop |
+| Op-amp bant genişliği | AC tarama, 10 Hz … 10 MHz | Bode sekmesi |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -653,6 +656,99 @@ SPICE dosyalarındaki `M1 d g s b nm L=1u W=10u` kartı ve
 `.model nm NMOS(LEVEL=1 VTO=0.8 KP=100u)` satırı okunur. Gövdesi kaynağa
 bağlı olan MOSFET'ler şemaya NMOS / PMOS sembolüyle aktarılır.
 
+### Alıştırma 13: Op-amp bant genişliği (alt devre)
+
+Gerçek bir op-amp'ın kazancı frekans arttıkça düşer. Üreticiler bu
+davranışı **makro model** denen küçük bir SPICE devresiyle verir:
+`.subckt` ile `.ends` arasına yazılmış dirençler, kondansatörler ve
+kontrollü kaynaklar. CircuitCraft böyle bir **alt devreyi** (subcircuit)
+şemada tek bir **blok** olarak kullanır. Bloğun pinleri, alt devrenin
+`.subckt` satırındaki portlardır.
+
+**Dosya → Örnekler → Op-amp bant genişliği** devresini açın. **X1** bloğu
+`opamp1` adlı makro modeli kullanır (pinler **inp**, **inn**, **out**).
+R2 = 10 kΩ ve R1 = 1 kΩ ile kurulmuş bir evirmeyen yükselteçtir, kazancı
+1 + R2/R1 = 11'dir. Örnek açılınca 10 Hz ile 10 MHz arasında AC tarama
+çalışır ve **Bode** sekmesi açılır.
+
+![Alt devre bloğu ve özellikleri](../screenshots/desktop-tr-subckt.png)
+
+X1 seçiliyken Özellikler panelinde **Model** listesi, **Pinler** ve
+**Modeli düzenle…** düğmesi görünür. Model listesinde yalnızca aynı pinlere
+sahip modeller vardır, böylece bir op-amp modelini kabloları bozmadan
+başkasıyla değiştirebilirsiniz. **Modeli düzenle…** modelin metnini açar:
+
+![Alt devre modeli penceresi](../screenshots/desktop-tr-subckt-model.png)
+
+Modelde **Rin** 1 MΩ giriş direncidir. **G1** girişler arasındaki farkı
+1 mS geçiş iletkenliğiyle akıma çevirir. Bu akım **R1** = 100 MΩ ile
+**C1** = 159,155 pF'a akar. DC kazanç gm · R1 = 10⁵ (100 dB), kutup
+1 / (2π · R1 · C1) = 10 Hz'dir. **E1** birim kazançlı bir tampondur,
+**Rout** = 75 Ω çıkış direncidir. Kazanç-bant genişliği çarpımı
+10⁵ · 10 Hz = **1 MHz**'dir.
+
+![Op-amp bant genişliği, Bode diyagramı](../screenshots/desktop-tr-subckt-bode.png)
+
+**Beklenen sonuç:**
+
+| Büyüklük | Değer |
+|---|---|
+| Alçak frekans kazancı | 20,83 dB (11 kat) |
+| −3 dB frekansı | ≈ 89,5 kHz (≈ 1 MHz / 11) |
+| Faz, 100 kHz'de | −48,2° |
+| Kazanç, 1 MHz'de | −0,17 dB (yaklaşık 1 kat) |
+
+Kapalı çevrim bant genişliği yaklaşık **kazanç-bant genişliği çarpımı /
+kazanç** kadardır: 1 MHz / 11 ≈ 91 kHz. Çıkış direnci Rout ile yük
+nedeniyle sonuç biraz daha düşüktür (89,5 kHz). Faz, −3 dB frekansı
+yakınında −45° civarındadır. Blok içindeki düğümler blok adıyla
+adlandırılır: sonuçlardaki `v(x1.n1)`, X1 içindeki n1 düğümüdür.
+
+**Sorular:**
+
+1. Kazancı 1 + R2/R1 formülüyle elle hesaplayıp dB'ye çevirin
+   (20 · log₁₀ 11).
+2. R2'yi `100k` yapın ve AC taramayı yeniden çalıştırın. Kazanç
+   **40,08 dB**'ye (101 kat) çıkar, −3 dB frekansı **≈ 9,8 kHz**'e iner.
+   Kazanç ile bant genişliğinin çarpımı neden yaklaşık 1 MHz'de kalır?
+3. Model metnindeki G1 ve C1 değerlerinden kazanç-bant genişliği
+   çarpımını bulun: GBW = gm / (2π · C1). R1 neden sonucu etkilemez?
+
+Konsoldan aynı işler:
+
+```
+document.load_example {"name": "opamp_bandwidth"}
+schematic.set_value {"ref": "R2", "value": "100k"}
+sim.run_ac {"sweep": "dec", "points": 20, "fstart": 10, "fstop": 1e7}
+```
+
+#### Kendi SPICE modelinizi eklemek
+
+1. **Yerleştir → SPICE modeli ekle…** menüsünü (ya da parça kütüphanesinde
+   **Alt devreler (SPICE modelleri)** başlığının altındaki **SPICE modeli
+   ekle…** düğmesini) seçin.
+2. Üreticinin `.subckt … .ends` metnini, kullandığı `.model` kartları ve
+   iç alt devreleriyle birlikte yapıştırın. Metinde birden çok tanım
+   varsa, başka tanımlarca kullanılmayan tanım kendiliğinden seçilir.
+   Böyle birden çok tanım varsa kullanılacak olanın adını **Kullanılacak
+   alt devre** kutusuna yazın.
+3. **Tanımla** düğmesine basın. Model belgeye kaydedilir, parça
+   kütüphanesinde **Alt devreler** altında görünür ve blok yerleştirmeye
+   hazır olur. Pinler `.subckt` satırındaki sırayla dizilir: ilk yarısı
+   bloğun soluna, kalanı sağına.
+
+Bağlanmamış bir blok pini açık uç olarak kalır ve kendi düğümü olur
+(örneğin `x2.b`). Model metinleri sizin belgenizde saklanır, CircuitCraft
+üretici modellerini kendisi dağıtmaz. SPICE dosyası açılırken `X`
+kartları blok olur. SPICE olarak kaydederken her blok bir `X` kartı olarak,
+model metni de bir kez yazılır.
+
+```
+schematic.define_subcircuit {"text": ".subckt tee a b c\nR1 a b 1k\nR2 b c 2k\n.ends"}
+schematic.add_component {"kind": "subcircuit", "value": "tee", "x": 20, "y": 10}
+schematic.list_subcircuits {}
+```
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -767,8 +863,9 @@ document.export_spice {}
 
 Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G (F ve H yalnızca
 netlist simülasyonunda), kondansatör ve bobinde `IC=...`, `.ic v(düğüm)=...`,
-`.tran ... uic` ve `.options reltol=...`. Alt devreler (`.subckt`) ve
-transistör modelleri henüz yoktur.
+`.tran ... uic` ve `.options reltol=...`. Q (`.model NPN` / `PNP`) ve M
+(`.model NMOS` / `PMOS`, seviye 1) transistörleri, `.subckt` / `.ends`
+alt devreleri ve `X` kartları da okunur (Alıştırma 13).
 
 ### Zaman adımı ve doğruluk
 
@@ -805,6 +902,12 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   kapasitesi (CJSW) ve NSUB'dan hesaplanan parametreler henüz yok. Şemadaki
   NMOS/PMOS parçalarında gövde ucu kaynağa bağlıdır; ayrı gövde ucu
   henüz yok.
+* Alt devrelerde `PARAMS:`, `.param` ve `{ifade}` biçimindeki
+  parametreler, POLY ve B (davranışsal) kaynaklar, bir `.subckt` içinde
+  başka bir `.subckt` tanımı ve `.include` / `.lib` henüz yok. Bunları
+  kullanan üretici modelleri henüz yüklenemez; hata mesajı desteklenmeyen
+  kartı söyler. Alt devre blokları henüz ayrı bir şema sayfası olarak
+  açılamaz.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
@@ -846,5 +949,9 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Kanal genişliği / uzunluğu | channel width / length (`w`, `l`) |
 | Akaç akımı | `id(m1)`: akaca giren akım |
 | Evirici | inverter |
+| Alt devre | subcircuit (`kind`: `subcircuit`, `.subckt`) |
+| Makro model | macro model |
+| Bant genişliği | bandwidth (−3 dB frekansı) |
+| Kazanç-bant genişliği çarpımı | gain-bandwidth product (GBW) |
 | Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |

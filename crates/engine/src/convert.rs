@@ -1,8 +1,9 @@
 //! Document → simulator circuit conversion (exact connectivity from nets).
 
 use crate::{Diagnosis, EngineError, Result};
-use cc_doc::{ComponentKind, Document, SourceWave};
+use cc_doc::{Component, ComponentKind, Document, Schematic, SourceWave};
 use cc_math::units::parse_si;
+use cc_pcb_geom::symbol::{self, Symbol};
 use cc_spice_core::{
     BjtModel, Channel, Circuit, DiodeModel, ElementKind, MosGeometry, MosModel, Polarity, Waveform,
 };
@@ -313,7 +314,58 @@ pub fn check_value(v: &str) -> Result<f64> {
     })
 }
 
+/// The symbol a component is drawn with: its kind's built-in symbol, or
+/// for a subcircuit block a box with its definition's pins.
+pub fn component_symbol(sch: &Schematic, c: &Component) -> Option<Symbol> {
+    if c.kind == ComponentKind::Subcircuit {
+        let pins = sch.pins_of(c);
+        (!pins.is_empty()).then(|| symbol::block(&pins))
+    } else {
+        symbol::builtin(c.kind.as_str())
+    }
+}
+
+/// Parses and checks the model text of a subcircuit definition: it must
+/// define `name` with exactly the ports `pins`, and expand on its own.
+pub fn check_subcircuit(name: &str, pins: &[String], text: &str) -> Result<()> {
+    let lib = cc_spice_core::netlist::parse_library(text)?;
+    let def = lib.subcircuits.get(name).ok_or_else(|| {
+        EngineError::InvalidParams(format!("the model text does not define .subckt {name}"))
+    })?;
+    if def.ports != pins {
+        return Err(EngineError::InvalidParams(format!(
+            "subcircuit {name} has ports {} in its model text, not {}",
+            def.ports.join(" "),
+            pins.join(" ")
+        )));
+    }
+    let mut scratch = Circuit::new();
+    let nodes: Vec<String> = (0..pins.len()).map(|i| format!("p{i}")).collect();
+    lib.instantiate(name, "x", &nodes, &mut scratch)?;
+    Ok(())
+}
+
+/// A subcircuit block left unexpanded by [`to_circuit_and_blocks`].
+pub struct Block {
+    /// SPICE instance name (`x1`).
+    pub name: String,
+    pub subcircuit: String,
+    /// Circuit nodes of its pins, in pin order.
+    pub nodes: Vec<String>,
+}
+
 pub fn to_circuit(doc: &Document) -> Result<Circuit> {
+    convert(doc, true).map(|(c, _)| c)
+}
+
+/// The circuit without its subcircuit blocks, and the blocks (for a
+/// hierarchical deck).
+pub fn to_circuit_and_blocks(doc: &Document) -> Result<(Circuit, Vec<Block>)> {
+    convert(doc, false)
+}
+
+fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
+    let mut blocks = Vec::new();
     let sch = &doc.schematic;
     let mut pin_net: BTreeMap<String, String> = BTreeMap::new();
     for n in sch.nets() {
@@ -349,6 +401,8 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
         ));
     }
     let mut c = Circuit::new();
+    // Model libraries of the subcircuit definitions, parsed once.
+    let mut libraries: BTreeMap<&str, cc_spice_core::netlist::Library> = BTreeMap::new();
     for comp in sch.components.values() {
         if comp.kind == ComponentKind::Ground {
             continue;
@@ -366,6 +420,53 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                     )
                 })
         };
+        if comp.kind == ComponentKind::Subcircuit {
+            let name = comp.value.as_deref().unwrap_or_default();
+            let def = sch.subcircuits.get(name).ok_or_else(|| {
+                diagnosed(
+                    Diagnosis::MissingValue,
+                    &comp.reference,
+                    format!("{}: no subcircuit definition {name:?}", comp.reference),
+                )
+            })?;
+            // An unwired pin is a node only the subcircuit sees (as in
+            // SPICE), named like the block's inside nodes: `x1.out`.
+            let nodes: Vec<String> = def
+                .pins
+                .iter()
+                .map(|p| {
+                    net(p)
+                        .unwrap_or_else(|_| format!("{}.{p}", comp.reference.to_ascii_lowercase()))
+                })
+                .collect();
+            if !expand {
+                let r = comp.reference.to_ascii_lowercase();
+                blocks.push(Block {
+                    name: if r.starts_with('x') {
+                        r
+                    } else {
+                        format!("x{r}")
+                    },
+                    subcircuit: name.to_owned(),
+                    nodes,
+                });
+                continue;
+            }
+            let lib = match libraries.entry(name) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert(cc_spice_core::netlist::parse_library(&def.text)?)
+                }
+            };
+            lib.instantiate(name, &comp.reference, &nodes, &mut c)
+                .map_err(|e| {
+                    EngineError::InvalidParams(format!(
+                        "{} (subcircuit {name}): {e}",
+                        comp.reference
+                    ))
+                })?;
+            continue;
+        }
         if comp.kind == ComponentKind::OpAmp {
             // Output driven against ground by gain · (v(+) - v(-)).
             let gain = comp.params.get("gain").copied().unwrap_or(OPAMP_GAIN);
@@ -456,6 +557,8 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
             }
         };
         let kind = match comp.kind {
+            // Expanded above.
+            ComponentKind::Subcircuit => continue,
             ComponentKind::Resistor => ElementKind::Resistor { ohms: value()? },
             ComponentKind::Capacitor => ElementKind::Capacitor { farads: value()? },
             ComponentKind::Inductor => ElementKind::Inductor { henries: value()? },
@@ -513,5 +616,5 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
             c.set_tc(&comp.reference, tc(tc1), tc(tc2))?;
         }
     }
-    Ok(c)
+    Ok((c, blocks))
 }

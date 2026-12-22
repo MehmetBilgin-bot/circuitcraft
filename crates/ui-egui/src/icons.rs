@@ -18,6 +18,8 @@ pub enum Icon {
     Pmos,
     OpAmp,
     Controlled,
+    /// A subcircuit block: a box with pins.
+    Subcircuit,
     Bode,
     Play,
     Scope,
@@ -191,6 +193,18 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             line(&[(0.27, 0.33), (0.4, 0.33)]);
             line(&[(0.27, 0.67), (0.4, 0.67)]);
             line(&[(0.335, 0.6), (0.335, 0.74)]);
+        }
+        Icon::Subcircuit => {
+            line(&[
+                (0.22, 0.15),
+                (0.78, 0.15),
+                (0.78, 0.85),
+                (0.22, 0.85),
+                (0.22, 0.15),
+            ]);
+            line(&[(0.0, 0.35), (0.22, 0.35)]);
+            line(&[(0.0, 0.65), (0.22, 0.65)]);
+            line(&[(0.78, 0.5), (1.0, 0.5)]);
         }
         Icon::Controlled => {
             line(&[

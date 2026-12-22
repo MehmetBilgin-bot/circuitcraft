@@ -12,7 +12,11 @@
 //! temperature: `.temp <°C>`, `.options temp=<°C> tnom=<°C>`, resistor
 //! `TC1=`/`TC2=`, diode `XTI`/`EG` and `.dc temp start stop step`, diode
 //! `RS`, `CJO`/`VJ`/`M`/`FC`, `TT` and breakdown `BV`/`IBV`,
-//! `.control ... .endc` (skipped), `.end`.
+//! `.control ... .endc` (skipped), `.end`; hierarchy: `.subckt name
+//! port... / .ends [name]` definitions (with local `.model` cards, any
+//! order, no parameters) and `X name node... subcircuit` instances,
+//! nested up to [`MAX_SUBCKT_DEPTH`] levels and flattened into the
+//! circuit with SPICE's `<instance>.<name>` naming.
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
 use crate::bjt::{BjtModel, Polarity};
@@ -36,8 +40,40 @@ pub enum Directive {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Netlist {
     pub title: String,
+    /// The flattened circuit: subcircuit instances are expanded, their
+    /// nodes and elements named `<instance>.<name>` (`x1.mid`, `x1.r1`).
     pub circuit: Circuit,
     pub analyses: Vec<Directive>,
+    /// `.subckt` definitions by (lower-case) name.
+    pub subcircuits: BTreeMap<String, Subcircuit>,
+    /// Top-level `X` cards, in deck order.
+    pub instances: Vec<Instance>,
+    /// The deck's top-level `.model` cards and `.subckt` definitions as
+    /// one model library (see [`parse_library`]).
+    pub library: String,
+}
+
+/// A `.subckt` definition.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Subcircuit {
+    /// Port names (lower case), in order.
+    pub ports: Vec<String>,
+    /// The definition from `.subckt` to `.ends`, one card per line
+    /// (continuation lines joined, comments dropped).
+    pub text: String,
+    /// Body cards with their line numbers.
+    cards: Vec<(usize, String)>,
+    /// `.model` cards of the definition (visible only inside it).
+    models: BTreeMap<String, Model>,
+}
+
+/// A top-level `X` card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Instance {
+    pub name: String,
+    /// Circuit nodes the ports connect to, in port order.
+    pub nodes: Vec<String>,
+    pub subcircuit: String,
 }
 
 fn perr(line: usize, message: impl Into<String>) -> SpiceError {
@@ -58,68 +94,46 @@ pub fn parse(text: &str) -> Result<Netlist> {
         .next()
         .map(|(_, l)| l.trim().to_owned())
         .unwrap_or_default();
+    let cards = join_cards(lines)?;
+    let (top, subcircuits) = split_subcircuits(cards)?;
 
-    // Join continuation lines, strip comments.
-    let mut cards: Vec<(usize, String)> = Vec::new();
-    for (i, raw) in lines {
-        let line = raw.split(';').next().unwrap_or("").trim();
-        if line.is_empty() || line.starts_with('*') {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix('+') {
-            match cards.last_mut() {
-                Some((_, prev)) => {
-                    prev.push(' ');
-                    prev.push_str(rest);
-                }
-                None => return Err(perr(i + 1, "continuation line without a preceding card")),
-            }
-        } else {
-            cards.push((i + 1, line.to_owned()));
-        }
-    }
-
-    // First pass: `.model` cards may appear anywhere.
+    // Top-level `.model` cards may appear anywhere and are seen by every
+    // level; a definition's own `.model` cards are local to it.
     let mut models: BTreeMap<String, Model> = BTreeMap::new();
-    let mut skipping = false;
-    for (ln, card) in &cards {
+    let mut library = String::new();
+    for (ln, card) in &top {
         let lower = card.to_ascii_lowercase();
-        if skipping {
-            skipping = !lower.starts_with(".endc");
-            continue;
-        }
-        if lower.starts_with(".control") {
-            skipping = true;
-        } else if lower.starts_with(".model") {
+        if lower.starts_with(".model") {
             let (name, model) = parse_model(*ln, &lower)?;
             models.insert(name, model);
+            library.push_str(card.trim());
+            library.push('\n');
         }
     }
+    for def in subcircuits.values() {
+        library.push_str(&def.text);
+        library.push('\n');
+    }
+    let scope = Scope::top(&models);
+    let mut expansion = Expansion {
+        subcircuits: &subcircuits,
+        global_models: &models,
+        instances: 0,
+        active: Vec::new(),
+    };
 
     let mut circuit = Circuit::new();
     let mut analyses = Vec::new();
     let mut options = Options::default();
     let mut temp: Option<f64> = None;
     let mut node_ic: BTreeMap<String, f64> = BTreeMap::new();
-    let mut in_control = false;
-    for (ln, card) in cards {
+    let mut instances = Vec::new();
+    for (ln, card) in top {
         let lower = card.to_ascii_lowercase();
-        if in_control {
-            if lower.starts_with(".endc") {
-                in_control = false;
-            }
-            continue;
-        }
-        let tokens: Vec<String> = lower
-            .replace(['(', ')', ','], " ")
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
+        let tokens = tokenize(&lower);
         let Some(head) = tokens.first() else { continue };
         if head.starts_with('.') {
             match head.as_str() {
-                ".end" => break,
-                ".control" => in_control = true,
                 ".op" => analyses.push(Directive::Op),
                 ".tran" => analyses.push(Directive::Tran(parse_tran(ln, &tokens)?)),
                 ".dc" => analyses.push(Directive::Dc(parse_dc(ln, &tokens)?)),
@@ -141,172 +155,11 @@ pub fn parse(text: &str) -> Result<Netlist> {
             }
             continue;
         }
-        let (name, pos, mut neg) = match (tokens.first(), tokens.get(1), tokens.get(2)) {
-            (Some(n), Some(p), Some(m)) => (n.as_str(), p.as_str(), m.as_str()),
-            _ => return Err(perr(ln, "element card needs a name and two nodes")),
-        };
-        let mut rest = tokens.get(3..).unwrap_or(&[]);
-        let mut ac = None;
-        let mut ic = None;
-        let mut tc = None;
-        let kind = match name.chars().next() {
-            Some('r') => {
-                let (ohms, coeffs) = resistor_value(ln, rest)?;
-                tc = coeffs;
-                ElementKind::Resistor { ohms }
-            }
-            Some('c') => {
-                let (v, i) = value_with_ic(ln, rest)?;
-                ic = i;
-                ElementKind::Capacitor { farads: v }
-            }
-            Some('l') => {
-                let (v, i) = value_with_ic(ln, rest)?;
-                ic = i;
-                ElementKind::Inductor { henries: v }
-            }
-            Some('v') | Some('i') => {
-                let (wave, excitation) = parse_source(ln, rest)?;
-                ac = excitation;
-                if name.starts_with('v') {
-                    ElementKind::VoltageSource { wave }
-                } else {
-                    ElementKind::CurrentSource { wave }
-                }
-            }
-            Some('e') | Some('g') => {
-                let (cp, cn, k) = match rest {
-                    [cp, cn, k] => (cp, cn, value(ln, k)?),
-                    _ => {
-                        return Err(perr(
-                            ln,
-                            "not yet supported: E/G form other than `n+ n- nc+ nc- gain`",
-                        ));
-                    }
-                };
-                let ctrl = (
-                    circuit.node(cp).map_err(|e| perr(ln, e.to_string()))?,
-                    circuit.node(cn).map_err(|e| perr(ln, e.to_string()))?,
-                );
-                if name.starts_with('e') {
-                    ElementKind::Vcvs { gain: k, ctrl }
-                } else {
-                    ElementKind::Vccs { gm: k, ctrl }
-                }
-            }
-            Some('f') | Some('h') => {
-                let (src, k) = match rest {
-                    [src, k] => (src.clone(), value(ln, k)?),
-                    _ => {
-                        return Err(perr(
-                            ln,
-                            "not yet supported: F/H form other than `n+ n- vctrl gain`",
-                        ));
-                    }
-                };
-                if name.starts_with('f') {
-                    ElementKind::Cccs { gain: k, ctrl: src }
-                } else {
-                    ElementKind::Ccvs { r: k, ctrl: src }
-                }
-            }
-            Some('d') => {
-                let model = match rest {
-                    [m] => match models.get(m) {
-                        Some(Model::Diode(d)) => *d,
-                        Some(_) => {
-                            return Err(perr(ln, format!("model {m:?} is not a diode model")));
-                        }
-                        None => return Err(perr(ln, format!("unknown diode model {m:?}"))),
-                    },
-                    [] => return Err(perr(ln, "diode card needs a model name")),
-                    _ => {
-                        return Err(perr(
-                            ln,
-                            "not yet supported: diode area/instance parameters",
-                        ));
-                    }
-                };
-                ElementKind::Diode { model }
-            }
-            // `Q collector base emitter model`: the base is `neg` here.
-            Some('q') => {
-                let base = circuit.node(neg).map_err(|e| perr(ln, e.to_string()))?;
-                let (emitter, m) = match rest {
-                    [e, m] => (e.as_str(), m),
-                    [_, second, ..] if models.contains_key(second.as_str()) => {
-                        return Err(perr(
-                            ln,
-                            "not yet supported: transistor area/instance parameters",
-                        ));
-                    }
-                    [_, _, ..] => {
-                        return Err(perr(ln, "not yet supported: transistor substrate node"));
-                    }
-                    _ => return Err(perr(ln, "transistor card needs `Q c b e model`")),
-                };
-                let model = match models.get(m.as_str()) {
-                    Some(Model::Bjt(b)) => *b,
-                    Some(_) => {
-                        return Err(perr(ln, format!("model {m:?} is not an NPN/PNP model")));
-                    }
-                    None => return Err(perr(ln, format!("unknown transistor model {m:?}"))),
-                };
-                neg = emitter;
-                rest = &[];
-                ElementKind::Bjt { model, base }
-            }
-            // `M drain gate source bulk model [L=..] [W=..] [AD=..] [AS=..]`:
-            // the gate is `neg` here.
-            Some('m') => {
-                let gate = circuit.node(neg).map_err(|e| perr(ln, e.to_string()))?;
-                let (source, bulk, m, params) = match rest {
-                    [s, b, m, params @ ..] => (s.as_str(), b, m, params),
-                    _ => return Err(perr(ln, "MOSFET card needs `M d g s b model`")),
-                };
-                let bulk = circuit.node(bulk).map_err(|e| perr(ln, e.to_string()))?;
-                let model = match models.get(m.as_str()) {
-                    Some(Model::Mos(b)) => *b,
-                    Some(_) => {
-                        return Err(perr(ln, format!("model {m:?} is not an NMOS/PMOS model")));
-                    }
-                    None => return Err(perr(ln, format!("unknown MOSFET model {m:?}"))),
-                };
-                let geometry = mos_geometry(ln, params)?;
-                neg = source;
-                rest = &[];
-                ElementKind::Mosfet {
-                    model,
-                    geometry,
-                    gate,
-                    bulk,
-                }
-            }
-            _ => {
-                return Err(perr(
-                    ln,
-                    format!("not yet supported: element type of {name:?}"),
-                ));
-            }
-        };
-        circuit
-            .add_between(name, kind, pos, neg)
-            .map_err(|e| perr(ln, e.to_string()))?;
-        if let Some((mag, phase)) = ac {
-            circuit
-                .set_ac(name, mag, phase)
-                .map_err(|e| perr(ln, e.to_string()))?;
+        if head.starts_with('x') {
+            instances.push(expansion.instantiate(ln, &tokens, &scope, &mut circuit)?);
+            continue;
         }
-        if let Some(v) = ic {
-            circuit
-                .set_ic(name, v)
-                .map_err(|e| perr(ln, e.to_string()))?;
-        }
-        if let Some(c) = tc {
-            circuit
-                .set_tc(name, c.tc1, c.tc2)
-                .map_err(|e| perr(ln, e.to_string()))?;
-        }
+        parse_element(ln, &tokens, &scope, &mut circuit)?;
     }
     // `.temp` wins over `.options temp=`; both apply wherever they stand.
     if let Some(t) = temp.or(options.temp) {
@@ -328,7 +181,620 @@ pub fn parse(text: &str) -> Result<Netlist> {
         title,
         circuit,
         analyses,
+        subcircuits,
+        instances,
+        library,
     })
+}
+
+/// A model library: `.subckt` definitions and `.model` cards, as in a
+/// vendor model file (no title line, no other cards). Each definition
+/// sees its own `.model` cards first, then the library's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Library {
+    pub subcircuits: BTreeMap<String, Subcircuit>,
+    models: BTreeMap<String, Model>,
+}
+
+/// Parses a model library (see [`Library`]).
+pub fn parse_library(text: &str) -> Result<Library> {
+    if text.len() > MAX_NETLIST_BYTES {
+        return Err(SpiceError::Limit(format!(
+            "model library larger than {MAX_NETLIST_BYTES} bytes"
+        )));
+    }
+    let cards = join_cards(text.lines().enumerate())?;
+    let (top, subcircuits) = split_subcircuits(cards)?;
+    let mut models = BTreeMap::new();
+    for (ln, card) in top {
+        let lower = card.to_ascii_lowercase();
+        if !lower.starts_with(".model") {
+            return Err(perr(
+                ln,
+                "a model library holds only .subckt definitions and .model cards",
+            ));
+        }
+        let (name, model) = parse_model(ln, &lower)?;
+        models.insert(name, model);
+    }
+    Ok(Library {
+        subcircuits,
+        models,
+    })
+}
+
+impl Library {
+    /// Definitions that no other definition of the library uses: the
+    /// parts a library offers (the rest are its building blocks).
+    pub fn roots(&self) -> Vec<&str> {
+        // A definition that (wrongly) uses itself still counts as a root,
+        // so the error comes from expanding it.
+        let used: std::collections::BTreeSet<String> = self
+            .subcircuits
+            .iter()
+            .flat_map(|(name, d)| d.cards.iter().map(move |c| (name, c)))
+            .filter_map(|(name, (_, card))| {
+                let lower = card.to_ascii_lowercase();
+                let t = tokenize(&lower);
+                let sub = t.last()?;
+                (t.first()?.starts_with('x') && !t.iter().any(|x| x.contains('=')) && sub != name)
+                    .then(|| sub.clone())
+            })
+            .collect();
+        self.subcircuits
+            .keys()
+            .filter(|k| !used.contains(*k))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Adds instance `instance` of definition `subcircuit` to `circuit`,
+    /// its ports connected to `nodes` (circuit node names, in port
+    /// order). Inside nodes and elements are named `<instance>.<name>`.
+    pub fn instantiate(
+        &self,
+        subcircuit: &str,
+        instance: &str,
+        nodes: &[String],
+        circuit: &mut Circuit,
+    ) -> Result<()> {
+        let instance = instance.trim().to_ascii_lowercase();
+        let subcircuit = subcircuit.trim().to_ascii_lowercase();
+        let tokens: Vec<String> = std::iter::once(instance)
+            .chain(nodes.iter().map(|n| n.trim().to_ascii_lowercase()))
+            .chain(std::iter::once(subcircuit))
+            .collect();
+        if tokens.iter().any(|t| t.is_empty() || t.contains('=')) {
+            return Err(SpiceError::InvalidCircuit(
+                "subcircuit instance names and nodes must not be empty or contain `=`".into(),
+            ));
+        }
+        let mut expansion = Expansion {
+            subcircuits: &self.subcircuits,
+            global_models: &self.models,
+            instances: 0,
+            active: Vec::new(),
+        };
+        expansion
+            .instantiate(0, &tokens, &Scope::top(&self.models), circuit)
+            .map(|_| ())
+    }
+}
+
+/// Joins `+` continuation lines and drops comments (`*` lines, `;` tails).
+fn join_cards<'t>(lines: impl Iterator<Item = (usize, &'t str)>) -> Result<Vec<Card>> {
+    let mut cards: Vec<Card> = Vec::new();
+    for (i, raw) in lines {
+        let line = raw.split(';').next().unwrap_or("").trim();
+        if line.is_empty() || line.starts_with('*') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('+') {
+            match cards.last_mut() {
+                Some((_, prev)) => {
+                    prev.push(' ');
+                    prev.push_str(rest);
+                }
+                None => return Err(perr(i + 1, "continuation line without a preceding card")),
+            }
+        } else {
+            cards.push((i + 1, line.to_owned()));
+        }
+    }
+    Ok(cards)
+}
+
+/// Lower-case card text split into tokens; parentheses and commas
+/// separate tokens like blanks.
+fn tokenize(lower: &str) -> Vec<String> {
+    lower
+        .replace(['(', ')', ','], " ")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Deepest `X` nesting accepted.
+pub const MAX_SUBCKT_DEPTH: usize = 32;
+/// Most ports of one `.subckt`.
+pub const MAX_SUBCKT_PORTS: usize = 256;
+
+/// A card (continuation lines joined) and its first line number.
+type Card = (usize, String);
+
+/// Separates `.subckt ... .ends` definitions from the top-level cards,
+/// drops `.control ... .endc` blocks and stops at `.end`.
+fn split_subcircuits(cards: Vec<Card>) -> Result<(Vec<Card>, BTreeMap<String, Subcircuit>)> {
+    let mut top = Vec::new();
+    let mut defs: BTreeMap<String, Subcircuit> = BTreeMap::new();
+    // Line, name and contents of the definition being read.
+    let mut open: Option<(usize, String, Subcircuit)> = None;
+    let mut in_control = false;
+    for (ln, card) in cards {
+        let lower = card.to_ascii_lowercase();
+        let head = lower.split_whitespace().next().unwrap_or("").to_owned();
+        if in_control {
+            in_control = !head.starts_with(".endc");
+            continue;
+        }
+        let Some((start, name, def)) = open.as_mut() else {
+            match head.as_str() {
+                ".control" => in_control = true,
+                ".end" => break,
+                ".subckt" => open = Some(subckt_header(ln, &card)?),
+                ".ends" => return Err(perr(ln, ".ends without a matching .subckt")),
+                _ => top.push((ln, card)),
+            }
+            continue;
+        };
+        match head.as_str() {
+            ".subckt" => {
+                return Err(perr(
+                    ln,
+                    "not yet supported: a .subckt defined inside another .subckt",
+                ));
+            }
+            ".control" | ".end" => {
+                return Err(perr(
+                    ln,
+                    format!(".subckt {name} (line {start}) is missing its .ends"),
+                ));
+            }
+            ".ends" => {
+                if let Some(given) = lower.split_whitespace().nth(1)
+                    && given != name
+                {
+                    return Err(perr(
+                        ln,
+                        format!(".ends {given} closes .subckt {name} (line {start})"),
+                    ));
+                }
+                def.text.push_str(card.trim());
+                let (start, name, def) = (*start, name.clone(), def.clone());
+                open = None;
+                if defs.contains_key(&name) {
+                    return Err(perr(start, format!("subcircuit {name} is defined twice")));
+                }
+                defs.insert(name, def);
+            }
+            _ => {
+                if head == ".model" {
+                    let (model_name, model) = parse_model(ln, &lower)?;
+                    def.models.insert(model_name, model);
+                }
+                def.text.push_str(card.trim());
+                def.text.push('\n');
+                def.cards.push((ln, card));
+            }
+        }
+    }
+    if let Some((start, name, _)) = open {
+        return Err(perr(start, format!(".subckt {name} is missing its .ends")));
+    }
+    Ok((top, defs))
+}
+
+/// `.subckt name port...`: the definition's name and an empty body.
+fn subckt_header(ln: usize, card: &str) -> Result<(usize, String, Subcircuit)> {
+    let lower = card.to_ascii_lowercase();
+    let mut t = lower.split_whitespace().skip(1);
+    let Some(name) = t.next() else {
+        return Err(perr(ln, ".subckt needs a name and its ports"));
+    };
+    if name.len() > crate::circuit::MAX_NAME_LEN
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !"=(){}\"'".contains(c))
+    {
+        return Err(perr(ln, format!("unsupported subcircuit name {name:?}")));
+    }
+    let mut ports: Vec<String> = Vec::new();
+    for p in t {
+        if p.contains('=') || p == "params:" {
+            return Err(perr(
+                ln,
+                "not yet supported: subcircuit parameters (PARAMS: / name=value)",
+            ));
+        }
+        if p == "0" || p == "gnd" {
+            return Err(perr(ln, "ground (0) cannot be a subcircuit port"));
+        }
+        if ports.iter().any(|q| q == p) {
+            return Err(perr(ln, format!("port {p} is listed twice")));
+        }
+        if ports.len() >= MAX_SUBCKT_PORTS {
+            return Err(SpiceError::Limit(format!(
+                "subcircuit with more than {MAX_SUBCKT_PORTS} ports"
+            )));
+        }
+        ports.push(p.to_owned());
+    }
+    let text = format!("{}\n", card.trim());
+    Ok((
+        ln,
+        name.to_owned(),
+        Subcircuit {
+            ports,
+            text,
+            cards: Vec::new(),
+            models: BTreeMap::new(),
+        },
+    ))
+}
+
+/// How the cards of one level (the deck itself or one expanded `X`
+/// instance) name their nodes, elements and models.
+struct Scope<'a> {
+    /// Instance path (`x1`, `x1.x2`); `None` at top level.
+    path: Option<String>,
+    /// Port name → node of the enclosing level.
+    ports: BTreeMap<String, String>,
+    /// The definition's own `.model` cards, searched before `global`.
+    local: Option<&'a BTreeMap<String, Model>>,
+    global: &'a BTreeMap<String, Model>,
+}
+
+impl<'a> Scope<'a> {
+    fn top(global: &'a BTreeMap<String, Model>) -> Self {
+        Self {
+            path: None,
+            ports: BTreeMap::new(),
+            local: None,
+            global,
+        }
+    }
+
+    /// Circuit node of local node `n`: a port maps to the node it is
+    /// connected to, ground stays global, anything else becomes
+    /// `<path>.<n>` (the naming SPICE uses for subcircuit nodes).
+    fn node(&self, n: &str) -> String {
+        match &self.path {
+            Some(path) if n != "0" && n != "gnd" => self
+                .ports
+                .get(n)
+                .cloned()
+                .unwrap_or_else(|| format!("{path}.{n}")),
+            _ => n.to_owned(),
+        }
+    }
+
+    /// Circuit element name of local element `n`: `<path>.<n>`.
+    fn element(&self, n: &str) -> String {
+        match &self.path {
+            Some(path) => format!("{path}.{n}"),
+            None => n.to_owned(),
+        }
+    }
+
+    fn model(&self, m: &str) -> Option<&Model> {
+        self.local
+            .and_then(|l| l.get(m))
+            .or_else(|| self.global.get(m))
+    }
+}
+
+/// Flattens `X` instances into the circuit.
+struct Expansion<'a> {
+    subcircuits: &'a BTreeMap<String, Subcircuit>,
+    global_models: &'a BTreeMap<String, Model>,
+    /// Instances expanded so far, bounded like the element count so that a
+    /// small deck cannot expand without limit.
+    instances: usize,
+    /// Definitions being expanded, outermost first (recursion check).
+    active: Vec<String>,
+}
+
+impl Expansion<'_> {
+    /// `X name node... subcircuit`: adds the definition's elements under
+    /// the instance path and returns the instance.
+    fn instantiate(
+        &mut self,
+        ln: usize,
+        tokens: &[String],
+        scope: &Scope<'_>,
+        circuit: &mut Circuit,
+    ) -> Result<Instance> {
+        let (Some(name), rest) = (tokens.first(), tokens.get(1..).unwrap_or(&[])) else {
+            return Err(perr(ln, "empty subcircuit card"));
+        };
+        if rest.iter().any(|t| t.contains('=') || t == "params:") {
+            return Err(perr(
+                ln,
+                "not yet supported: subcircuit instance parameters (PARAMS: / name=value)",
+            ));
+        }
+        let Some((sub, nodes)) = rest.split_last() else {
+            return Err(perr(
+                ln,
+                "subcircuit card needs `X name node... subcircuit`",
+            ));
+        };
+        let subcircuits = self.subcircuits;
+        let Some(def) = subcircuits.get(sub) else {
+            return Err(perr(ln, format!("unknown subcircuit {sub:?}")));
+        };
+        if nodes.len() != def.ports.len() {
+            return Err(perr(
+                ln,
+                format!(
+                    "{name} connects {} nodes but subcircuit {sub} has {} ports ({})",
+                    nodes.len(),
+                    def.ports.len(),
+                    def.ports.join(" ")
+                ),
+            ));
+        }
+        if self.active.iter().any(|a| a == sub) {
+            return Err(perr(ln, format!("subcircuit {sub} contains itself")));
+        }
+        if self.active.len() >= MAX_SUBCKT_DEPTH {
+            return Err(SpiceError::Limit(format!(
+                "subcircuits nested deeper than {MAX_SUBCKT_DEPTH} levels"
+            )));
+        }
+        self.instances += 1;
+        if self.instances > crate::circuit::MAX_ELEMENTS {
+            return Err(SpiceError::Limit(format!(
+                "more than {} subcircuit instances",
+                crate::circuit::MAX_ELEMENTS
+            )));
+        }
+        let path = scope.element(name);
+        let outer: Vec<String> = nodes.iter().map(|n| scope.node(n)).collect();
+        let inner = Scope {
+            path: Some(path.clone()),
+            ports: def
+                .ports
+                .iter()
+                .cloned()
+                .zip(outer.iter().cloned())
+                .collect(),
+            local: Some(&def.models),
+            global: self.global_models,
+        };
+        self.active.push(sub.clone());
+        let expanded = self.expand_body(def, &inner, circuit);
+        self.active.pop();
+        expanded?;
+        Ok(Instance {
+            name: path,
+            nodes: outer,
+            subcircuit: sub.clone(),
+        })
+    }
+
+    fn expand_body(
+        &mut self,
+        def: &Subcircuit,
+        scope: &Scope<'_>,
+        circuit: &mut Circuit,
+    ) -> Result<()> {
+        for (ln, card) in &def.cards {
+            let lower = card.to_ascii_lowercase();
+            let tokens = tokenize(&lower);
+            let Some(head) = tokens.first() else { continue };
+            if head == ".model" {
+                continue;
+            }
+            if head.starts_with('.') {
+                return Err(perr(
+                    *ln,
+                    format!("not yet supported: {head} inside a .subckt"),
+                ));
+            }
+            if head.starts_with('x') {
+                self.instantiate(*ln, &tokens, scope, circuit)?;
+            } else {
+                parse_element(*ln, &tokens, scope, circuit)?;
+            }
+        }
+        Ok(())
+    }
+}
+/// Adds the element of one card (not `X`) to `circuit`, naming its nodes
+/// and itself through `scope`.
+fn parse_element(
+    ln: usize,
+    tokens: &[String],
+    scope: &Scope<'_>,
+    circuit: &mut Circuit,
+) -> Result<()> {
+    let (name, pos, mut neg) = match (tokens.first(), tokens.get(1), tokens.get(2)) {
+        (Some(n), Some(p), Some(m)) => (n.as_str(), p.as_str(), m.as_str()),
+        _ => return Err(perr(ln, "element card needs a name and two nodes")),
+    };
+    let rest = tokens.get(3..).unwrap_or(&[]);
+    let mut ac = None;
+    let mut ic = None;
+    let mut tc = None;
+    let kind = match name.chars().next() {
+        Some('r') => {
+            let (ohms, coeffs) = resistor_value(ln, rest)?;
+            tc = coeffs;
+            ElementKind::Resistor { ohms }
+        }
+        Some('c') => {
+            let (v, i) = value_with_ic(ln, rest)?;
+            ic = i;
+            ElementKind::Capacitor { farads: v }
+        }
+        Some('l') => {
+            let (v, i) = value_with_ic(ln, rest)?;
+            ic = i;
+            ElementKind::Inductor { henries: v }
+        }
+        Some('v') | Some('i') => {
+            let (wave, excitation) = parse_source(ln, rest)?;
+            ac = excitation;
+            if name.starts_with('v') {
+                ElementKind::VoltageSource { wave }
+            } else {
+                ElementKind::CurrentSource { wave }
+            }
+        }
+        Some('e') | Some('g') => {
+            let (cp, cn, k) = match rest {
+                [cp, cn, k] => (cp, cn, value(ln, k)?),
+                _ => {
+                    return Err(perr(
+                        ln,
+                        "not yet supported: E/G form other than `n+ n- nc+ nc- gain`",
+                    ));
+                }
+            };
+            let ctrl = (
+                circuit
+                    .node(&scope.node(cp))
+                    .map_err(|e| perr(ln, e.to_string()))?,
+                circuit
+                    .node(&scope.node(cn))
+                    .map_err(|e| perr(ln, e.to_string()))?,
+            );
+            if name.starts_with('e') {
+                ElementKind::Vcvs { gain: k, ctrl }
+            } else {
+                ElementKind::Vccs { gm: k, ctrl }
+            }
+        }
+        Some('f') | Some('h') => {
+            let (src, k) = match rest {
+                [src, k] => (scope.element(own_name(src)), value(ln, k)?),
+                _ => {
+                    return Err(perr(
+                        ln,
+                        "not yet supported: F/H form other than `n+ n- vctrl gain`",
+                    ));
+                }
+            };
+            if name.starts_with('f') {
+                ElementKind::Cccs { gain: k, ctrl: src }
+            } else {
+                ElementKind::Ccvs { r: k, ctrl: src }
+            }
+        }
+        Some('d') => {
+            let model = match rest {
+                [m] => match scope.model(m) {
+                    Some(Model::Diode(d)) => *d,
+                    Some(_) => {
+                        return Err(perr(ln, format!("model {m:?} is not a diode model")));
+                    }
+                    None => return Err(perr(ln, format!("unknown diode model {m:?}"))),
+                },
+                [] => return Err(perr(ln, "diode card needs a model name")),
+                _ => {
+                    return Err(perr(
+                        ln,
+                        "not yet supported: diode area/instance parameters",
+                    ));
+                }
+            };
+            ElementKind::Diode { model }
+        }
+        // `Q collector base emitter model`: the base is `neg` here.
+        Some('q') => {
+            let base = circuit
+                .node(&scope.node(neg))
+                .map_err(|e| perr(ln, e.to_string()))?;
+            let (emitter, m) = match rest {
+                [e, m] => (e.as_str(), m),
+                [_, second, ..] if scope.model(second).is_some() => {
+                    return Err(perr(
+                        ln,
+                        "not yet supported: transistor area/instance parameters",
+                    ));
+                }
+                [_, _, ..] => {
+                    return Err(perr(ln, "not yet supported: transistor substrate node"));
+                }
+                _ => return Err(perr(ln, "transistor card needs `Q c b e model`")),
+            };
+            let model = match scope.model(m) {
+                Some(Model::Bjt(b)) => *b,
+                Some(_) => {
+                    return Err(perr(ln, format!("model {m:?} is not an NPN/PNP model")));
+                }
+                None => return Err(perr(ln, format!("unknown transistor model {m:?}"))),
+            };
+            neg = emitter;
+            ElementKind::Bjt { model, base }
+        }
+        // `M drain gate source bulk model [L=..] [W=..] [AD=..] [AS=..]`:
+        // the gate is `neg` here.
+        Some('m') => {
+            let gate = circuit
+                .node(&scope.node(neg))
+                .map_err(|e| perr(ln, e.to_string()))?;
+            let (source, bulk, m, params) = match rest {
+                [s, b, m, params @ ..] => (s.as_str(), b, m, params),
+                _ => return Err(perr(ln, "MOSFET card needs `M d g s b model`")),
+            };
+            let bulk = circuit
+                .node(&scope.node(bulk))
+                .map_err(|e| perr(ln, e.to_string()))?;
+            let model = match scope.model(m) {
+                Some(Model::Mos(b)) => *b,
+                Some(_) => {
+                    return Err(perr(ln, format!("model {m:?} is not an NMOS/PMOS model")));
+                }
+                None => return Err(perr(ln, format!("unknown MOSFET model {m:?}"))),
+            };
+            let geometry = mos_geometry(ln, params)?;
+            neg = source;
+            ElementKind::Mosfet {
+                model,
+                geometry,
+                gate,
+                bulk,
+            }
+        }
+        _ => {
+            return Err(perr(
+                ln,
+                format!("not yet supported: element type of {name:?}"),
+            ));
+        }
+    };
+    let full = scope.element(own_name(name));
+    circuit
+        .add_between(&full, kind, &scope.node(pos), &scope.node(neg))
+        .map_err(|e| perr(ln, e.to_string()))?;
+    if let Some((mag, phase)) = ac {
+        circuit
+            .set_ac(&full, mag, phase)
+            .map_err(|e| perr(ln, e.to_string()))?;
+    }
+    if let Some(v) = ic {
+        circuit
+            .set_ic(&full, v)
+            .map_err(|e| perr(ln, e.to_string()))?;
+    }
+    if let Some(c) = tc {
+        circuit
+            .set_tc(&full, c.tc1, c.tc2)
+            .map_err(|e| perr(ln, e.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Supported `.options` keys; the last value of each wins.
@@ -591,7 +1057,7 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, Model)> {
 }
 
 /// A parsed `.model` card.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Model {
     Diode(DiodeModel),
     Bjt(BjtModel),
@@ -1026,6 +1492,222 @@ mod tests {
     }
 
     #[test]
+    fn subcircuits_flatten_with_path_names_and_local_models() {
+        let deck = "t\nV1 in 0 DC 5\nX1 in out Half\nXb out 0 half\nD9 out 0 dm\n\
+             .model dm D(IS=1e-15)\n\
+             .subckt HALF a b\nR1 a mid 1k\n+ \nR2 mid b 1k\nVs mid m 0\nD1 m 0 dm\n\
+             F1 0 b vs 2\nX1 mid b leaf\n.model dm D(IS=1e-12)\n.ends half\n\
+             .subckt leaf p q\nC1 p q 1n\nD1 p q dm\n.ends\n.op\n.end\n";
+        let n = parse(deck).unwrap();
+        let c = &n.circuit;
+        // Ports map to the outer nodes, other nodes and every element get
+        // the instance path; nested instances extend it.
+        assert!(c.element("x1.r1").is_some() && c.element("xb.r2").is_some());
+        assert!(c.element("x1.x1.c1").is_some() && c.element("xb.x1.d1").is_some());
+        assert!(c.find_node("x1.mid").is_some() && c.find_node("xb.m").is_some());
+        assert!(c.find_node("mid").is_none() && c.find_node("x1.a").is_none());
+        let r2 = c.element("xb.r2").unwrap();
+        assert_eq!(r2.nodes.1, crate::NodeId::GROUND, "port b of xb is ground");
+        assert_eq!(
+            c.element("x1.r1").unwrap().nodes.0,
+            c.find_node("in").unwrap()
+        );
+        // The local model wins inside `half`; `leaf` and the top level see
+        // the deck's model.
+        let is = |name: &str| match c.element(name).unwrap().kind {
+            ElementKind::Diode { model } => model.is,
+            _ => f64::NAN,
+        };
+        assert_eq!(is("x1.d1"), 1e-12);
+        assert_eq!(is("x1.x1.d1"), 1e-15);
+        assert_eq!(is("d9"), 1e-15);
+        // F's controlling source is the instance's own `vs`.
+        match &c.element("xb.f1").unwrap().kind {
+            ElementKind::Cccs { ctrl, .. } => assert_eq!(ctrl, "xb.vs"),
+            other => panic!("{other:?}"),
+        }
+        c.check_references().unwrap();
+        assert_eq!(n.instances.len(), 2);
+        assert_eq!(n.instances[0].nodes, ["in", "out"]);
+        assert_eq!(n.instances[1].subcircuit, "half");
+        assert_eq!(n.subcircuits["half"].ports, ["a", "b"]);
+        assert!(
+            n.subcircuits["half"]
+                .text
+                .starts_with(".subckt HALF a b\nR1 a mid 1k")
+        );
+        assert!(n.subcircuits["leaf"].text.ends_with("D1 p q dm\n.ends"));
+        // A definition may follow its use; the flat circuit runs and
+        // writes back to a deck with the same solution.
+        let op = crate::run_op(c).unwrap();
+        let again = parse(&write(&n.title, c, &n.analyses)).unwrap();
+        let op2 = crate::run_op(&again.circuit).unwrap();
+        assert!(again.circuit.element("xb.x1.c1").is_some());
+        for node in ["out", "x1.mid", "xb.mid"] {
+            let (a, b) = (op.node_voltages.get(node), op2.node_voltages.get(node));
+            assert!(a.is_some() && a == b, "{node}: {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn model_libraries_offer_their_root_definitions() {
+        let text = "* vendor-style file\n.model qn NPN(BF=200)\n\
+                    .SUBCKT Amp in out vcc\nQ1 vcc in e qn\nX1 e out stage\n.ENDS\n\
+                    .subckt stage a b\nR1 a b 1k\n+ \n.ends stage\n\
+                    .subckt spare p\nR1 p 0 1\n.ends\n";
+        let lib = parse_library(text).unwrap();
+        assert_eq!(lib.roots(), ["amp", "spare"]);
+        assert_eq!(lib.subcircuits["amp"].ports, ["in", "out", "vcc"]);
+        let mut c = Circuit::new();
+        lib.instantiate(
+            "AMP",
+            "U3",
+            &["n1".into(), "0".into(), "vdd".into()],
+            &mut c,
+        )
+        .unwrap();
+        assert!(c.element("u3.q1").is_some() && c.element("u3.x1.r1").is_some());
+        assert_eq!(
+            c.element("u3.x1.r1").unwrap().nodes.1,
+            crate::NodeId::GROUND
+        );
+        match c.element("u3.q1").unwrap().kind {
+            ElementKind::Bjt { model, .. } => assert_eq!(model.bf, 200.0),
+            ref other => panic!("{other:?}"),
+        }
+        for (bad, why) in [
+            ("R1 a b 1k\n", "only .subckt definitions"),
+            (".op\n", "only .subckt definitions"),
+            (".subckt s a\n", "missing its .ends"),
+        ] {
+            let err = parse_library(bad).unwrap_err().to_string();
+            assert!(err.contains(why), "{bad:?}: {err}");
+        }
+        for (sub, nodes, why) in [
+            ("nosuch", vec!["a".to_owned()], "unknown subcircuit"),
+            (
+                "spare",
+                vec!["a".to_owned(), "b".to_owned()],
+                "connects 2 nodes",
+            ),
+            ("spare", vec!["a=1".to_owned()], "must not be empty"),
+            ("spare", vec![String::new()], "must not be empty"),
+        ] {
+            let err = lib
+                .instantiate(sub, "x9", &nodes, &mut c)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(why), "{sub} {nodes:?}: {err}");
+        }
+        // A deck carries its definitions and models as a library.
+        let deck = parse(&format!("t\n{text}X1 a 0 b amp\n.op\n")).unwrap();
+        let again = parse_library(&deck.library).unwrap();
+        assert_eq!(again.roots(), lib.roots());
+        for (name, def) in &lib.subcircuits {
+            assert_eq!(again.subcircuits[name].ports, def.ports);
+            assert_eq!(again.subcircuits[name].text, def.text);
+        }
+        assert!(
+            lib.subcircuits["amp"]
+                .text
+                .starts_with(".SUBCKT Amp in out vcc\n")
+        );
+    }
+
+    #[test]
+    fn rejects_broken_and_runaway_subcircuits() {
+        let sub = ".subckt s a b\nR1 a b 1k\n.ends\n";
+        for (bad, why) in [
+            (format!("t\nX1 a b nosuch\n{sub}"), "unknown subcircuit"),
+            (format!("t\nX1 a s\n{sub}"), "connects 1 nodes"),
+            (format!("t\nX1 a b c s\n{sub}"), "connects 3 nodes"),
+            (format!("t\nX1\n{sub}"), "needs `X name"),
+            (format!("t\nX1 a b s gain=2\n{sub}"), "instance parameters"),
+            (
+                "t\n.subckt s a b params: r=1k\n.ends\n".into(),
+                "subcircuit parameters",
+            ),
+            (
+                "t\n.subckt s a b r=1k\n.ends\n".into(),
+                "subcircuit parameters",
+            ),
+            ("t\n.subckt s a a\n.ends\n".into(), "listed twice"),
+            ("t\n.subckt s a 0\n.ends\n".into(), "ground"),
+            ("t\n.subckt\n.ends\n".into(), "needs a name"),
+            (
+                "t\n.subckt s{x} a\n.ends\n".into(),
+                "unsupported subcircuit name",
+            ),
+            ("t\n.subckt s a b\nR1 a b 1\n".into(), "missing its .ends"),
+            (
+                "t\n.subckt s a b\nR1 a b 1\n.end\n".into(),
+                "missing its .ends",
+            ),
+            ("t\nR1 a 0 1\n.ends\n".into(), ".ends without"),
+            ("t\n.subckt s a b\n.ends t\n".into(), "closes .subckt s"),
+            (format!("t\n{sub}{sub}"), "defined twice"),
+            (
+                "t\n.subckt s a b\n.subckt t c\n.ends\n.ends\n".into(),
+                "inside another",
+            ),
+            (
+                "t\n.subckt s a b\n.tran 1u 1m\n.ends\nX1 a b s\n".into(),
+                ".tran inside",
+            ),
+            (
+                "t\n.subckt s a b\n.control\n.ends\n".into(),
+                "missing its .ends",
+            ),
+            (
+                "t\nX1 a b s\n.subckt s a b\nX1 a b s\n.ends\n".into(),
+                "contains itself",
+            ),
+            (
+                "t\nX1 a b s\n.subckt s a b\nX1 a b t\n.ends\n.subckt t a b\nX1 a b s\n.ends\n"
+                    .into(),
+                "contains itself",
+            ),
+            // A model local to a definition is not visible outside it.
+            (
+                "t\nD1 a 0 dm\n.subckt s a\n.model dm D()\n.ends\n".into(),
+                "unknown diode model",
+            ),
+            // Two instances of one name would make the same elements.
+            (
+                format!("t\nX1 a b s\nX1 a 0 s\n{sub}"),
+                "duplicate element name",
+            ),
+        ] {
+            let err = parse(&bad).unwrap_err().to_string();
+            assert!(err.contains(why), "{bad:?}: {err}");
+        }
+        // A one-kilobyte deck must not expand into millions of elements.
+        let mut deck = String::from("t\nX1 a 0 s0\n");
+        for level in 0..12 {
+            deck.push_str(&format!(".subckt s{level} p q\n"));
+            for i in 0..10 {
+                deck.push_str(&format!("X{i} p q s{}\n", level + 1));
+            }
+            deck.push_str(".ends\n");
+        }
+        deck.push_str(".subckt s12 p q\nR1 p q 1k\n.ends\n");
+        let start = std::time::Instant::now();
+        let err = parse(&deck).unwrap_err().to_string();
+        assert!(err.contains("more than"), "{err}");
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+        let mut deep = String::from("t\nX1 a 0 s0\n");
+        for level in 0..40 {
+            deep.push_str(&format!(
+                ".subckt s{level} p q\nX1 p q s{}\n.ends\n",
+                level + 1
+            ));
+        }
+        deep.push_str(".subckt s40 p q\nR1 p q 1k\n.ends\n");
+        let err = parse(&deep).unwrap_err().to_string();
+        assert!(err.contains("deeper than 32"), "{err}");
+    }
+
+    #[test]
     fn rejects_hostile_netlists() {
         for bad in [
             "t\nR1 a\n",
@@ -1222,12 +1904,26 @@ fn type_letter(kind: &ElementKind) -> char {
 
 /// Netlist card name of an element: its own name if it already starts with
 /// the right type letter, otherwise prefixed with it (`led1` → `dled1`).
+/// A device from a flattened subcircuit gets the letter and a dot
+/// (`x1.r1` → `r.x1.r1`, as SPICE lists such devices), which [`parse`]
+/// reads back as `x1.r1`.
 pub fn card_name(name: &str, kind: &ElementKind) -> String {
     let letter = type_letter(kind);
     if name.starts_with(letter) {
         name.to_owned()
+    } else if name.starts_with('x') && name.contains('.') {
+        format!("{letter}.{name}")
     } else {
         format!("{letter}{name}")
+    }
+}
+
+/// The element name a card gives: `r.x1.r1` (a flattened subcircuit
+/// device, see [`card_name`]) names `x1.r1`; anything else names itself.
+fn own_name(card: &str) -> &str {
+    match card.split_once('.') {
+        Some((letter, path)) if letter.len() == 1 && path.starts_with('x') => path,
+        _ => card,
     }
 }
 
@@ -1235,6 +1931,12 @@ pub fn card_name(name: &str, kind: &ElementKind) -> String {
 /// other SPICE3-compatible simulators): numbers in plain exponent notation,
 /// one `.model` card per diode, optional analysis cards, then `.end`.
 pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
+    write_with(title, circuit, "", analyses)
+}
+
+/// [`write`] with extra cards (e.g. `X` instances and the `.subckt`
+/// definitions they use) after the elements and their models.
+pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Directive]) -> String {
     use std::fmt::Write as _;
     let node = |id: crate::NodeId| circuit.node_name(id).unwrap_or("0").to_owned();
     let title: String = title.chars().filter(|c| !c.is_control()).collect();
@@ -1359,6 +2061,12 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
         let _ = writeln!(out, "{name} {terminals} {body}");
     }
     out.push_str(&models);
+    for line in cards.lines() {
+        let line = line.trim_end();
+        if !line.is_empty() {
+            let _ = writeln!(out, "{line}");
+        }
+    }
     if circuit.temperature() != DEFAULT_TEMP_C {
         let _ = writeln!(out, ".temp {:e}", circuit.temperature());
     }

@@ -6,7 +6,7 @@ use cc_engine::{Registry, Session};
 use cc_i18n::{Catalog, Lang};
 use cc_math::units::format_si;
 use cc_mcp::{McpServer, ServerConfig};
-use cc_pcb_geom::symbol::{self, SymShape};
+use cc_pcb_geom::symbol::{self, SymShape, Symbol};
 use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -161,18 +161,17 @@ fn signal_toggles(
     });
 }
 
-/// Paints the built-in symbol `kind`; `to` maps symbol-local grid units to
-/// the screen and `scale` is pixels per grid unit.
-fn paint_symbol(
+/// Paints the outline of `sym` (no pins); `to` maps symbol-local grid
+/// units to the screen, `scale` is pixels per grid unit and `rotation` the
+/// part's, so pin names keep growing into the box.
+fn paint_shapes(
     p: &egui::Painter,
-    kind: &str,
+    sym: &Symbol,
     to: &dyn Fn(f32, f32) -> Pos2,
     scale: f32,
     stroke: Stroke,
+    rotation: u16,
 ) {
-    let Some(sym) = symbol::builtin(kind) else {
-        return;
-    };
     for shape in &sym.shapes {
         match shape {
             SymShape::Polyline(pts) => {
@@ -186,8 +185,41 @@ fn paint_symbol(
                 let pts: Vec<Pos2> = pts.iter().map(|q| to(q.x, q.y)).collect();
                 p.add(egui::Shape::convex_polygon(pts, stroke.color, stroke));
             }
+            SymShape::Text { at, text, align } => {
+                let (ix, iy) = cc_doc::rotate_local((-f32::from(*align), 0.0), rotation);
+                let anchor = if *align == 0 {
+                    Align2::CENTER_CENTER
+                } else if ix > 0.5 {
+                    Align2::LEFT_CENTER
+                } else if ix < -0.5 {
+                    Align2::RIGHT_CENTER
+                } else if iy > 0.5 {
+                    Align2::CENTER_TOP
+                } else {
+                    Align2::CENTER_BOTTOM
+                };
+                p.text(
+                    to(at.x, at.y),
+                    anchor,
+                    text,
+                    FontId::monospace(label_px(scale) * 0.9),
+                    stroke.color,
+                );
+            }
         }
     }
+}
+
+/// Paints `sym` with its pins (placement ghost, library preview).
+fn paint_symbol(
+    p: &egui::Painter,
+    sym: &Symbol,
+    to: &dyn Fn(f32, f32) -> Pos2,
+    scale: f32,
+    stroke: Stroke,
+    rotation: u16,
+) {
+    paint_shapes(p, sym, to, scale, stroke, rotation);
     for pin in &sym.pins {
         p.circle_stroke(to(pin.at.x, pin.at.y), 2.5, Stroke::new(1.0, stroke.color));
     }
@@ -206,6 +238,7 @@ fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, kind: &str) {
                 pts.push((center.x - radius, center.y - radius));
                 pts.push((center.x + radius, center.y + radius));
             }
+            SymShape::Text { .. } => {}
         }
     }
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -231,7 +264,7 @@ fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, kind: &str) {
     let c = rect.center();
     let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
     let to = |x: f32, y: f32| pos2(c.x + (x - mx) * scale, c.y + (y - my) * scale);
-    paint_symbol(p, kind, &to, scale, Stroke::new(1.6, pal.ink));
+    paint_symbol(p, &sym, &to, scale, Stroke::new(1.6, pal.ink), 0);
 }
 
 /// Model parameters the inspector always shows for parts with long
@@ -496,6 +529,7 @@ pub struct CircuitCraftApp {
     user_view: Option<View>,
     dc_open: bool,
     dc_form: DcForm,
+    subckt_form: SubcktForm,
     /// DC tab shows currents instead of voltages.
     dc_currents: bool,
     /// Scope tab shows currents instead of voltages.
@@ -529,11 +563,24 @@ pub struct CircuitCraftApp {
     status_hint: (String, bool),
 }
 
-/// Active placement: preset id and the rotation the next part gets.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Active placement: preset id (or a stored subcircuit definition) and
+/// the rotation the next part gets.
+#[derive(Debug, Clone, PartialEq)]
 struct Placing {
     part: &'static str,
+    /// Name of the subcircuit definition a block is placed from.
+    subcircuit: Option<String>,
     rotation: u16,
+}
+
+/// The subcircuit model window: SPICE text in, a stored definition out.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct SubcktForm {
+    open: bool,
+    text: String,
+    /// Which `.subckt` to offer when the text has several (may be empty).
+    name: String,
+    error: Option<String>,
 }
 
 /// Settings of the DC sweep window.
@@ -652,6 +699,7 @@ impl CircuitCraftApp {
             user_view: None,
             dc_open: false,
             dc_form: DcForm::default(),
+            subckt_form: SubcktForm::default(),
             dc_currents: false,
             scope_currents: false,
             hidden: Default::default(),
@@ -804,6 +852,7 @@ impl CircuitCraftApp {
                     "pmos" => Icon::Pmos,
                     "opamp" => Icon::OpAmp,
                     "vcvs" | "vccs" => Icon::Controlled,
+                    "subcircuit" => Icon::Subcircuit,
                     _ => Icon::Source,
                 };
                 let selected =
@@ -896,7 +945,7 @@ impl CircuitCraftApp {
         }
         // Placement tool: click places (and stays armed), R rotates the
         // part on the cursor, right click or Esc puts it down.
-        if let Some(mut placing) = self.placing {
+        if let Some(mut placing) = self.placing.clone() {
             // Keep the view still while placing: auto-fit would otherwise
             // jump after every click and move the part under the cursor.
             if self.frozen_view.is_none() {
@@ -905,7 +954,7 @@ impl CircuitCraftApp {
             if resp.clicked()
                 && let Some(at) = resp.interact_pointer_pos()
             {
-                self.place_at(placing, editor::snap(view.to_world(at)));
+                self.place_at(placing.clone(), editor::snap(view.to_world(at)));
             }
             if resp.hovered() && !typing && ui.input(|i| i.key_pressed(egui::Key::R)) {
                 placing.rotation = (placing.rotation + 90) % 360;
@@ -916,7 +965,7 @@ impl CircuitCraftApp {
                 self.frozen_view = None;
             }
         }
-        let placing = self.placing;
+        let placing = self.placing.clone();
         // Hit-test where the button went down: egui reports the drag only
         // after the pointer has already moved past its threshold.
         if placing.is_none()
@@ -1079,7 +1128,7 @@ impl CircuitCraftApp {
             }
         }
         for c in sch.components.values() {
-            let Some(sym) = symbol::builtin(c.kind.as_str()) else {
+            let Some(sym) = cc_engine::component_symbol(sch, c) else {
                 continue;
             };
             let (cx, cy) = pos_of(c);
@@ -1114,21 +1163,7 @@ impl CircuitCraftApp {
                     Color32::from_rgba_unmultiplied(255, 90, 60, (160.0 * k) as u8),
                 );
             }
-            for shape in &sym.shapes {
-                match shape {
-                    SymShape::Polyline(pts) => {
-                        let pts: Vec<Pos2> = pts.iter().map(|q| to(q.x, q.y)).collect();
-                        p.add(egui::Shape::line(pts, ink));
-                    }
-                    SymShape::Circle { center, radius } => {
-                        p.circle_stroke(to(center.x, center.y), radius * view.scale, ink);
-                    }
-                    SymShape::Fill(pts) => {
-                        let pts: Vec<Pos2> = pts.iter().map(|q| to(q.x, q.y)).collect();
-                        p.add(egui::Shape::convex_polygon(pts, ink.color, ink));
-                    }
-                }
-            }
+            paint_shapes(&p, &sym, &to, view.scale, ink, rot);
             for pin in &sym.pins {
                 p.circle_stroke(
                     to(pin.at.x, pin.at.y),
@@ -1136,8 +1171,14 @@ impl CircuitCraftApp {
                     Stroke::new(1.0, pal.pin),
                 );
             }
-            // Reference above the value, like a part label on a drawing.
-            let at = label_at(view, (cx, cy), rot, c.kind);
+            // Reference above the value, like a part label on a drawing;
+            // a block's sit above its top-left corner.
+            let at = if c.kind == cc_doc::ComponentKind::Subcircuit {
+                let b = editor::component_bounds(sch, c);
+                view.to_screen(b.min.x + 1.0, b.min.y - 1.2)
+            } else {
+                label_at(view, (cx, cy), rot, c.kind)
+            };
             let font = FontId::monospace(label_px(view.scale));
             let gap = font.size * 0.55;
             p.text(
@@ -1196,8 +1237,8 @@ impl CircuitCraftApp {
             }
         }
         // Ghost of the part being placed, snapped like the real one.
-        if let (Some(pl), Some(at)) = (placing, resp.hover_pos())
-            && let Some(part) = crate::library::Part::find(pl.part)
+        if let (Some(pl), Some(at)) = (&placing, resp.hover_pos())
+            && let Some(sym) = self.placing_symbol(pl)
         {
             let (gx, gy) = editor::snap(view.to_world(at));
             let to = |x: f32, y: f32| {
@@ -1206,21 +1247,21 @@ impl CircuitCraftApp {
             };
             paint_symbol(
                 &p,
-                part.kind,
+                &sym,
                 &to,
                 view.scale,
                 Stroke::new(1.5, pal.accent.gamma_multiply(0.6)),
+                pl.rotation,
             );
         }
         // Status bar line (drawn next frame, so it lags by one frame).
-        self.status_hint = match placing.and_then(|pl| crate::library::Part::find(pl.part)) {
-            Some(part) => (
-                self.tr.tf(
-                    "lib.placing",
-                    &[("part", self.tr.t(&format!("part.{}", part.id)))],
-                ),
-                true,
-            ),
+        let placing_name = placing.as_ref().and_then(|pl| match &pl.subcircuit {
+            Some(name) => Some(name.clone()),
+            None => crate::library::Part::find(pl.part)
+                .map(|part| self.tr.t(&format!("part.{}", part.id)).to_owned()),
+        });
+        self.status_hint = match placing_name {
+            Some(name) => (self.tr.tf("lib.placing", &[("part", &name)]), true),
             None => (self.tr.t("schematic.hint").to_owned(), false),
         };
     }
@@ -1453,6 +1494,7 @@ impl CircuitCraftApp {
         };
         self.placing = Some(Placing {
             part: part.id,
+            subcircuit: None,
             rotation: 0,
         });
         self.lib_selected = Some(part.id);
@@ -1468,12 +1510,39 @@ impl CircuitCraftApp {
         self.frozen_view = None;
     }
 
+    /// Arms the placement tool with a block of stored subcircuit `name`.
+    fn start_placing_subcircuit(&mut self, name: &str) {
+        self.placing = Some(Placing {
+            part: "subcircuit",
+            subcircuit: Some(name.to_owned()),
+            rotation: 0,
+        });
+        self.selection = None;
+        self.drag = Drag::None;
+        self.tab = Tab::Schematic;
+    }
+
+    /// The symbol the placement tool shows on the cursor.
+    fn placing_symbol(&self, pl: &Placing) -> Option<Symbol> {
+        match &pl.subcircuit {
+            Some(name) => {
+                let def = self.session.doc.schematic.subcircuits.get(name)?;
+                let pins: Vec<&str> = def.pins.iter().map(String::as_str).collect();
+                Some(symbol::block(&pins))
+            }
+            None => symbol::builtin(crate::library::Part::find(pl.part)?.kind),
+        }
+    }
+
     /// Places the armed preset at grid position `at` (one undoable command).
     fn place_at(&mut self, placing: Placing, (x, y): (f32, f32)) {
-        let Some(part) = crate::library::Part::find(placing.part) else {
-            return;
+        let mut params = match &placing.subcircuit {
+            Some(name) => json!({ "kind": "subcircuit", "value": name }),
+            None => match crate::library::Part::find(placing.part) {
+                Some(part) => part.params(),
+                None => return,
+            },
         };
-        let mut params = part.params();
         if let Some(o) = params.as_object_mut() {
             o.insert("x".into(), json!(x));
             o.insert("y".into(), json!(y));
@@ -1540,6 +1609,22 @@ impl CircuitCraftApp {
                     ui.label(egui::RichText::new(self.t("lib.no_match")).color(pal.text_dim));
                 }
                 let mut place = None;
+                let mut place_sub: Option<String> = None;
+                let mut open_model = false;
+                let query = self.lib_query.to_lowercase();
+                let subcircuits: Vec<(String, usize)> = self
+                    .session
+                    .doc
+                    .schematic
+                    .subcircuits
+                    .iter()
+                    .filter(|(n, _)| {
+                        query
+                            .split_whitespace()
+                            .all(|w| n.contains(w) || "subckt subcircuit spice model".contains(w))
+                    })
+                    .map(|(n, d)| (n.clone(), d.pins.len()))
+                    .collect();
                 let reveal = std::mem::take(&mut self.lib_reveal);
                 egui::ScrollArea::vertical()
                     .id_salt("library")
@@ -1564,7 +1649,11 @@ impl CircuitCraftApp {
                                         egui::Sense::hover(),
                                     );
                                     icons::paint(ui.painter(), r, p.icon, pal.text);
-                                    let armed = self.placing.is_some_and(|x| x.part == p.id);
+
+                                    let armed = self
+                                        .placing
+                                        .as_ref()
+                                        .is_some_and(|x| x.part == p.id && x.subcircuit.is_none());
                                     let resp = ui.selectable_label(
                                         current == Some(p.id) || armed,
                                         name.as_str(),
@@ -1581,7 +1670,46 @@ impl CircuitCraftApp {
                                 });
                             }
                         }
+                        // The document's own subcircuit models, and a way
+                        // to add one.
+                        ui.label(
+                            egui::RichText::new(self.t("lib.cat.subcircuits"))
+                                .small()
+                                .strong()
+                                .color(pal.text_dim),
+                        );
+                        for (name, pins) in &subcircuits {
+                            ui.horizontal(|ui| {
+                                let (r, _) =
+                                    ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+                                icons::paint(ui.painter(), r, Icon::Subcircuit, pal.text);
+                                let armed = self
+                                    .placing
+                                    .as_ref()
+                                    .is_some_and(|x| x.subcircuit.as_ref() == Some(name));
+                                let text = self.tr.tf(
+                                    "lib.subckt.entry",
+                                    &[("name", name), ("pins", &pins.to_string())],
+                                );
+                                if ui
+                                    .selectable_label(armed, text)
+                                    .on_hover_text(self.t("lib.place_hint"))
+                                    .clicked()
+                                {
+                                    place_sub = Some(name.clone());
+                                }
+                            });
+                        }
+                        if ui.button(self.t("lib.subckt.add")).clicked() {
+                            open_model = true;
+                        }
                     });
+                if let Some(name) = place_sub {
+                    self.start_placing_subcircuit(&name);
+                }
+                if open_model {
+                    self.open_subckt_form(None);
+                }
                 if let Some(id) = current
                     && let Some(part) = crate::library::Part::find(id)
                 {
@@ -1642,8 +1770,37 @@ impl CircuitCraftApp {
                     ))
                     .strong(),
                 );
+                let mut edit_model = None;
                 egui::Grid::new("inspector").num_columns(2).show(ui, |ui| {
-                    if c.kind.needs_value() || (c.kind.is_source() && c.source.is_none()) {
+                    if c.kind == cc_doc::ComponentKind::Subcircuit {
+                        let sch = &self.session.doc.schematic;
+                        let current = c.value.clone().unwrap_or_default();
+                        let pins = sch.pins_of(&c).join(", ");
+                        // Other stored definitions with the same pins.
+                        let same: Vec<String> = sch
+                            .subcircuits
+                            .iter()
+                            .filter(|(_, d)| d.pins.join(", ") == pins)
+                            .map(|(n, _)| n.clone())
+                            .collect();
+                        let mut pick = current.clone();
+                        ui.label(self.t("inspector.subckt_model"));
+                        egui::ComboBox::from_id_salt("subckt_model")
+                            .selected_text(&current)
+                            .show_ui(ui, |ui| {
+                                for n in &same {
+                                    ui.selectable_value(&mut pick, n.clone(), n);
+                                }
+                            });
+                        ui.end_row();
+                        ui.label(self.t("inspector.subckt_pins"));
+                        ui.label(egui::RichText::new(pins).monospace());
+                        ui.end_row();
+                        if pick != current {
+                            self.exec("schematic.set_value", json!({ "ref": r, "value": pick }));
+                        }
+                        edit_model = Some(current);
+                    } else if c.kind.needs_value() || (c.kind.is_source() && c.source.is_none()) {
                         ui.label(self.t("field.value"));
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut self.edit.value).desired_width(90.0),
@@ -1756,6 +1913,11 @@ impl CircuitCraftApp {
                     ui.label(format!("({}, {})", c.position.0 + 0.0, c.position.1 + 0.0));
                     ui.end_row();
                 });
+                if let Some(name) = edit_model
+                    && ui.button(self.t("inspector.subckt_edit")).clicked()
+                {
+                    self.open_subckt_form(Some(&name));
+                }
                 ui.horizontal(|ui| {
                     if ui.button(self.t("tool.rotate")).clicked() {
                         self.rotate_selection();
@@ -2020,6 +2182,11 @@ impl CircuitCraftApp {
                     self.tab = Tab::Dc;
                 }
             }
+            "sim.run_ac" => {
+                if self.exec(&cmd, params).is_some() {
+                    self.tab = Tab::Bode;
+                }
+            }
             _ => {
                 if self.exec(&cmd, params).is_some() {
                     self.tab = Tab::Schematic;
@@ -2095,6 +2262,7 @@ impl eframe::App for CircuitCraftApp {
         self.shortcuts(ui.ctx());
         self.file_window(ui.ctx());
         self.dc_window(ui.ctx());
+        self.subckt_window(ui.ctx());
         self.about_window(ui.ctx());
         let pal = self.pal();
         let bare = |fill: Color32| egui::Frame::new().fill(fill);
@@ -2427,6 +2595,11 @@ impl CircuitCraftApp {
                         }
                     });
                 }
+                ui.separator();
+                if ui.button(self.t("lib.subckt.add")).clicked() {
+                    self.open_subckt_form(None);
+                    ui.close();
+                }
                 if let Some(id) = pick {
                     self.start_placing(id);
                 }
@@ -2522,7 +2695,10 @@ impl CircuitCraftApp {
                     self.t(&format!("part.{id}")),
                     self.t("lib.place_hint")
                 );
-                let armed = self.placing.is_some_and(|p| p.part == id);
+                let armed = self
+                    .placing
+                    .as_ref()
+                    .is_some_and(|p| p.part == id && p.subcircuit.is_none());
                 if icons::tool_button(ui, part.icon, &hint, armed).clicked() {
                     self.start_placing(id);
                 }
@@ -2746,6 +2922,96 @@ impl CircuitCraftApp {
             ],
             Stroke::new(1.0, pal.border),
         );
+    }
+
+    /// Opens the subcircuit model window, empty or with stored definition
+    /// `name` to edit.
+    fn open_subckt_form(&mut self, name: Option<&str>) {
+        let def = name.and_then(|n| self.session.doc.schematic.subcircuits.get(n));
+        self.subckt_form = SubcktForm {
+            open: true,
+            text: def.map(|d| d.text.clone()).unwrap_or_default(),
+            name: name.unwrap_or_default().to_owned(),
+            error: None,
+        };
+    }
+
+    /// SPICE model text in, a stored subcircuit definition out; a new
+    /// definition is armed for placement.
+    fn subckt_window(&mut self, ctx: &egui::Context) {
+        if !self.subckt_form.open {
+            return;
+        }
+        let mut open = true;
+        let mut define = false;
+        let mut cancel = false;
+        let pal = self.pal();
+        egui::Window::new(self.t("subckt.title"))
+            .collapsible(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .default_width(560.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(egui::RichText::new(self.t("subckt.help")).color(pal.text_dim));
+                egui::ScrollArea::vertical()
+                    .id_salt("subckt_text")
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.subckt_form.text)
+                                .code_editor()
+                                .desired_rows(14)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(".subckt name port1 port2 ...\n...\n.ends"),
+                        );
+                    });
+                ui.horizontal(|ui| {
+                    ui.label(self.t("subckt.name"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.subckt_form.name).desired_width(160.0),
+                    );
+                });
+                if let Some(e) = &self.subckt_form.error {
+                    ui.label(egui::RichText::new(e).color(pal.warn));
+                }
+                ui.horizontal(|ui| {
+                    define = ui.button(self.t("subckt.define")).clicked();
+                    cancel = ui.button(self.t("file.cancel")).clicked();
+                });
+            });
+        if define {
+            let mut params = json!({ "text": self.subckt_form.text });
+            let name = self.subckt_form.name.trim().to_owned();
+            if !name.is_empty()
+                && let Some(o) = params.as_object_mut()
+            {
+                o.insert("name".into(), json!(name));
+            }
+            match self.exec("schematic.define_subcircuit", params) {
+                Some(v) => {
+                    let defined = v.get("name").and_then(Value::as_str).map(str::to_owned);
+                    let replaced = v.get("replaced").and_then(Value::as_bool).unwrap_or(false);
+                    self.subckt_form = SubcktForm::default();
+                    if let Some(n) = defined
+                        && !replaced
+                    {
+                        self.start_placing_subcircuit(&n);
+                    }
+                    return;
+                }
+                None => {
+                    self.subckt_form.error = self
+                        .log
+                        .iter()
+                        .rev()
+                        .find(|l| !l.ok && !l.hint)
+                        .map(|l| l.text.clone());
+                }
+            }
+        }
+        if cancel || !open {
+            self.subckt_form = SubcktForm::default();
+        }
     }
 
     fn about_window(&mut self, ctx: &egui::Context) {

@@ -55,7 +55,7 @@ impl Layout {
             .iter()
             .map(|e| {
                 let name = e.kind.ctrl_element()?.trim().to_ascii_lowercase();
-                let ci = c.elements().iter().position(|x| x.name == name)?;
+                let ci = c.element_index(&name)?;
                 branch.get(ci).copied().flatten()
             })
             .collect();

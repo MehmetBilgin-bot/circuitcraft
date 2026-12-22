@@ -141,7 +141,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.add_component",
             category: "schematic",
-            summary: "Place a component (passive, source, diode/LED/zener, NPN/PNP transistor, NMOS/PMOS MOSFET, op-amp, controlled source, ground) on the schematic, optionally at a position and rotation.",
+            summary: "Place a component (passive, source, diode/LED/zener, NPN/PNP transistor, NMOS/PMOS MOSFET, op-amp, controlled source, ground, or a subcircuit block whose value names a definition from schematic.define_subcircuit) on the schematic, optionally at a position and rotation.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -149,7 +149,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "kind": { "type": "string", "enum": kinds },
                     "ref": { "type": "string", "maxLength": 32, "description": "Reference designator; auto-assigned if omitted." },
-                    "value": { "type": "string", "maxLength": 64, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value." },
+                    "value": { "type": "string", "maxLength": 64, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name." },
                     "source": source_schema(),
                     "params": params_schema(),
                     "x": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Grid position; automatic if omitted." },
@@ -263,6 +263,66 @@ pub fn specs() -> Vec<CommandSpec> {
             output_schema: json!({ "type": "object", "properties": { "removed": { "type": "integer" } } }),
             handler: disconnect,
         },
+        CommandSpec {
+            id: "schematic.define_subcircuit",
+            category: "schematic",
+            summary: "Store a SPICE .subckt definition (with the .subckt/.model cards it needs, e.g. a vendor macro model) in the document, so subcircuit blocks can use it; pins = its ports.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["text"],
+                "properties": {
+                    "text": { "type": "string", "maxLength": cc_doc::schematic::MAX_SUBCIRCUIT_TEXT, "description": "SPICE model text: .subckt ... .ends definitions and .model cards only." },
+                    "name": { "type": "string", "maxLength": 64, "description": "Which .subckt to offer when the text defines several top-level ones." }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "pins": { "type": "array", "items": { "type": "string" } },
+                    "replaced": { "type": "boolean" }
+                }
+            }),
+            handler: define_subcircuit,
+        },
+        CommandSpec {
+            id: "schematic.remove_subcircuit",
+            category: "schematic",
+            summary: "Delete a stored subcircuit definition that no block uses.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["name"],
+                "properties": { "name": { "type": "string", "maxLength": 64 } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "removed": { "type": "string" } } }),
+            handler: remove_subcircuit,
+        },
+        CommandSpec {
+            id: "schematic.list_subcircuits",
+            category: "schematic",
+            summary: "List the stored subcircuit definitions with their pins and the blocks that use them.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "properties": { "include_text": { "type": "boolean", "description": "Also return each model text." } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({
+                "type": "object",
+                "properties": { "subcircuits": { "type": "array", "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string" },
+                        "pins": { "type": "array", "items": { "type": "string" } },
+                        "used_by": { "type": "array", "items": { "type": "string" } },
+                        "text": { "type": "string" }
+                    }
+                } } }
+            }),
+            handler: list_subcircuits,
+        },
     ]
 }
 
@@ -289,7 +349,9 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
         )));
     }
     let value = p.get("value").and_then(Value::as_str).map(str::to_owned);
-    if let Some(v) = &value {
+    if let Some(v) = &value
+        && kind != ComponentKind::Subcircuit
+    {
         crate::convert::check_value(v)?;
     }
     let r =
@@ -305,7 +367,16 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
             .map_err(|_| EngineError::InvalidParams(format!("rotation {rot} out of range")))?;
         s.doc.schematic.rotate_component(&r, rot)?;
     }
-    let pins: Vec<String> = kind.pins().iter().map(|pin| format!("{r}.{pin}")).collect();
+    let pins: Vec<String> = s
+        .doc
+        .schematic
+        .components
+        .get(&r)
+        .map(|c| s.doc.schematic.pins_of(c))
+        .unwrap_or_default()
+        .iter()
+        .map(|pin| format!("{r}.{pin}"))
+        .collect();
     Ok(json!({ "ref": r, "pins": pins }))
 }
 
@@ -384,6 +455,104 @@ fn remove_component(s: &mut Session, p: &Value) -> Result<Value> {
     to_json(&json!({ "removed": c.reference }))
 }
 
+/// A block may switch to another stored definition with the same pins
+/// (its wires stay valid); returns the stored name.
+fn same_pin_definition(s: &Session, r: &str, name: &str) -> Result<String> {
+    let sch = &s.doc.schematic;
+    let key = name.trim().to_ascii_lowercase();
+    let new = sch.subcircuits.get(&key).ok_or_else(|| {
+        EngineError::InvalidParams(format!(
+            "no subcircuit definition {key:?} (define it first)"
+        ))
+    })?;
+    let old = sch
+        .components
+        .get(r)
+        .map(|c| sch.pins_of(c))
+        .unwrap_or_default();
+    if old != new.pins {
+        return Err(EngineError::InvalidParams(format!(
+            "{r} has pins {}; subcircuit {key} has pins {} (place a new block instead)",
+            old.join(" "),
+            new.pins.join(" ")
+        )));
+    }
+    Ok(key)
+}
+
+/// `.subckt` model text in, a stored definition out (see
+/// `schematic.define_subcircuit`).
+fn define_subcircuit(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = str_param(p, "text")?;
+    if text.len() > cc_doc::schematic::MAX_SUBCIRCUIT_TEXT {
+        return Err(EngineError::InvalidParams(format!(
+            "model text longer than {} bytes",
+            cc_doc::schematic::MAX_SUBCIRCUIT_TEXT
+        )));
+    }
+    let lib = cc_spice_core::netlist::parse_library(text)?;
+    let name = match p.get("name").and_then(Value::as_str) {
+        Some(n) => n.trim().to_ascii_lowercase(),
+        None => match lib.roots().as_slice() {
+            [one] => (*one).to_owned(),
+            [] => {
+                return Err(EngineError::InvalidParams(
+                    "the model text has no .subckt definition".into(),
+                ));
+            }
+            many => {
+                return Err(EngineError::InvalidParams(format!(
+                    "the model text defines several subcircuits ({}); give \"name\"",
+                    many.join(", ")
+                )));
+            }
+        },
+    };
+    let pins = lib
+        .subcircuits
+        .get(&name)
+        .map(|d| d.ports.clone())
+        .ok_or_else(|| {
+            EngineError::InvalidParams(format!("the model text does not define .subckt {name}"))
+        })?;
+    crate::convert::check_subcircuit(&name, &pins, text)?;
+    let replaced = s.doc.schematic.define_subcircuit(
+        &name,
+        cc_doc::SubcircuitDef {
+            pins: pins.clone(),
+            text: text.to_owned(),
+        },
+    )?;
+    Ok(json!({ "name": name, "pins": pins, "replaced": replaced }))
+}
+
+fn remove_subcircuit(s: &mut Session, p: &Value) -> Result<Value> {
+    let name = str_param(p, "name")?;
+    s.doc.schematic.remove_subcircuit(name)?;
+    Ok(json!({ "removed": name.trim().to_ascii_lowercase() }))
+}
+
+fn list_subcircuits(s: &mut Session, p: &Value) -> Result<Value> {
+    let with_text = p
+        .get("include_text")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let sch = &s.doc.schematic;
+    let list: Vec<Value> = sch
+        .subcircuits
+        .iter()
+        .map(|(name, d)| {
+            let mut v =
+                json!({ "name": name, "pins": d.pins, "used_by": sch.subcircuit_users(name) });
+            if with_text && let Some(o) = v.as_object_mut() {
+                o.insert("text".into(), Value::from(d.text.clone()));
+            }
+            v
+        })
+        .collect();
+    Ok(json!({ "subcircuits": list }))
+}
+
 fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
     let r = str_param(p, "ref")?.to_owned();
     let kind = s
@@ -397,9 +566,14 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
         if kind == ComponentKind::Ground {
             return Err(EngineError::InvalidParams("ground has no value".into()));
         }
-        crate::convert::check_value(v)?;
+        let v = if kind == ComponentKind::Subcircuit {
+            same_pin_definition(s, &r, v)?
+        } else {
+            crate::convert::check_value(v)?;
+            v.to_owned()
+        };
         if let Some(c) = s.doc.schematic.components.get_mut(&r) {
-            c.value = Some(v.to_owned());
+            c.value = Some(v);
         }
     }
     if let Some(src) = p.get("source") {

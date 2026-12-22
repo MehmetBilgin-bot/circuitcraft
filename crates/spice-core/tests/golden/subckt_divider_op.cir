@@ -1,0 +1,32 @@
+Subcircuits: internal nodes, local diode models of the same name, a current-controlled source inside
+* golden-tol: 1e-6
+* golden-itol: 1e-12
+* golden-irel: 1e-6
+* (Diode voltages and currents agree to ~1e-7 relative, as in diode_op.)
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-nodes: in out o2 x1.mid x1.m2 x2.mid x2.m2
+* golden-currents: rl x1.r1 x1.d1 x2.r2 x2.d1
+* Both definitions call their diode model `dm`; each instance must use its own.
+V1 in 0 DC 5
+X1 in out div
+RL out 0 10k
+X2 out o2 div2
+R2 o2 0 1k
+.subckt div a b
+R1 a mid 1k
+R2 mid b 1k
+R3 b 0 2k
+Vs mid m2 0
+D1 m2 0 dm
+F1 0 b Vs 0.01
+.model dm D(IS=1e-14 N=1.05)
+.ends div
+.subckt div2 a b
+R1 a mid 1k
+R2 mid b 1k
+Vs mid m2 0
+D1 m2 0 dm
+.model dm D(IS=1e-9)
+.ends
+.op
+.end
