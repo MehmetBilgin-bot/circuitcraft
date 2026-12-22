@@ -1139,6 +1139,8 @@ fn param_lowpass_example_matches_the_guide() {
     assert!((ph1[at(1e4)] + 84.2).abs() < 0.05, "{}", ph1[at(1e4)]);
     assert!((db2[at(1e4)] + 3.05).abs() < 0.01, "{}", db2[at(1e4)]);
     assert!((ph2[at(1e4)] + 44.7).abs() < 0.05, "{}", ph2[at(1e4)]);
+    assert!((db2[at(1e3)] + 0.13).abs() < 0.005, "{}", db2[at(1e3)]);
+    assert!((ph2[at(1e3)] + 5.65).abs() < 0.05, "{}", ph2[at(1e3)]);
     // Same numbers as ngspice running the deck with the same model.
     let (header, rows) = golden("param_lowpass_parts");
     for sig in ["v(out1)", "v(out2)"] {
@@ -1167,6 +1169,21 @@ fn param_lowpass_example_matches_the_guide() {
     let res = reg.call(&mut s, &cmd, &params).unwrap();
     assert!((bode(&res, "v(out2)").3 - 1009.6).abs() < 1.0);
     set(&mut s, json!(10e3)).unwrap();
+    // Question 3: X1 with r = 1k keeps fc but R || RL is now 999 Ω.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "X1", "params": { "r": 1e3 } }),
+    )
+    .unwrap();
+    let res = reg.call(&mut s, &cmd, &params).unwrap();
+    assert!((bode(&res, "v(out1)").3 - 1001.0).abs() < 0.5);
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "X1", "params": { "r": null } }),
+    )
+    .unwrap();
     let err = reg
         .call(
             &mut s,

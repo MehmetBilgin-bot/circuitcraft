@@ -82,11 +82,19 @@ else here.
   hierarchical SPICE export/import, an op-amp bandwidth example with its
   own macro model; five ngspice goldens.
 
+## Done (round 22)
+* Netlist parameters (D28): `.param`, subcircuit `PARAMS:` and instance
+  values, `{expr}`/`'expr'` in element, model and analysis cards, with
+  ngspice-compatible precedence and scoping; subcircuit blocks expose
+  their parameters in the inspector and commands; parametrised RC
+  low-pass example; four ngspice goldens.
+
 ## Next, in priority order
-1. **Model parameters.**
-   * `.param`, `PARAMS:` on `.subckt`/`X` and `{expressions}`, then POLY
-     and B sources, so typical vendor op-amp and regulator models load.
+1. **Vendor model coverage.**
+   * POLY and B (behavioural) sources and `.func`, so typical vendor
+     op-amp and regulator models load.
    * `.include`/`.lib` limited to the sandboxed project folder.
+   * `.step` parameter sweeps and parameters as DC sweep variables.
 2. **Semiconductor models.**
    * MOSFET level 3, a 4-terminal MOSFET part, then BSIM-class models.
    * Each needs ngspice goldens.

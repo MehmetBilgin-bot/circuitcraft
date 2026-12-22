@@ -226,6 +226,7 @@ asıl simülasyonunu hemen çalıştırır:
 | CMOS evirici | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Eviren op-amp yükselteç | Geçici durum, 2 ms | Osiloskop |
 | Op-amp bant genişliği | AC tarama, 10 Hz … 10 MHz | Bode sekmesi |
+| Parametreli RC alçak geçiren bloklar | AC tarama, 10 Hz … 1 MHz | Bode sekmesi |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -749,6 +750,88 @@ schematic.add_component {"kind": "subcircuit", "value": "tee", "x": 20, "y": 10}
 schematic.list_subcircuits {}
 ```
 
+### Alıştırma 14: Parametreli alt devre (PARAMS:)
+
+Üretici modellerinin çoğu sabit değerler yerine **parametreler** kullanır:
+`.param` satırları, `.subckt` satırındaki `PARAMS:` listesi ve süslü
+parantez içindeki **ifadeler** (`{1/(2*pi*fc*r)}`). Böylece aynı model
+farklı değerlerle birden çok kez kullanılabilir.
+
+**Dosya → Örnekler → Parametreli RC alçak geçiren bloklar** devresini
+açın. İki blok da aynı `rclp` modelini kullanır:
+
+```
+.subckt rclp in out PARAMS: fc=1k r=10k
+R1 in out {r}
+C1 out 0 {1/(2*pi*fc*r)}
+.ends rclp
+```
+
+`fc` köşe frekansı, `r` seri dirençtir. Kondansatörün değeri bu ikisinden
+hesaplanır. X1 varsayılan değerleri kullanır (fc = 1 kHz). X2 seçiliyken
+Özellikler panelinde **fc** kutusunda `10k` yazar. Boş bırakılan **r**
+kutusu modeldeki varsayılan değeri (10k) gösterir. Bir kutuyu
+boşaltırsanız parametre varsayılan değerine döner. RL1 ve RL2, osiloskop
+probu gibi 1 MΩ'luk yüklerdir.
+
+![Parametreli bloklar ve X2'nin parametreleri](../screenshots/desktop-tr-param.png)
+
+Örnek açılınca 10 Hz ile 1 MHz arasında AC tarama çalışır:
+
+![İki süzgecin Bode diyagramı](../screenshots/desktop-tr-param-bode.png)
+
+**Beklenen sonuç:**
+
+| | v(out1), fc = 1 kHz | v(out2), fc = 10 kHz |
+|---|---|---|
+| −3 dB frekansı | ≈ 1,01 kHz | ≈ 10,1 kHz |
+| 1 kHz'de | −3,05 dB, −44,7° | −0,13 dB, −5,65° |
+| 10 kHz'de | −20,04 dB, −84,2° | −3,05 dB, −44,7° |
+
+Köşe frekansları fc'nin yaklaşık %1 üstündedir, çünkü kondansatörü
+10 kΩ değil, R ∥ RL = 9,9 kΩ sürer. Köşenin üstünde kazanç her on katta
+20 dB düşer.
+
+**Sorular:**
+
+1. fc = 1 kHz ve r = 10 kΩ için C1'i elle hesaplayın:
+   1 / (2π · fc · r) ≈ 15,9 nF.
+2. X2'nin **fc** kutusuna `100k` yazın ve AC taramayı yeniden çalıştırın.
+   Köşe ≈ 101 kHz'e kayar. Kutuyu boşaltınca X2 varsayılan 1 kHz'e döner
+   ve iki eğri üst üste biner.
+3. X1'in **r** değerini `1k` yapın. fc değişmediği hâlde köşe neden
+   1,01 kHz'den ≈ 1,001 kHz'e iner? İpucu: R ∥ RL.
+
+Konsoldan aynı işler:
+
+```
+document.load_example {"name": "param_lowpass"}
+schematic.set_value {"ref": "X2", "params": {"fc": 100e3}}
+sim.run_ac {"sweep": "dec", "points": 20, "fstart": 10, "fstop": 1e6}
+schematic.set_value {"ref": "X2", "params": {"fc": null}}
+schematic.list_subcircuits {}
+```
+
+#### Parametreler ve ifadeler (kısa başvuru)
+
+* `.param kazanc=11 rg=1k rf={(kazanc-1)*rg}` bütün devrenin
+  parametrelerini tanımlar. Bir parametre, tanımlandığı satırdan önce de
+  kullanılabilir. Aynı ad iki kez tanımlanırsa sonuncusu geçerlidir.
+* `.subckt ad portlar PARAMS: a=1 b={a*2}` alt devrenin parametrelerini ve
+  varsayılan değerlerini verir. `X1 düğümler ad a=5` satırı bloğun
+  değerini verir, verilmeyenler varsayılan değeri alır. Varsayılanlar ve
+  alt devre içindeki `.param` satırları bloğun değerlerini görür.
+* Değerlerde `{ifade}` ya da `'ifade'` kullanılır. İfadelerde sayılar
+  (`4.7k`, `1meg`, `10u`), `+ - * /`, üs için `^` ya da `**`,
+  karşılaştırmalar (`== != < <= > >=`), `&& || !`, `koşul ? a : b` ve
+  `abs sqrt exp ln log log10 sin cos tan asin acos atan sinh cosh tanh
+  floor ceil int sgn pow pwr min max` fonksiyonları vardır. `log` doğal
+  logaritmadır, `pi` π sayısıdır.
+* ngspice'ın parametrelerinde `pi` yoktur. Dosyayı ngspice ile de
+  çalıştıracaksanız `.param pi=3.141592653589793` satırını ekleyin.
+* Sıfıra bölme ya da tanımsız bir parametre gibi hatalar satır
+  numarasıyla bildirilir.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -865,7 +948,8 @@ Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G (F ve H yalnızca
 netlist simülasyonunda), kondansatör ve bobinde `IC=...`, `.ic v(düğüm)=...`,
 `.tran ... uic` ve `.options reltol=...`. Q (`.model NPN` / `PNP`) ve M
 (`.model NMOS` / `PMOS`, seviye 1) transistörleri, `.subckt` / `.ends`
-alt devreleri ve `X` kartları da okunur (Alıştırma 13).
+alt devreleri ve `X` kartları (Alıştırma 13), `.param`, `PARAMS:` ve
+`{ifade}` değerleri (Alıştırma 14) de okunur.
 
 ### Zaman adımı ve doğruluk
 
@@ -902,12 +986,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   kapasitesi (CJSW) ve NSUB'dan hesaplanan parametreler henüz yok. Şemadaki
   NMOS/PMOS parçalarında gövde ucu kaynağa bağlıdır; ayrı gövde ucu
   henüz yok.
-* Alt devrelerde `PARAMS:`, `.param` ve `{ifade}` biçimindeki
-  parametreler, POLY ve B (davranışsal) kaynaklar, bir `.subckt` içinde
-  başka bir `.subckt` tanımı ve `.include` / `.lib` henüz yok. Bunları
-  kullanan üretici modelleri henüz yüklenemez; hata mesajı desteklenmeyen
-  kartı söyler. Alt devre blokları henüz ayrı bir şema sayfası olarak
-  açılamaz.
+* POLY ve B (davranışsal) kaynaklar, `.func`, bir `.subckt` içinde başka
+  bir `.subckt` tanımı ve `.include` / `.lib` henüz yok. Bunları kullanan
+  üretici modelleri henüz yüklenemez; hata mesajı desteklenmeyen kartı
+  söyler. Parametre taraması (`.step`) ve alt devre bloklarını ayrı bir
+  şema sayfası olarak açmak da henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
@@ -953,5 +1036,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Makro model | macro model |
 | Bant genişliği | bandwidth (−3 dB frekansı) |
 | Kazanç-bant genişliği çarpımı | gain-bandwidth product (GBW) |
+| Parametre (model, alt devre) | parameter (`.param`, `PARAMS:`, `params`) |
+| İfade | expression (`{r*2}`, `'1/(2*pi*f)'`) |
+| Köşe frekansı | corner frequency (örnekte `fc`) |
 | Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |

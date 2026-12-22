@@ -501,3 +501,47 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Reversal / next: `.param` and `PARAMS:` with expressions (most vendor
   models need them), POLY/B sources, `.include` within the sandbox,
   blocks that open as their own schematic sheet.
+
+## D28. Netlist parameters and expressions (round 22)
+* `expr` is our own grammar for parameter values, written from general
+  SPICE conventions; where programs differ we follow ngspice 42, checked
+  by running it as a black box: `-2^2 = -4` (power binds tighter than a
+  leading minus), `^`/`**` left-associative (`2^3^2 = 64`), `log` is the
+  natural logarithm, `pwr(x, y) = |x|^y`, `min`/`max` take exactly two
+  values (ngspice silently mis-handles three), comparisons and `c ? a : b`
+  give 1/0. `pi` and `atan2` are our additions (ngspice parameters have
+  neither; the guide says so). Every intermediate result must be finite;
+  division by zero, `sqrt`/`ln` out of domain and overflow are errors.
+  Bounds: 4096 bytes, 1024 tokens, depth 64.
+* Scoping (also checked against ngspice): deck `.param` cards may appear
+  anywhere and refer forward; the last definition of a name in a scope
+  wins; a subcircuit instance sees its given values first (they replace
+  the defaults, and defaults may use them), then its defaults and local
+  `.param` cards, then whatever the placing level sees (dynamic scoping,
+  so an inner definition can use a parameter of the instance above it),
+  up to the deck. Resolution is a depth-first walk with an explicit stack
+  (a 2000-long chain is fine) that names a cycle; a per-parse budget of
+  64 MiB of evaluated expression text bounds hostile decks.
+* Values are substituted as text before a card is tokenised: each
+  `{expr}` / `'expr'` becomes the shortest exact (`{:e}`) form of its
+  value, so the existing card parsers and error messages stay unchanged
+  and results are bit-identical to writing the number. `.model` cards are
+  parsed per instance inside a definition (their values may depend on
+  instance parameters).
+* `PARAMS:` is optional on both `.subckt` and `X` lines (`name=value`
+  pairs after the ports); an `X` value is evaluated in the placing scope
+  and must name a declared parameter.
+* Schematic: `SubcircuitDef.params` keeps each parameter's name and
+  default text (for display; the engine evaluates the model). A block's
+  values live in `Component.params`; the document accepts exactly the
+  definition's names, a replaced model must keep the names blocks use,
+  and switching a block's model checks them too. Command schemas allow
+  any number-valued parameter name (`additionalProperties` as a schema,
+  at most 256); the document still rejects names a part does not take.
+* Export writes `x2 in out2 rclp fc=1e4`; import restores the values.
+* Example `param_lowpass`: one RC low-pass model, two blocks (fc 1 kHz
+  and 10 kHz) with 1 MΩ probe loads; guide exercise 14 and an engine test
+  pin its numbers and compare with a golden.
+* Reversal / next: POLY and B sources, `.func`, `.include`/`.lib` within
+  the sandbox, `.step` parameter sweeps, a parameter as a DC sweep
+  variable.
