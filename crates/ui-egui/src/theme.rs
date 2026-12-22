@@ -1,13 +1,16 @@
 //! Theme tokens. All colours and spacing used by the UI come from here.
 //!
 //! Two palettes of our own design (D20):
-//! * **Light** (default): neutral grey window chrome around a paper-white
-//!   schematic sheet, dark ink for symbols, one colour for wires and one for
-//!   net labels, an amber highlight for the selection.
+//! * **Light** (default): cool grey window chrome around a white schematic
+//!   sheet, dark ink for symbols, green wires, violet net labels and a blue
+//!   highlight for the selection.
 //! * **Dark**: the same roles on graphite.
 //!
 //! They follow general drafting and desktop-application conventions only; no
-//! colour scheme, icon or layout is taken from any commercial tool.
+//! colour scheme, icon or layout is taken from any commercial tool. Neither
+//! palette uses Claude/Anthropic brand colours: no orange, terracotta, tan or
+//! warm cream tones (maintainer's rule; `cargo xtask colours` checks every
+//! colour literal in the code, D36).
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Visuals};
 
@@ -103,30 +106,30 @@ pub const LIGHT: Palette = Palette {
     text_dim: rgb(92, 98, 106),
     accent: rgb(33, 94, 170),
     ok: rgb(30, 122, 70),
-    warn: rgb(160, 100, 0),
+    warn: rgb(128, 100, 0),
     error: rgb(186, 44, 36),
     desk: rgb(200, 203, 208),
-    paper: rgb(252, 251, 247),
+    paper: rgb(255, 255, 255),
     frame: rgb(70, 74, 80),
-    grid: rgb(200, 198, 190),
+    grid: rgb(204, 208, 215),
     ink: rgb(36, 42, 52),
     pin: rgb(120, 126, 134),
     wire: rgb(14, 116, 92),
-    net_label: rgb(156, 64, 0),
+    net_label: rgb(118, 48, 168),
     value: rgb(84, 92, 104),
-    select: rgb(214, 110, 0),
-    probe_fill: rgb(255, 241, 196),
-    probe_text: rgb(92, 62, 0),
+    select: rgb(0, 106, 222),
+    probe_fill: rgb(228, 240, 252),
+    probe_text: rgb(18, 56, 112),
     plot_bg: rgb(255, 255, 255),
     plot_grid: rgb(226, 228, 232),
     plot_axis: rgb(150, 155, 162),
-    cursor: rgb(200, 90, 0),
+    cursor: rgb(52, 58, 68),
     traces: [
         rgb(31, 104, 196),
         rgb(200, 52, 70),
         rgb(30, 136, 78),
         rgb(128, 78, 196),
-        rgb(184, 112, 0),
+        rgb(178, 38, 148),
         rgb(0, 132, 146),
     ],
 };
@@ -142,7 +145,7 @@ pub const DARK: Palette = Palette {
     text_dim: rgb(156, 162, 170),
     accent: rgb(86, 148, 240),
     ok: rgb(90, 190, 120),
-    warn: rgb(230, 170, 50),
+    warn: rgb(226, 196, 60),
     error: rgb(240, 100, 100),
     desk: rgb(17, 18, 20),
     paper: rgb(33, 35, 39),
@@ -151,21 +154,21 @@ pub const DARK: Palette = Palette {
     ink: rgb(214, 219, 226),
     pin: rgb(150, 156, 165),
     wire: rgb(72, 196, 150),
-    net_label: rgb(240, 160, 80),
+    net_label: rgb(196, 160, 255),
     value: rgb(165, 172, 182),
-    select: rgb(255, 176, 64),
-    probe_fill: rgb(70, 58, 20),
-    probe_text: rgb(255, 226, 150),
+    select: rgb(84, 178, 255),
+    probe_fill: rgb(22, 44, 72),
+    probe_text: rgb(196, 226, 255),
     plot_bg: rgb(22, 23, 26),
     plot_grid: rgb(52, 55, 60),
     plot_axis: rgb(100, 105, 112),
-    cursor: rgb(255, 176, 64),
+    cursor: rgb(222, 226, 234),
     traces: [
         rgb(90, 160, 255),
         rgb(255, 110, 130),
         rgb(110, 210, 120),
         rgb(190, 150, 255),
-        rgb(255, 180, 60),
+        rgb(255, 120, 220),
         rgb(60, 210, 220),
     ],
 };

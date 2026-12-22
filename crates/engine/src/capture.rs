@@ -109,7 +109,7 @@ pub struct CpuRaster;
 
 type Rgba = [u8; 4];
 // The light "paper" palette of the UI (D20), so previews look like the app.
-const BG: Rgba = [252, 251, 247, 255];
+const BG: Rgba = [255, 255, 255, 255];
 const GRID: Rgba = [226, 228, 232, 255];
 const INK: Rgba = [36, 42, 52, 255];
 const WIRE: Rgba = [14, 116, 92, 255];
@@ -118,7 +118,7 @@ const TRACE_COLORS: [Rgba; 6] = [
     [200, 52, 70, 255],
     [30, 136, 78, 255],
     [128, 78, 196, 255],
-    [184, 112, 0, 255],
+    [178, 38, 148, 255],
     [0, 132, 146, 255],
 ];
 

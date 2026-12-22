@@ -1369,12 +1369,12 @@ impl CircuitCraftApp {
                 && i > 0.5e-3
             {
                 let k = (i / 20e-3).clamp(0.15, 1.0) as f32;
-                let glow = Color32::from_rgba_unmultiplied(255, 60, 40, (90.0 * k) as u8);
+                let glow = Color32::from_rgba_unmultiplied(255, 40, 40, (90.0 * k) as u8);
                 p.circle_filled(to(0.0, 0.0), 2.2 * view.scale, glow);
                 p.circle_filled(
                     to(0.0, 0.0),
                     1.1 * view.scale,
-                    Color32::from_rgba_unmultiplied(255, 90, 60, (160.0 * k) as u8),
+                    Color32::from_rgba_unmultiplied(255, 80, 80, (160.0 * k) as u8),
                 );
             }
             paint_shapes(&p, &sym, &to, view.scale, ink, rot);
@@ -1435,7 +1435,7 @@ impl CircuitCraftApp {
                     p.rect_stroke(
                         r,
                         theme::RADIUS,
-                        Stroke::new(1.0, pal.warn),
+                        Stroke::new(1.0, pal.accent),
                         egui::StrokeKind::Inside,
                     );
                     p.galley(r.min + vec2(3.0, 3.0), galley, pal.probe_text);
@@ -2899,6 +2899,7 @@ impl CircuitCraftApp {
         let temp_label = self.t("dc.temperature");
         let mut open = true;
         let mut run = false;
+        let error = self.pal().error;
         egui::Window::new(self.t("step.title"))
             .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0))
             .collapsible(false)
@@ -2954,7 +2955,7 @@ impl CircuitCraftApp {
                     ui.end_row();
                 });
                 if let Some(problem) = &f.problem {
-                    ui.colored_label(Color32::from_rgb(200, 60, 40), problem);
+                    ui.colored_label(error, problem);
                 }
                 run = ui.button(self.tr.t("step.run")).clicked();
             });
