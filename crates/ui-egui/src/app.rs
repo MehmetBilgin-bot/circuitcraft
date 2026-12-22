@@ -534,6 +534,8 @@ pub struct CircuitCraftApp {
     user_view: Option<View>,
     dc_open: bool,
     dc_form: DcForm,
+    step_open: bool,
+    step_form: StepForm,
     subckt_form: SubcktForm,
     /// DC tab shows currents instead of voltages.
     dc_currents: bool,
@@ -618,11 +620,66 @@ impl DcForm {
         if self.is_temperature() {
             return Some("°C");
         }
+        // A parameter sweep's operating points plot against a part value.
         match doc.schematic.components.get(&self.source)?.kind {
             cc_doc::ComponentKind::CurrentSource => Some("A"),
-            _ => Some("V"),
+            cc_doc::ComponentKind::VoltageSource => Some("V"),
+            other => Some(step_unit(other)),
         }
     }
+}
+
+/// What a parameter sweep (`sim.step`) runs once per value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepAnalysis {
+    Tran,
+    Ac,
+    Op,
+    Dc,
+}
+
+/// Settings of the parameter-sweep window.
+#[derive(Debug, Clone)]
+struct StepForm {
+    /// Part reference, or [`cc_engine::TEMP_SWEEP`].
+    target: String,
+    values: String,
+    analysis: StepAnalysis,
+    signal: String,
+    /// Why the last run was refused (a value that does not read).
+    problem: Option<String>,
+}
+
+impl Default for StepForm {
+    fn default() -> Self {
+        Self {
+            target: "C1".into(),
+            values: "100n 1u 10u".into(),
+            analysis: StepAnalysis::Tran,
+            signal: "v(out)".into(),
+            problem: None,
+        }
+    }
+}
+
+/// Unit of a stepped part's value.
+fn step_unit(kind: cc_doc::ComponentKind) -> &'static str {
+    match kind {
+        cc_doc::ComponentKind::Resistor => "Ω",
+        cc_doc::ComponentKind::Capacitor => "F",
+        cc_doc::ComponentKind::Inductor => "H",
+        cc_doc::ComponentKind::Vccs => "S",
+        _ => "",
+    }
+}
+
+/// Values typed as `100n 1u, 10u`: the numbers, or the first word that
+/// is not one.
+fn step_values(text: &str) -> Result<Vec<f64>, String> {
+    text.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .filter(|w| !w.is_empty())
+        .map(|w| cc_math::units::parse_si(w).map_err(|_| w.to_owned()))
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -704,6 +761,8 @@ impl CircuitCraftApp {
             user_view: None,
             dc_open: false,
             dc_form: DcForm::default(),
+            step_open: false,
+            step_form: StepForm::default(),
             subckt_form: SubcktForm::default(),
             dc_currents: false,
             scope_currents: false,
@@ -2191,7 +2250,7 @@ impl CircuitCraftApp {
             .schematic
             .components
             .values()
-            .filter(|c| c.kind.is_source())
+            .filter(|c| c.kind.is_source() || c.kind == cc_doc::ComponentKind::Resistor)
             .map(|c| c.reference.clone())
             .collect();
         if !sources.contains(&self.dc_form.source)
@@ -2262,6 +2321,178 @@ impl CircuitCraftApp {
         if !open {
             self.dc_open = false;
         }
+    }
+
+    /// Parameter sweep (`sim.step`): one analysis per value of a part.
+    fn step_window(&mut self, ctx: &egui::Context) {
+        if !self.step_open {
+            return;
+        }
+        use cc_doc::ComponentKind as K;
+        let doc = &self.session.doc.schematic;
+        let parts: Vec<(String, &'static str)> = doc
+            .components
+            .values()
+            .filter(|c| {
+                matches!(
+                    c.kind,
+                    K::Resistor | K::Capacitor | K::Inductor | K::Vcvs | K::Vccs
+                )
+            })
+            .map(|c| (c.reference.clone(), step_unit(c.kind)))
+            .collect();
+        let mut signals: Vec<String> = doc
+            .nets()
+            .into_iter()
+            .filter(|n| n.name != "0")
+            .map(|n| format!("v({})", n.name.to_ascii_lowercase()))
+            .collect();
+        signals.extend(
+            doc.components
+                .values()
+                .filter(|c| c.kind != K::Ground && c.kind != K::Subcircuit)
+                .map(|c| format!("i({})", c.reference.to_ascii_lowercase())),
+        );
+        let temperature = cc_engine::TEMP_SWEEP.to_owned();
+        if !parts.iter().any(|(r, _)| *r == self.step_form.target)
+            && self.step_form.target != temperature
+            && let Some((first, _)) = parts.first()
+        {
+            self.step_form.target = first.clone();
+        }
+        if !signals.contains(&self.step_form.signal)
+            && let Some(first) = signals.first()
+        {
+            self.step_form.signal = first.clone();
+        }
+        let temp_label = self.t("dc.temperature");
+        let mut open = true;
+        let mut run = false;
+        egui::Window::new(self.t("step.title"))
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                let f = &mut self.step_form;
+                egui::Grid::new("step_form").num_columns(2).show(ui, |ui| {
+                    ui.label(self.tr.t("step.target"));
+                    let shown = if f.target == temperature {
+                        temp_label.clone()
+                    } else {
+                        f.target.clone()
+                    };
+                    egui::ComboBox::from_id_salt("step_target")
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            for (r, unit) in &parts {
+                                let text = if unit.is_empty() {
+                                    r.clone()
+                                } else {
+                                    format!("{r} ({unit})")
+                                };
+                                ui.selectable_value(&mut f.target, r.clone(), text);
+                            }
+                            ui.selectable_value(&mut f.target, temperature.clone(), &temp_label);
+                        });
+                    ui.end_row();
+                    ui.label(self.tr.t("step.values"));
+                    ui.add(egui::TextEdit::singleline(&mut f.values).desired_width(200.0))
+                        .on_hover_text(self.tr.t("step.values_hint"));
+                    ui.end_row();
+                    ui.label(self.tr.t("step.analysis"));
+                    ui.vertical(|ui| {
+                        for (a, key) in [
+                            (StepAnalysis::Tran, "step.tran"),
+                            (StepAnalysis::Ac, "step.ac"),
+                            (StepAnalysis::Op, "step.op"),
+                            (StepAnalysis::Dc, "step.dc"),
+                        ] {
+                            ui.radio_value(&mut f.analysis, a, self.tr.t(key));
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(self.tr.t("step.signal"));
+                    egui::ComboBox::from_id_salt("step_signal")
+                        .selected_text(f.signal.clone())
+                        .show_ui(ui, |ui| {
+                            for sig in &signals {
+                                ui.selectable_value(&mut f.signal, sig.clone(), sig);
+                            }
+                        });
+                    ui.end_row();
+                });
+                if let Some(problem) = &f.problem {
+                    ui.colored_label(Color32::from_rgb(200, 60, 40), problem);
+                }
+                run = ui.button(self.tr.t("step.run")).clicked();
+            });
+        if run {
+            self.run_step();
+        }
+        if !open {
+            self.step_open = false;
+        }
+    }
+
+    fn run_step(&mut self) {
+        let f = self.step_form.clone();
+        let values = match step_values(&f.values) {
+            Ok(v) if !v.is_empty() && v.len() <= 32 => v,
+            Ok(_) => {
+                self.step_form.problem = Some(self.t("step.count"));
+                return;
+            }
+            Err(word) => {
+                self.step_form.problem = Some(self.tr.tf("step.bad_value", &[("text", &word)]));
+                return;
+            }
+        };
+        self.step_form.problem = None;
+        let temperature = f.target == cc_engine::TEMP_SWEEP;
+        let mut params = match f.analysis {
+            StepAnalysis::Tran => {
+                json!({ "tstop": self.tstop_s, "max_points": 4000, "uic": self.uic })
+            }
+            StepAnalysis::Ac => json!({ "fstart": 1.0, "fstop": 1e6, "points": 50 }),
+            StepAnalysis::Op => json!({}),
+            StepAnalysis::Dc => json!({ "source": self.dc_form.source, "start": self.dc_form.start,
+                                        "stop": self.dc_form.stop, "step": self.dc_form.step }),
+        };
+        if !temperature && let Some(map) = params.as_object_mut() {
+            map.insert("temp".into(), json!(self.temp_c));
+        }
+        let analysis = match f.analysis {
+            StepAnalysis::Tran => "sim.run_tran",
+            StepAnalysis::Ac => "sim.run_ac",
+            StepAnalysis::Op => "sim.run_op",
+            StepAnalysis::Dc => "sim.run_dc",
+        };
+        let call = json!({ "ref": f.target, "values": values, "analysis": analysis,
+                           "params": params, "signals": [f.signal] });
+        if self.exec("sim.step", call).is_none() {
+            return;
+        }
+        self.hidden.clear();
+        let currents = f.signal.starts_with("i(");
+        match f.analysis {
+            StepAnalysis::Tran => {
+                self.scope_currents = currents;
+                self.tab = Tab::Scope;
+            }
+            StepAnalysis::Ac => self.tab = Tab::Bode,
+            StepAnalysis::Op => {
+                // The x axis is the stepped value.
+                self.dc_form.source = f.target.clone();
+                self.dc_currents = currents;
+                self.tab = Tab::Dc;
+            }
+            StepAnalysis::Dc => {
+                self.dc_currents = currents;
+                self.tab = Tab::Dc;
+            }
+        }
+        self.step_open = false;
     }
 
     /// Loads a teaching example and runs its suggested analysis.
@@ -2411,6 +2642,7 @@ impl eframe::App for CircuitCraftApp {
         self.shortcuts(ui.ctx());
         self.file_window(ui.ctx());
         self.dc_window(ui.ctx());
+        self.step_window(ui.ctx());
         self.subckt_window(ui.ctx());
         self.about_window(ui.ctx());
         let pal = self.pal();
@@ -2765,6 +2997,9 @@ impl CircuitCraftApp {
                 }
                 if ui.button(self.t("dc.button")).clicked() {
                     self.dc_open = true;
+                }
+                if ui.button(self.t("step.button")).clicked() {
+                    self.step_open = true;
                 }
                 ui.separator();
                 let label = self.t("sim.uic");

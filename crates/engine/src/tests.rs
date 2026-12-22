@@ -2032,6 +2032,173 @@ fn imported_part_values_read_like_an_engineer_writes_them() {
     }
 }
 
+/// The guide's parameter-sweep exercise: the RC low-pass step response
+/// for three capacitors, v(out) at 1 ms = 5 V · (1 − e^(−1 ms / RC)).
+#[test]
+fn parameter_steps_match_single_runs() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "rc_lowpass" }),
+    )
+    .unwrap();
+    let out = reg
+        .call(
+            &mut s,
+            "sim.step",
+            &json!({ "ref": "C1", "values": [1e-7, 1e-6, 1e-5], "analysis": "sim.run_tran",
+                     "params": { "tstop": 0.005 }, "signals": ["v(out)"] }),
+        )
+        .unwrap();
+    let labels: Vec<&str> = out["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|st| st["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["C1=100n", "C1=1u", "C1=10u"]);
+    let tran = s.last_tran.clone().unwrap();
+    let names: Vec<&String> = tran.signals.keys().collect();
+    assert_eq!(
+        names,
+        ["v(out) #1 C1=100n", "v(out) #2 C1=1u", "v(out) #3 C1=10u"]
+    );
+    for (name, c, expect) in [
+        ("v(out) #1 C1=100n", 1e-7, 4.99977),
+        ("v(out) #2 C1=1u", 1e-6, 3.16060),
+        ("v(out) #3 C1=10u", 1e-5, 0.47581),
+    ] {
+        let v = tran.sample(name, 1e-3).unwrap();
+        assert!((v - expect).abs() < 2e-3, "{name}: {v}");
+        // The same as running the circuit with that value.
+        let mut one = Session::new();
+        one.doc = s.doc.clone();
+        one.doc.schematic.components.get_mut("C1").unwrap().value =
+            Some(crate::spice_io::part_value(c));
+        reg.call(&mut one, "sim.run_tran", &json!({ "tstop": 0.005 }))
+            .unwrap();
+        let single = one.last_tran.unwrap().sample("v(out)", 1e-3).unwrap();
+        assert!((v - single).abs() < 1e-3, "{name}: {v} vs {single}");
+    }
+    // The document is not changed.
+    assert_eq!(
+        s.doc.schematic.components["C1"].value.as_deref(),
+        Some("1u")
+    );
+
+    // AC: the corner moves with R1; equal to single runs.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "V1", "params": { "ac_mag": 1.0 } }),
+    )
+    .unwrap();
+    let ac = reg
+        .call(
+            &mut s,
+            "sim.step",
+            &json!({ "ref": "R1", "values": [1e3, 1e4], "analysis": "sim.run_ac",
+                     "params": { "fstart": 10, "fstop": 1e4, "points": 10 }, "signals": ["v(out)"] }),
+        )
+        .unwrap();
+    let db = |name: &str| floats(&ac["signals"][name]["mag_db"]);
+    let f = floats(&ac["freq"]);
+    let at = f.iter().position(|x| (x - 159.0).abs() < 20.0).unwrap();
+    assert!(db("v(out) #1 R1=1k")[at] > db("v(out) #2 R1=10k")[at] + 10.0);
+
+    // Operating points against the value: equal to the resistor sweep.
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "voltage_divider" }),
+    )
+    .unwrap();
+    let r = s
+        .doc
+        .schematic
+        .components
+        .values()
+        .find(|c| c.kind == cc_doc::ComponentKind::Resistor)
+        .unwrap()
+        .reference
+        .clone();
+    let net = s
+        .doc
+        .schematic
+        .nets()
+        .into_iter()
+        .find(|n| n.name != "0")
+        .unwrap()
+        .name;
+    let sig = format!("v({})", net.to_ascii_lowercase());
+    let op = reg
+        .call(
+            &mut s,
+            "sim.step",
+            &json!({ "ref": r, "values": [1e3, 2e3, 3e3], "analysis": "sim.run_op", "signals": [sig] }),
+        )
+        .unwrap();
+    let dc = reg
+        .call(
+            &mut s,
+            "sim.run_dc",
+            &json!({ "source": r, "start": 1e3, "stop": 3e3, "step": 1e3 }),
+        )
+        .unwrap();
+    let (a, b) = (floats(&op["signals"][&sig]), floats(&dc["signals"][&sig]));
+    assert_eq!(a.len(), 3);
+    for (x, y) in a.iter().zip(&b) {
+        assert!((x - y).abs() < 1e-9, "{a:?} {b:?}");
+    }
+
+    // Temperature steps of a DC sweep: diode curves at three temperatures.
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "diode_iv" }),
+    )
+    .unwrap();
+    let out = reg
+        .call(
+            &mut s,
+            "sim.step",
+            &json!({ "ref": "temp", "values": [-40, 27, 125], "analysis": "sim.run_dc",
+                     "params": { "source": "V1", "start": 0, "stop": 1, "step": 0.1 },
+                     "signals": ["i(d1)"] }),
+        )
+        .unwrap();
+    assert!(out["signals"]["i(d1) #3 T=125°C"].is_array(), "{out}");
+
+    // What cannot be stepped is refused with a reason.
+    for (bad, part) in [
+        (
+            json!({ "ref": "D1", "values": [1], "analysis": "sim.run_op", "signals": ["v(a)"] }),
+            "not yet supported",
+        ),
+        (
+            json!({ "ref": "D1", "param": "nope", "values": [1], "analysis": "sim.run_op", "signals": ["v(a)"] }),
+            "nope",
+        ),
+        (
+            json!({ "ref": "temp", "values": [900], "analysis": "sim.run_op", "signals": ["v(a)"] }),
+            "°C",
+        ),
+        (
+            json!({ "ref": "temp", "values": [], "analysis": "sim.run_op", "signals": ["v(a)"] }),
+            "values",
+        ),
+        (
+            json!({ "ref": "temp", "values": [27], "analysis": "sim.run_op", "signals": ["v(zz)"] }),
+            "zz",
+        ),
+    ] {
+        let err = reg.call(&mut s, "sim.step", &bad).unwrap_err().to_string();
+        assert!(err.contains(part), "{bad}: {err}");
+    }
+}
+
 /// The guide's `.lib` exercise: `examples/spice/zener_corners`, typ and
 /// heavy corners (ngspice 42: 5.203840 V and 3.826087 V).
 #[test]

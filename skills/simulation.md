@@ -116,7 +116,16 @@
   cannot include files. Errors name the file and line
   (`netlist line 4: models/x.lib line 2: ...`). Example deck:
   `examples/spice/zener_corners/regulator.cir` (typ 5.204 V, heavy 3.826 V).
-* Not yet supported: single-pin net labels, `.step`, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+* Parameter sweeps: `sim.step {"ref": "C1", "values": [1e-7, 1e-6],
+  "analysis": "sim.run_tran", "params": {"tstop": 0.005}, "signals":
+  ["v(out)"]}` runs the analysis once per value (1..=32) on a copy of the
+  design and returns `v(out) #1 C1=100n`, `v(out) #2 C1=1u` (also in the
+  plots). `"param": "bf"` steps a parameter instead of the value;
+  `"ref": "temp"` steps the temperature; with `sim.run_op` the signals
+  come back against the values like a DC sweep. `sim.run_dc` and `.dc`
+  also sweep a resistor: `{"source": "R2", "start": 1e3, ...}`.
+* Not yet supported: single-pin net labels, `.step` cards (use
+  `sim.step`), MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 

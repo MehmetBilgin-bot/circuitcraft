@@ -1052,6 +1052,63 @@ RL out 0 {rload}
   sürümünde `.include` / `.lib` okunamaz; dosyanın metnini kartın yerine
   yapıştırın.
 
+### Alıştırma 17: Parametre taraması (eğri ailesi)
+
+Bir parçanın değeri değişince devrenin nasıl değiştiğini görmek için aynı
+analizi birkaç değerle çalıştırıp eğrileri üst üste çizebilirsiniz.
+
+**Dosya → Örnekler → RC alçak geçiren süzgeç** devresini açın. Sonra
+**Simülasyon → Parametre taraması…** penceresinde:
+
+* **Değişen parça:** C1
+* **Değerler:** `100n 1u 10u`
+* **Analiz:** Geçici durum
+* **Sinyal:** v(out)
+
+**Taramayı çalıştır** düğmesine basın. Osiloskopta her değer için bir
+eğri çizilir. Eğri adları değeri de söyler: `v(out) #2 C1=1u`.
+
+![Parametre taraması penceresi](../screenshots/desktop-tr-step-window.png)
+
+![Üç kondansatör değeri için basamak cevabı](../screenshots/desktop-tr-step-scope.png)
+
+**Beklenen sonuç** (imleç 1 ms'de, v(out) = 5 V · (1 − e^(−t/RC))):
+
+| C1 | RC | v(out), t = 1 ms |
+|---|---|---|
+| 100 nF | 0,1 ms | ≈ 5,000 V |
+| 1 µF | 1 ms | ≈ 3,161 V |
+| 10 µF | 10 ms | ≈ 0,476 V |
+
+**Sorular:**
+
+1. Değişen parça olarak R1'i seçip değerleri `1k 2.2k 4.7k` yapın. Hangi
+   eğri en yavaş yükselir? Neden?
+2. **Gerilim bölücü** örneğini açın, bir direnci seçip analiz olarak
+   **Değere göre çalışma noktası**nı seçin. DC tarama sekmesinde çıkış
+   gerilimi direncin değerine göre çizilir. Aynı eğriyi **DC tarama…**
+   penceresinde direnci "Taranan kaynak ya da direnç" olarak seçerek de
+   elde edin.
+3. **Diyot akım-gerilim eğrisi** örneğinde değişen parça olarak
+   **Sıcaklık (°C)**, değerler `-40 27 125`, analiz **DC tarama**,
+   sinyal `i(d1)` seçin. Aynı gerilimde hangi sıcaklıkta daha çok akım
+   geçer?
+
+İpuçları:
+
+* En çok 32 değer yazılabilir; değerler boşluk ya da virgülle ayrılır.
+* Tarama tasarımı değiştirmez: C1 yine 1 µF kalır.
+* Bir eğrinin adına tıklayarak onu gizleyebilirsiniz.
+* SPICE dosyasında `.dc R1 1k 10k 1k` bir direnci tarar (ngspice'taki
+  gibi). `.step` kartı ngspice'ta yoktur, burada da okunmaz; onun yerine
+  bu pencereyi ya da `sim.step` komutunu kullanın.
+
+Konsoldan aynı iş:
+
+```
+sim.step {"ref": "C1", "values": [1e-7, 1e-6, 1e-5], "analysis": "sim.run_tran", "params": {"tstop": 0.005}, "signals": ["v(out)"]}
+```
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1172,7 +1229,8 @@ alt devreleri ve `X` kartları (Alıştırma 13), `.param`, `PARAMS:` ve
 `{ifade}` değerleri (Alıştırma 14), B kaynakları, `VALUE=` ve `POLY(n)`
 kaynakları ile `.func` (Alıştırma 15) da okunur. Dosyadan açılan bir
 netlistte `.include` ve `.lib dosya bölüm` kartları da okunur
-(Alıştırma 16).
+(Alıştırma 16). `.dc` bir kaynağı, sıcaklığı (`temp`) ya da bir direnci
+(`.dc R1 1k 10k 1k`) tarayabilir.
 
 ### Zaman adımı ve doğruluk
 
@@ -1213,8 +1271,9 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   kullanan üretici modelleri henüz yüklenemez, hata mesajı desteklenmeyen
   kartı söyler. `.include` / `.lib` yalnızca dosyadan açılan netlistlerde
   çalışır (Alıştırma 16). Bir kabloya tek bir pinle ad
-  vermek (etiket ve güç sembolleri) henüz yok. Parametre taraması (`.step`) ve alt devre bloklarını ayrı bir şema
-  sayfası olarak açmak da henüz yok.
+  vermek (etiket ve güç sembolleri) henüz yok. `.step` kartı okunmaz
+  (Alıştırma 17'deki parametre taramasını kullanın). Alt devre
+  bloklarını ayrı bir şema sayfası olarak açmak da henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
