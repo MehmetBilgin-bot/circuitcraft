@@ -187,6 +187,8 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                         m: param("m", d.m),
                         fc: param("fc", d.fc),
                         tt: param("tt", d.tt),
+                        bv: comp.params.get("bv").copied(),
+                        ibv: param("ibv", d.ibv),
                     },
                 }
             }

@@ -239,6 +239,22 @@ fn vcrit(model: &DiodeModel, vt: f64) -> f64 {
 pub fn limit_junction(vnew: f64, vold: f64, model: &DiodeModel, vt: f64) -> (f64, bool) {
     let nvt = model.n * vt;
     let vc = vcrit(model, vt);
+    // In breakdown the current is the same exponential in -(vd + knee):
+    // limit that reflected voltage the same way.
+    if let Some(knee) = breakdown_knee(model, vt)
+        && vnew < 0.0
+    {
+        let (u, limited) = limit_exponential(-(vnew + knee), -(vold + knee), nvt, vc);
+        if limited {
+            return (-(u + knee), true);
+        }
+    }
+    limit_exponential(vnew, vold, nvt, vc)
+}
+
+/// The SPICE2 step limit for one exponential `exp(v / nvt)` with critical
+/// voltage `vc`.
+fn limit_exponential(vnew: f64, vold: f64, nvt: f64, vc: f64) -> (f64, bool) {
     if vnew > vc && (vnew - vold).abs() > 2.0 * nvt {
         let v = if vold > 0.0 {
             let arg = 1.0 + (vnew - vold) / nvt;
@@ -266,18 +282,37 @@ const LINEAR_ABOVE_A: f64 = 1e20;
 /// temperature (see `Circuit::at_temperature`) and `vt` is kT/q there.
 pub fn diode_iv(vd: f64, model: &DiodeModel, vt: f64) -> (f64, f64) {
     let nvt = model.n * vt;
-    let arg = vd / nvt;
     let max_arg = (LINEAR_ABOVE_A / model.is).ln().clamp(80.0, 700.0);
-    let (e, de) = if arg > max_arg {
+    let (e, de) = exp_linear_above(vd / nvt, max_arg);
+    let mut id = model.is * (e - 1.0) + GMIN * vd;
+    let mut gd = model.is * de / nvt + GMIN;
+    // Breakdown: a mirrored exponential that reaches IBV at -BV.
+    if let Some(knee) = breakdown_knee(model, vt) {
+        let (e, de) = exp_linear_above(-(vd + knee) / nvt, max_arg);
+        id -= model.is * e;
+        gd += model.is * de / nvt;
+    }
+    (id, gd)
+}
+
+/// `exp(arg)` and its derivative, continued linearly above `max_arg`.
+fn exp_linear_above(arg: f64, max_arg: f64) -> (f64, f64) {
+    if arg > max_arg {
         let em = max_arg.exp();
         (em * (1.0 + arg - max_arg), em)
     } else {
         let e = arg.exp();
         (e, e)
-    };
-    let id = model.is * (e - 1.0) + GMIN * vd;
-    let gd = model.is * de / nvt + GMIN;
-    (id, gd)
+    }
+}
+
+/// Reverse voltage of the breakdown exponential's knee: `BV` moved so the
+/// breakdown current `IS·exp(-(vd + knee)/(N·Vt))` is exactly `IBV` at
+/// `vd = -BV`, i.e. `knee = BV - N·Vt·ln(IBV/IS)`. `None` without `BV`.
+pub fn breakdown_knee(model: &DiodeModel, vt: f64) -> Option<f64> {
+    model
+        .bv
+        .map(|bv| bv - model.n * vt * (model.ibv / model.is).ln())
 }
 
 /// Junction charge (C) and incremental capacitance (F) at junction voltage
@@ -559,6 +594,37 @@ mod tests {
         let (_, c0) = diode_charge(0.0, &m, VT);
         let (_, g0) = diode_iv(0.0, &m, VT);
         assert!((c0 - (m.cjo + m.tt * g0)).abs() < 1e-24);
+    }
+
+    #[test]
+    fn breakdown_passes_ibv_at_bv_and_is_limited_like_the_forward_junction() {
+        let m = DiodeModel {
+            bv: Some(5.1),
+            ibv: 1e-3,
+            ..DiodeModel::DEFAULT
+        };
+        let (i, g) = diode_iv(-5.1, &m, VT);
+        // IBV, plus the saturation current and GMIN at 5.1 V.
+        assert!((i + 1e-3 + m.is + GMIN * 5.1).abs() < 1e-15, "{i:e}");
+        assert!((g - 1e-3 / VT).abs() < 1e-3 * g, "{g}");
+        // Monotonic and finite from deep breakdown to strong forward bias.
+        let mut last = f64::NEG_INFINITY;
+        for k in -800..=100 {
+            let v = k as f64 * 0.01;
+            let (i, g) = diode_iv(v, &m, VT);
+            assert!(i.is_finite() && g > 0.0 && i > last, "v={v}");
+            last = i;
+        }
+        assert!(diode_iv(-1e6, &m, VT).0.is_finite());
+        // A wild reverse Newton step is pulled back to just past the knee.
+        let knee = breakdown_knee(&m, VT).unwrap();
+        let (v, lim) = limit_junction(-50.0, -4.0, &m, VT);
+        assert!(lim && v < -knee && v > -knee - 1.0, "{v} (knee {knee})");
+        // Without BV nothing changes in reverse.
+        assert_eq!(
+            limit_junction(-50.0, -4.0, &DiodeModel::DEFAULT, VT),
+            (-50.0, false)
+        );
     }
 
     #[test]

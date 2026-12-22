@@ -1669,6 +1669,7 @@ impl CircuitCraftApp {
                             "eg" => 1.11,
                             "vj" => 1.0,
                             "m" | "fc" => 0.5,
+                            "ibv" => 1e-3,
                             "gain" => cc_engine::OPAMP_GAIN,
                             _ => 0.0,
                         });
@@ -1684,9 +1685,15 @@ impl CircuitCraftApp {
                         if (resp.drag_stopped() || (resp.changed() && !resp.dragged()))
                             && Some(v) != current
                         {
+                            // No breakdown voltage is written as 0.
+                            let value = if *name == "bv" && v <= 0.0 {
+                                Value::Null
+                            } else {
+                                json!(v)
+                            };
                             self.exec(
                                 "schematic.set_value",
-                                json!({ "ref": r, "params": { *name: v } }),
+                                json!({ "ref": r, "params": { *name: value } }),
                             );
                         }
                         ui.end_row();

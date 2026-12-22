@@ -1,0 +1,16 @@
+Zener clipper: a 10 V sine clipped at +5.1 V (breakdown) and -0.7 V (forward)
+* golden-tol: 1e-4
+* golden-itol: 1e-7
+* (our step control at reltol=1e-5 resolves the bends where the zener
+*  enters and leaves conduction; at the default 1e-3 linear interpolation
+*  between 1 us points near those kinks is ~1.5e-3 V off)
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* golden-currents: d1 r2
+V1 in 0 SIN(0 10 1k)
+R1 in out 1k
+D1 0 out dz
+R2 out 0 10k
+.model dz D(IS=1e-14 N=1 RS=0.5 BV=5.1 IBV=1m)
+.options reltol=1e-5
+.tran 1u 2m 0 1u
+.end

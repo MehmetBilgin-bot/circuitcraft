@@ -122,6 +122,8 @@ field.vj = Junction potential VJ (V)
 field.m = Grading coefficient M
 field.fc = Forward capacitance coefficient FC
 field.tt = Transit time TT (s)
+field.bv = Breakdown voltage BV (V, 0 = none)
+field.ibv = Breakdown current IBV (A)
 field.position = Position
 kind.resistor = Resistor
 kind.capacitor = Capacitor

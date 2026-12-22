@@ -123,6 +123,8 @@ field.vj = Jonksiyon potansiyeli VJ (V)
 field.m = Derecelenme katsayısı M
 field.fc = İleri yön kapasite katsayısı FC
 field.tt = Geçiş süresi TT (s)
+field.bv = Kırılma gerilimi BV (V, 0 = yok)
+field.ibv = Kırılma akımı IBV (A)
 field.position = Konum
 kind.resistor = Direnç
 kind.capacitor = Kondansatör

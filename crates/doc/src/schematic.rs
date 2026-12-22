@@ -110,10 +110,11 @@ impl ComponentKind {
         match self {
             // Saturation current, emission coefficient, the temperature
             // exponent / activation energy of `is`, series resistance,
-            // depletion capacitance (cjo, vj, m, fc) and transit time.
-            Self::Diode | Self::Led => {
-                &["is", "n", "xti", "eg", "rs", "cjo", "vj", "m", "fc", "tt"]
-            }
+            // depletion capacitance (cjo, vj, m, fc), transit time and
+            // reverse breakdown (bv, ibv; no bv means no breakdown).
+            Self::Diode | Self::Led => &[
+                "is", "n", "xti", "eg", "rs", "cjo", "vj", "m", "fc", "tt", "bv", "ibv",
+            ],
             // Temperature coefficients (1/°C, 1/°C²) around 27 °C.
             Self::Resistor => &["tc1", "tc2"],
             Self::OpAmp => &["gain"],

@@ -1209,6 +1209,48 @@ mod tests {
     }
 
     #[test]
+    fn zener_regulates_from_any_supply_and_rejects_a_knee_below_zero() {
+        let zener = crate::DiodeModel {
+            bv: Some(6.2),
+            ibv: 2e-3,
+            ..crate::DiodeModel::DEFAULT
+        };
+        let regulator = |supply: f64, model| {
+            let mut c = Circuit::new();
+            c.add_between(
+                "V1",
+                K::VoltageSource {
+                    wave: Waveform::dc(supply),
+                },
+                "in",
+                "0",
+            )
+            .unwrap();
+            c.add_between("R1", K::Resistor { ohms: 1000.0 }, "in", "out")
+                .unwrap();
+            c.add_between("D1", K::Diode { model }, "0", "out").unwrap();
+            c
+        };
+        // Newton reaches deep breakdown from a zero start, even at 1 kV.
+        let mut last = 0.0;
+        for supply in [10.0, 20.0, 100.0, 1000.0] {
+            let v = run_op(&regulator(supply, zener)).unwrap().node_voltages["out"];
+            assert!((6.0..7.5).contains(&v) && v > last, "{supply} V: {v}");
+            last = v;
+        }
+        // Below the knee the zener only leaks.
+        let v = run_op(&regulator(4.0, zener)).unwrap().node_voltages["out"];
+        assert!((v - 4.0).abs() < 1e-6, "{v}");
+        let low = crate::DiodeModel {
+            bv: Some(0.5),
+            ibv: 1.0,
+            ..crate::DiodeModel::DEFAULT
+        };
+        let err = run_op(&regulator(10.0, low)).unwrap_err().to_string();
+        assert!(err.contains("breakdown knee"), "{err}");
+    }
+
+    #[test]
     fn stored_charge_delays_the_turn_off_and_runs_repeat_exactly() {
         let fast = crate::DiodeModel {
             cjo: 2e-12,

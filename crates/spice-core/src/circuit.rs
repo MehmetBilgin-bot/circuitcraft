@@ -102,7 +102,7 @@ pub enum ElementKind {
 
 /// Junction diode parameters with the classic SPICE defaults: Shockley
 /// current, series resistance, depletion and diffusion (transit-time)
-/// charge. Breakdown is not modelled yet.
+/// charge, and reverse breakdown.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DiodeModel {
     /// Saturation current (A) at the nominal temperature.
@@ -135,6 +135,16 @@ pub struct DiodeModel {
     /// Transit time (s, SPICE `TT`): diffusion charge `TT · Id`.
     #[serde(default)]
     pub tt: f64,
+    /// Reverse breakdown voltage (V, SPICE `BV`); `None` means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bv: Option<f64>,
+    /// Reverse current at `-BV` (A, SPICE `IBV`).
+    #[serde(default = "default_ibv")]
+    pub ibv: f64,
+}
+
+fn default_ibv() -> f64 {
+    DiodeModel::DEFAULT.ibv
 }
 
 fn default_vj() -> f64 {
@@ -170,6 +180,8 @@ impl DiodeModel {
         m: 0.5,
         fc: 0.5,
         tt: 0.0,
+        bv: None,
+        ibv: 1e-3,
     };
 
     /// Whether the junction stores charge (needs a transient companion).
@@ -295,7 +307,12 @@ impl ElementKind {
                 within(model.vj, 0.01, 10.0, "junction potential VJ (V)")?;
                 within(model.m, 0.01, 0.99, "grading coefficient M")?;
                 within(model.fc, 0.0, 0.95, "capacitance coefficient FC")?;
-                within(model.tt, 0.0, 1.0, "transit time TT (s)")
+                within(model.tt, 0.0, 1.0, "transit time TT (s)")?;
+                within(model.ibv, 1e-18, 100.0, "breakdown current IBV (A)")?;
+                match model.bv {
+                    Some(bv) => within(bv, 0.5, 1e5, "breakdown voltage BV (V)"),
+                    None => Ok(()),
+                }
             }
             Self::Vcvs { gain: k, .. }
             | Self::Vccs { gm: k, .. }
@@ -625,6 +642,15 @@ impl Circuit {
                         )));
                     }
                     model.is = is;
+                    if let Some(bv) = model.bv
+                        && crate::mna::breakdown_knee(model, thermal_voltage(t))
+                            .is_some_and(|k| k <= 0.0)
+                    {
+                        return Err(SpiceError::InvalidCircuit(format!(
+                            "{}: breakdown voltage BV={bv} V is too low for IBV={:e} A and IS={is:e} A at {t} °C (the breakdown knee would pass 0 V)",
+                            e.name, model.ibv
+                        )));
+                    }
                     if model.cjo > 0.0 && dt != 0.0 {
                         let (vj, cjo) = model.junction_at(t, t0);
                         if !(vj.is_finite() && vj >= 0.01 && cjo.is_finite() && cjo >= 0.0) {
