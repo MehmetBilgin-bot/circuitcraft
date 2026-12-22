@@ -342,9 +342,20 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
             pin_pos(&conn.a.component, &conn.a.pin),
             pin_pos(&conn.b.component, &conn.b.pin),
         ) {
-            // Orthogonal (L-shaped) wire.
-            cv.line(a.0, a.1, b.0, a.1, WIRE);
-            cv.line(b.0, a.1, b.0, b.1, WIRE);
+            // Orthogonal (L-shaped) legs through the wire's bend points.
+            let mut points = vec![a];
+            points.extend(
+                conn.corners
+                    .iter()
+                    .map(|&(x, y)| to(f64::from(x), f64::from(y))),
+            );
+            points.push(b);
+            for leg in points.windows(2) {
+                if let (Some(p), Some(q)) = (leg.first(), leg.get(1)) {
+                    cv.line(p.0, p.1, q.0, p.1, WIRE);
+                    cv.line(q.0, p.1, q.0, q.1, WIRE);
+                }
+            }
         }
     }
     for c in comps {

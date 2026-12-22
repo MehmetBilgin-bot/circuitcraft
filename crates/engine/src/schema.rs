@@ -1,7 +1,7 @@
 //! Minimal JSON-Schema validator for the subset used by command I/O schemas:
 //! `type`, `properties`, `required`, `additionalProperties` (`false` or a
 //! schema for the other properties), `maxProperties`, `enum`, `minimum`,
-//! `exclusiveMinimum`, `maximum`, `maxLength`, `items`, `maxItems`.
+//! `exclusiveMinimum`, `maximum`, `maxLength`, `items`, `minItems`, `maxItems`.
 
 use serde_json::Value;
 
@@ -70,6 +70,11 @@ fn check(schema: &Value, v: &Value, path: &str, depth: usize) -> Result<(), Stri
             && items.len() as u64 > max
         {
             return Err(format!("{path}: more than {max} items"));
+        }
+        if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
+            && (items.len() as u64) < min
+        {
+            return Err(format!("{path}: fewer than {min} items"));
         }
         if let Some(item_schema) = schema.get("items") {
             for (i, item) in items.iter().enumerate() {

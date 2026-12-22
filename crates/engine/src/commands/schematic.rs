@@ -204,7 +204,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.connect",
             category: "schematic",
-            summary: "Connect two component pins (\"R1.2\" to \"C1.1\"), optionally labelling the resulting net.",
+            summary: "Connect two component pins (\"R1.2\" to \"C1.1\"), optionally labelling the resulting net and routing the wire through bend points.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -212,7 +212,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "a": { "type": "string", "maxLength": 64, "description": "Pin reference COMPONENT.PIN" },
                     "b": { "type": "string", "maxLength": 64 },
-                    "net": { "type": "string", "maxLength": 32, "description": "Optional net label" }
+                    "net": { "type": "string", "maxLength": 32, "description": "Optional net label" },
+                    "corners": corners_schema()
                 },
                 "additionalProperties": false
             }),
@@ -297,6 +298,102 @@ pub fn specs() -> Vec<CommandSpec> {
             }),
             output_schema: json!({ "type": "object", "properties": { "net": { "type": "string" } } }),
             handler: label_wire,
+        },
+        CommandSpec {
+            id: "schematic.set_wire_corners",
+            category: "schematic",
+            summary: "Set the bend points of the wire between two pins (\"R1.2\" and \"C1.1\"), listed from a to b; an empty list gives it back the automatic route.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["a", "b", "corners"],
+                "properties": {
+                    "a": { "type": "string", "maxLength": 64 },
+                    "b": { "type": "string", "maxLength": 64 },
+                    "corners": corners_schema()
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "wires": { "type": "integer" } } }),
+            handler: set_wire_corners,
+        },
+        CommandSpec {
+            id: "schematic.move_components",
+            category: "schematic",
+            summary: "Move several components by the same grid offset (dx, dy); wires between two of them keep their shape.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["refs", "dx", "dy"],
+                "properties": {
+                    "refs": refs_schema(),
+                    "dx": { "type": "number", "minimum": -20000, "maximum": 20000 },
+                    "dy": { "type": "number", "minimum": -20000, "maximum": 20000 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "moved": { "type": "integer" } } }),
+            handler: move_components,
+        },
+        CommandSpec {
+            id: "schematic.rotate_components",
+            category: "schematic",
+            summary: "Turn several components together a quarter turn clockwise about the grid point nearest their middle.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["refs"],
+                "properties": { "refs": refs_schema() },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "rotated": { "type": "integer" } } }),
+            handler: rotate_components,
+        },
+        CommandSpec {
+            id: "schematic.remove_components",
+            category: "schematic",
+            summary: "Remove several components and every wire to them.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["refs"],
+                "properties": { "refs": refs_schema() },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "removed": { "type": "array", "items": { "type": "string" } } } }),
+            handler: remove_components,
+        },
+        CommandSpec {
+            id: "schematic.copy",
+            category: "schematic",
+            summary: "Copy components with the wires between them (and the subcircuit definitions their blocks use) into a clip for schematic.paste; the document is not changed.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object", "required": ["refs"],
+                "properties": { "refs": refs_schema() },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "clip": { "type": "object" } } }),
+            handler: copy,
+        },
+        CommandSpec {
+            id: "schematic.paste",
+            category: "schematic",
+            summary: "Paste a clip from schematic.copy, shifted by (dx, dy) grid units (default 4, 4). Taken references get the next free designator; net labels already in use are dropped.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["clip"],
+                "properties": {
+                    "clip": { "type": "object", "description": "The clip returned by schematic.copy." },
+                    "dx": { "type": "number", "minimum": -20000, "maximum": 20000 },
+                    "dy": { "type": "number", "minimum": -20000, "maximum": 20000 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({
+                "type": "object",
+                "properties": {
+                    "refs": { "type": "array", "items": { "type": "string" } },
+                    "renamed": { "type": "object" }
+                }
+            }),
+            handler: paste,
         },
         CommandSpec {
             id: "schematic.define_subcircuit",
@@ -463,6 +560,106 @@ fn rotate_component(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "ref": r, "rotation": rotation }))
 }
 
+/// Bend points `[[x, y], ...]` of a wire.
+fn corners_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": cc_doc::schematic::MAX_CORNERS,
+        "description": "Bend points [[x, y], ...] in grid units, in order from a to b.",
+        "items": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "items": { "type": "number", "minimum": -10000, "maximum": 10000 }
+        }
+    })
+}
+
+/// A list of component references.
+fn refs_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": cc_doc::schematic::MAX_COMPONENTS,
+        "items": { "type": "string", "maxLength": 32 }
+    })
+}
+
+fn corners(p: &Value) -> Vec<(f32, f32)> {
+    p.get("corners")
+        .and_then(Value::as_array)
+        .map(|pts| {
+            pts.iter()
+                .filter_map(|pt| {
+                    let pt = pt.as_array()?;
+                    Some((pt.first()?.as_f64()? as f32, pt.get(1)?.as_f64()? as f32))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn refs(p: &Value) -> Vec<String> {
+    p.get("refs")
+        .and_then(Value::as_array)
+        .map(|rs| {
+            rs.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn offset(p: &Value, default: f64) -> (f32, f32) {
+    let get = |k: &str| p.get(k).and_then(Value::as_f64).unwrap_or(default) as f32;
+    (get("dx"), get("dy"))
+}
+
+fn set_wire_corners(s: &mut Session, p: &Value) -> Result<Value> {
+    let (a, b) = (pin(p, "a")?, pin(p, "b")?);
+    let wires = s.doc.schematic.set_wire_corners(&a, &b, corners(p))?;
+    Ok(json!({ "wires": wires }))
+}
+
+fn move_components(s: &mut Session, p: &Value) -> Result<Value> {
+    let refs = refs(p);
+    s.doc.schematic.move_components(&refs, offset(p, 0.0))?;
+    Ok(json!({ "moved": refs.len() }))
+}
+
+fn rotate_components(s: &mut Session, p: &Value) -> Result<Value> {
+    let refs = refs(p);
+    s.doc.schematic.rotate_components(&refs)?;
+    Ok(json!({ "rotated": refs.len() }))
+}
+
+fn remove_components(s: &mut Session, p: &Value) -> Result<Value> {
+    let removed: Vec<String> = s
+        .doc
+        .schematic
+        .remove_components(&refs(p))?
+        .into_iter()
+        .map(|c| c.reference)
+        .collect();
+    Ok(json!({ "removed": removed }))
+}
+
+fn copy(s: &mut Session, p: &Value) -> Result<Value> {
+    let clip = s.doc.schematic.copy(&refs(p))?;
+    Ok(json!({ "clip": to_json(&clip)? }))
+}
+
+fn paste(s: &mut Session, p: &Value) -> Result<Value> {
+    let clip: cc_doc::Fragment = p
+        .get("clip")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| EngineError::InvalidParams(format!("clip: {e}")))?
+        .ok_or_else(|| EngineError::InvalidParams("clip is required".into()))?;
+    let renamed = s.doc.schematic.paste(&clip, offset(p, 4.0))?;
+    let refs: Vec<&String> = renamed.values().collect();
+    Ok(json!({ "refs": refs, "renamed": renamed }))
+}
+
 fn disconnect(s: &mut Session, p: &Value) -> Result<Value> {
     let (a, b) = (pin(p, "a")?, pin(p, "b")?);
     let removed = s.doc.schematic.disconnect(&a, &b)?;
@@ -486,7 +683,9 @@ fn pin(p: &Value, key: &str) -> Result<PinRef> {
 fn connect(s: &mut Session, p: &Value) -> Result<Value> {
     let (a, b) = (pin(p, "a")?, pin(p, "b")?);
     let net = p.get("net").and_then(Value::as_str).map(str::to_owned);
-    s.doc.schematic.connect(a.clone(), b, net)?;
+    s.doc
+        .schematic
+        .connect_routed(a.clone(), b, net, corners(p))?;
     let name = s
         .doc
         .schematic

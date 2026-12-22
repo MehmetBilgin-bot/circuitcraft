@@ -552,6 +552,169 @@ fn move_and_disconnect_are_undoable_and_validated() {
 }
 
 #[test]
+fn group_edits_copy_paste_and_wire_corners_are_commands() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    build_rc(&reg, &mut s);
+    let netlist = |s: &mut Session| {
+        reg.call(s, "document.export_spice", &Value::Null).unwrap()["netlist"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let before = netlist(&mut s);
+    // Bend points change the drawing, never the circuit.
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.set_wire_corners",
+            &json!({ "a": "C1.1", "b": "R1.2", "corners": [[4, 6], [9, 6]] }),
+        )
+        .unwrap();
+    assert_eq!(out["wires"], 1);
+    let wire = |s: &Session| {
+        s.doc
+            .schematic
+            .connections
+            .iter()
+            .find(|k| k.a.to_string() == "R1.2")
+            .unwrap()
+            .corners
+            .clone()
+    };
+    assert_eq!(wire(&s), [(9.0, 6.0), (4.0, 6.0)]);
+    assert_eq!(netlist(&mut s), before);
+    for bad in [
+        json!({ "a": "C1.1", "b": "R1.2", "corners": [[4]] }),
+        json!({ "a": "C1.1", "b": "R1.2", "corners": [[4, 6, 8]] }),
+        json!({ "a": "C1.1", "b": "R1.2", "corners": [[1e9, 0]] }),
+        json!({ "a": "C1.1", "b": "R1.2", "corners": vec![[0, 0]; 65] }),
+        json!({ "a": "C1.1", "b": "V1.1", "corners": [] }),
+    ] {
+        assert!(
+            reg.call(&mut s, "schematic.set_wire_corners", &bad)
+                .is_err(),
+            "{bad}"
+        );
+    }
+    // A wire drawn with corners is one undoable step.
+    reg.call(
+        &mut s,
+        "schematic.disconnect",
+        &json!({ "a": "V1.2", "b": "GND1.1" }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.connect",
+        &json!({ "a": "V1.2", "b": "GND1.1", "corners": [[0, 9]] }),
+    )
+    .unwrap();
+    assert_eq!(
+        s.doc.schematic.connections.last().unwrap().corners,
+        [(0.0, 9.0)]
+    );
+    assert_eq!(netlist(&mut s), before);
+
+    // Move, turn and copy the RC pair as a group.
+    let pair = json!(["R1", "C1"]);
+    let r1 = s.doc.schematic.components["R1"].position;
+    reg.call(
+        &mut s,
+        "schematic.move_components",
+        &json!({ "refs": pair, "dx": 3, "dy": -2 }),
+    )
+    .unwrap();
+    assert_eq!(
+        s.doc.schematic.components["R1"].position,
+        (r1.0 + 3.0, r1.1 - 2.0)
+    );
+    assert_eq!(wire(&s), [(12.0, 4.0), (7.0, 4.0)]);
+    reg.call(
+        &mut s,
+        "schematic.rotate_components",
+        &json!({ "refs": pair }),
+    )
+    .unwrap();
+    assert_eq!(s.doc.schematic.components["C1"].rotation, 90);
+    reg.call(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.doc.schematic.components["C1"].rotation, 0);
+
+    let clip = reg
+        .call(
+            &mut s,
+            "schematic.copy",
+            &json!({ "refs": ["V1", "R1", "C1", "GND1"] }),
+        )
+        .unwrap()["clip"]
+        .clone();
+    let revision = s.revision;
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.paste",
+            &json!({ "clip": clip, "dx": 0, "dy": 30 }),
+        )
+        .unwrap();
+    assert_ne!(s.revision, revision);
+    assert_eq!(out["renamed"]["R1"], "R2");
+    assert_eq!(out["renamed"]["V1"], "V2");
+    assert_eq!(out["refs"].as_array().unwrap().len(), 4);
+    assert_eq!(s.doc.schematic.components.len(), 8);
+    // The copy is a second, separate RC circuit: two "out" nets would
+    // short them, so the copy's labels are dropped.
+    let nets = s.doc.schematic.nets();
+    assert_eq!(nets.iter().filter(|n| n.name == "out").count(), 1);
+    assert!(
+        nets.iter()
+            .any(|n| n.pins.iter().any(|p| p.to_string() == "R2.2"))
+    );
+    let op = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap();
+    assert!(op["branch_currents"].get("v2").is_some(), "{op}");
+    assert!(op["node_voltages"].get("n2").is_some(), "{op}");
+    // Hostile clips change nothing.
+    for bad in [
+        json!({ "clip": { "format": "other", "components": [] } }),
+        json!({ "clip": { "format": "circuitcraft.clip" } }),
+        json!({ "clip": { "format": "circuitcraft.clip", "components": "R1" } }),
+        json!({ "clip": clip, "dx": 1e9 }),
+        json!({ "clip": clip, "dx": 9990, "dy": 0 }),
+    ] {
+        let n = s.doc.schematic.components.len();
+        assert!(reg.call(&mut s, "schematic.paste", &bad).is_err(), "{bad}");
+        assert_eq!(s.doc.schematic.components.len(), n);
+    }
+    // Removing the copy as a group, then undoing it.
+    let copy = json!(["V2", "R2", "C2", "GND2"]);
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.remove_components",
+            &json!({ "refs": copy }),
+        )
+        .unwrap();
+    assert_eq!(out["removed"].as_array().unwrap().len(), 4);
+    assert_eq!(s.doc.schematic.components.len(), 4);
+    reg.call(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.doc.schematic.components.len(), 8);
+    for (id, bad) in [
+        (
+            "schematic.move_components",
+            json!({ "refs": ["R1", "X9"], "dx": 1, "dy": 0 }),
+        ),
+        (
+            "schematic.move_components",
+            json!({ "refs": [], "dx": 1, "dy": 0 }),
+        ),
+        ("schematic.rotate_components", json!({ "refs": ["nope"] })),
+        ("schematic.remove_components", json!({ "refs": [1, 2] })),
+        ("schematic.copy", json!({ "refs": [] })),
+    ] {
+        assert!(reg.call(&mut s, id, &bad).is_err(), "{id} {bad}");
+    }
+}
+
+#[test]
 fn documents_with_hostile_positions_are_rejected() {
     let mut doc = cc_doc::Document::default();
     doc.schematic

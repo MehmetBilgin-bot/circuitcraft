@@ -27,3 +27,13 @@ Use this workflow whenever you design or modify a circuit for a user.
    pass/fail. If something is "not yet supported", say so plainly.
 
 Use `edit.undo` / `edit.redo` through `call_command` to back out changes.
+
+To repeat a stage, `schematic.copy {"refs": [...]}` returns a `clip` with the
+parts and the wires between them; `schematic.paste {"clip": ..., "dx": 0,
+"dy": 20}` adds a copy with fresh references (it returns the new names) and
+drops net labels already in use, so the copy is its own circuit. Move, turn
+or delete groups with `schematic.move_components`, `schematic.rotate_components`
+and `schematic.remove_components`. Wires may carry bend points:
+`schematic.connect {"a": ..., "b": ..., "corners": [[x, y], ...]}` or
+`schematic.set_wire_corners` (an empty list routes the wire automatically).
+Corners only change the drawing, never the netlist.

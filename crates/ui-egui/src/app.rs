@@ -57,6 +57,70 @@ impl McpStatus {
 enum Selection {
     Component(String),
     Wire(PinRef, PinRef),
+    /// Several components (selection box, Shift+click, Ctrl+A).
+    Many(std::collections::BTreeSet<String>),
+}
+
+impl Selection {
+    /// The selection made of `refs`: nothing, one part or several.
+    fn of(refs: impl IntoIterator<Item = String>) -> Option<Self> {
+        let set: std::collections::BTreeSet<String> = refs.into_iter().collect();
+        if set.len() > 1 {
+            Some(Self::Many(set))
+        } else {
+            set.into_iter().next().map(Self::Component)
+        }
+    }
+
+    /// The selected components.
+    fn parts(&self) -> Vec<String> {
+        match self {
+            Self::Component(r) => vec![r.clone()],
+            Self::Many(set) => set.iter().cloned().collect(),
+            Self::Wire(..) => Vec::new(),
+        }
+    }
+
+    fn has_part(&self, r: &str) -> bool {
+        match self {
+            Self::Component(x) => x == r,
+            Self::Many(set) => set.contains(r),
+            Self::Wire(..) => false,
+        }
+    }
+}
+
+/// The wire between `a` and `b` (either way round).
+fn find_wire<'s>(
+    sch: &'s cc_doc::Schematic,
+    a: &PinRef,
+    b: &PinRef,
+) -> Option<&'s cc_doc::Connection> {
+    sch.connections
+        .iter()
+        .find(|k| (k.a == *a && k.b == *b) || (k.a == *b && k.b == *a))
+}
+
+fn corners_json(corners: &[(f32, f32)]) -> Value {
+    Value::Array(corners.iter().map(|&(x, y)| json!([x, y])).collect())
+}
+
+/// Grid position of the top-left part of a clip from `schematic.copy`.
+fn clip_origin(clip: &Value) -> Option<(f32, f32)> {
+    let mut lo: Option<(f32, f32)> = None;
+    for c in clip.get("components")?.as_array()? {
+        let p = c.get("position")?.as_array()?;
+        let (x, y) = (p.first()?.as_f64()? as f32, p.get(1)?.as_f64()? as f32);
+        lo = Some(lo.map_or((x, y), |(lx, ly)| (lx.min(x), ly.min(y))));
+    }
+    lo
+}
+
+/// A wire being drawn by clicks: from a pin through bend points.
+#[derive(Debug, Clone)]
+struct Routing {
+    from: PinRef,
+    corners: Vec<(f32, f32)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -65,8 +129,25 @@ enum Drag {
     None,
     /// Moving component `r`; `grab` is the pointer offset from its origin.
     Move { r: String, grab: (f32, f32) },
+    /// Moving the selected components together; `anchor` is the world
+    /// point where the drag started.
+    MoveMany {
+        refs: Vec<String>,
+        anchor: (f32, f32),
+    },
     /// Drawing a wire from pin `from`.
     Wire { from: PinRef },
+    /// A selection box from screen point `from`; `add` keeps the parts
+    /// already selected.
+    Box { from: Pos2, add: bool },
+    /// Moving bend point `index` of the wire `a`–`b` (stored that way
+    /// round), whose bend points are `corners`.
+    Corner {
+        a: PinRef,
+        b: PinRef,
+        index: usize,
+        corners: Vec<(f32, f32)>,
+    },
 }
 
 /// Text being edited in the inspector, reset when the selection or the
@@ -548,6 +629,11 @@ pub struct CircuitCraftApp {
     /// common ones.
     all_params: bool,
     drag: Drag,
+    /// A wire being drawn by clicks.
+    routing: Option<Routing>,
+    /// The last clip from `schematic.copy` (also put on the system
+    /// clipboard as text).
+    clipboard: Option<Value>,
     /// View transform kept fixed while a drag is in progress.
     frozen_view: Option<View>,
     /// View chosen by zooming/panning; `None` means auto-fit.
@@ -777,6 +863,8 @@ impl CircuitCraftApp {
             selection: None,
             all_params: false,
             drag: Drag::None,
+            routing: None,
+            clipboard: None,
             frozen_view: None,
             user_view: None,
             dc_open: false,
@@ -941,8 +1029,10 @@ impl CircuitCraftApp {
                     "subcircuit" => Icon::Subcircuit,
                     _ => Icon::Source,
                 };
-                let selected =
-                    matches!(&self.selection, Some(Selection::Component(r)) if *r == c.reference);
+                let selected = self
+                    .selection
+                    .as_ref()
+                    .is_some_and(|s| s.has_part(&c.reference));
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
                     icons::paint(ui.painter(), r, icon, pal.text);
@@ -1052,28 +1142,32 @@ impl CircuitCraftApp {
             }
         }
         let placing = self.placing.clone();
+        let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         // Hit-test where the button went down: egui reports the drag only
         // after the pointer has already moved past its threshold.
         if placing.is_none()
+            && self.routing.is_none()
             && resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(at) = ui
                 .input(|i| i.pointer.press_origin())
                 .or(resp.interact_pointer_pos())
         {
-            let sch = &self.session.doc.schematic;
-            if let Some(pin) = editor::hit_pin(sch, &view, at, 9.0) {
-                self.drag = Drag::Wire { from: pin };
+            self.drag = self.start_drag(&view, at, adding);
+            if !matches!(self.drag, Drag::None) {
                 self.frozen_view = Some(view);
-            } else if let Some(r) = editor::hit_component(sch, &view, at) {
-                if let Some(c) = sch.components.get(&r) {
-                    let (wx, wy) = view.to_world(at);
-                    self.drag = Drag::Move {
-                        grab: (wx - c.position.0, wy - c.position.1),
-                        r: r.clone(),
-                    };
-                    self.frozen_view = Some(view);
-                }
-                self.selection = Some(Selection::Component(r));
+            }
+        }
+        // A wire drawn by clicks: Backspace takes back the last corner,
+        // Esc or a right click drops it.
+        if self.routing.is_some() {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) || resp.secondary_clicked() {
+                self.routing = None;
+                self.frozen_view = None;
+            } else if !typing
+                && ui.input(|i| i.key_pressed(egui::Key::Backspace))
+                && let Some(r) = &mut self.routing
+            {
+                r.corners.pop();
             }
         }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -1083,49 +1177,35 @@ impl CircuitCraftApp {
         if resp.drag_stopped_by(egui::PointerButton::Primary) {
             let drag = std::mem::replace(&mut self.drag, Drag::None);
             self.frozen_view = None;
-            match (drag, pointer) {
-                (Drag::Move { r, grab }, Some(at)) => {
-                    let (wx, wy) = view.to_world(at);
-                    let (x, y) = editor::snap((wx - grab.0, wy - grab.1));
-                    let moved = self
-                        .session
-                        .doc
-                        .schematic
-                        .components
-                        .get(&r)
-                        .is_some_and(|c| c.position != (x, y));
-                    if moved {
-                        self.exec(
-                            "schematic.move_component",
-                            json!({ "ref": r, "x": x, "y": y }),
-                        );
-                    }
-                }
-                (Drag::Wire { from }, Some(at)) => {
-                    if let Some(to) = editor::hit_pin(&self.session.doc.schematic, &view, at, 9.0)
-                        && to != from
-                    {
-                        self.exec(
-                            "schematic.connect",
-                            json!({ "a": from.to_string(), "b": to.to_string() }),
-                        );
-                    }
-                }
-                _ => {}
+            if let Some(at) = pointer {
+                self.finish_drag(&view, drag, at);
             }
         }
         if placing.is_none()
             && resp.clicked()
             && let Some(at) = resp.interact_pointer_pos()
         {
-            let sch = &self.session.doc.schematic;
-            self.selection = editor::hit_component(sch, &view, at)
-                .map(Selection::Component)
-                .or_else(|| {
-                    editor::hit_wire(sch, &view, at, 5.0).map(|(a, b)| Selection::Wire(a, b))
-                });
+            self.click(&view, at, adding);
         }
-        if resp.hovered() && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+        // Double click on a bend point of the selected wire removes it.
+        if placing.is_none()
+            && resp.double_clicked()
+            && let Some(at) = resp.interact_pointer_pos()
+            && let Some(Selection::Wire(a, b)) = &self.selection
+            && let Some(k) = find_wire(&self.session.doc.schematic, a, b)
+            && let Some(i) = editor::hit_corner(&view, &k.corners, at, 7.0)
+        {
+            let (a, b) = (k.a.to_string(), k.b.to_string());
+            let mut corners = k.corners.clone();
+            if i < corners.len() {
+                corners.remove(i);
+            }
+            self.exec(
+                "schematic.set_wire_corners",
+                json!({ "a": a, "b": b, "corners": corners_json(&corners) }),
+            );
+        }
+        if resp.hovered() && !typing && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
             self.delete_selection();
         }
         if placing.is_none()
@@ -1147,17 +1227,32 @@ impl CircuitCraftApp {
                 pal.text_dim,
             );
         }
-        let moving: Option<(&str, (f32, f32))> = match (&self.drag, pointer) {
+        // Parts being dragged, drawn where they would land.
+        let moving: Option<(Vec<String>, (f32, f32))> = match (&self.drag, pointer) {
             (Drag::Move { r, grab }, Some(at)) => {
                 let (wx, wy) = view.to_world(at);
-                Some((r.as_str(), editor::snap((wx - grab.0, wy - grab.1))))
+                let to = editor::snap((wx - grab.0, wy - grab.1));
+                sch.components
+                    .get(r)
+                    .map(|c| (vec![r.clone()], (to.0 - c.position.0, to.1 - c.position.1)))
+            }
+            (Drag::MoveMany { refs, anchor }, Some(at)) => {
+                let (wx, wy) = view.to_world(at);
+                Some((refs.clone(), editor::snap((wx - anchor.0, wy - anchor.1))))
             }
             _ => None,
         };
+        let is_moving = |r: &str| {
+            moving
+                .as_ref()
+                .is_some_and(|(refs, _)| refs.iter().any(|x| x == r))
+        };
+        let delta = moving.as_ref().map_or((0.0, 0.0), |m| m.1);
         let pos_of = |c: &cc_doc::Component| -> (f32, f32) {
-            match moving {
-                Some((r, at)) if r == c.reference => at,
-                _ => c.position,
+            if is_moving(&c.reference) {
+                (c.position.0 + delta.0, c.position.1 + delta.1)
+            } else {
+                c.position
             }
         };
         let pin_at = |pin: &cc_doc::PinRef| -> Option<(f32, f32)> {
@@ -1174,25 +1269,56 @@ impl CircuitCraftApp {
                 let (a, b) = (view.to_screen(wa.0, wa.1), view.to_screen(wb.0, wb.1));
                 let selected = matches!(&self.selection,
                     Some(Selection::Wire(x, y)) if (*x == conn.a && *y == conn.b) || (*x == conn.b && *y == conn.a));
+                // Bend points as they would be after the current drag.
+                let corners: Vec<(f32, f32)> = match (&self.drag, pointer) {
+                    (
+                        Drag::Corner {
+                            a: ka,
+                            b: kb,
+                            index,
+                            corners,
+                        },
+                        Some(at),
+                    ) if *ka == conn.a && *kb == conn.b => {
+                        let mut c = corners.clone();
+                        if let Some(slot) = c.get_mut(*index) {
+                            *slot = editor::snap(view.to_world(at));
+                        }
+                        c
+                    }
+                    _ if is_moving(&conn.a.component) && is_moving(&conn.b.component) => conn
+                        .corners
+                        .iter()
+                        .map(|&(x, y)| (x + delta.0, y + delta.1))
+                        .collect(),
+                    _ => conn.corners.clone(),
+                };
                 let w = (0.11 * view.scale).clamp(1.2, 3.0);
                 let stroke = Stroke::new(
                     if selected { w + 1.5 } else { w },
                     if selected { pal.select } else { pal.wire },
                 );
-                for (s0, s1) in editor::wire_screen(sch, &view, wa, wb) {
-                    p.line_segment([s0, s1], stroke);
+                let segs = editor::wire_screen(sch, &view, wa, wb, &corners);
+                for (s0, s1) in &segs {
+                    p.line_segment([*s0, *s1], stroke);
                 }
                 let dot = (0.18 * view.scale).clamp(2.0, 4.5);
                 p.circle_filled(a, dot, pal.wire);
                 p.circle_filled(b, dot, pal.wire);
-                if let Some(n) = &conn.net {
-                    // Label the longer segment of the routed wire, at its middle.
-                    let [s0, s1] = editor::wire_screen(sch, &view, wa, wb);
-                    let seg = if s0.0.distance(s0.1) >= s1.0.distance(s1.1) {
-                        s0
-                    } else {
-                        s1
-                    };
+                // Handles on the bend points of the selected wire.
+                if selected {
+                    for &(x, y) in &corners {
+                        let r = Rect::from_center_size(view.to_screen(x, y), vec2(7.0, 7.0));
+                        p.rect_filled(r, 1.0, pal.select);
+                    }
+                }
+                if let Some(n) = &conn.net
+                    && let Some(seg) = segs
+                        .iter()
+                        .max_by(|x, y| x.0.distance(x.1).total_cmp(&y.0.distance(y.1)))
+                        .copied()
+                {
+                    // Label the longest segment of the routed wire, at its middle.
                     let mid = pos2((seg.0.x + seg.1.x) * 0.5, (seg.0.y + seg.1.y) * 0.5);
                     let vertical = (seg.0.x - seg.1.x).abs() < 0.5;
                     p.text(
@@ -1219,8 +1345,10 @@ impl CircuitCraftApp {
             };
             let (cx, cy) = pos_of(c);
             let rot = c.rotation;
-            let selected =
-                matches!(&self.selection, Some(Selection::Component(r)) if *r == c.reference);
+            let selected = self
+                .selection
+                .as_ref()
+                .is_some_and(|s| s.has_part(&c.reference));
             let w = (0.1 * view.scale).clamp(1.1, 2.6);
             let ink = Stroke::new(
                 if selected { w + 0.9 } else { w },
@@ -1335,6 +1463,40 @@ impl CircuitCraftApp {
                     p.line_segment([s0, s1], Stroke::new(2.0, pal.select));
                 }
             }
+            // A wire drawn by clicks: through its corners to the pointer.
+            if let Some(route) = &self.routing
+                && let Some(from) = pin_at(&route.from)
+            {
+                let to = editor::hit_pin(sch, &view, at, 9.0)
+                    .and_then(|pin| pin_at(&pin))
+                    .unwrap_or_else(|| editor::snap(view.to_world(at)));
+                for (s0, s1) in editor::draft_screen(&view, from, &route.corners, to) {
+                    p.line_segment([s0, s1], Stroke::new(2.0, pal.select));
+                }
+                for &(x, y) in &route.corners {
+                    let r = Rect::from_center_size(view.to_screen(x, y), vec2(6.0, 6.0));
+                    p.rect_filled(r, 1.0, pal.select);
+                }
+            }
+            // Selection box: dragged rightwards it takes parts wholly inside
+            // (solid frame), leftwards every part it touches (dashed frame).
+            if let Drag::Box { from, .. } = &self.drag {
+                let r = Rect::from_two_pos(*from, at);
+                p.rect_filled(r, 0.0, pal.select.gamma_multiply(0.08));
+                let stroke = Stroke::new(1.0, pal.select);
+                if at.x < from.x {
+                    let c = [
+                        r.left_top(),
+                        r.right_top(),
+                        r.right_bottom(),
+                        r.left_bottom(),
+                        r.left_top(),
+                    ];
+                    p.extend(egui::Shape::dashed_line(&c, stroke, 5.0, 3.0));
+                } else {
+                    p.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Inside);
+                }
+            }
         }
         // Ghost of the part being placed, snapped like the real one.
         if let (Some(pl), Some(at)) = (&placing, resp.hover_pos())
@@ -1362,6 +1524,7 @@ impl CircuitCraftApp {
         });
         self.status_hint = match placing_name {
             Some(name) => (self.tr.tf("lib.placing", &[("part", &name)]), true),
+            None if self.routing.is_some() => (self.tr.t("wire.routing_hint").to_owned(), true),
             None => (self.tr.t("schematic.hint").to_owned(), false),
         };
     }
@@ -1565,9 +1728,17 @@ impl CircuitCraftApp {
     }
 
     fn rotate_selection(&mut self) {
-        if let Some(Selection::Component(r)) = &self.selection {
-            let r = r.clone();
-            self.exec("schematic.rotate_component", json!({ "ref": r }));
+        match &self.selection {
+            Some(Selection::Component(r)) => {
+                let r = r.clone();
+                self.exec("schematic.rotate_component", json!({ "ref": r }));
+            }
+            Some(Selection::Many(set)) => {
+                let refs: Vec<&String> = set.iter().collect();
+                let params = json!({ "refs": refs });
+                self.exec("schematic.rotate_components", params);
+            }
+            _ => {}
         }
     }
 
@@ -1575,6 +1746,10 @@ impl CircuitCraftApp {
         match self.selection.take() {
             Some(Selection::Component(r)) => {
                 self.exec("schematic.remove_component", json!({ "ref": r }));
+            }
+            Some(Selection::Many(set)) => {
+                let refs: Vec<String> = set.into_iter().collect();
+                self.exec("schematic.remove_components", json!({ "refs": refs }));
             }
             Some(Selection::Wire(a, b)) => {
                 self.exec(
@@ -1584,6 +1759,294 @@ impl CircuitCraftApp {
             }
             None => {}
         }
+    }
+
+    /// The selected parts, if any.
+    fn selected_parts(&self) -> Vec<String> {
+        self.selection
+            .as_ref()
+            .map(Selection::parts)
+            .unwrap_or_default()
+    }
+
+    /// Copies the selected parts and the wires between them to the
+    /// clipboard (`schematic.copy`). Returns whether anything was copied.
+    fn copy_selection(&mut self, ctx: &egui::Context) -> bool {
+        let refs = self.selected_parts();
+        if refs.is_empty() {
+            return false;
+        }
+        let Some(clip) = self
+            .exec("schematic.copy", json!({ "refs": refs }))
+            .and_then(|out| out.get("clip").cloned())
+        else {
+            return false;
+        };
+        ctx.copy_text(clip.to_string());
+        self.clipboard = Some(clip);
+        true
+    }
+
+    fn cut_selection(&mut self, ctx: &egui::Context) {
+        if self.copy_selection(ctx) {
+            self.delete_selection();
+        }
+    }
+
+    /// Pastes `clip` with its top-left part at the pointer, or a little
+    /// below and to the right of where it was copied from, and selects
+    /// the new parts.
+    fn paste_clip(&mut self, clip: Value) {
+        let (dx, dy) = match (self.cursor_world, clip_origin(&clip)) {
+            (Some(at), Some(o)) => (at.0 - o.0, at.1 - o.1),
+            _ => (4.0, 4.0),
+        };
+        self.paste_at(clip, (dx, dy));
+    }
+
+    fn paste_at(&mut self, clip: Value, (dx, dy): (f32, f32)) {
+        let params = json!({ "clip": clip, "dx": dx, "dy": dy });
+        if let Some(out) = self.exec("schematic.paste", params) {
+            let refs: Vec<String> = out
+                .get("refs")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.selection = Selection::of(refs);
+            self.placing = None;
+            self.routing = None;
+            self.tab = Tab::Schematic;
+        }
+    }
+
+    /// Pastes text from the system clipboard if it is a CircuitCraft clip,
+    /// otherwise the last clip copied here.
+    fn paste_text(&mut self, text: &str) {
+        let clip = (text.len() <= cc_doc::MAX_DOC_BYTES)
+            .then(|| serde_json::from_str::<Value>(text).ok())
+            .flatten()
+            .filter(|v| v.get("format").and_then(Value::as_str) == Some(cc_doc::CLIP_FORMAT))
+            .or_else(|| self.clipboard.clone());
+        if let Some(clip) = clip {
+            self.paste_clip(clip);
+        }
+    }
+
+    /// Copies the selected parts and pastes the copy just below them.
+    fn duplicate_selection(&mut self) {
+        let refs = self.selected_parts();
+        if refs.is_empty() {
+            return;
+        }
+        let sch = &self.session.doc.schematic;
+        let height = refs
+            .iter()
+            .filter_map(|r| sch.components.get(r))
+            .map(|c| editor::component_bounds(sch, c))
+            .reduce(|a, b| a.union(b))
+            .map_or(4.0, |b| b.height().ceil() + 2.0);
+        if let Some(clip) = self
+            .exec("schematic.copy", json!({ "refs": refs }))
+            .and_then(|out| out.get("clip").cloned())
+        {
+            self.paste_at(clip, (0.0, height));
+        }
+    }
+
+    fn select_all(&mut self) {
+        let refs = self.session.doc.schematic.components.keys().cloned();
+        self.selection = Selection::of(refs);
+        self.tab = Tab::Schematic;
+    }
+
+    /// What a primary-button drag that starts at screen point `at` does:
+    /// move a bend point of the selected wire, draw a wire from a pin, move
+    /// a part (or the selected parts), add a bend point to the selected
+    /// wire, or else open a selection box.
+    fn start_drag(&mut self, view: &View, at: Pos2, adding: bool) -> Drag {
+        let sch = &self.session.doc.schematic;
+        let selected_wire = match &self.selection {
+            Some(Selection::Wire(a, b)) => find_wire(sch, a, b),
+            _ => None,
+        };
+        if let Some(k) = selected_wire
+            && let Some(index) = editor::hit_corner(view, &k.corners, at, 7.0)
+        {
+            return Drag::Corner {
+                a: k.a.clone(),
+                b: k.b.clone(),
+                index,
+                corners: k.corners.clone(),
+            };
+        }
+        if let Some(from) = editor::hit_pin(sch, view, at, 9.0) {
+            return Drag::Wire { from };
+        }
+        if let Some(r) = editor::hit_component(sch, view, at) {
+            let world = view.to_world(at);
+            if let Some(sel @ Selection::Many(_)) = &self.selection
+                && sel.has_part(&r)
+            {
+                return Drag::MoveMany {
+                    refs: sel.parts(),
+                    anchor: world,
+                };
+            }
+            let grab = sch
+                .components
+                .get(&r)
+                .map(|c| (world.0 - c.position.0, world.1 - c.position.1));
+            self.selection = Some(Selection::Component(r.clone()));
+            return grab.map_or(Drag::None, |grab| Drag::Move { r, grab });
+        }
+        if let Some(k) = selected_wire
+            && k.corners.len() < cc_doc::schematic::MAX_CORNERS
+            && editor::hit_wire(sch, view, at, 5.0).is_some_and(|(x, y)| x == k.a && y == k.b)
+            && let (Some(wa), Some(wb)) =
+                (editor::pin_world(sch, &k.a), editor::pin_world(sch, &k.b))
+        {
+            let point = editor::snap(view.to_world(at));
+            let mut corners = k.corners.clone();
+            let index = editor::corner_slot(sch, wa, wb, &corners, point).min(corners.len());
+            corners.insert(index, point);
+            return Drag::Corner {
+                a: k.a.clone(),
+                b: k.b.clone(),
+                index,
+                corners,
+            };
+        }
+        Drag::Box {
+            from: at,
+            add: adding,
+        }
+    }
+
+    /// Turns a finished drag into an engine command (or a selection).
+    fn finish_drag(&mut self, view: &View, drag: Drag, at: Pos2) {
+        let sch = &self.session.doc.schematic;
+        let (wx, wy) = view.to_world(at);
+        match drag {
+            Drag::Move { r, grab } => {
+                let (x, y) = editor::snap((wx - grab.0, wy - grab.1));
+                let moved = sch.components.get(&r).is_some_and(|c| c.position != (x, y));
+                if moved {
+                    self.exec(
+                        "schematic.move_component",
+                        json!({ "ref": r, "x": x, "y": y }),
+                    );
+                }
+            }
+            Drag::MoveMany { refs, anchor } => {
+                let (dx, dy) = editor::snap((wx - anchor.0, wy - anchor.1));
+                if dx != 0.0 || dy != 0.0 {
+                    let params = json!({ "refs": refs, "dx": dx, "dy": dy });
+                    self.exec("schematic.move_components", params);
+                }
+            }
+            Drag::Wire { from } => {
+                if let Some(to) = editor::hit_pin(sch, view, at, 9.0)
+                    && to != from
+                {
+                    self.exec(
+                        "schematic.connect",
+                        json!({ "a": from.to_string(), "b": to.to_string() }),
+                    );
+                }
+            }
+            Drag::Corner {
+                a,
+                b,
+                index,
+                mut corners,
+            } => {
+                if let Some(slot) = corners.get_mut(index) {
+                    *slot = editor::snap((wx, wy));
+                }
+                if find_wire(sch, &a, &b).is_some_and(|k| k.corners != corners) {
+                    self.exec(
+                        "schematic.set_wire_corners",
+                        json!({ "a": a.to_string(), "b": b.to_string(), "corners": corners_json(&corners) }),
+                    );
+                }
+            }
+            Drag::Box { from, add } => {
+                let (p, q) = (view.to_world(from), (wx, wy));
+                let r = Rect::from_two_pos(pos2(p.0, p.1), pos2(q.0, q.1));
+                let mut refs = editor::components_in(sch, r, at.x < from.x);
+                if add {
+                    refs.extend(self.selected_parts());
+                }
+                self.selection = Selection::of(refs);
+            }
+            Drag::None => {}
+        }
+    }
+
+    /// A primary click on the schematic at screen point `at`: a corner or
+    /// the end of a wire drawn by clicks, the start of one on a pin, or a
+    /// selection (`adding` toggles a part in it).
+    fn click(&mut self, view: &View, at: Pos2, adding: bool) {
+        let sch = &self.session.doc.schematic;
+        let pin = editor::hit_pin(sch, view, at, 9.0);
+        if let Some(mut route) = self.routing.take() {
+            match pin {
+                Some(to) if to != route.from => {
+                    self.frozen_view = None;
+                    self.exec(
+                        "schematic.connect",
+                        json!({
+                            "a": route.from.to_string(),
+                            "b": to.to_string(),
+                            "corners": corners_json(&route.corners),
+                        }),
+                    );
+                }
+                // The starting pin again: give up.
+                Some(_) => self.frozen_view = None,
+                None => {
+                    let point = editor::snap(view.to_world(at));
+                    if route.corners.last() != Some(&point)
+                        && route.corners.len() < cc_doc::schematic::MAX_CORNERS
+                    {
+                        route.corners.push(point);
+                    }
+                    self.routing = Some(route);
+                }
+            }
+            return;
+        }
+        if let Some(from) = pin
+            && !adding
+        {
+            self.routing = Some(Routing {
+                from,
+                corners: Vec::new(),
+            });
+            self.frozen_view = Some(*view);
+            return;
+        }
+        let part = editor::hit_component(sch, view, at);
+        if adding {
+            if let Some(r) = part {
+                let mut parts = self.selected_parts();
+                match parts.iter().position(|p| *p == r) {
+                    Some(i) => {
+                        parts.remove(i);
+                    }
+                    None => parts.push(r),
+                }
+                self.selection = Selection::of(parts);
+            }
+            return;
+        }
+        self.selection = part
+            .map(Selection::Component)
+            .or_else(|| editor::hit_wire(sch, view, at, 5.0).map(|(a, b)| Selection::Wire(a, b)));
     }
 
     /// Places a new component next to the existing ones and selects it.
@@ -1601,6 +2064,7 @@ impl CircuitCraftApp {
         self.lib_reveal = true;
         self.selection = None;
         self.drag = Drag::None;
+        self.routing = None;
         self.tab = Tab::Schematic;
     }
 
@@ -1898,9 +2362,57 @@ impl CircuitCraftApp {
                         }
                     }
                 });
-                if ui.button(self.t("inspector.delete_wire")).clicked() {
-                    self.delete_selection();
+                let corners =
+                    find_wire(&self.session.doc.schematic, &a, &b).map_or(0, |k| k.corners.len());
+                ui.label(
+                    self.tr
+                        .tf("wire.corners", &[("count", &corners.to_string())]),
+                )
+                .on_hover_text(self.t("wire.corners_help"));
+                ui.horizontal_wrapped(|ui| {
+                    if corners > 0 && ui.button(self.t("wire.clear_corners")).clicked() {
+                        self.exec(
+                            "schematic.set_wire_corners",
+                            json!({ "a": a.to_string(), "b": b.to_string(), "corners": [] }),
+                        );
+                    }
+                    if ui.button(self.t("inspector.delete_wire")).clicked() {
+                        self.delete_selection();
+                    }
+                });
+            }
+            Some(Selection::Many(set)) => {
+                ui.label(
+                    egui::RichText::new(
+                        self.tr
+                            .tf("inspector.many", &[("count", &set.len().to_string())]),
+                    )
+                    .strong(),
+                );
+                let mut names: Vec<&str> = set.iter().map(String::as_str).take(24).collect();
+                if set.len() > names.len() {
+                    names.push("…");
                 }
+                ui.label(egui::RichText::new(names.join(", ")).color(pal.text_dim));
+                ui.label(
+                    egui::RichText::new(self.t("inspector.many_help"))
+                        .small()
+                        .color(pal.text_dim),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(self.t("tool.rotate")).clicked() {
+                        self.rotate_selection();
+                    }
+                    if ui.button(self.t("edit.copy")).clicked() {
+                        self.copy_selection(ui.ctx());
+                    }
+                    if ui.button(self.t("edit.duplicate")).clicked() {
+                        self.duplicate_selection();
+                    }
+                    if ui.button(self.t("menu.delete")).clicked() {
+                        self.delete_selection();
+                    }
+                });
             }
             Some(Selection::Component(r)) => {
                 let Some(c) = self.session.doc.schematic.components.get(&r).cloned() else {
@@ -2895,6 +3407,37 @@ impl CircuitCraftApp {
         if pressed(Modifiers::NONE, Key::Home) {
             self.refit();
         }
+        if self.tab == Tab::Schematic {
+            if pressed(Modifiers::COMMAND, Key::A) {
+                self.select_all();
+            }
+            if pressed(Modifiers::COMMAND, Key::D) {
+                self.duplicate_selection();
+            }
+            // The platform turns Ctrl+C/X/V into clipboard events.
+            let events = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e,
+                            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+                        )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
+            for e in events {
+                match e {
+                    egui::Event::Copy => {
+                        self.copy_selection(ctx);
+                    }
+                    egui::Event::Cut => self.cut_selection(ctx),
+                    egui::Event::Paste(text) => self.paste_text(&text),
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
@@ -2936,6 +3479,30 @@ impl CircuitCraftApp {
                 }
                 if menu_item(ui, self.t("tool.redo"), "Ctrl+Y") {
                     self.exec("edit.redo", json!({}));
+                }
+                ui.separator();
+                let parts = !self.selected_parts().is_empty();
+                let item = |ui: &mut egui::Ui, on: bool, text: String, keys: &str| {
+                    ui.add_enabled(on, egui::Button::new(text).shortcut_text(keys))
+                        .clicked()
+                };
+                if item(ui, parts, self.t("edit.cut"), "Ctrl+X") {
+                    self.cut_selection(ui.ctx());
+                }
+                if item(ui, parts, self.t("edit.copy"), "Ctrl+C") {
+                    self.copy_selection(ui.ctx());
+                }
+                if item(ui, self.clipboard.is_some(), self.t("edit.paste"), "Ctrl+V")
+                    && let Some(clip) = self.clipboard.clone()
+                {
+                    self.paste_clip(clip);
+                }
+                if item(ui, parts, self.t("edit.duplicate"), "Ctrl+D") {
+                    self.duplicate_selection();
+                }
+                let any = !self.session.doc.schematic.components.is_empty();
+                if item(ui, any, self.t("edit.select_all"), "Ctrl+A") {
+                    self.select_all();
                 }
                 ui.separator();
                 let selected = self.selection.is_some();
@@ -3184,6 +3751,9 @@ impl CircuitCraftApp {
                     let what = match sel {
                         Selection::Component(r) => r.clone(),
                         Selection::Wire(a, b) => format!("{a} – {b}"),
+                        Selection::Many(set) => self
+                            .tr
+                            .tf("inspector.many", &[("count", &set.len().to_string())]),
                     };
                     ui.separator();
                     ui.label(small(self.tr.tf("status.selected", &[("what", &what)])));

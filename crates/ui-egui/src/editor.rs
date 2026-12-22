@@ -3,7 +3,9 @@
 //! Pure functions over the document model so they can be unit-tested without
 //! a window. The editor never changes the document itself: the UI turns the
 //! results into engine commands (`schematic.move_component`,
-//! `schematic.connect`, `schematic.disconnect`, `schematic.remove_component`).
+//! `schematic.move_components`, `schematic.connect`,
+//! `schematic.set_wire_corners`, `schematic.disconnect`,
+//! `schematic.remove_components`).
 
 use cc_doc::{Component, PinRef, Schematic};
 use cc_pcb_geom::symbol::SymShape;
@@ -189,16 +191,125 @@ pub fn route(sch: &Schematic, a: (f32, f32), b: (f32, f32)) -> [Pos2; 3] {
     if cost(&v) < cost(&h) { v } else { h }
 }
 
+/// World-space polyline of a wire from `a` to `b` through `corners`: each
+/// leg between two consecutive points is an L route (see [`route`]).
+pub fn wire_path(
+    sch: &Schematic,
+    a: (f32, f32),
+    b: (f32, f32),
+    corners: &[(f32, f32)],
+) -> Vec<Pos2> {
+    let mut anchors = Vec::with_capacity(corners.len() + 2);
+    anchors.push(a);
+    anchors.extend_from_slice(corners);
+    anchors.push(b);
+    let mut out: Vec<Pos2> = vec![pos2(a.0, a.1)];
+    for leg in anchors.windows(2) {
+        if let (Some(&p), Some(&q)) = (leg.first(), leg.get(1)) {
+            let [_, mid, end] = route(sch, p, q);
+            for pt in [mid, end] {
+                if out.last() != Some(&pt) {
+                    out.push(pt);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Screen segments of the routed wire between two pins.
 pub fn wire_screen(
     sch: &Schematic,
     view: &View,
     a: (f32, f32),
     b: (f32, f32),
-) -> [(Pos2, Pos2); 2] {
-    let [p0, p1, p2] = route(sch, a, b);
-    let s = |p: Pos2| view.to_screen(p.x, p.y);
-    [(s(p0), s(p1)), (s(p1), s(p2))]
+    corners: &[(f32, f32)],
+) -> Vec<(Pos2, Pos2)> {
+    let pts: Vec<Pos2> = wire_path(sch, a, b, corners)
+        .into_iter()
+        .map(|p| view.to_screen(p.x, p.y))
+        .collect();
+    pts.windows(2)
+        .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
+        .collect()
+}
+
+/// Screen segments of a wire being drawn from `a` through `corners` to the
+/// pointer `to` (all in world units): horizontal first on every leg.
+pub fn draft_screen(
+    view: &View,
+    a: (f32, f32),
+    corners: &[(f32, f32)],
+    to: (f32, f32),
+) -> Vec<(Pos2, Pos2)> {
+    let mut anchors = Vec::with_capacity(corners.len() + 2);
+    anchors.push(a);
+    anchors.extend_from_slice(corners);
+    anchors.push(to);
+    let mut out = Vec::new();
+    for leg in anchors.windows(2) {
+        if let (Some(&p), Some(&q)) = (leg.first(), leg.get(1)) {
+            let (sp, sq) = (view.to_screen(p.0, p.1), view.to_screen(q.0, q.1));
+            out.extend(wire_segments(sp, sq));
+        }
+    }
+    out
+}
+
+/// Index of the corner of `corners` within `tol_px` of screen point `at`.
+pub fn hit_corner(view: &View, corners: &[(f32, f32)], at: Pos2, tol_px: f32) -> Option<usize> {
+    corners
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, y))| (view.to_screen(x, y).distance(at), i))
+        .filter(|(d, _)| *d <= tol_px)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, i)| i)
+}
+
+/// Where a new bend point at world point `at` goes in the corner list of
+/// the wire `a` → `corners` → `b`: after the anchor that starts the leg
+/// passing closest to it.
+pub fn corner_slot(
+    sch: &Schematic,
+    a: (f32, f32),
+    b: (f32, f32),
+    corners: &[(f32, f32)],
+    at: (f32, f32),
+) -> usize {
+    let mut anchors = Vec::with_capacity(corners.len() + 2);
+    anchors.push(a);
+    anchors.extend_from_slice(corners);
+    anchors.push(b);
+    let p = pos2(at.0, at.1);
+    anchors
+        .windows(2)
+        .enumerate()
+        .filter_map(|(i, leg)| {
+            let (&u, &v) = (leg.first()?, leg.get(1)?);
+            let [r0, r1, r2] = route(sch, u, v);
+            let d = segment_distance(p, (r0, r1)).min(segment_distance(p, (r1, r2)));
+            Some((d, i))
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .map_or(0, |(_, i)| i)
+}
+
+/// Components picked by a selection box `r` (world units): with `crossing`
+/// every part the box touches, otherwise only parts wholly inside it.
+pub fn components_in(sch: &Schematic, r: Rect, crossing: bool) -> Vec<String> {
+    sch.components
+        .values()
+        .filter(|c| {
+            let b = component_bounds(sch, c);
+            if crossing {
+                r.intersects(b)
+            } else {
+                r.contains_rect(b)
+            }
+        })
+        .map(|c| c.reference.clone())
+        .collect()
 }
 
 fn segment_distance(p: Pos2, (a, b): (Pos2, Pos2)) -> f32 {
@@ -216,7 +327,13 @@ pub fn hit_wire(sch: &Schematic, view: &View, at: Pos2, tol_px: f32) -> Option<(
     sch.connections
         .iter()
         .filter_map(|k| {
-            let segs = wire_screen(sch, view, pin_world(sch, &k.a)?, pin_world(sch, &k.b)?);
+            let segs = wire_screen(
+                sch,
+                view,
+                pin_world(sch, &k.a)?,
+                pin_world(sch, &k.b)?,
+                &k.corners,
+            );
             let d = segs
                 .iter()
                 .map(|s| segment_distance(at, *s))
@@ -465,6 +582,75 @@ mod tests {
         assert_eq!(w.0.to_string(), "R1.2");
         assert_eq!(w.1.to_string(), "C1.1");
         assert!(hit_wire(&s, &v, pos2(-500.0, -500.0), 4.0).is_none());
+    }
+
+    #[test]
+    fn wires_run_through_their_corners() {
+        let mut s = rc();
+        let a = PinRef::parse("R1.2").unwrap();
+        let b = PinRef::parse("C1.1").unwrap();
+        let (wa, wb) = (pin_world(&s, &a).unwrap(), pin_world(&s, &b).unwrap());
+        // No corners: the automatic L route.
+        assert_eq!(wire_path(&s, wa, wb, &[]), route(&s, wa, wb));
+        // A detour below the parts: every leg is horizontal or vertical
+        // and the path passes the corners in order.
+        let corners = [(wa.0, 6.0), (wb.0, 6.0)];
+        s.set_wire_corners(&a, &b, corners.to_vec()).unwrap();
+        let path = wire_path(&s, wa, wb, &corners);
+        assert_eq!(
+            path,
+            [
+                pos2(wa.0, wa.1),
+                pos2(wa.0, 6.0),
+                pos2(wb.0, 6.0),
+                pos2(wb.0, wb.1)
+            ]
+        );
+        for w in path.windows(2) {
+            assert!(w[0].x == w[1].x || w[0].y == w[1].y);
+        }
+        let v = View {
+            origin: pos2(100.0, 100.0),
+            scale: 10.0,
+        };
+        // The detour is hit, the old straight line is not.
+        let below = v.to_screen((wa.0 + wb.0) * 0.5, 6.0);
+        assert!(hit_wire(&s, &v, below, 4.0).is_some());
+        let straight = v.to_screen((wa.0 + wb.0) * 0.5, wa.1);
+        assert!(hit_wire(&s, &v, straight, 4.0).is_none());
+        assert_eq!(
+            hit_corner(&v, &corners, v.to_screen(wb.0, 6.0) + vec2(2.0, 0.0), 6.0),
+            Some(1)
+        );
+        assert_eq!(hit_corner(&v, &corners, below, 6.0), None);
+        // A new corner on the bottom leg goes between the two corners.
+        assert_eq!(
+            corner_slot(&s, wa, wb, &corners, ((wa.0 + wb.0) * 0.5, 6.0)),
+            1
+        );
+        assert_eq!(corner_slot(&s, wa, wb, &corners, (wa.0, 3.0)), 0);
+        assert_eq!(corner_slot(&s, wa, wb, &[], (5.0, 0.0)), 0);
+        // The draft of a wire being drawn is orthogonal too.
+        let draft = draft_screen(&v, wa, &[(wa.0, 6.0)], (9.0, 8.0));
+        assert_eq!(draft.len(), 4);
+        for (p, q) in draft {
+            assert!(p.x == q.x || p.y == q.y);
+        }
+    }
+
+    #[test]
+    fn selection_boxes_pick_inside_or_touching_parts() {
+        let s = rc();
+        let r1 = component_bounds(&s, &s.components["R1"]);
+        // A box around R1 only.
+        let around = r1.expand(0.5);
+        assert_eq!(components_in(&s, around, false), ["R1"]);
+        // A box that only clips both parts picks them when crossing.
+        let clip = Rect::from_min_max(pos2(r1.max.x - 0.5, -0.5), pos2(10.5, 0.5));
+        assert!(components_in(&s, clip, false).is_empty());
+        assert_eq!(components_in(&s, clip, true), ["C1", "R1"]);
+        let empty = Rect::from_min_max(pos2(50.0, 50.0), pos2(60.0, 60.0));
+        assert!(components_in(&s, empty, true).is_empty());
     }
 
     #[test]

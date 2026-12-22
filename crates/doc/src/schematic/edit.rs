@@ -154,10 +154,7 @@ impl Schematic {
             lo = (lo.0.min(x), lo.1.min(y));
             hi = (hi.0.max(x), hi.1.max(y));
         }
-        let centre = (
-            ((lo.0 + hi.0) * 0.5).round(),
-            ((lo.1 + hi.1) * 0.5).round(),
-        );
+        let centre = (((lo.0 + hi.0) * 0.5).round(), ((lo.1 + hi.1) * 0.5).round());
         let turn = |(x, y): (f32, f32)| -> Result<(f32, f32)> {
             let (rx, ry) = rotate_local((x - centre.0, y - centre.1), 90);
             let p = (centre.0 + rx, centre.1 + ry);
@@ -197,9 +194,8 @@ impl Schematic {
             .iter()
             .filter_map(|r| self.components.remove(r))
             .collect();
-        self.connections.retain(|k| {
-            !group.contains(&k.a.component) && !group.contains(&k.b.component)
-        });
+        self.connections
+            .retain(|k| !group.contains(&k.a.component) && !group.contains(&k.b.component));
         Ok(removed)
     }
 
@@ -222,7 +218,11 @@ impl Schematic {
             .filter_map(|c| {
                 let name = c.value.as_ref()?;
                 (c.kind == super::ComponentKind::Subcircuit)
-                    .then(|| self.subcircuits.get(name).map(|d| (name.clone(), d.clone())))
+                    .then(|| {
+                        self.subcircuits
+                            .get(name)
+                            .map(|d| (name.clone(), d.clone()))
+                    })
                     .flatten()
             })
             .collect();
@@ -255,8 +255,7 @@ impl Schematic {
         if fragment.components.is_empty() {
             return Err(DocError::Invalid("nothing to paste".into()));
         }
-        if fragment.components.len() > MAX_COMPONENTS - self.components.len().min(MAX_COMPONENTS)
-        {
+        if fragment.components.len() > MAX_COMPONENTS - self.components.len().min(MAX_COMPONENTS) {
             return Err(DocError::Limit(format!(
                 "more than {MAX_COMPONENTS} components"
             )));
@@ -406,7 +405,10 @@ mod tests {
         s.set_wire_corners(&pr("C1.1"), &pr("R1.2"), vec![(8.0, 2.0), (3.0, 2.0)])
             .unwrap();
         assert_eq!(s.connections[0].corners, [(3.0, 2.0), (8.0, 2.0)]);
-        assert!(s.set_wire_corners(&pr("R1.1"), &pr("C1.2"), vec![]).is_err());
+        assert!(
+            s.set_wire_corners(&pr("R1.1"), &pr("C1.2"), vec![])
+                .is_err()
+        );
         assert!(
             s.set_wire_corners(&pr("R1.2"), &pr("C1.1"), vec![(f32::NAN, 0.0)])
                 .is_err()
@@ -424,13 +426,18 @@ mod tests {
         bad.connections[0].corners = vec![(1e9, 0.0)];
         assert!(bad.validate().is_err());
         // Wires without corners are saved as before.
-        assert!(!serde_json::to_string(&s.connections[1]).unwrap().contains("corners"));
+        assert!(
+            !serde_json::to_string(&s.connections[1])
+                .unwrap()
+                .contains("corners")
+        );
     }
 
     #[test]
     fn moving_a_group_carries_the_wires_between_its_members() {
         let mut s = sample();
-        s.move_components(&refs(&["R1", "C1"]), (2.0, -3.0)).unwrap();
+        s.move_components(&refs(&["R1", "C1"]), (2.0, -3.0))
+            .unwrap();
         assert_eq!(s.components["R1"].position, (2.0, -3.0));
         assert_eq!(s.components["C1"].position, (12.0, -3.0));
         assert_eq!(s.components["R2"].position, (20.0, 0.0));
@@ -440,7 +447,10 @@ mod tests {
         assert!(s.move_components(&refs(&["R1", "R2"]), (0.0, 1e5)).is_err());
         assert!(s.move_components(&refs(&["R1", "X9"]), (1.0, 0.0)).is_err());
         assert!(s.move_components(&[], (1.0, 0.0)).is_err());
-        assert!(s.move_components(&refs(&["R1"]), (f32::INFINITY, 0.0)).is_err());
+        assert!(
+            s.move_components(&refs(&["R1"]), (f32::INFINITY, 0.0))
+                .is_err()
+        );
         assert_eq!(s, before);
     }
 
@@ -450,7 +460,11 @@ mod tests {
         let pin = |s: &Schematic, p: &str| {
             let p = pr(p);
             let c = &s.components[&p.component];
-            let local = if p.pin == "1" { (-3.0, 0.0) } else { (3.0, 0.0) };
+            let local = if p.pin == "1" {
+                (-3.0, 0.0)
+            } else {
+                (3.0, 0.0)
+            };
             c.place(local)
         };
         let gap = |s: &Schematic| {
@@ -493,11 +507,7 @@ mod tests {
         assert_eq!(renamed["C1"], "C2");
         assert_eq!(s.components["R3"].position, (0.0, 10.0));
         assert_eq!(s.components["R4"].value.as_deref(), Some("2k"));
-        let copy = s
-            .connections
-            .iter()
-            .find(|k| k.a == pr("R3.2"))
-            .unwrap();
+        let copy = s.connections.iter().find(|k| k.a == pr("R3.2")).unwrap();
         assert_eq!(copy.b, pr("C2.1"));
         assert_eq!(copy.corners, [(5.0, 14.0)]);
         // The label "out" is taken, so the copy gets an automatic name
@@ -512,7 +522,11 @@ mod tests {
         t.remove_components(&refs(&["C1", "R2"])).unwrap();
         let renamed = t.paste(&clip, (1.0, 1.0)).unwrap();
         assert_eq!(renamed["C1"], "C1");
-        assert!(t.connections.iter().any(|k| k.net.as_deref() == Some("out")));
+        assert!(
+            t.connections
+                .iter()
+                .any(|k| k.net.as_deref() == Some("out"))
+        );
         // Only wires inside the selection are copied.
         assert_eq!(sample().copy(&refs(&["C1"])).unwrap().connections.len(), 0);
     }
@@ -543,7 +557,12 @@ mod tests {
         assert!(s.paste(&good, (f32::NAN, 0.0)).is_err());
         assert_eq!(s, before);
         // Random JSON never panics.
-        for text in ["{}", "[]", "{\"format\":1}", "{\"format\":\"circuitcraft.clip\"}"] {
+        for text in [
+            "{}",
+            "[]",
+            "{\"format\":1}",
+            "{\"format\":\"circuitcraft.clip\"}",
+        ] {
             if let Ok(f) = serde_json::from_str::<Fragment>(text) {
                 let _ = s.paste(&f, (0.0, 0.0));
             }
