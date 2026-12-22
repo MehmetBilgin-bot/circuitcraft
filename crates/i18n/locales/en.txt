@@ -320,3 +320,5 @@ subckt.define = Define
 inspector.subckt_model = Model
 inspector.subckt_pins = Pins
 inspector.subckt_edit = Edit model…
+inspector.subckt_default = default {value}
+inspector.subckt_bad_value = Not a number: {value} (use e.g. 4.7k, 10u, 2meg)

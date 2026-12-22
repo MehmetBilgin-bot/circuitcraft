@@ -73,6 +73,8 @@ struct EditBuffer {
     for_ref: String,
     revision: u64,
     value: String,
+    /// Text of each subcircuit-block parameter field (empty = default).
+    params: std::collections::BTreeMap<String, String>,
 }
 
 /// Default waveform when the user switches a source to `kind`.
@@ -1760,6 +1762,11 @@ impl CircuitCraftApp {
                         for_ref: r.clone(),
                         revision: self.session.revision,
                         value: c.value.clone().unwrap_or_default(),
+                        params: c
+                            .params
+                            .iter()
+                            .map(|(k, v)| (k.clone(), format_si(*v)))
+                            .collect(),
                     };
                 }
                 ui.label(
@@ -1796,6 +1803,57 @@ impl CircuitCraftApp {
                         ui.label(self.t("inspector.subckt_pins"));
                         ui.label(egui::RichText::new(pins).monospace());
                         ui.end_row();
+                        // The definition's parameters: a value set on this
+                        // block, or (empty field) the model's default.
+                        let defs = sch
+                            .subcircuits
+                            .get(&current)
+                            .map(|d| d.params.clone())
+                            .unwrap_or_default();
+                        let mut set = None;
+                        for p in &defs {
+                            ui.label(egui::RichText::new(&p.name).monospace());
+                            let text = self.edit.params.entry(p.name.clone()).or_default();
+                            let hint = self
+                                .tr
+                                .tf("inspector.subckt_default", &[("value", &p.default)]);
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(text)
+                                    .hint_text(hint)
+                                    .desired_width(120.0),
+                            );
+                            let was = c.params.get(&p.name).map(|v| format_si(*v));
+                            if resp.lost_focus() && Some(text.trim()) != was.as_deref() {
+                                set = Some((p.name.clone(), text.trim().to_owned()));
+                            }
+                            ui.end_row();
+                        }
+                        if let Some((name, text)) = set {
+                            let value = if text.is_empty() {
+                                Some(Value::Null)
+                            } else {
+                                cc_math_parse(&text).map(|v| json!(v))
+                            };
+                            match value {
+                                Some(v) => {
+                                    self.exec(
+                                        "schematic.set_value",
+                                        json!({ "ref": r, "params": { name: v } }),
+                                    );
+                                }
+                                None => {
+                                    let msg = self
+                                        .tr
+                                        .tf("inspector.subckt_bad_value", &[("value", &text)]);
+                                    self.log.push(LogLine {
+                                        hint: false,
+                                        ok: false,
+                                        text: msg,
+                                    });
+                                    self.edit.revision = u64::MAX;
+                                }
+                            }
+                        }
                         if pick != current {
                             self.exec("schematic.set_value", json!({ "ref": r, "value": pick }));
                         }

@@ -321,3 +321,5 @@ subckt.define = Tanımla
 inspector.subckt_model = Model
 inspector.subckt_pins = Pinler
 inspector.subckt_edit = Modeli düzenle…
+inspector.subckt_default = varsayılan {value}
+inspector.subckt_bad_value = Sayı değil: {value} (ör. 4.7k, 10u, 2meg yazın)

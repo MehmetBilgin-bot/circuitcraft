@@ -578,13 +578,13 @@ pub fn build(name: &str) -> Result<Document> {
             )?
             .param("V1", "ac_mag", 1.0)?
             .part(K::Subcircuit, "X1", Some("rclp"), None, (14.0, 2.0), 0)?
-            .part(K::Subcircuit, "X2", Some("rclp"), None, (14.0, 10.0), 0)?
+            .part(K::Subcircuit, "X2", Some("rclp"), None, (14.0, 14.0), 0)?
             .param("X2", "fc", 10e3)?
             .part(K::Resistor, "RL1", Some("1meg"), None, (24.0, 4.0), 0)?
-            .part(K::Resistor, "RL2", Some("1meg"), None, (24.0, 12.0), 0)?
+            .part(K::Resistor, "RL2", Some("1meg"), None, (24.0, 16.0), 0)?
             .part(K::Ground, "GND1", None, None, (4.0, 9.0), 0)?
             .part(K::Ground, "GND2", None, None, (24.0, 9.0), 0)?
-            .part(K::Ground, "GND3", None, None, (24.0, 17.0), 0)?
+            .part(K::Ground, "GND3", None, None, (24.0, 21.0), 0)?
             .wire("V1.1", "X1.in", Some("in"))?
             .wire("X1.in", "X2.in", None)?
             .wire("X1.out", "RL1.1", Some("out1"))?
