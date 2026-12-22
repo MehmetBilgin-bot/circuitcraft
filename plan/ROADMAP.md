@@ -54,9 +54,14 @@ else here.
   VJ/CJO temperature law; a reverse-recovery example; four ngspice goldens.
   The stop-time field now takes SI values (`150n`, `5m`).
 
+## Done (round 18)
+* Reverse breakdown BV/IBV (D24) with breakdown-aware Newton limiting, a
+  zener part with its own symbol, a zener regulator example; five ngspice
+  goldens (sweep, clipper transient, 85 °C op point, breakdown AC,
+  regulator).
+
 ## Next, in priority order
 1. **Semiconductor models.**
-   * Diode breakdown BV/IBV (zener).
    * BJT (Gummel-Poon level 1).
    * MOSFET level 1/3, then BSIM-class models.
    * Each needs ngspice goldens.

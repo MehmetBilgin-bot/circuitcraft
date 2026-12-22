@@ -51,6 +51,48 @@ pub const LED_MODEL: DiodeModel = DiodeModel {
     ..DiodeModel::DEFAULT
 };
 
+/// Default model of the zener part: the plain diode with a 5.1 V
+/// breakdown at 1 mA. Only `bv` differs from [`DiodeModel::DEFAULT`], so
+/// an imported SPICE model (which always sets `bv`) converts back exactly.
+pub const ZENER_MODEL: DiodeModel = DiodeModel {
+    bv: Some(5.1),
+    ..DiodeModel::DEFAULT
+};
+
+/// Default model behind a diode-like part.
+pub fn diode_model(kind: ComponentKind) -> DiodeModel {
+    match kind {
+        ComponentKind::Led => LED_MODEL,
+        ComponentKind::Zener => ZENER_MODEL,
+        _ => DiodeModel::DEFAULT,
+    }
+}
+
+/// Value a part uses for parameter `name` when the document does not set
+/// it (what an inspector should show), or `None` when it has no default.
+pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
+    let d = diode_model(kind);
+    match (kind, name) {
+        (ComponentKind::Diode | ComponentKind::Led | ComponentKind::Zener, _) => match name {
+            "is" => Some(d.is),
+            "n" => Some(d.n),
+            "xti" => Some(d.xti),
+            "eg" => Some(d.eg),
+            "rs" => Some(d.rs),
+            "cjo" => Some(d.cjo),
+            "vj" => Some(d.vj),
+            "m" => Some(d.m),
+            "fc" => Some(d.fc),
+            "tt" => Some(d.tt),
+            "bv" => d.bv,
+            "ibv" => Some(d.ibv),
+            _ => None,
+        },
+        (ComponentKind::OpAmp, "gain") => Some(OPAMP_GAIN),
+        _ => None,
+    }
+}
+
 /// Default open-loop gain of the op-amp part (V/V).
 pub const OPAMP_GAIN: f64 = 1e5;
 
@@ -168,12 +210,8 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
             ComponentKind::Inductor => ElementKind::Inductor { henries: value()? },
             ComponentKind::VoltageSource => ElementKind::VoltageSource { wave: source()? },
             ComponentKind::CurrentSource => ElementKind::CurrentSource { wave: source()? },
-            ComponentKind::Diode | ComponentKind::Led => {
-                let d = if comp.kind == ComponentKind::Led {
-                    LED_MODEL
-                } else {
-                    DiodeModel::default()
-                };
+            ComponentKind::Diode | ComponentKind::Led | ComponentKind::Zener => {
+                let d = diode_model(comp.kind);
                 let param = |k: &str, default: f64| comp.params.get(k).copied().unwrap_or(default);
                 ElementKind::Diode {
                     model: DiodeModel {
@@ -187,7 +225,7 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                         m: param("m", d.m),
                         fc: param("fc", d.fc),
                         tt: param("tt", d.tt),
-                        bv: comp.params.get("bv").copied(),
+                        bv: comp.params.get("bv").copied().or(d.bv),
                         ibv: param("ibv", d.ibv),
                     },
                 }

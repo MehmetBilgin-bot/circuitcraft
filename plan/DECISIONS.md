@@ -349,3 +349,28 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Reversal / next: breakdown `BV`/`IBV` (zener) next round; sidewall
   capacitance, `AREA`, `TRS`, recombination current only if goldens or users
   need them.
+
+## D24. Reverse breakdown and the zener part (round 18)
+* `BV` (optional; none by default) and `IBV` (default 1 mA). Breakdown adds
+  a mirrored exponential `-IS·exp(-(vd + knee)/(N·Vt))` with
+  `knee = BV - N·Vt·ln(IBV/IS)`, so the breakdown current is exactly `IBV`
+  at `vd = -BV`. The term is smooth (no region switch), uses the same
+  emission coefficient `N` and follows `IS(T)`; `BV` itself does not move
+  with temperature (no `TCV` yet). A knee at or below 0 V (BV too small for
+  IBV/IS) is an error, since the diode would conduct at zero bias.
+  Black-box ngspice runs agreed with this form to 6 digits, including the
+  N ≠ 1 slope and the diffusion charge `TT·Id` counting breakdown current.
+* Newton: in reverse the reflected voltage `-(vd + knee)` is limited with
+  the same logarithmic damping as the forward junction, so a regulator
+  converges from a zero start even at 1 kV.
+* Zener part (`kind: "zener"`, designator `D`): a diode whose default model
+  differs from the plain diode only in `bv = 5.1 V`, so a SPICE model
+  imported as a zener (any diode with `BV`) converts back exactly. The
+  symbol is the diode with a bent cathode bar. The inspector shows the
+  defaults the simulation really uses (`cc_engine::default_param`; the LED
+  fields used to show plain-diode values) and writes `bv = 0` as "none"
+  for plain diodes.
+* Examples carry a `view` hint (`voltages` / `currents`) in their
+  suggested analysis so the UI opens the telling plot.
+* Reversal / next: `TCV`, low-level breakdown (`IBVL`/`NBVL`), separate
+  `NBV` if vendor models need them (currently "not yet supported").

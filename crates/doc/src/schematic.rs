@@ -20,6 +20,9 @@ pub enum ComponentKind {
     Diode,
     /// Light-emitting diode: a diode with LED default parameters.
     Led,
+    /// Zener diode: a diode with reverse breakdown (`bv`, default 5.1 V).
+    /// Pin `1` is the anode, as for every diode.
+    Zener,
     /// Operational amplifier (single-pole-free macro model: a VCVS with
     /// open-loop `gain` from the output to ground). Pins: `1` = non-inverting
     /// input, `2` = inverting input, `3` = output.
@@ -33,7 +36,7 @@ pub enum ComponentKind {
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 11] = [
+    pub const ALL: [ComponentKind; 12] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -42,6 +45,7 @@ impl ComponentKind {
         Self::Ground,
         Self::Diode,
         Self::Led,
+        Self::Zener,
         Self::OpAmp,
         Self::Vcvs,
         Self::Vccs,
@@ -57,6 +61,7 @@ impl ComponentKind {
             Self::Ground => "ground",
             Self::Diode => "diode",
             Self::Led => "led",
+            Self::Zener => "zener",
             Self::OpAmp => "opamp",
             Self::Vcvs => "vcvs",
             Self::Vccs => "vccs",
@@ -78,6 +83,7 @@ impl ComponentKind {
             Self::Ground => "GND",
             Self::Diode => "D",
             Self::Led => "LED",
+            Self::Zener => "D",
             Self::OpAmp => "U",
             Self::Vcvs => "E",
             Self::Vccs => "G",
@@ -112,7 +118,7 @@ impl ComponentKind {
             // exponent / activation energy of `is`, series resistance,
             // depletion capacitance (cjo, vj, m, fc), transit time and
             // reverse breakdown (bv, ibv; no bv means no breakdown).
-            Self::Diode | Self::Led => &[
+            Self::Diode | Self::Led | Self::Zener => &[
                 "is", "n", "xti", "eg", "rs", "cjo", "vj", "m", "fc", "tt", "bv", "ibv",
             ],
             // Temperature coefficients (1/°C, 1/°C²) around 27 °C.

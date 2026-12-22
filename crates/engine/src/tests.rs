@@ -690,6 +690,7 @@ fn examples_match_ngspice_goldens() {
         ("diode_iv", Some("diode_dc"), "sweep"),
         ("diode_thermometer", Some("diode_temp_sweep"), "sweep"),
         ("diode_recovery", Some("diode_recovery"), "time"),
+        ("zener_regulator", Some("zener_regulator"), "sweep"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
     ] {
         let mut s = Session::new();
@@ -843,6 +844,54 @@ fn diode_recovery_example_matches_the_guide() {
     .unwrap();
     let (_, _, ts_fast) = run(&mut s);
     assert!(ts_fast < 1e-8, "{ts_fast:e}");
+}
+
+/// The numbers quoted in Exercise 10 of `docs/tr/BASLANGIC.md`.
+#[test]
+fn zener_regulator_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "zener_regulator" }),
+        )
+        .unwrap();
+    assert_eq!(out["suggested_analysis"]["view"], "voltages");
+    assert_eq!(s.doc.schematic.components["D1"].kind.as_str(), "zener");
+    let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    let v = op["node_voltages"]["out"].as_f64().unwrap();
+    let iz = -op["branch_currents"]["d1"].as_f64().unwrap();
+    assert!((v - 5.184).abs() < 1e-3, "{v}");
+    assert!((iz - 25.8e-3).abs() < 0.1e-3, "{iz}");
+    // Question 1: 20 V in, about 0.32 W in the zener.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "V1", "source": { "type": "dc", "value": 20.0 } }),
+    )
+    .unwrap();
+    let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    let p = -op["branch_currents"]["d1"].as_f64().unwrap()
+        * op["node_voltages"]["out"].as_f64().unwrap();
+    assert!((0.31..0.33).contains(&p), "{p}");
+    // Question 2: a 100 Ω load wants more than R1 can deliver.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "V1", "source": { "type": "dc", "value": 12.0 } }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "R2", "value": "100" }),
+    )
+    .unwrap();
+    let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    let v = op["node_voltages"]["out"].as_f64().unwrap();
+    assert!((v - 3.75).abs() < 5e-3, "{v}");
 }
 
 #[test]

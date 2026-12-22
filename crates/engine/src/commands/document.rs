@@ -26,7 +26,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "document.load_example",
             category: "document",
-            summary: "Replace the document with a built-in teaching example; returns its suggested analysis.",
+            summary: "Replace the document with a built-in teaching example; returns its suggested analysis (command, params, and view: voltages or currents).",
             mutates: true,
             input_schema: json!({
                 "type": "object", "required": ["name"],
@@ -173,8 +173,7 @@ fn new_doc(s: &mut Session, p: &Value) -> Result<Value> {
 fn load_example(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name")?;
     s.doc = crate::examples::build(name)?;
-    let suggest =
-        crate::examples::info(name).map(|i| json!({ "command": i.command, "params": i.params }));
+    let suggest = crate::examples::info(name).map(|i| i.suggestion());
     Ok(json!({
         "title": s.doc.title,
         "components": s.doc.schematic.components.len(),
@@ -190,7 +189,7 @@ fn list_examples(_s: &mut Session, _p: &Value) -> Result<Value> {
             json!({
                 "name": i.name,
                 "title": i.title,
-                "suggested_analysis": { "command": i.command, "params": i.params }
+                "suggested_analysis": i.suggestion()
             })
         })
         .collect();

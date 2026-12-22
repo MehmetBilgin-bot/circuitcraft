@@ -195,6 +195,21 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
             ],
             pins2(),
         ),
+        "zener" => (
+            vec![
+                Polyline(vec![p(0.0, -3.0), p(0.0, -0.6)]),
+                Polyline(vec![
+                    p(-0.8, -0.6),
+                    p(0.8, -0.6),
+                    p(0.0, 0.6),
+                    p(-0.8, -0.6),
+                ]),
+                // Cathode bar with bent ends (the zener mark).
+                Polyline(vec![p(-1.1, 0.25), p(-0.8, 0.6), p(0.8, 0.6), p(1.1, 0.95)]),
+                Polyline(vec![p(0.0, 0.6), p(0.0, 3.0)]),
+            ],
+            pins2(),
+        ),
         "diode" => (
             vec![
                 Polyline(vec![p(0.0, -3.0), p(0.0, -0.6)]),

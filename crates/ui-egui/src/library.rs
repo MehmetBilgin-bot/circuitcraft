@@ -31,7 +31,7 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 14] = [
+pub const PARTS: [Part; 15] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -101,6 +101,13 @@ pub const PARTS: [Part; 14] = [
         kind: "led",
         icon: Icon::Led,
         keywords: "led light emitting diode red",
+    },
+    Part {
+        id: "zener",
+        category: "semiconductors",
+        kind: "zener",
+        icon: Icon::Zener,
+        keywords: "d z zener diode regulator reference breakdown 5.1v",
     },
     Part {
         id: "opamp",

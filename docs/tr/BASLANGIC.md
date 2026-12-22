@@ -220,6 +220,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Diyot akım-gerilim eğrisi | DC tarama, −2 V … 5 V | DC tarama sekmesi |
 | Diyot termometre | Sıcaklık taraması, −40 °C … 125 °C | DC tarama sekmesi |
 | Diyodun ters toparlanması | Geçici durum, 150 ns | Osiloskop (Akımlar) |
+| Zener regülatör | DC tarama, 0 V … 20 V | DC tarama sekmesi |
 | Seri dirençli LED | Çalışma noktası | Şema (sarı kutucuklar) |
 | Eviren op-amp yükselteç | Geçici durum, 2 ms | Osiloskop |
 
@@ -450,6 +451,68 @@ satırı okunur (`CJ0`, `PB`, `MJ` yazımları da kabul edilir). Sonuçlar
 ngspice ile karşılaştırılarak test edilir. Seri direnç simülatörde ayrı bir
 iç düğümle (`d1:a`) çözülür; bu düğüm sonuçlarda gösterilmez.
 
+### Alıştırma 10: Zener diyotla gerilim regülatörü
+
+Zener diyot ters yönde, **kırılma gerilimi** (BV) denen bir değere kadar
+neredeyse hiç akım geçirmez; bu gerilime ulaşınca akım hızla artar ve
+diyotun gerilimi BV'nin hemen üstünde kalır. Bu yüzden en basit gerilim
+regülatörü bir seri direnç ile bir zener diyottur.
+
+**Dosya → Örnekler → Zener regülatör** devresini açın. Giriş **V1**,
+**R1 = 220 Ω** üzerinden çıkışı besler; çıkışta 5,1 V'luk zener **D1**
+(katodu yukarıda, anodu toprakta) ve **R2 = 1 kΩ** yük vardır. Zener diyot
+parça kütüphanesinde **Yarı iletkenler** altında **Zener diyot (5,1 V)**
+olarak bulunur; sembolündeki katot çizgisinin uçları kıvrıktır.
+
+![Zener regülatör](../screenshots/desktop-tr-zener.png)
+
+Örnek açılınca V1 0'dan 20 V'a taranır ve **DC tarama** sekmesinde giriş
+ve çıkış gerilimleri çizilir:
+
+![Zener taraması](../screenshots/desktop-tr-zener-sweep.png)
+
+**Beklenen sonuç:**
+
+| V1 | v(out) | Zener akımı |
+|---|---|---|
+| 4 V | 3,28 V | ≈ 0 |
+| 6 V | 4,92 V | ≈ 0 |
+| 8 V | 5,15 V | 7,8 mA |
+| 12 V | 5,18 V | 25,8 mA |
+| 20 V | 5,21 V | 62,0 mA |
+
+Girişte yaklaşık 6,2 V'a kadar devre basit bir gerilim bölücüdür
+(v(out) = V1 · 1000 / 1220). Zener kırılmaya girince giriş 8 V'tan 20 V'a
+çıksa da çıkış yalnızca 54 mV değişir. Fazla akım zener üzerinden toprağa
+akar. **Akımlar** görünümünde i(d1) negatiftir, çünkü akım katottan anoda
+(ters yönde) akar.
+
+Zener diyot seçiliyken Özellikler panelinde **Zener gerilimi BV** ve
+**Kırılma akımı IBV** alanları vardır: diyot −BV geriliminde IBV kadar ters
+akım geçirir (varsayılan 5,1 V'ta 1 mA). Sıradan diyot ve LED'lerde de
+**BV** verilebilir (0 = kırılma yok).
+
+**Sorular:**
+
+1. V1 = 20 V iken zenerde ne kadar güç harcanır (P = V · I)? 0,5 W'lık bir
+   zener yeterli mi?
+2. Taramayı V1 = 12 V'ta düşünün. R2'yi `100` yapın ve Ⓥ ile çalıştırın.
+   Çıkış neden 3,75 V'a düştü? İpucu: R1 üzerinden en fazla ne kadar akım
+   gelebilir, 5,1 V'ta 100 Ω'luk yük ne kadar ister?
+3. D1'in **BV** değerini `3.3` yapın ve taramayı yeniden çalıştırın.
+   Regülasyon hangi giriş geriliminde başlıyor?
+
+Konsoldan aynı işler:
+
+```
+document.load_example {"name": "zener_regulator"}
+schematic.set_value {"ref": "R2", "value": "100"}
+sim.run_op {}
+```
+
+SPICE dosyalarındaki `.model dz D(IS=1e-14 BV=5.1 IBV=1m)` satırı okunur;
+BV'si olan diyotlar şemaya zener sembolüyle aktarılır.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -591,8 +654,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   seçicisi henüz yok); tarayıcıda ise indirme / dosya seçme kullanılır.
 * Tarayıcı sürümünde MCP sunucusu (yapay zekâ ajanları) çalışmaz.
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.
-* Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI ve EG parametrelerini
-  destekler; ters kırılma gerilimi (BV, zener diyotlar) henüz yok.
+* Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
+  parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
+  ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok. Transistörler
+  (BJT, MOSFET) henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
@@ -620,5 +685,7 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Jonksiyon kapasitesi | junction capacitance (`cjo`, `vj`, `m`, `fc`) |
 | Geçiş süresi | transit time (`tt`) |
 | Ters toparlanma | reverse recovery |
+| Zener diyot | zener (`kind`: `zener`) |
+| Kırılma gerilimi / akımı | breakdown voltage / current (`bv`, `ibv`) |
 | Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |
