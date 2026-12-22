@@ -653,6 +653,63 @@ impl Schematic {
         Ok(removed)
     }
 
+    /// Names the net of the wire between `a` and `b` (`None` gives it back
+    /// an automatic name). The net's other wires lose their labels, so the
+    /// net is called exactly this. Returns the net's name.
+    pub fn label_wire(&mut self, a: &PinRef, b: &PinRef, net: Option<String>) -> Result<String> {
+        if let Some(n) = &net
+            && (!valid_ident(n) || n == "0" || n.eq_ignore_ascii_case("gnd"))
+        {
+            return Err(DocError::Invalid(format!(
+                "net label {n:?} must be 1-32 ASCII letters/digits/_ (and not 0 or gnd)"
+            )));
+        }
+        let wire = |k: &Connection| (k.a == *a && k.b == *b) || (k.a == *b && k.b == *a);
+        if !self.connections.iter().any(wire) {
+            return Err(DocError::NotFound(format!("connection {a} - {b}")));
+        }
+        let nets = self.nets();
+        let members: Vec<PinRef> = nets
+            .iter()
+            .find(|n| n.pins.contains(a))
+            .map(|n| {
+                if n.name == "0" {
+                    Err(DocError::Invalid(
+                        "the ground net is always called 0".into(),
+                    ))
+                } else {
+                    Ok(n.pins.clone())
+                }
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(n) = &net
+            && nets
+                .iter()
+                .any(|o| o.name.eq_ignore_ascii_case(n) && !o.pins.contains(a))
+        {
+            return Err(DocError::Invalid(format!(
+                "net name {n} is already used by another net"
+            )));
+        }
+        let mut named = false;
+        for k in &mut self.connections {
+            if members.contains(&k.a) {
+                k.net = None;
+            }
+            if !named && ((k.a == *a && k.b == *b) || (k.a == *b && k.b == *a)) {
+                k.net.clone_from(&net);
+                named = true;
+            }
+        }
+        Ok(self
+            .nets()
+            .into_iter()
+            .find(|n| n.pins.contains(a))
+            .map(|n| n.name)
+            .unwrap_or_default())
+    }
+
     fn check_pin(&self, p: &PinRef) -> Result<()> {
         let c = self
             .components

@@ -1767,6 +1767,58 @@ impl CircuitCraftApp {
                     "inspector.wire",
                     &[("a", &a.to_string()), ("b", &b.to_string())],
                 ));
+                // The net's name, editable (behavioural sources read nets
+                // by name).
+                let key = format!("{a} {b}");
+                if self.edit.for_ref != key || self.edit.revision != self.session.revision {
+                    let name = self
+                        .session
+                        .doc
+                        .schematic
+                        .nets()
+                        .into_iter()
+                        .find(|n| n.pins.contains(&a))
+                        .map(|n| n.name)
+                        .unwrap_or_default();
+                    self.edit = EditBuffer {
+                        for_ref: key,
+                        revision: self.session.revision,
+                        value: name,
+                        params: Default::default(),
+                    };
+                }
+                let label = self.t("inspector.net_name");
+                let help = self.t("inspector.net_name_help");
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    let resp = ui
+                        .add(egui::TextEdit::singleline(&mut self.edit.value).desired_width(110.0))
+                        .on_hover_text(help);
+                    if resp.lost_focus() {
+                        let text = self.edit.value.trim().to_owned();
+                        let current = self
+                            .session
+                            .doc
+                            .schematic
+                            .nets()
+                            .into_iter()
+                            .find(|n| n.pins.contains(&a))
+                            .map(|n| n.name)
+                            .unwrap_or_default();
+                        if text != current {
+                            let net = if text.is_empty() {
+                                Value::Null
+                            } else {
+                                json!(text)
+                            };
+                            self.exec(
+                                "schematic.label_wire",
+                                json!({ "a": a.to_string(), "b": b.to_string(), "net": net }),
+                            );
+                            self.edit.revision = u64::MAX;
+                        }
+                    }
+                });
                 if ui.button(self.t("inspector.delete_wire")).clicked() {
                     self.delete_selection();
                 }

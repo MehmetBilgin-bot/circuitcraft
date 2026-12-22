@@ -676,11 +676,11 @@ pub fn build(name: &str) -> Result<Document> {
                     (24.0, 4.0),
                     0,
                 )?
-                .part(K::Resistor, "RL", Some("10k"), None, (32.0, 4.0), 0)?
+                .part(K::Resistor, "RL", Some("10k"), None, (36.0, 4.0), 0)?
                 .part(K::Ground, "GND1", None, None, (4.0, 9.0), 0)?
                 .part(K::Ground, "GND2", None, None, (16.0, 9.0), 0)?
                 .part(K::Ground, "GND3", None, None, (24.0, 9.0), 0)?
-                .part(K::Ground, "GND4", None, None, (32.0, 9.0), 0)?
+                .part(K::Ground, "GND4", None, None, (36.0, 9.0), 0)?
                 .wire("V1.1", "R1.1", Some("in"))?
                 .wire("R1.2", "C1.1", Some("f"))?
                 .wire("B1.1", "RL.1", Some("out"))?

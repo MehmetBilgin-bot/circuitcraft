@@ -1308,7 +1308,8 @@ fn soft_limiter_example_matches_the_guide() {
         let res = reg.call(s, &cmd, &params).unwrap();
         let t = floats(&res["time"]);
         let peak = |sig: &str| {
-            let v = floats(&res["signals"][sig]);
+            // 0 when the net is not called `sig` (renamed).
+            let v = res["signals"].get(sig).map(floats).unwrap_or_default();
             t.iter()
                 .zip(&v)
                 .filter(|(t, _)| **t >= 2e-3)
@@ -1354,6 +1355,33 @@ fn soft_limiter_example_matches_the_guide() {
         err.contains("v(nope) reads a net that no part is connected to"),
         "{err}"
     );
+    // Question: rename the net f to filt; the formula follows the name.
+    let label = |s: &mut Session, net: Value| {
+        reg.call(
+            s,
+            "schematic.label_wire",
+            &json!({ "a": "R1.2", "b": "C1.1", "net": net }),
+        )
+    };
+    assert_eq!(label(&mut s, json!("filt")).unwrap()["net"], "filt");
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "B1", "value": "2*tanh(3*v(filt))" }),
+    )
+    .unwrap();
+    assert!((peaks(&mut s).1 - o).abs() < 1e-12);
+    for bad in [json!("out"), json!("0"), json!("gnd"), json!("a b")] {
+        assert!(label(&mut s, bad.clone()).is_err(), "{bad}");
+    }
+    // null gives the net an automatic name again.
+    assert!(
+        label(&mut s, Value::Null).unwrap()["net"]
+            .as_str()
+            .unwrap()
+            .starts_with('N')
+    );
+    assert_eq!(label(&mut s, json!("f")).unwrap()["net"], "f");
     // The export is a B card; importing it gives the part back.
     reg.call(
         &mut s,

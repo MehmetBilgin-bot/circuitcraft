@@ -270,6 +270,23 @@ pub fn specs() -> Vec<CommandSpec> {
             handler: disconnect,
         },
         CommandSpec {
+            id: "schematic.label_wire",
+            category: "schematic",
+            summary: "Name the net of the wire between two pins (\"R1.2\" and \"C1.1\"), e.g. so a behavioural source can read v(name); null gives it back an automatic name.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["a", "b", "net"],
+                "properties": {
+                    "a": { "type": "string", "maxLength": 64 },
+                    "b": { "type": "string", "maxLength": 64 },
+                    "net": { "type": ["string", "null"], "maxLength": 32 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "net": { "type": "string" } } }),
+            handler: label_wire,
+        },
+        CommandSpec {
             id: "schematic.define_subcircuit",
             category: "schematic",
             summary: "Store a SPICE .subckt definition (with the .subckt/.model cards it needs, e.g. a vendor macro model) in the document, so subcircuit blocks can use it; pins = its ports.",
@@ -438,6 +455,13 @@ fn disconnect(s: &mut Session, p: &Value) -> Result<Value> {
     let (a, b) = (pin(p, "a")?, pin(p, "b")?);
     let removed = s.doc.schematic.disconnect(&a, &b)?;
     Ok(json!({ "removed": removed }))
+}
+
+fn label_wire(s: &mut Session, p: &Value) -> Result<Value> {
+    let (a, b) = (pin(p, "a")?, pin(p, "b")?);
+    let net = p.get("net").and_then(Value::as_str).map(str::to_owned);
+    let name = s.doc.schematic.label_wire(&a, &b, net)?;
+    Ok(json!({ "net": name }))
 }
 
 fn pin(p: &Value, key: &str) -> Result<PinRef> {

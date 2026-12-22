@@ -228,6 +228,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Op-amp bant genişliği | AC tarama, 10 Hz … 10 MHz | Bode sekmesi |
 | Parametreli RC alçak geçiren bloklar | AC tarama, 10 Hz … 1 MHz | Bode sekmesi |
 | AM modülatörü | Geçici durum, 2 ms | Osiloskop |
+| Yumuşak sınırlayıcı | Geçici durum, 3 ms | Osiloskop |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -911,9 +912,61 @@ sim.run_tran {"tstop": 0.002, "tstep": 1e-6}
   biçimdedir. F ve H'de düğüm çiftleri yerine kaynak adları yazılır:
   `H1 o 0 POLY(1) Vsense 0 100`.
 * AC analizinde B kaynağı çalışma noktasındaki eğimiyle doğrusallaştırılır.
-* B ve POLY kaynakları şimdilik bir alt devre bloğunun model metninde
-  kullanılabilir. En üst düzeyde B kaynağı olan bir SPICE dosyası henüz
-  şemaya aktarılamaz.
+* B kaynağını şemaya doğrudan da koyabilirsiniz (aşağıda). SPICE
+  dosyasındaki B, POLY, F ve H kaynakları içe aktarılınca bu parçaya
+  dönüşür.
+
+#### Şemada davranışsal kaynak parçası
+
+Parça kütüphanesinin **Bağımlı kaynaklar** bölümünde iki parça vardır:
+**Davranışsal gerilim kaynağı (B, ifade)** ve **Davranışsal akım kaynağı
+(B, ifade)**. Değerleri bir ifadedir. Parçayı seçince Özellikler
+panelindeki **İfade** kutusuna formülü yazarsınız.
+
+**Dosya → Örnekler → Yumuşak sınırlayıcı** devresini açın. R1 ve C1,
+1 kHz'lik sinüsü süzer (kablo adı `f`). B1'in ifadesi `2*tanh(3*v(f))`
+olduğu için çıkış ±2 V'u geçemez, köşeleri yuvarlatılmış bir kareye
+benzer.
+
+![Davranışsal kaynak parçası ve İfade kutusu](../screenshots/desktop-tr-bsource.png)
+
+![Sınırlayıcının girişi ve çıkışı](../screenshots/desktop-tr-bsource-scope.png)
+
+**Beklenen sonuç** (2 ms'den sonra, sinyal oturunca):
+
+| | Tepe değeri |
+|---|---|
+| v(f) | ≈ 0,847 V (1 / √(1 + (2π · 1 kHz · 1 kΩ · 100 nF)²)) |
+| v(out) | ≈ 1,975 V (2 · tanh(3 · 0,847)) |
+
+**Sorular:**
+
+1. İfadeyi `1.5*tanh(v(f))` yapın. Tepe değeri ≈ 1,035 V olur. Neden
+   artık sinüse çok daha yakın?
+2. İfadeye bir yazım hatası yapın, örneğin `2*tanh(3*v(f)`. Değer kabul
+   edilmez ve Çıktı panelinde parantezin kapanmadığı yazar.
+3. `2*v(yok)` yazın ve simülasyonu çalıştırın. Hata, `yok` adlı kabloya
+   hiçbir parçanın bağlı olmadığını söyler.
+
+İpuçları:
+
+* İfadede kullanacağınız kablolara bir ad verin: kabloya tıklayın ve
+  Özellikler panelindeki **Düğüm adı** kutusuna yazın. Adsız kabloların
+  otomatik adları (N1, N2 …) devre değişince değişebilir.
+* Bir kablonun adı ancak en az iki pin arasında bir kablo varken vardır.
+  Yalnızca ölçülen bir kaynak ucunu (örneğin tek başına duran bir DC
+  kaynağı) bir yük direncine bağlayın.
+* Akım kaynağında akım 1. pinden kaynağın içinden 2. pine akar.
+
+Konsoldan aynı işler:
+
+```
+document.load_example {"name": "soft_limiter"}
+schematic.set_value {"ref": "B1", "value": "1.5*tanh(v(f))"}
+sim.run_tran {"tstop": 0.003, "tstep": 2e-6}
+schematic.add_component {"kind": "behavioural_current", "value": "1m*v(out)"}
+schematic.label_wire {"a": "R1.2", "b": "C1.1", "net": "filt"}
+```
 
 ## 8. Fareyle devre kurmak
 
@@ -1027,8 +1080,8 @@ Konsoldan:
 document.export_spice {}
 ```
 
-Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G (F ve H yalnızca
-netlist simülasyonunda), kondansatör ve bobinde `IC=...`, `.ic v(düğüm)=...`,
+Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G, F ve H (F ve H
+şemada davranışsal kaynak olarak açılır), kondansatör ve bobinde `IC=...`, `.ic v(düğüm)=...`,
 `.tran ... uic` ve `.options reltol=...`. Q (`.model NPN` / `PNP`) ve M
 (`.model NMOS` / `PMOS`, seviye 1) transistörleri, `.subckt` / `.ends`
 alt devreleri ve `X` kartları (Alıştırma 13), `.param`, `PARAMS:` ve
@@ -1072,9 +1125,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   henüz yok.
 * Bir `.subckt` içinde başka bir `.subckt` tanımı ve `.include` / `.lib`
   henüz yok. Bunları kullanan üretici modelleri henüz yüklenemez; hata
-  mesajı desteklenmeyen kartı söyler. B ve POLY kaynakları için şemada
-  ayrı bir parça henüz yok (bir alt devre bloğunun içinde çalışırlar).
-  Parametre taraması (`.step`) ve alt devre bloklarını ayrı bir şema
+  mesajı desteklenmeyen kartı söyler. Bir kabloya tek bir pinle ad
+  vermek (etiket ve güç sembolleri) henüz yok. Parametre taraması (`.step`) ve alt devre bloklarını ayrı bir şema
   sayfası olarak açmak da henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
