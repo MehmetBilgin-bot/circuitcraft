@@ -31,7 +31,7 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 21] = [
+pub const PARTS: [Part; 23] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -136,6 +136,20 @@ pub const PARTS: [Part; 21] = [
         kind: "pmos",
         icon: Icon::Pmos,
         keywords: "m pmos mosfet fet p-channel transistor switch cmos",
+    },
+    Part {
+        id: "nmos4",
+        category: "semiconductors",
+        kind: "nmos4",
+        icon: Icon::Nmos,
+        keywords: "m nmos4 mosfet fet n-channel bulk body substrate 4 terminal ic",
+    },
+    Part {
+        id: "pmos4",
+        category: "semiconductors",
+        kind: "pmos4",
+        icon: Icon::Pmos,
+        keywords: "m pmos4 mosfet fet p-channel bulk body substrate 4 terminal ic",
     },
     Part {
         id: "opamp",

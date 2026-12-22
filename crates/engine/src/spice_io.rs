@@ -406,12 +406,11 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                 Polarity::Npn => (ComponentKind::Npn, None, None),
                 Polarity::Pnp => (ComponentKind::Pnp, None, None),
             },
-            ElementKind::Mosfet { bulk, .. } if *bulk != e.nodes.1 => {
-                return Err(EngineError::Unsupported(format!(
-                    "a MOSFET whose bulk is not tied to its source in the schematic ({})",
-                    e.name
-                )));
-            }
+            // A bulk of its own needs the four-pin part.
+            ElementKind::Mosfet { model, bulk, .. } if *bulk != e.nodes.1 => match model.channel {
+                Channel::N => (ComponentKind::Nmos4, None, None),
+                Channel::P => (ComponentKind::Pmos4, None, None),
+            },
             ElementKind::Mosfet { model, .. } => match model.channel {
                 Channel::N => (ComponentKind::Nmos, None, None),
                 Channel::P => (ComponentKind::Pmos, None, None),
@@ -517,6 +516,9 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
         }
         let mut terminals = match e.kind {
             ElementKind::Bjt { base, .. } => vec![("C", e.nodes.0), ("B", base), ("E", e.nodes.1)],
+            ElementKind::Mosfet { gate, bulk, .. } if bulk != e.nodes.1 => {
+                vec![("D", e.nodes.0), ("G", gate), ("S", e.nodes.1), ("B", bulk)]
+            }
             ElementKind::Mosfet { gate, .. } => {
                 vec![("D", e.nodes.0), ("G", gate), ("S", e.nodes.1)]
             }

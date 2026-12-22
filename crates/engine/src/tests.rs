@@ -696,6 +696,7 @@ fn examples_match_ngspice_goldens() {
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
         ("am_modulator", Some("behav_am_parts"), "time"),
         ("soft_limiter", Some("behav_limiter_parts"), "time"),
+        ("mos_body_effect", Some("mos_body_parts"), "sweep"),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -1790,15 +1791,11 @@ fn spice_import_reproduces_every_golden_netlist() {
         } else {
             reg.call(&mut s, "document.import_spice", &json!({ "netlist": text }))
         };
-        if stem == "mos_transfer_dc" {
-            // MOSFET parts tie the bulk to the source.
-            let err = out.unwrap_err();
-            assert_eq!(err.code(), "unsupported", "{stem}");
-            let text = err.to_string();
-            assert_eq!(text.matches("not yet supported").count(), 1, "{text}");
-            continue;
-        }
         let out = out.unwrap_or_else(|e| panic!("{stem}: {e}"));
+        if stem == "mos_transfer_dc" {
+            // A bulk of its own gives the four-pin part.
+            assert_eq!(s.doc.schematic.components["M1"].kind.as_str(), "nmos4");
+        }
         let cmd = out["suggested_analysis"]["command"]
             .as_str()
             .unwrap()
@@ -2026,6 +2023,67 @@ fn imported_part_values_read_like_an_engineer_writes_them() {
         assert_eq!(cc_math::units::parse_si(&part_value(x)).unwrap(), x);
         x *= 7.3;
     }
+}
+
+/// Guide exercise 18: the body effect (ngspice 42 at VG = 3 V: v(s1) =
+/// 1.644780 V with the bulk on the source, v(s2) = 1.433192 V with it on
+/// ground).
+#[test]
+fn mos_body_effect_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "mos_body_effect" }),
+        )
+        .unwrap();
+    assert_eq!(s.doc.schematic.components["M2"].kind.as_str(), "nmos4");
+    let dc = reg
+        .call(&mut s, "sim.run_dc", &out["suggested_analysis"]["params"])
+        .unwrap();
+    let sweep = floats(&dc["sweep"]);
+    let at = sweep.iter().position(|v| (v - 3.0).abs() < 1e-9).unwrap();
+    let v = |n: &str| floats(&dc["signals"][n])[at];
+    assert!((v("v(s1)") - 1.644780).abs() < 1e-5, "{}", v("v(s1)"));
+    assert!((v("v(s2)") - 1.433192).abs() < 1e-5, "{}", v("v(s2)"));
+    // The bulk pin is written as the fourth node.
+    let net = reg
+        .call(&mut s, "document.export_spice", &json!({}))
+        .unwrap();
+    let text = net["netlist"].as_str().unwrap();
+    assert!(text.contains("\nm2 dd2 g s2 0 "), "{text}");
+    // Question 2: the bulk moved to the source gives M1's answer.
+    reg.call(
+        &mut s,
+        "schematic.disconnect",
+        &json!({ "a": "M2.B", "b": "GND4.1" }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.connect",
+        &json!({ "a": "M2.B", "b": "M2.S" }),
+    )
+    .unwrap();
+    let dc = reg
+        .call(&mut s, "sim.run_dc", &out["suggested_analysis"]["params"])
+        .unwrap();
+    let s2 = floats(&dc["signals"]["v(s2)"])[at];
+    assert!((s2 - 1.644780).abs() < 1e-5, "{s2}");
+    // An unwired bulk is a design error, not a guess.
+    reg.call(
+        &mut s,
+        "schematic.disconnect",
+        &json!({ "a": "M2.B", "b": "M2.S" }),
+    )
+    .unwrap();
+    let err = reg
+        .call(&mut s, "sim.run_op", &json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("M2.B"), "{err}");
 }
 
 /// The guide's parameter-sweep exercise: the RC low-pass step response

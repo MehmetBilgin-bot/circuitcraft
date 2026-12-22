@@ -33,6 +33,11 @@ pub enum ComponentKind {
     Nmos,
     /// p-channel enhancement MOSFET, pins as for [`ComponentKind::Nmos`].
     Pmos,
+    /// n-channel MOSFET with its bulk as a fourth pin (`B`), as in an
+    /// integrated circuit where the body is not tied to the source.
+    Nmos4,
+    /// p-channel MOSFET with a bulk pin, pins as for [`ComponentKind::Nmos4`].
+    Pmos4,
     /// Operational amplifier (single-pole-free macro model: a VCVS with
     /// open-loop `gain` from the output to ground). Pins: `1` = non-inverting
     /// input, `2` = inverting input, `3` = output.
@@ -58,7 +63,7 @@ pub enum ComponentKind {
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 19] = [
+    pub const ALL: [ComponentKind; 21] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -72,6 +77,8 @@ impl ComponentKind {
         Self::Pnp,
         Self::Nmos,
         Self::Pmos,
+        Self::Nmos4,
+        Self::Pmos4,
         Self::OpAmp,
         Self::Vcvs,
         Self::Vccs,
@@ -95,6 +102,8 @@ impl ComponentKind {
             Self::Pnp => "pnp",
             Self::Nmos => "nmos",
             Self::Pmos => "pmos",
+            Self::Nmos4 => "nmos4",
+            Self::Pmos4 => "pmos4",
             Self::OpAmp => "opamp",
             Self::Vcvs => "vcvs",
             Self::Vccs => "vccs",
@@ -121,7 +130,7 @@ impl ComponentKind {
             Self::Led => "LED",
             Self::Zener => "D",
             Self::Npn | Self::Pnp => "Q",
-            Self::Nmos | Self::Pmos => "M",
+            Self::Nmos | Self::Pmos | Self::Nmos4 | Self::Pmos4 => "M",
             Self::OpAmp => "U",
             Self::Vcvs => "E",
             Self::Vccs => "G",
@@ -140,6 +149,7 @@ impl ComponentKind {
             Self::OpAmp => &["1", "2", "3"],
             Self::Npn | Self::Pnp => &["C", "B", "E"],
             Self::Nmos | Self::Pmos => &["D", "G", "S"],
+            Self::Nmos4 | Self::Pmos4 => &["D", "G", "S", "B"],
             Self::Vcvs | Self::Vccs => &["1", "2", "3", "4"],
             _ => &["1", "2"],
         }
@@ -157,6 +167,16 @@ impl ComponentKind {
                 | Self::BehaviouralVoltage
                 | Self::BehaviouralCurrent
         )
+    }
+
+    /// MOSFET parts, with or without a bulk pin.
+    pub fn is_mosfet(self) -> bool {
+        matches!(self, Self::Nmos | Self::Pmos | Self::Nmos4 | Self::Pmos4)
+    }
+
+    /// p-channel MOSFET parts.
+    pub fn is_p_channel(self) -> bool {
+        matches!(self, Self::Pmos | Self::Pmos4)
     }
 
     /// Whether the value is an expression (behavioural sources).
@@ -197,7 +217,7 @@ impl ComponentKind {
             // Level-1 parameters with their SPICE names, then the channel
             // width and length (m). A `0` `kp` is derived from `u0` and
             // `tox`; a `0` `tox` means no gate-oxide capacitance.
-            Self::Nmos | Self::Pmos => &[
+            Self::Nmos | Self::Pmos | Self::Nmos4 | Self::Pmos4 => &[
                 "vto", "kp", "lambda", "gamma", "phi", "tox", "cgso", "cgdo", "cgbo", "rd", "rs",
                 "cbd", "cbs", "is", "pb", "cj", "mj", "fc", "u0", "ld", "w", "l", "ad", "as",
             ],

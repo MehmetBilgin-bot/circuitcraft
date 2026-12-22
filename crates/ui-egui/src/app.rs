@@ -280,9 +280,7 @@ fn essential_params(kind: cc_doc::ComponentKind) -> Option<&'static [&'static st
         cc_doc::ComponentKind::Npn | cc_doc::ComponentKind::Pnp => {
             Some(&["is", "bf", "vaf", "ikf", "br", "rb", "cje", "cjc", "tf"])
         }
-        cc_doc::ComponentKind::Nmos | cc_doc::ComponentKind::Pmos => {
-            Some(&["vto", "kp", "lambda", "gamma", "tox", "w", "l"])
-        }
+        k if k.is_mosfet() => Some(&["vto", "kp", "lambda", "gamma", "tox", "w", "l"]),
         _ => None,
     }
 }
@@ -301,9 +299,18 @@ fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16, kind: cc_doc::Compo
             | cc_doc::ComponentKind::Pnp
             | cc_doc::ComponentKind::Nmos
             | cc_doc::ComponentKind::Pmos
+            | cc_doc::ComponentKind::Nmos4
+            | cc_doc::ComponentKind::Pmos4
     ) {
-        // Right of the envelope circle; turned, above the base lead.
-        let dy = if rotation == 0 { 0.0 } else { -2.4 };
+        // Right of the envelope circle; turned, above the base lead; with
+        // a bulk pin, above the bulk lead.
+        let dy = if rotation != 0 {
+            -2.4
+        } else if kind.pins().contains(&"B") && kind.is_mosfet() {
+            -1.4
+        } else {
+            0.0
+        };
         return view.to_screen(cx + 2.6, cy + dy);
     }
     if rotation.is_multiple_of(180) {
@@ -912,8 +919,8 @@ impl CircuitCraftApp {
                     "zener" => Icon::Zener,
                     "npn" => Icon::Npn,
                     "pnp" => Icon::Pnp,
-                    "nmos" => Icon::Nmos,
-                    "pmos" => Icon::Pmos,
+                    "nmos" | "nmos4" => Icon::Nmos,
+                    "pmos" | "pmos4" => Icon::Pmos,
                     "opamp" => Icon::OpAmp,
                     "vcvs" | "vccs" | "behavioural_voltage" | "behavioural_current" => {
                         Icon::Controlled
@@ -2087,10 +2094,9 @@ impl CircuitCraftApp {
                             // A zener always breaks down: no "0 = none".
                             (cc_doc::ComponentKind::Zener, "bv") => "field.bv_zener".to_owned(),
                             // MOSFET: source resistance, bulk junctions.
-                            (
-                                cc_doc::ComponentKind::Nmos | cc_doc::ComponentKind::Pmos,
-                                "rs" | "is" | "fc",
-                            ) => format!("field.{name}_mos"),
+                            (k, "rs" | "is" | "fc") if k.is_mosfet() => {
+                                format!("field.{name}_mos")
+                            }
                             _ => format!("field.{name}"),
                         };
                         ui.label(self.t(&label));
