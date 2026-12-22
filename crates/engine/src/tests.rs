@@ -1971,16 +1971,20 @@ fn opening_a_deck_reads_includes_only_from_its_folder() {
     assert!((vb - 4.0 / 3.0).abs() < 1e-9, "{vb}");
     // Nothing outside the deck's folder, by `..`, absolute path or link.
     let outside = top.join("outside.inc");
-    let mut refused = vec![
+    #[cfg(unix)]
+    let linked = {
+        std::os::unix::fs::symlink(&outside, dir.join("link.inc")).unwrap();
+        Some(".include link.inc\n".to_owned())
+    };
+    #[cfg(not(unix))]
+    let linked: Option<String> = None;
+    let refused = [
         ".include ../outside.inc\n".to_owned(),
         format!(".include \"{}\"\n", outside.display()),
         ".include models\n".to_owned(),
-    ];
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&outside, dir.join("link.inc")).unwrap();
-        refused.push(".include link.inc\n".to_owned());
-    }
+    ]
+    .into_iter()
+    .chain(linked);
     for body in refused {
         std::fs::create_dir_all(dir.join("models")).unwrap();
         let path = deck(&dir, &format!("R1 a b 1k\n{body}"));
