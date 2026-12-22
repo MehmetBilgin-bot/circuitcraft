@@ -1,4 +1,3 @@
-* Corners for regulator.cir (a made-up teaching part, not a vendor model)
 .lib typ
 .param rload=1k
 .include zener.inc

@@ -968,6 +968,90 @@ schematic.add_component {"kind": "behavioural_current", "value": "1m*v(out)"}
 schematic.label_wire {"a": "R1.2", "b": "C1.1", "net": "filt"}
 ```
 
+### Alıştırma 16: Model dosyaları ve köşe kütüphanesi (.include, .lib)
+
+Üreticiler parça modellerini ayrı dosyalarda verir. Bir devre dosyası bu
+dosyaları `.include dosya` ile tamamen, `.lib dosya bölüm` ile de bir
+**bölümünü** okur. Bölümler genellikle köşeleri (corner) ayırır: tipik
+değerler, en kötü durum, ağır yük gibi. Bu alıştırma, bir zener
+regülatörünü iki köşede çalıştırır.
+
+Bir klasör açın (örneğin `regulator`) ve içine bir `models` klasörü
+koyun. Üç dosya yazın. Hepsi depoda `examples/spice/zener_corners`
+klasöründe de var.
+
+`regulator.cir`:
+
+```
+Zener regulator with corner models
+V1 in 0 12
+R1 in out 470
+.lib models/corners.lib typ
+D1 0 out dz5v1
+RL out 0 {rload}
+.op
+.end
+```
+
+`models/corners.lib`:
+
+```
+.lib typ
+.param rload=1k
+.include zener.inc
+.endl typ
+.lib heavy
+.param rload=220
+.include zener.inc
+.endl heavy
+```
+
+`models/zener.inc`:
+
+```
+.model dz5v1 D(IS=1e-14 RS=5 BV=5.1 IBV=1m)
+```
+
+**Dosya → Aç…** kutusuna `regulator.cir` dosyasının yolunu yazın. Parçalar
+şemaya yerleşir ve çalışma noktası hesaplanır.
+
+![Aç kutusu](../screenshots/desktop-tr-include-open.png)
+
+![Model dosyasından okunan zener regülatörü](../screenshots/desktop-tr-include.png)
+
+**Beklenen sonuç:**
+
+| Köşe | RL | v(out) |
+|---|---|---|
+| `typ` | 1 kΩ | ≈ 5,204 V (zener regüle ediyor) |
+| `heavy` | 220 Ω | ≈ 3,826 V (12 V · 220 / 690: zener iletimde değil) |
+
+**Sorular:**
+
+1. `regulator.cir` içinde `typ` yerine `heavy` yazıp dosyayı yeniden açın.
+   Çıkış neden 5,1 V'un altına düştü? R1 üzerinden ne kadar akım
+   geçebilir, yük ne kadar istiyor?
+2. Bölüm adını `worst` yapın. Hata, `models/corners.lib` dosyasında
+   `worst` adlı bölüm olmadığını ve bunun 4. satırdaki kart olduğunu
+   söyler.
+3. `zener.inc` dosyasındaki BV değerini 4.7 yapın. Hangi köşe değişir?
+
+İpuçları:
+
+* Yollar, kartın yazıldığı dosyanın klasörüne göredir: `corners.lib`
+  içindeki `zener.inc`, `models` klasöründe aranır. Boşluk içeren yolları
+  tırnak içine alın: `.include "my models/op.lib"`.
+* Güvenlik için yalnızca açılan dosyanın klasöründeki ve alt
+  klasörlerindeki dosyalar okunur; `../` ile ya da kısayol (link) ile
+  dışarı çıkan yollar reddedilir.
+* Dosyada tanımlı modeller ve alt devreler içe aktarılan tasarıma
+  kopyalanır. Tasarımı `.json` olarak kaydedince model dosyaları artık
+  gerekmez. Büyük bir üretici kütüphanesinden yalnızca devrenin kullandığı
+  alt devreler ve modeller saklanır.
+* Kopyalanıp yapıştırılan netlistte (Aç kutusu dışında) ve tarayıcı
+  sürümünde `.include` / `.lib` okunamaz; dosyanın metnini kartın yerine
+  yapıştırın.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1086,7 +1170,9 @@ Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G, F ve H (F ve H
 (`.model NMOS` / `PMOS`, seviye 1) transistörleri, `.subckt` / `.ends`
 alt devreleri ve `X` kartları (Alıştırma 13), `.param`, `PARAMS:` ve
 `{ifade}` değerleri (Alıştırma 14), B kaynakları, `VALUE=` ve `POLY(n)`
-kaynakları ile `.func` (Alıştırma 15) da okunur.
+kaynakları ile `.func` (Alıştırma 15) da okunur. Dosyadan açılan bir
+netlistte `.include` ve `.lib dosya bölüm` kartları da okunur
+(Alıştırma 16).
 
 ### Zaman adımı ve doğruluk
 
@@ -1123,9 +1209,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   kapasitesi (CJSW) ve NSUB'dan hesaplanan parametreler henüz yok. Şemadaki
   NMOS/PMOS parçalarında gövde ucu kaynağa bağlıdır; ayrı gövde ucu
   henüz yok.
-* Bir `.subckt` içinde başka bir `.subckt` tanımı ve `.include` / `.lib`
-  henüz yok. Bunları kullanan üretici modelleri henüz yüklenemez; hata
-  mesajı desteklenmeyen kartı söyler. Bir kabloya tek bir pinle ad
+* Bir `.subckt` içinde başka bir `.subckt` tanımı henüz yok; bunu
+  kullanan üretici modelleri henüz yüklenemez, hata mesajı desteklenmeyen
+  kartı söyler. `.include` / `.lib` yalnızca dosyadan açılan netlistlerde
+  çalışır (Alıştırma 16). Bir kabloya tek bir pinle ad
   vermek (etiket ve güç sembolleri) henüz yok. Parametre taraması (`.step`) ve alt devre bloklarını ayrı bir şema
   sayfası olarak açmak da henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.

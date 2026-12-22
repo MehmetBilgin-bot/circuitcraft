@@ -102,9 +102,14 @@ else here.
   on wires (`schematic.label_wire`); decks with top-level B, POLY and F/H
   sources import; soft limiter example.
 
+## Done (round 25)
+* `.include` / `.lib` sections in decks opened from a file, limited to
+  the deck's folder (D31); blocks keep only the definitions they use;
+  exact SI prefixes and readable imported values; zener corner deck
+  (exercise 16).
+
 ## Next, in priority order
 1. **Vendor model coverage.**
-   * `.include`/`.lib` limited to the sandboxed project folder.
    * `.step` parameter sweeps and parameters as DC sweep variables.
 2. **Semiconductor models.**
    * MOSFET level 3, a 4-terminal MOSFET part, then BSIM-class models.

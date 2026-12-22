@@ -1,6 +1,4 @@
 Zener regulator with corner models
-* Open this file with File > Open. The models come from models/corners.lib;
-* change "typ" to "heavy" below and open the file again for the other corner.
 V1 in 0 12
 R1 in out 470
 .lib models/corners.lib typ

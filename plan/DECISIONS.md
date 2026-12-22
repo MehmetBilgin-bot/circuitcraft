@@ -617,3 +617,35 @@ are reversible; anything that changes the product's goal goes to the owner.
   in exercise 15 and an engine test pin its numbers.
 * Reversal / next: single-pin net labels and power ports (would remove the
   load workaround), `.include`/`.lib` in the sandbox, `.step`.
+
+## D31. `.include` and `.lib`, limited to the deck's folder (round 25)
+* `.include path` / `.inc path` insert a whole file; `.lib path section`
+  inserts the lines between `.lib section` and `.endl`. Section names
+  ignore case, paths keep it and may be quoted. A relative path is
+  relative to the folder of the file whose card names it; a file inserted
+  whole leaves out its sections; `.end` inside an inserted file is
+  ignored. All observed on ngspice 42 as a black box.
+* spice-core reads no files: `include::expand` takes a `Source`, and
+  `netlist::parse_with` / `spice_io::import_with` pass one through. Parse
+  errors inside an inserted file read `netlist line N: models/x.lib line
+  M: ...`, N being the deck card that led there.
+* The engine's `FolderFiles` serves only files inside the folder of the
+  deck given to `document.open` (or below it), after following links:
+  `..`, absolute paths and links that leave it are refused. Pasted text
+  (`document.import_spice`, the browser, the model window) has no folder,
+  so `.include`/`.lib` there is "not yet supported" with a hint. Limits:
+  16 levels, 256 reads, 8 MiB in all.
+* What the files define is copied into the document (a saved `.json`
+  needs no model file). A block's definition keeps only its `.subckt`,
+  the definitions it instantiates, the `.model` cards they mention and
+  every `.param`/`.func` (`netlist::library_for`, by word, so it keeps
+  too much rather than too little).
+* SI prefixes are exact decimal shifts (`100n` is the double nearest
+  1e-7, not 100 × 1e-9), and imported part values are written `470`,
+  `4.7k`, `100n`, `1.5meg` when that reads back exactly.
+* Example deck `examples/spice/zener_corners` (exercise 16), pinned by an
+  engine test; golden `include_lib_op` (nested includes, a section that
+  includes a section of its own file).
+* Reversal / next: a project file listing extra model folders; `.step`;
+  single-pin net labels and power ports.
+

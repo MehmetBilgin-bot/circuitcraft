@@ -2074,7 +2074,7 @@ fn zener_corner_deck_matches_the_guide() {
         .unwrap_err()
         .to_string();
     assert!(
-        err.contains("netlist line 6: library models/corners.lib has no section worst"),
+        err.contains("netlist line 4: library models/corners.lib has no section worst"),
         "{err}"
     );
     std::fs::remove_dir_all(&dir).unwrap();

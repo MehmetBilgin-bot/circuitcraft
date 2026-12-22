@@ -2415,6 +2415,31 @@ mod tests {
     }
 
     #[test]
+    fn library_for_keeps_what_a_block_uses() {
+        let lib = ".param g=2\n.model dx D\n.model dy D\n\
+                   .subckt top a b\nX1 a m mid\nR1 m b {g}\n.ends\n\
+                   .subckt mid a b\nD1 a b dx\n.ends\n\
+                   .subckt other a\nD1 a 0 dy\n.ends\n";
+        let text = library_for(lib, "TOP").unwrap();
+        assert!(
+            text.contains(".param g=2") && text.contains(".model dx"),
+            "{text}"
+        );
+        assert!(
+            text.contains(".subckt top") && text.contains(".subckt mid"),
+            "{text}"
+        );
+        assert!(!text.contains("dy") && !text.contains("other"), "{text}");
+        // What is kept still defines the block.
+        let mut c = Circuit::new();
+        parse_library(&text)
+            .unwrap()
+            .instantiate("top", "x", &["p".into(), "q".into()], &[], &mut c)
+            .unwrap();
+        assert_eq!(c.elements().len(), 2);
+    }
+
+    #[test]
     fn rejects_hostile_netlists() {
         for bad in [
             "t\nR1 a\n",
