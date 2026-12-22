@@ -48,9 +48,15 @@ else here.
   and AC frequencies refactor with the first pivot order; about 5x faster on
   a 6 000-unknown transient.
 
+## Done (round 17)
+* Diode junction model (D23): series resistance RS, depletion capacitance
+  CJO/VJ/M/FC and transit time TT in `.op`/`.dc`/`.tran`/`.ac`, with the
+  VJ/CJO temperature law; a reverse-recovery example; four ngspice goldens.
+  The stop-time field now takes SI values (`150n`, `5m`).
+
 ## Next, in priority order
 1. **Semiconductor models.**
-   * Diode RS/CJO/TT/BV.
+   * Diode breakdown BV/IBV (zener).
    * BJT (Gummel-Poon level 1).
    * MOSFET level 1/3, then BSIM-class models.
    * Each needs ngspice goldens.

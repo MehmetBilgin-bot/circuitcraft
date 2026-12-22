@@ -29,7 +29,11 @@
   Output is `mag_db` and `phase_deg` per signal. `probe_signals
   {"analysis": "ac"}` summarises gain, peak and the -3 dB frequency.
 * Diodes: `{"kind": "diode", "params": {"is": 1e-14, "n": 1}}`; pin 1 is the
-  anode. Current sources push their current from pin 1 through the source
+  anode. Optional SPICE junction parameters: `rs` (Ω series resistance),
+  `cjo` (F), `vj` (V, default 1), `m` (default 0.5), `fc` (default 0.5) for
+  the depletion capacitance and `tt` (s) for stored charge (reverse
+  recovery). With `cjo` the junction temperature law also moves `vj`/`cjo`.
+  The series resistance uses a hidden internal node; results never list it. Current sources push their current from pin 1 through the source
   into the net on pin 2 (SPICE `I n+ n-`). Nonlinear circuits are solved with Newton-Raphson; if an analysis
   reports "no convergence", say so instead of guessing.
 * Signals are named `v(<net>)` and `i(<ref>)`, lower case. Label nets with the
@@ -40,7 +44,7 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: transistors, diode capacitance/series resistance, MCU co-simulation over MCP.
+* Not yet supported: transistors, diode breakdown (`BV`, zener), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 

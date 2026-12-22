@@ -26,7 +26,8 @@ tool.redo = Redo
 
 sim.title = Simulation
 sim.op = Operating point
-sim.tstop = Stop time (ms)
+sim.tstop = Stop time
+sim.tstop_hint = Transient length in seconds; SI prefixes work: 150n, 2.5u, 5m (milliseconds)
 sim.uic = UIC
 sim.uic_hint = Use initial conditions: skip the operating point and start capacitors and inductors from their initial value (SPICE uic).
 sim.temp = Temperature (°C)

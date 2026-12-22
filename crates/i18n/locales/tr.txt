@@ -27,7 +27,8 @@ tool.redo = Yinele
 
 sim.title = Simülasyon
 sim.op = Çalışma noktası
-sim.tstop = Bitiş zamanı (ms)
+sim.tstop = Bitiş zamanı
+sim.tstop_hint = Geçici durum süresi (saniye); SI önekleri kullanılabilir: 150n, 2.5u, 5m (milisaniye)
 sim.uic = UIC
 sim.uic_hint = Başlangıç koşullarını kullan: çalışma noktasını atla, kondansatör ve bobinleri başlangıç değerlerinden başlat (SPICE uic).
 sim.temp = Sıcaklık (°C)

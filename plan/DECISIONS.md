@@ -318,3 +318,34 @@ are reversible; anything that changes the product's goal goes to the owner.
   refactorisation costs about a quarter of a fresh one.
 * Reversal / next: a fully static pattern with precomputed update indices,
   or supernodal / BTF ordering, if larger circuits need more speed.
+
+## D23. Diode series resistance and junction charge (round 17)
+* Parameters follow the classic SPICE junction diode: `RS`, `CJO` (also
+  `CJ0`/`CJ`), `VJ` (`PB`), `M` (`MJ`), `FC`, `TT`, with the SPICE defaults
+  (0, 0, 1 V, 0.5, 0.5, 0), so existing designs are unchanged bit for bit.
+* `RS` is split off before every analysis (`Circuit::for_analysis`) into a
+  resistor `d1:rs` to an internal node `d1:a`. User names cannot contain
+  `:`, so these never collide, and results leave them out. New elements are
+  appended, so element indices (state, branch currents) stay stable.
+* Charge: depletion `Q = CJO·VJ/(1−M)·(1 − (1 − V/VJ)^(1−M))` below
+  `FC·VJ` and its quadratic extension above (continuous value and slope),
+  plus diffusion `TT·Id` (Nagel's SPICE2 thesis; Antognetti & Massobrio,
+  ch. 1). Transient uses the nonlinear-capacitor companion of the active
+  rule (backward Euler / trapezoidal) on the charge, and the junction
+  voltage of charge-storing diodes is under truncation-error step control.
+  AC stamps `gd + jωC(Vop)`. The op point starts with the charge of its
+  bias (no charging current); `uic` starts junctions at their terminals'
+  `.ic` values, like a capacitor without its own IC.
+* Temperature: `VJ(T) = VJ·T/Tnom − 3Vt·ln(T/Tnom) − Eg(Tnom)·T/Tnom + Eg(T)`
+  with the silicon gap fit `Eg(T) = 1.16 − 7.02e-4·T²/(T+1108)`, and
+  `CJO(T) = CJO·(1 + M·(4e-4·ΔT − ΔVJ/VJ))`. Moving `tnom` (SPICE import)
+  is exact for IS and VJ and first-order for CJO, whose law is linear.
+* Verification: ngspice goldens for an RS-dominated DC sweep, CJO/TT AC at
+  27 °C and 100 °C (both within 1e-8 V), and a reverse-recovery transient
+  against a 0.05 ns reference (ngspice's own 1 ns run is ~5 ps late at the
+  snap-off; ours is within 0.5 ps).
+* UI: the stop-time field is entered in seconds with SI prefixes (`150n`,
+  `5m`) instead of milliseconds, since recovery happens in nanoseconds.
+* Reversal / next: breakdown `BV`/`IBV` (zener) next round; sidewall
+  capacitance, `AREA`, `TRS`, recombination current only if goldens or users
+  need them.
