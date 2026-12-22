@@ -182,6 +182,10 @@ fn paint_symbol(
             SymShape::Circle { center, radius } => {
                 p.circle_stroke(to(center.x, center.y), radius * scale, stroke);
             }
+            SymShape::Fill(pts) => {
+                let pts: Vec<Pos2> = pts.iter().map(|q| to(q.x, q.y)).collect();
+                p.add(egui::Shape::convex_polygon(pts, stroke.color, stroke));
+            }
         }
     }
     for pin in &sym.pins {
@@ -197,7 +201,7 @@ fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, kind: &str) {
     let mut pts: Vec<(f32, f32)> = sym.pins.iter().map(|q| (q.at.x, q.at.y)).collect();
     for shape in &sym.shapes {
         match shape {
-            SymShape::Polyline(v) => pts.extend(v.iter().map(|q| (q.x, q.y))),
+            SymShape::Polyline(v) | SymShape::Fill(v) => pts.extend(v.iter().map(|q| (q.x, q.y))),
             SymShape::Circle { center, radius } => {
                 pts.push((center.x - radius, center.y - radius));
                 pts.push((center.x + radius, center.y + radius));
@@ -1102,6 +1106,10 @@ impl CircuitCraftApp {
                     }
                     SymShape::Circle { center, radius } => {
                         p.circle_stroke(to(center.x, center.y), radius * view.scale, ink);
+                    }
+                    SymShape::Fill(pts) => {
+                        let pts: Vec<Pos2> = pts.iter().map(|q| to(q.x, q.y)).collect();
+                        p.add(egui::Shape::convex_polygon(pts, ink.color, ink));
                     }
                 }
             }

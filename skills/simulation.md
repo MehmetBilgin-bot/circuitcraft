@@ -36,7 +36,15 @@
   The series resistance uses a hidden internal node; results never list it.
   Reverse breakdown: `bv` (V) and `ibv` (A at -bv, default 1 mA). The
   `zener` part kind is a diode with `bv` 5.1 V by default; put its cathode
-  (pin 2) on the regulated net. Its current `i(d1)` is negative in breakdown. Current sources push their current from pin 1 through the source
+  (pin 2) on the regulated net. Its current `i(d1)` is negative in breakdown.
+* Bipolar transistors: `{"kind": "npn"}` / `{"kind": "pnp"}`, pins named
+  `C`, `B`, `E` (`"Q1.B"`). Gummel-Poon parameters use their SPICE names
+  (`is`, `bf`, `vaf`, `ikf`, `br`, `rb`, `cje`, `cjc`, `tf`, `tr`, …; see the
+  `params` schema); `vaf`/`var`/`ikf`/`ikr` = 0 means infinite. The parts
+  default to a generic small-signal device (BF 200, VAF 100 V for NPN; BF
+  150, VAF 80 V for PNP). Results report terminal currents `ic(q1)`,
+  `ib(q1)`, `ie(q1)`, positive *into* the terminal (so `ie = -(ic + ib)`,
+  negative for a conducting NPN). Example: `ce_amplifier`. Current sources push their current from pin 1 through the source
   into the net on pin 2 (SPICE `I n+ n-`). Nonlinear circuits are solved with Newton-Raphson; if an analysis
   reports "no convergence", say so instead of guessing.
 * Signals are named `v(<net>)` and `i(<ref>)`, lower case. Label nets with the
@@ -47,7 +55,7 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: transistors, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+* Not yet supported: MOSFETs, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 

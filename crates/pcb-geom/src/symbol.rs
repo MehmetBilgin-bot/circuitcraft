@@ -16,7 +16,12 @@ const fn p(x: f32, y: f32) -> SymPoint {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SymShape {
     Polyline(Vec<SymPoint>),
-    Circle { center: SymPoint, radius: f32 },
+    Circle {
+        center: SymPoint,
+        radius: f32,
+    },
+    /// Solid convex polygon (arrowheads).
+    Fill(Vec<SymPoint>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,7 +50,7 @@ fn pins2() -> Vec<SymbolPin> {
     ]
 }
 
-/// Closed arrowhead with its tip at `tip`, pointing away from `tail`.
+/// Solid arrowhead with its tip at `tip`, pointing away from `tail`.
 fn arrowhead(tail: SymPoint, tip: SymPoint) -> SymShape {
     let (dx, dy) = (tip.x - tail.x, tip.y - tail.y);
     let len = dx.hypot(dy).max(1e-6);
@@ -53,11 +58,10 @@ fn arrowhead(tail: SymPoint, tip: SymPoint) -> SymShape {
     let (bx, by) = (-dx / len, -dy / len);
     let (back, half) = (0.6, 0.3);
     let base = p(tip.x + back * bx, tip.y + back * by);
-    SymShape::Polyline(vec![
+    SymShape::Fill(vec![
         tip,
         p(base.x - half * by, base.y + half * bx),
         p(base.x + half * by, base.y - half * bx),
-        tip,
     ])
 }
 
@@ -332,14 +336,14 @@ mod tests {
             let names: Vec<&str> = s.pins.iter().map(|p| p.name.as_str()).collect();
             assert_eq!(names, ["C", "B", "E"]);
             let e = s.pins.iter().find(|p| p.name == "E").unwrap().at;
-            // The arrowhead is the closed four-point polyline; its first
-            // point is the tip. Pointing outwards, the tip is nearer the
-            // emitter pin than the arrowhead's base corners are.
+            // The arrowhead is the filled triangle; its first point is the
+            // tip. Pointing outwards, the tip is nearer the emitter pin than
+            // the arrowhead's base corners are.
             let pts = s
                 .shapes
                 .iter()
                 .find_map(|sh| match sh {
-                    SymShape::Polyline(pts) if pts.len() == 4 => Some(pts.clone()),
+                    SymShape::Fill(pts) => Some(pts.clone()),
                     _ => None,
                 })
                 .unwrap();
