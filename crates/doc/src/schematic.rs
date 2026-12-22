@@ -3,6 +3,9 @@
 
 use crate::{DocError, Result};
 use serde::{Deserialize, Serialize};
+
+mod edit;
+pub use edit::{CLIP_FORMAT, Fragment};
 use std::collections::BTreeMap;
 
 pub const MAX_COMPONENTS: usize = 50_000;
@@ -354,6 +357,10 @@ pub struct Connection {
     pub b: PinRef,
     /// Optional net label applied to the resulting net.
     pub net: Option<String>,
+    /// Bend points the wire passes through, in order from `a` to `b`
+    /// (grid units). Empty: the editor picks an L-shaped route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corners: Vec<(f32, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -510,6 +517,18 @@ fn check_coord((x, y): (f32, f32)) -> Result<()> {
             "position ({x}, {y}) must be finite and within ±{MAX_COORD}"
         )))
     }
+}
+
+/// Most bend points one wire may have.
+pub const MAX_CORNERS: usize = 64;
+
+fn check_corners(corners: &[(f32, f32)]) -> Result<()> {
+    if corners.len() > MAX_CORNERS {
+        return Err(DocError::Limit(format!(
+            "a wire with more than {MAX_CORNERS} corners"
+        )));
+    }
+    corners.iter().try_for_each(|&p| check_coord(p))
 }
 
 fn valid_ident(s: &str) -> bool {
@@ -862,7 +881,12 @@ impl Schematic {
                 "more than {MAX_CONNECTIONS} connections"
             )));
         }
-        self.connections.push(Connection { a, b, net });
+        self.connections.push(Connection {
+            a,
+            b,
+            net,
+            corners: Vec::new(),
+        });
         Ok(())
     }
 
@@ -913,6 +937,7 @@ impl Schematic {
         for c in &self.connections {
             self.check_pin(&c.a)?;
             self.check_pin(&c.b)?;
+            check_corners(&c.corners)?;
         }
         Ok(())
     }

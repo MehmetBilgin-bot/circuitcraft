@@ -124,32 +124,27 @@ else here.
   derivatives; p-channel threshold temperature fix; short-channel
   example (exercise 19); six new goldens.
 
-## Next, in priority order
-1. **Semiconductor models.**
-   * BSIM-class models (MOSFET level 3 done in round 28).
-   * Each needs ngspice goldens.
-2. **Hierarchy and op-amp realism.**
-   * Blocks that open as their own schematic sheet.
-   * Single-pole GBW macro model, output swing limits and slew rate.
-3. **Schematic productivity.**
-   * Wire corners and buses.
-   * Multi-select, copy and paste.
-   * Net labels and power ports.
-   * Native file dialogs.
-   * Printing and PDF export.
-5. **PCB flow** (pcb-geom):
-   * Footprint assignment and netlist-driven placement.
-   * Interactive routing with exact DRC.
-   * Copper pours.
-   * Gerber RS-274X and Excellon drill output.
-   * IPC-2581 or ODB++ later.
-   * All from public specifications.
-6. **Mixed-signal / MCU** (mcu-vsm):
-   * AVR core with GPIO/ADC/timers on the analog bridge.
-   * Then Cortex-M.
-7. **Engineering features.**
-   * Parameter sweeps.
-   * Monte Carlo and tolerance analysis.
-   * Noise and distortion (.noise, .four).
-   * Measurement scripting.
-   * BOM export.
+## Next, by round
+Agreed with the maintainer on 2026-12-22 after a review: the solver is
+ahead of the rest, so the next rounds go to schematic editing, parts,
+live simulation, PCB and the MCU. The PCB-before-Arduino order after
+round 33 is provisional. Large rounds may be split.
+
+| Round | Work |
+|------:|------|
+| 29 | Multi-select, copy/paste, wire corners |
+| 30 | Power symbols, net labels, native file dialogs |
+| 31 | Printing / PDF export and BOM |
+| 32 | Switch, relay, fuse, lamp and motor parts |
+| 33 | Live simulation: glowing LED, clickable switch |
+| 34 | PCB: footprint assignment and part placement |
+| 35 | PCB: interactive routing and exact DRC |
+| 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output |
+| 37–39 | Arduino Uno: AVR instruction set, pins and timers, schematic link |
+| 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise |
+
+Later:
+* BSIM-class MOSFET models (with ngspice goldens).
+* Hierarchical sheets (blocks that open as their own schematic sheet).
+* Buses; IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement
+  scripting. All file formats from public specifications.
