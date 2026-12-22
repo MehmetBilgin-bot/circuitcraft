@@ -339,7 +339,7 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
         }
     }
     let mut branch_currents = BTreeMap::new();
-    for (e, b) in c.elements().iter().zip(&layout.branch) {
+    for (ei, (e, b)) in c.elements().iter().zip(&layout.branch).enumerate() {
         if crate::circuit::is_internal(&e.name) {
             continue;
         }
@@ -364,6 +364,14 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
                 branch_currents.insert(format!("id({})", e.name), id);
                 None
             }
+            // From terminal 1 through the source to terminal 2.
+            ElementKind::Behavioural {
+                current: true,
+                expr,
+                ..
+            } => mna::behavioural(c, layout, ei, expr, 0.0, x)
+                .ok()
+                .map(|(i, _)| i),
             _ => None,
         };
         if let Some(i) = i {

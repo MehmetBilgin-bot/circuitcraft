@@ -1,0 +1,18 @@
+Behavioural sources in time: amplitude modulation, a soft limiter and a nonlinear load
+* golden-tol: 3e-3
+* golden-ref-tmax: 1u
+* golden-currents: b1 rl3
+* golden-itol: 3e-6
+V1 m 0 SIN(0 1 1k)
+B1 am 0 V={(1 + 0.5*sin(2*pi*100*time)) * v(m)}
+R1 am f 1k
+C1 f 0 100n
+B2 lim 0 V=2*tanh(3*v(f))
+RL2 lim 0 1k
+B3 0 nl I=1m*v(lim) - 0.1m*v(lim)^3
+RL3 nl 0 1k
+C3 nl 0 47n
+B4 ramp 0 V=uramp(time-1m)*500 + u(time-2.5m)
+RL4 ramp 0 1k
+.tran 5u 3m 0 5u
+.end

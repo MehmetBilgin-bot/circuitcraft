@@ -39,6 +39,9 @@ pub const MAX_EXPR_TOKENS: usize = 1024;
 pub const MAX_EXPR_NODES: usize = 65_536;
 /// Most circuit quantities one expression reads.
 pub const MAX_PROBES: usize = 64;
+/// Deepest expression tree, user functions expanded (a sum of
+/// [`MAX_EXPR_TOKENS`] tokens stays within it).
+pub const MAX_TREE_DEPTH: usize = MAX_EXPR_TOKENS;
 
 /// A parsed expression.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -107,6 +110,32 @@ impl Node {
             Node::Bin(_, a, b) => 1 + a.size() + b.size(),
             Node::Cond(c, a, b) => 1 + c.size() + a.size() + b.size(),
             Node::Call(_, args) => 1 + args.iter().map(Node::size).sum::<usize>(),
+        }
+    }
+
+    /// Longest path from this node to a leaf.
+    fn depth(&self) -> usize {
+        match self {
+            Node::Num(_) | Node::Var(_) | Node::Probe(_) => 1,
+            Node::Neg(a) | Node::Not(a) => 1 + a.depth(),
+            Node::Bin(_, a, b) => 1 + a.depth().max(b.depth()),
+            Node::Cond(c, a, b) => 1 + c.depth().max(a.depth()).max(b.depth()),
+            Node::Call(_, args) => 1 + args.iter().map(Node::depth).max().unwrap_or(0),
+        }
+    }
+
+    /// The node read as a behavioural source reads the same text.
+    fn behavioural(&self) -> Node {
+        let sub = |n: &Node| Box::new(n.behavioural());
+        match self {
+            Node::Num(_) | Node::Var(_) | Node::Probe(_) => self.clone(),
+            Node::Neg(a) => Node::Neg(sub(a)),
+            Node::Not(a) => Node::Not(sub(a)),
+            Node::Bin(op, a, b) => Node::Bin(*op, sub(a), sub(b)),
+            Node::Cond(c, a, b) => Node::Cond(sub(c), sub(a), sub(b)),
+            Node::Call(f, args) => {
+                Node::Call(f.behavioural(), args.iter().map(Node::behavioural).collect())
+            }
         }
     }
 
@@ -194,8 +223,12 @@ enum Func {
     Ceil,
     Int,
     Sgn,
+    /// `x^y` with the sign of `x`: `pow` in parameters.
     Pow,
+    /// `|x|^y`: `pwr` in parameters, `pow` in behavioural sources.
     Pwr,
+    /// `sign(x)·|x|^y`: `pwr` in behavioural sources.
+    Pwrs,
     Min,
     Max,
     /// Unit step: 1 for x > 0, else 0.
@@ -259,10 +292,31 @@ impl Func {
             Self::Sgn => "sgn",
             Self::Pow => "pow",
             Self::Pwr => "pwr",
+            Self::Pwrs => "pwrs",
             Self::Min => "min",
             Self::Max => "max",
             Self::U => "u",
             Self::Uramp => "uramp",
+        }
+    }
+
+    /// The function a behavioural source means by the name that means
+    /// `self` in parameters (ngspice, as a black box: `pow` is `|x|^y`
+    /// and `pwr` keeps the sign there).
+    fn behavioural(self) -> Self {
+        match self {
+            Self::Pow => Self::Pwr,
+            Self::Pwr => Self::Pwrs,
+            f => f,
+        }
+    }
+
+    /// Name in a behavioural source.
+    fn behavioural_name(self) -> &'static str {
+        match self {
+            Self::Pow | Self::Pwr => "pow",
+            Self::Pwrs => "pwr",
+            f => f.name(),
         }
     }
 
@@ -271,7 +325,7 @@ impl Func {
         match self {
             // `min`/`max` of more than two values differ between SPICE
             // programs, so only two are accepted.
-            Self::Atan2 | Self::Pow | Self::Pwr | Self::Min | Self::Max => (2, 2),
+            Self::Atan2 | Self::Pow | Self::Pwr | Self::Pwrs | Self::Min | Self::Max => (2, 2),
             _ => (1, 1),
         }
     }
@@ -401,6 +455,8 @@ struct Parser<'f> {
     funcs: &'f dyn Fn(&str) -> Option<UserFunc>,
     /// Terms added by expanding user functions so far.
     inlined: usize,
+    /// Reading a behavioural source (see [`Func::behavioural`]).
+    behavioural: bool,
 }
 
 impl Parser<'_> {
@@ -538,7 +594,13 @@ impl Parser<'_> {
                 if !self.eat("(") {
                     return Ok(Node::Var(name));
                 }
-                let Some(func) = Func::by_name(&name) else {
+                let Some(func) = Func::by_name(&name).map(|f| {
+                    if self.behavioural {
+                        f.behavioural()
+                    } else {
+                        f
+                    }
+                }) else {
                     let Some(user) = (self.funcs)(&name) else {
                         return Err(format!("not yet supported: function {name}()"));
                     };
@@ -579,7 +641,18 @@ impl Parser<'_> {
                     }
                     let bind: Vec<(String, Node)> =
                         user.params.iter().cloned().zip(args).collect();
-                    return Ok(user.body.substitute(&bind));
+                    let body = if self.behavioural {
+                        user.body.behavioural()
+                    } else {
+                        user.body
+                    };
+                    let n = body.substitute(&bind);
+                    if n.depth() > MAX_TREE_DEPTH {
+                        return Err(format!(
+                            "{name}() nests deeper than {MAX_TREE_DEPTH} levels"
+                        ));
+                    }
+                    return Ok(n);
                 };
                 self.enter()?;
                 let mut args = Vec::new();
@@ -651,12 +724,14 @@ impl Expr {
         if text.is_empty() {
             return Err("empty expression".into());
         }
+        let behavioural = probes.is_some();
         let mut p = Parser {
             toks: lex(text, probes).map_err(|e| format!("in {text:?}: {e}"))?,
             pos: 0,
             depth: 0,
             funcs,
             inlined: 0,
+            behavioural,
         };
         let node = p.cond().map_err(|e| format!("in {text:?}: {e}"))?;
         if let Some(t) = p.toks.get(p.pos) {
@@ -666,6 +741,11 @@ impl Expr {
         }
         if node.size() > MAX_EXPR_NODES {
             return Err(format!("in {text:?}: more than {MAX_EXPR_NODES} terms"));
+        }
+        if node.depth() > MAX_TREE_DEPTH {
+            return Err(format!(
+                "in {text:?}: nested deeper than {MAX_TREE_DEPTH} levels"
+            ));
         }
         Ok(Self {
             text: text.to_owned(),
@@ -688,18 +768,13 @@ impl Expr {
             if c == 0.0 {
                 continue;
             }
-            let mut term = Node::Num(c);
+            let mut factors = vec![Node::Num(c)];
             for (j, &k) in e.iter().enumerate() {
-                for _ in 0..k {
-                    term = Node::Bin(Op::Mul, Box::new(term), Box::new(Node::Probe(j)));
-                }
+                factors.extend(std::iter::repeat_n(Node::Probe(j), k));
             }
-            terms.push(term);
+            terms.push(balanced(factors, Op::Mul));
         }
-        let node = terms
-            .into_iter()
-            .reduce(|a, b| Node::Bin(Op::Add, Box::new(a), Box::new(b)))
-            .unwrap_or(Node::Num(0.0));
+        let node = balanced(terms, Op::Add);
         let text = format!(
             "poly({dims}) {}",
             coefficients
@@ -799,6 +874,22 @@ impl Expr {
 
 /// Exponent tuples of `dims` variables with total degree `d`, earlier
 /// variables' exponents falling first.
+/// `a op b op c ...` as a balanced tree (shallow for long sums), 0 if empty.
+fn balanced(mut nodes: Vec<Node>, op: Op) -> Node {
+    while nodes.len() > 1 {
+        let mut next = Vec::with_capacity(nodes.len().div_ceil(2));
+        let mut it = nodes.into_iter();
+        while let Some(a) = it.next() {
+            next.push(match it.next() {
+                Some(b) => Node::Bin(op, Box::new(a), Box::new(b)),
+                None => a,
+            });
+        }
+        nodes = next;
+    }
+    nodes.pop().unwrap_or(Node::Num(0.0))
+}
+
 fn exponents(dims: usize, d: usize, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
     if prefix.len() + 1 == dims {
         let mut e = prefix.clone();
@@ -863,7 +954,7 @@ fn write_node(n: &Node, probe: &dyn Fn(usize) -> String, out: &mut String) {
             out.push(')');
         }
         Node::Call(f, args) => {
-            out.push_str(f.name());
+            out.push_str(f.behavioural_name());
             out.push('(');
             for (i, a) in args.iter().enumerate() {
                 if i > 0 {
@@ -991,7 +1082,8 @@ fn eval(n: &Node, lookup: &dyn Fn(&str) -> Option<f64>, probes: &[f64]) -> Resul
                         d: Dual::combine(x.d, 1.0 / y.v, y.d, -v / y.v),
                     }
                 }
-                Op::Pow => power(x, y)?,
+                // `x^y` is `|x|^y` in ngspice parameters and sources.
+                Op::Pow => abs_power(x, y)?,
                 Op::Eq => flag(x.v == y.v),
                 Op::Ne => flag(x.v != y.v),
                 Op::Lt => flag(x.v < y.v),
@@ -1043,6 +1135,16 @@ fn power(x: Dual, y: Dual) -> Result<Dual, String> {
         v,
         d: Dual::combine(x.d, dx, y.d, dy),
     })
+}
+
+/// `|x|^y`.
+fn abs_power(x: Dual, y: Dual) -> Result<Dual, String> {
+    let s = if x.v < 0.0 { -1.0 } else { 1.0 };
+    let ax = Dual {
+        v: x.v.abs(),
+        d: x.d.into_iter().map(|g| g * s).collect(),
+    };
+    power(ax, y)
 }
 
 fn call(f: Func, x: Dual, y: Dual) -> Result<Dual, String> {
@@ -1126,14 +1228,14 @@ fn call(f: Func, x: Dual, y: Dual) -> Result<Dual, String> {
             }
         }
         Func::Pow => power(x, y)?,
-        // |x|^y, as ngspice evaluates it in parameters.
-        Func::Pwr => {
+        Func::Pwr => abs_power(x, y)?,
+        Func::Pwrs => {
             let s = if a < 0.0 { -1.0 } else { 1.0 };
-            let ax = Dual {
-                v: a.abs(),
-                d: x.d.into_iter().map(|g| g * s).collect(),
-            };
-            power(ax, y)?
+            let p = abs_power(x, y)?;
+            Dual {
+                v: s * p.v,
+                d: p.d.into_iter().map(|g| g * s).collect(),
+            }
         }
         Func::Min => {
             if a <= y.v {
@@ -1172,6 +1274,25 @@ mod tests {
         assert_eq!(ev("2^3^2"), 64.0);
         assert_eq!(ev("2**3*1k"), 8000.0);
         assert_eq!(ev("2^-1"), 0.5);
+        // Powers as ngspice evaluates them (black box): `^`, `**` and
+        // `pwr` take |x| in parameters, `pow` keeps the sign; in
+        // behavioural sources `pow` takes |x| and `pwr` keeps the sign.
+        assert_eq!(ev("(-2)^3"), 8.0);
+        assert_eq!(ev("(-2)**3"), 8.0);
+        assert_eq!(ev("pwr(-2, 3)"), 8.0);
+        assert_eq!(ev("pow(-2, 3)"), -8.0);
+        assert!(eval_constant("pow(-8, 1/3)").is_err());
+        let b = |t: &str| {
+            Expr::parse_behavioural(t, &|_| None)
+                .unwrap()
+                .0
+                .eval(&|_| None)
+                .unwrap()
+        };
+        assert_eq!(b("(-2)^3"), 8.0);
+        assert_eq!(b("pow(-8, 1/3)"), 2.0);
+        assert_eq!(b("pwr(-8, 1/3)"), -2.0);
+        assert_eq!(b("-2^2"), -4.0);
         assert_eq!(ev("10/4"), 2.5);
         assert_eq!(ev("(1+2)*(3+4)"), 21.0);
         assert_eq!(ev("4.7k"), 4700.0);
@@ -1346,8 +1467,10 @@ mod tests {
             "-2^2 + 5", "2^3^2", "1 < 2 && !(3 > 4) ? max(1, 2) : 0", "pwr(-8, 1/3)*1k",
             "u(1) + uramp(-2) + atan2(1, 2)", "(1 - 2) - 3",
         ] {
-            let e = Expr::parse(text).unwrap();
-            let back = Expr::parse(&e.to_text(&|_| String::new())).unwrap();
+            // Printed text is read as a behavioural source reads it.
+            let (e, _) = Expr::parse_behavioural(text, &|_| None).unwrap();
+            let (back, _) =
+                Expr::parse_behavioural(&e.to_text(&|_| String::new()), &|_| None).unwrap();
             assert_eq!(back.eval(&|_| None).unwrap(), e.eval(&|_| None).unwrap(), "{text}");
         }
         let (e, _) = Expr::parse_behavioural("v(a)*i(v1)", &|_| None).unwrap();
