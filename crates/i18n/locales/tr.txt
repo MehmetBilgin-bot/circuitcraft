@@ -311,6 +311,7 @@ cmd.schematic.list_subcircuits = Kayıtlı alt devre modellerini, pinlerini ve o
 kind.subcircuit = Alt devre bloğu
 example.opamp_bandwidth = Op-amp bant genişliği (alt devre makro modeli, AC)
 example.param_lowpass = Parametreli RC alçak geçiren bloklar (alt devre PARAMS, AC)
+example.am_modulator = AM modülatörü: B kaynaklı çarpıcı blok (geçici durum)
 lib.cat.subcircuits = Alt devreler (SPICE modelleri)
 lib.subckt.add = SPICE modeli ekle…
 lib.subckt.entry = {name} ({pins} pin)

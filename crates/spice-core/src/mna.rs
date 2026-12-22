@@ -6,8 +6,8 @@
 //! point.
 
 use crate::analysis::IntegrationMethod;
-use crate::circuit::{Circuit, DiodeModel, ElementKind, NodeId};
-use crate::error::Result;
+use crate::circuit::{Circuit, DiodeModel, ElementKind, NodeId, Quantity};
+use crate::error::{Result, SpiceError};
 use cc_math::complex::Complex;
 use cc_math::linalg::{Scalar, SparseBuilder};
 use cc_math::sparse::LuCache;
@@ -26,6 +26,9 @@ pub struct Layout {
     pub branch: Vec<Option<usize>>,
     /// Branch index of the controlling element of `F`/`H` sources.
     pub ctrl_branch: Vec<Option<usize>>,
+    /// Per behavioural source and input: the unknowns it sums, with
+    /// coefficients (`v(a) - v(b)` is `[(a, 1), (b, -1)]`).
+    pub inputs: Vec<Vec<Vec<(usize, f64)>>>,
     pub size: usize,
     /// Sparse pivot order reused across Newton iterations and time steps
     /// (D22). Interior mutability keeps the solver signatures unchanged; the
@@ -59,10 +62,32 @@ impl Layout {
                 branch.get(ci).copied().flatten()
             })
             .collect();
+        let inputs = c
+            .elements()
+            .iter()
+            .map(|e| match &e.kind {
+                ElementKind::Behavioural { inputs, .. } => inputs
+                    .iter()
+                    .map(|q| match q {
+                        Quantity::Voltage(p, n) => [(idx(*p), 1.0), (idx(*n), -1.0)]
+                            .into_iter()
+                            .filter_map(|(u, k)| u.map(|u| (u, k)))
+                            .collect(),
+                        Quantity::Current(name) => c
+                            .element_index(&name.trim().to_ascii_lowercase())
+                            .and_then(|ci| branch.get(ci).copied().flatten())
+                            .map(|u| vec![(u, 1.0)])
+                            .unwrap_or_default(),
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
         Self {
             nodes,
             branch,
             ctrl_branch,
+            inputs,
             size: next,
             lu: RefCell::new(LuCache::new()),
         }
@@ -71,6 +96,49 @@ impl Layout {
 
 pub fn idx(n: NodeId) -> Option<usize> {
     n.0.checked_sub(1)
+}
+
+/// Value of behavioural source `ei` at the unknowns `x` (time `t`) and its
+/// slope with respect to each unknown it reads (each unknown once, in
+/// first-use order).
+pub fn behavioural(
+    c: &Circuit,
+    layout: &Layout,
+    ei: usize,
+    expr: &crate::expr::Expr,
+    t: f64,
+    x: &[f64],
+) -> Result<(f64, Vec<(usize, f64)>)> {
+    let cols: &[Vec<(usize, f64)>] = layout.inputs.get(ei).map_or(&[], Vec::as_slice);
+    let values: Vec<f64> = cols
+        .iter()
+        .map(|terms| {
+            terms
+                .iter()
+                .map(|(u, k)| k * x.get(*u).copied().unwrap_or(0.0))
+                .sum()
+        })
+        .collect();
+    let temp = c.temperature();
+    let lookup = |n: &str| match n {
+        "time" => Some(t),
+        "temper" => Some(temp),
+        _ => None,
+    };
+    let (v, grad) = expr.eval_gradient(&lookup, &values).map_err(|e| {
+        let name = c.elements().get(ei).map_or("", |e| e.name.as_str());
+        SpiceError::InvalidCircuit(format!("{name}: {e}"))
+    })?;
+    let mut slopes: Vec<(usize, f64)> = Vec::new();
+    for (terms, g) in cols.iter().zip(grad) {
+        for (u, k) in terms {
+            match slopes.iter_mut().find(|(w, _)| w == u) {
+                Some((_, s)) => *s += g * k,
+                None => slopes.push((*u, g * k)),
+            }
+        }
+    }
+    Ok((v, slopes))
 }
 
 /// Per-element reactive state carried between time steps: a voltage and
@@ -770,6 +838,34 @@ pub fn assemble(
                     }
                 }
             }
+            ElementKind::Behavioural { current, expr, .. } => {
+                // Linearised at the guess: f(x) ≈ f0 + Σ s·(x - x0).
+                let (f0, slopes) = behavioural(c, layout, ei, expr, t, guess)?;
+                let offset = f0
+                    - slopes
+                        .iter()
+                        .map(|(u, s)| s * guess.get(*u).copied().unwrap_or(0.0))
+                        .sum::<f64>();
+                if *current {
+                    for &(u, s) in &slopes {
+                        if let Some(a) = a {
+                            m.add(a, u, s)?;
+                        }
+                        if let Some(b) = b {
+                            m.add(b, u, -s)?;
+                        }
+                    }
+                    add_rhs(&mut rhs, a, -offset);
+                    add_rhs(&mut rhs, b, offset);
+                } else {
+                    let Some(k) = branch else { continue };
+                    stamp_branch(&mut m, a, b, k)?;
+                    for &(u, s) in &slopes {
+                        m.add(k, u, -s)?;
+                    }
+                    add_rhs(&mut rhs, Some(k), offset);
+                }
+            }
             kind => {
                 stamp_controlled(&mut m, layout, ei, kind, (a, b))?;
             }
@@ -799,6 +895,7 @@ pub fn assemble_ac(
     layout: &Layout,
     omega: f64,
     junction: &[Junction],
+    op: &[f64],
 ) -> Result<(SparseBuilder<Complex>, Vec<Complex>)> {
     let mut m = SparseBuilder::<Complex>::new(layout.size);
     let mut rhs = vec![Complex::ZERO; layout.size];
@@ -873,6 +970,25 @@ pub fn assemble_ac(
                 for (other, cap) in [b, a, bk].into_iter().zip(caps) {
                     if cap > 0.0 {
                         stamp_g(&mut m, g, other, Complex::new(0.0, omega * cap))?;
+                    }
+                }
+            }
+            ElementKind::Behavioural { current, expr, .. } => {
+                let (_, slopes) = behavioural(c, layout, ei, expr, 0.0, op)?;
+                if *current {
+                    for &(u, s) in &slopes {
+                        if let Some(a) = a {
+                            m.add(a, u, Complex::from(s))?;
+                        }
+                        if let Some(b) = b {
+                            m.add(b, u, Complex::from(-s))?;
+                        }
+                    }
+                } else {
+                    let Some(k) = branch else { continue };
+                    stamp_branch(&mut m, a, b, k)?;
+                    for &(u, s) in &slopes {
+                        m.add(k, u, Complex::from(-s))?;
                     }
                 }
             }

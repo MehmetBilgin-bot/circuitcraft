@@ -1,0 +1,29 @@
+Behavioural sources: products, built-in and user functions, branch currents, parameters
+* golden-tol: 1e-6
+* golden-itol: 1e-12
+* golden-irel: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-currents: b1 b2 b3 e1 rl5 rd
+.param k=2
+.func sq(x) {x*x}
+.func lin(x, y) = {k*x + y}
+V1 a 0 DC 2
+V2 b 0 DC 3
+RA a 0 4k
+B1 o1 0 V=v(a)*v(b)+pi
+RL1 o1 0 1k
+B2 0 o2 I=sq(v(a,b))*1m + 1m*lin(v(a), 1)
+RL2 o2 0 1k
+B3 o3 0 V={i(v1)*1k + u(v(a)-1) + uramp(v(a)-1.5) + temper/100}
+RL3 o3 0 1k
+E1 o4 0 VALUE={sqrt(v(o1))*tanh(v(b)/4) + k}
+RL4 o4 0 1k
+G1 0 o5 cur='v(a) > 1 ? 2m : -2m'
+RL5 o5 0 1k
+E2 o6 0 vol='exp(-v(a))*1k*i(v2) + atan(v(b))'
+RL6 o6 0 1k
+V3 s 0 DC 5
+RD s d 1k
+B4 d 0 I=1m*v(d)^3 + 1u*exp(v(d)/0.5)
+.op
+.end

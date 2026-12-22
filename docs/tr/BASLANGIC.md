@@ -227,6 +227,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Eviren op-amp yükselteç | Geçici durum, 2 ms | Osiloskop |
 | Op-amp bant genişliği | AC tarama, 10 Hz … 10 MHz | Bode sekmesi |
 | Parametreli RC alçak geçiren bloklar | AC tarama, 10 Hz … 1 MHz | Bode sekmesi |
+| AM modülatörü | Geçici durum, 2 ms | Osiloskop |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -832,6 +833,88 @@ schematic.list_subcircuits {}
 * Sıfıra bölme ya da tanımsız bir parametre gibi hatalar satır
   numarasıyla bildirilir.
 
+### Alıştırma 15: Davranışsal kaynak ile AM modülatörü (B kaynağı)
+
+Bazı parçaları anlatmanın en kısa yolu bir **formüldür**: çarpıcı,
+sınırlayıcı, karesini alan devre gibi. SPICE'ta bunun için **B kaynağı**
+(davranışsal kaynak) vardır: `B1 çıkış 0 V=ifade` bir gerilim kaynağı,
+`B1 a b I=ifade` bir akım kaynağıdır. İfade devredeki gerilimleri
+(`v(a)`, `v(a,b)`), bir gerilim kaynağının akımını (`i(v1)`), zamanı
+(`time`) ve parametreleri okuyabilir. Üreticilerin op-amp ve regülatör
+modellerinde de sık kullanılır.
+
+**Dosya → Örnekler → AM modülatörü** devresini açın. X1 bloğu `vmul`
+modelini kullanır:
+
+```
+.subckt vmul x y out PARAMS: k=1
+B1 out 0 V=k*v(x)*v(y)
+.ends vmul
+```
+
+V1, genliği 1 V olan 10 kHz'lik **taşıyıcıdır**. V2, 1 V'luk bir DC
+değerin üstüne eklenmiş 0,5 V genlikli 500 Hz'lik **modülasyon**
+sinyalidir. Blok ikisini çarpar. Çıkış, zarfı 0,5 V ile 1,5 V arasında
+gidip gelen 10 kHz'lik bir sinyaldir (modülasyon indeksi %50). RL, çıkışı
+yükleyen 10 kΩ'luk dirençtir.
+
+![AM modülatörü ve çarpıcı blok](../screenshots/desktop-tr-am.png)
+
+Örnek açılınca 2 ms'lik geçici analiz çalışır:
+
+![Osiloskopta AM sinyali](../screenshots/desktop-tr-am-scope.png)
+
+**Beklenen sonuç:**
+
+| Zaman | Ne olur | v(out) |
+|---|---|---|
+| 0,525 ms | Taşıyıcının tepesi zarfın tepesine denk gelir | ≈ 1,498 V |
+| 1,525 ms | Taşıyıcının tepesi zarfın dibine denk gelir | ≈ 0,502 V |
+| 0 … 2 ms | En büyük \|v(out)\| | ≈ 1,5 V |
+
+**Sorular:**
+
+1. Zarf 1 + 0,5 · sin(2π · 500 Hz · t) volttur. En büyük ve en küçük
+   değerini hesaplayın: 1,5 V ve 0,5 V.
+2. X1'in **k** kutusuna `2` yazın ve analizi yeniden çalıştırın. Çıkış iki
+   katına çıkar (tepe ≈ 3 V).
+3. V2'nin genliğini 1 V yapın (%100 modülasyon). Zarf hangi anda sıfıra
+   iner? (İpucu: sin(2π · 500 · t) = −1, yani t = 1,5 ms.)
+
+Konsoldan aynı işler:
+
+```
+document.load_example {"name": "am_modulator"}
+schematic.set_value {"ref": "X1", "params": {"k": 2}}
+sim.run_tran {"tstop": 0.002, "tstep": 1e-6}
+```
+
+#### Davranışsal kaynaklar (kısa başvuru)
+
+* `B1 n+ n- V=ifade` gerilim kaynağıdır. `B1 n+ n- I=ifade` akım
+  kaynağıdır; akım n+ ucundan kaynağın içinden n- ucuna akar.
+* `E1 n+ n- VALUE={ifade}` ve `G1 n+ n- VALUE={ifade}` (ya da `CUR=`)
+  aynı işi E ve G adlarıyla yapar.
+* İfadede `v(a)`, `v(a,b)`, `i(v1)` (gerilim kaynağının, bobinin ya da
+  E/H kaynağının akımı), `time` (saniye), `temper` (°C), parametreler ve
+  Alıştırma 14'teki bütün fonksiyonlar kullanılabilir. Bunlara ek olarak
+  `u(x)` birim basamaktır (x > 0 ise 1), `uramp(x)` rampadır (x > 0 ise x).
+* Üs alma ngspice'taki gibidir: `x^y` ve `x**y` tabanın mutlak değerini
+  kullanır, yani (−2)^3 = 8 olur. B kaynağında `pow(x,y)` = |x|^y'dir ve
+  `pwr(x,y)` işareti korur (−8). Parametrelerde tersidir: `pow` işareti
+  korur, `pwr` = |x|^y. Tek kuvvetler için en güvenlisi `x*x*x` yazmaktır.
+* `.func ad(x, y) {ifade}` kendi fonksiyonunuzu tanımlar. Fonksiyon,
+  çağrıldığı yerde açılır. Bir alt devrenin içinde tanımlanan fonksiyon
+  yalnızca o alt devrede geçerlidir.
+* `E1 out 0 POLY(2) a 0 b 0 k0 k1 k2 k3 k4 k5` çıkışı
+  k0 + k1·va + k2·vb + k3·va² + k4·va·vb + k5·vb² yapar. G aynı
+  biçimdedir. F ve H'de düğüm çiftleri yerine kaynak adları yazılır:
+  `H1 o 0 POLY(1) Vsense 0 100`.
+* AC analizinde B kaynağı çalışma noktasındaki eğimiyle doğrusallaştırılır.
+* B ve POLY kaynakları şimdilik bir alt devre bloğunun model metninde
+  kullanılabilir. En üst düzeyde B kaynağı olan bir SPICE dosyası henüz
+  şemaya aktarılamaz.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -949,7 +1032,8 @@ netlist simülasyonunda), kondansatör ve bobinde `IC=...`, `.ic v(düğüm)=...
 `.tran ... uic` ve `.options reltol=...`. Q (`.model NPN` / `PNP`) ve M
 (`.model NMOS` / `PMOS`, seviye 1) transistörleri, `.subckt` / `.ends`
 alt devreleri ve `X` kartları (Alıştırma 13), `.param`, `PARAMS:` ve
-`{ifade}` değerleri (Alıştırma 14) de okunur.
+`{ifade}` değerleri (Alıştırma 14), B kaynakları, `VALUE=` ve `POLY(n)`
+kaynakları ile `.func` (Alıştırma 15) da okunur.
 
 ### Zaman adımı ve doğruluk
 
@@ -986,11 +1070,12 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   kapasitesi (CJSW) ve NSUB'dan hesaplanan parametreler henüz yok. Şemadaki
   NMOS/PMOS parçalarında gövde ucu kaynağa bağlıdır; ayrı gövde ucu
   henüz yok.
-* POLY ve B (davranışsal) kaynaklar, `.func`, bir `.subckt` içinde başka
-  bir `.subckt` tanımı ve `.include` / `.lib` henüz yok. Bunları kullanan
-  üretici modelleri henüz yüklenemez; hata mesajı desteklenmeyen kartı
-  söyler. Parametre taraması (`.step`) ve alt devre bloklarını ayrı bir
-  şema sayfası olarak açmak da henüz yok.
+* Bir `.subckt` içinde başka bir `.subckt` tanımı ve `.include` / `.lib`
+  henüz yok. Bunları kullanan üretici modelleri henüz yüklenemez; hata
+  mesajı desteklenmeyen kartı söyler. B ve POLY kaynakları için şemada
+  ayrı bir parça henüz yok (bir alt devre bloğunun içinde çalışırlar).
+  Parametre taraması (`.step`) ve alt devre bloklarını ayrı bir şema
+  sayfası olarak açmak da henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
@@ -1039,5 +1124,9 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Parametre (model, alt devre) | parameter (`.param`, `PARAMS:`, `params`) |
 | İfade | expression (`{r*2}`, `'1/(2*pi*f)'`) |
 | Köşe frekansı | corner frequency (örnekte `fc`) |
+| Davranışsal kaynak | behavioural source (`B1 ... V=` / `I=`) |
+| Kullanıcı fonksiyonu | user function (`.func`) |
+| Polinom kaynak | polynomial source (`POLY(n)`) |
+| Taşıyıcı / modülasyon / zarf | carrier / modulation / envelope |
 | Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |

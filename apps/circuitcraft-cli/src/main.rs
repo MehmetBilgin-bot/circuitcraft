@@ -52,6 +52,7 @@ enum Example {
     OpampInverting,
     OpampBandwidth,
     ParamLowpass,
+    AmModulator,
 }
 
 impl Example {
@@ -73,6 +74,7 @@ impl Example {
             Self::OpampInverting => "opamp_inverting",
             Self::OpampBandwidth => "opamp_bandwidth",
             Self::ParamLowpass => "param_lowpass",
+            Self::AmModulator => "am_modulator",
         }
     }
 }

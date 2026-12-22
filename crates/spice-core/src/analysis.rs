@@ -339,7 +339,7 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
         }
     }
     let mut branch_currents = BTreeMap::new();
-    for (e, b) in c.elements().iter().zip(&layout.branch) {
+    for (ei, (e, b)) in c.elements().iter().zip(&layout.branch).enumerate() {
         if crate::circuit::is_internal(&e.name) {
             continue;
         }
@@ -364,6 +364,14 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
                 branch_currents.insert(format!("id({})", e.name), id);
                 None
             }
+            // From terminal 1 through the source to terminal 2.
+            ElementKind::Behavioural {
+                current: true,
+                expr,
+                ..
+            } => mna::behavioural(c, layout, ei, expr, 0.0, x)
+                .ok()
+                .map(|(i, _)| i),
             _ => None,
         };
         if let Some(i) = i {
@@ -542,7 +550,7 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     // Every frequency has the same pattern: one pivot search serves all.
     let mut lu = cc_math::sparse::LuCache::<Complex>::new();
     for &f in &freqs {
-        let (m, rhs) = mna::assemble_ac(c, &layout, std::f64::consts::TAU * f, &junction)?;
+        let (m, rhs) = mna::assemble_ac(c, &layout, std::f64::consts::TAU * f, &junction, &op)?;
         let x = lu
             .solve(&m, &rhs)
             .map_err(|e| singular_to_error(c, &layout, e))?;

@@ -1,0 +1,25 @@
+User functions and behavioural sources inside parametrised subcircuits
+* golden-tol: 1e-6
+* golden-itol: 1e-12
+* golden-irel: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-nodes: in o1 o2 o3
+.func clip(x, lo, hi) {min(max(x, lo), hi)}
+.param gain=4
+.subckt amp in out PARAMS: g=2 lim=1
+.func sat(x) {lim*tanh(x/lim)}
+B1 out 0 V=sat(g*v(in))
+.ends
+.subckt shaper in out
+.func cube(x) {x*x*x}
+B1 out 0 V={clip(cube(v(in))*3, -1, 2)}
+.ends
+V1 in 0 DC 0
+X1 in o1 amp g={gain}
+X2 in o2 amp g=10 lim=0.5
+X3 in o3 shaper
+RL1 o1 0 1k
+RL2 o2 0 1k
+RL3 o3 0 1k
+.dc V1 -1.5 1.5 0.1
+.end

@@ -545,3 +545,48 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Reversal / next: POLY and B sources, `.func`, `.include`/`.lib` within
   the sandbox, `.step` parameter sweeps, a parameter as a DC sweep
   variable.
+
+## D29. Behavioural sources, POLY and .func (round 23)
+* One element kind, `Behavioural { current, expr, inputs }`, covers `B`
+  sources (`V=`/`I=`), `E`/`G` with `VALUE=` (also `VOL=` for E, `CUR=`
+  for G) and `E`/`G`/`F`/`H` with `POLY(n)`. `inputs` are the circuit
+  quantities the expression reads (`v(a)`, `v(a, b)`, `i(vname)`), in
+  first-use order; `time` and `temper` are read at evaluation, parameters
+  are bound to numbers when the card is read.
+* The expression is evaluated with forward-mode derivatives (value plus
+  slope per input) and stamped as its Newton linearisation
+  `f0 + Σ s·(x − x0)`: a current output on the KCL rows, a voltage output
+  on its own branch row. AC uses the slopes at the operating point. The
+  element always counts as nonlinear. A slope that is not finite is an
+  error (as in ngspice, `x^0.5` at 0 fails).
+* Conventions measured on ngspice 42 as a black box: an `I=` current flows
+  from n+ through the source to n-; `i(b1)` of a `V=` source follows the
+  voltage-source sign; `u(x)` is 1 for x > 0; POLY terms come in the order
+  constant, degree 1, degree 2, ... with earlier controls' exponents
+  falling first (`x1², x1·x2, x2²`), and a single coefficient is a
+  constant.
+* Powers (also measured): `x^y` and `x**y` are `|x|^y` everywhere; in
+  parameters `pow` keeps the sign of x and `pwr` is `|x|^y`; in
+  behavioural sources `pow` is `|x|^y` and `pwr` keeps the sign. A `.func`
+  body follows the rules of the place it is called from. This changes the
+  round-22 `^` of a negative base (it used the signed power).
+* `.func name(args) {body}` (optional `=`, quoted or bare body) is scoped
+  like parameters (deck, library and subcircuit levels) and expanded at
+  the call; it may call functions defined before it and read parameters
+  of the calling level. Built-in names cannot be redefined. Bounds: 1024
+  functions per scope, 32 arguments, 65 536 expanded terms per expression,
+  tree depth 1024, and expansion counts against the deck's evaluation
+  budget, so doubling or deeply nested definitions stop with an error.
+* Writing: `B` sources print their expression fully parenthesised with
+  probes by name; `E`/`G` keep their names with `VALUE=`, POLY sources are
+  written back as `POLY(n)` cards; ngspice reads the written decks to the
+  same numbers. Expressions compare equal when they print the same.
+* Schematic: a block's model text may hold B/POLY sources and `.func`;
+  a top-level B or POLY source in an imported deck is refused with
+  "not yet supported" (no schematic part yet). Example `am_modulator`: a
+  multiplier block (`B1 out 0 V=k*v(x)*v(y)`) makes a 50 % AM signal;
+  guide exercise 15 and an engine test pin its numbers; six ngspice
+  goldens (op, transient, AC, POLY sweep, `.func` in subcircuits, the
+  example).
+* Reversal / next: a schematic part for B sources (expression in the
+  inspector), `.include`/`.lib` in the sandbox, `.step`.

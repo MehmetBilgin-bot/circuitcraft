@@ -20,10 +20,13 @@
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
 use crate::bjt::{BjtModel, Polarity};
-use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, TempCoeffs};
+use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, Quantity, TempCoeffs};
 use crate::error::{Result, SpiceError};
+use crate::expr::{Expr, Probe};
 use crate::mosfet::{Channel, MosGeometry, MosModel};
-use crate::params::{self, Budget, ParamDef, Params, assignments, resolve, substitute};
+use crate::params::{
+    self, Budget, FuncDef, ParamDef, Params, assignments, func_def, resolve, substitute,
+};
 use crate::waveform::Waveform;
 use cc_math::units::parse_si;
 use std::collections::BTreeMap;
@@ -106,11 +109,17 @@ pub fn parse(text: &str) -> Result<Netlist> {
 
     // Top-level `.param` and `.model` cards may appear anywhere and are
     // seen by every level; a definition's own are local to it.
-    let globals = resolve(&param_defs(&top)?, BTreeMap::new(), None, &mut budget)?;
+    let globals = resolve(
+        &param_defs(&top)?,
+        &func_defs(&top)?,
+        BTreeMap::new(),
+        None,
+        &mut budget,
+    )?;
     let models = deck_models(&top, &globals, &mut budget)?;
     let mut library = String::new();
     for (_, card) in &top {
-        if matches!(head_word(card).as_str(), ".param" | ".model") {
+        if matches!(head_word(card).as_str(), ".param" | ".model" | ".func") {
             library.push_str(card.trim());
             library.push('\n');
         }
@@ -141,7 +150,10 @@ pub fn parse(text: &str) -> Result<Netlist> {
             instances.push(expansion.instantiate(ln, &raw, &scope, &mut circuit)?);
             continue;
         }
-        if head == ".param" || head == ".model" {
+        if head == ".param" || head == ".model" || head == ".func" {
+            continue;
+        }
+        if behavioural(ln, &raw, &scope, &mut circuit, &mut expansion.budget)? {
             continue;
         }
         let lower = substitute(ln, &raw, &globals, &mut expansion.budget)?;
@@ -218,15 +230,21 @@ pub fn parse_library(text: &str) -> Result<Library> {
     let (top, subcircuits) = split_subcircuits(cards)?;
     if let Some((ln, _)) = top
         .iter()
-        .find(|(_, c)| !matches!(head_word(c).as_str(), ".model" | ".param"))
+        .find(|(_, c)| !matches!(head_word(c).as_str(), ".model" | ".param" | ".func"))
     {
         return Err(perr(
             *ln,
-            "a model library holds only .subckt definitions, .model and .param cards",
+            "a model library holds only .subckt definitions, .model, .param and .func cards",
         ));
     }
     let mut budget = Budget::default();
-    let params = resolve(&param_defs(&top)?, BTreeMap::new(), None, &mut budget)?;
+    let params = resolve(
+        &param_defs(&top)?,
+        &func_defs(&top)?,
+        BTreeMap::new(),
+        None,
+        &mut budget,
+    )?;
     let models = deck_models(&top, &params, &mut budget)?;
     Ok(Library {
         subcircuits,
@@ -254,6 +272,22 @@ fn param_defs(cards: &[Card]) -> Result<Vec<ParamDef>> {
             defs.extend(assignments(*ln, rest)?);
         } else if head_word(&lower) == ".param" {
             return Err(perr(*ln, ".param needs `name=value`"));
+        }
+    }
+    Ok(defs)
+}
+
+/// The `.func` definitions among `cards`, in card order.
+fn func_defs(cards: &[Card]) -> Result<Vec<FuncDef>> {
+    let mut defs = Vec::new();
+    for (ln, card) in cards {
+        let lower = card.to_ascii_lowercase();
+        if let Some(rest) = lower.trim_start().strip_prefix(".func")
+            && rest.starts_with(char::is_whitespace)
+        {
+            defs.push(func_def(*ln, rest)?);
+        } else if head_word(&lower) == ".func" {
+            return Err(perr(*ln, ".func needs `name(args) {body}`"));
         }
     }
     Ok(defs)
@@ -708,7 +742,13 @@ impl Expansion<'_> {
         // whatever the placing level sees.
         let mut defs = def.params.clone();
         defs.extend(param_defs(&def.cards)?);
-        let local_params = resolve(&defs, fixed, Some(scope.params), &mut self.budget)?;
+        let local_params = resolve(
+            &defs,
+            &func_defs(&def.cards)?,
+            fixed,
+            Some(scope.params),
+            &mut self.budget,
+        )?;
         let local_models = deck_models(&def.cards, &local_params, &mut self.budget)?;
         let path = scope.element(name);
         let outer: Vec<String> = nodes.iter().map(|n| scope.node(n)).collect();
@@ -745,7 +785,7 @@ impl Expansion<'_> {
         for (ln, card) in &def.cards {
             let raw = card.to_ascii_lowercase();
             let head = head_word(&raw);
-            if head == ".model" || head == ".param" {
+            if head == ".model" || head == ".param" || head == ".func" {
                 continue;
             }
             if head.starts_with('.') {
@@ -756,7 +796,7 @@ impl Expansion<'_> {
             }
             if head.starts_with('x') {
                 self.instantiate(*ln, &raw, scope, circuit)?;
-            } else {
+            } else if !behavioural(*ln, &raw, scope, circuit, &mut self.budget)? {
                 let lower = substitute(*ln, &raw, scope.params, &mut self.budget)?;
                 parse_element(*ln, &tokenize(&lower), scope, circuit)?;
             }
@@ -764,6 +804,187 @@ impl Expansion<'_> {
         Ok(())
     }
 }
+/// Adds a behavioural source to `circuit` if `lower` is one:
+/// `B n+ n- V=expr` or `I=expr`, `E n+ n- VALUE=expr` (or `VOL=`),
+/// `G n+ n- VALUE=expr` (or `CUR=`). The expression may read `v(a)`,
+/// `v(a, b)`, `i(vname)`, `time`, `temper` and the parameters and user
+/// functions of `scope`; braces and quotes in it group like parentheses.
+fn behavioural(
+    ln: usize,
+    lower: &str,
+    scope: &Scope<'_>,
+    circuit: &mut Circuit,
+    budget: &mut Budget,
+) -> Result<bool> {
+    let mut rest = lower.trim_start();
+    let mut words = Vec::with_capacity(3);
+    for _ in 0..3 {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (w, r) = rest.split_at(end);
+        words.push(w);
+        rest = r.trim_start();
+    }
+    let (name, pos, neg) = match words.as_slice() {
+        [n, p, m] if !p.is_empty() && !m.is_empty() => (*n, *p, *m),
+        [n, ..] if n.starts_with('b') => {
+            return Err(perr(ln, "B source needs `B name n+ n- V=expr` or `I=expr`"));
+        }
+        _ => return Ok(false),
+    };
+    let kw_end = rest
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(rest.len());
+    let (kw, after) = rest.split_at(kw_end);
+    let text = after.trim_start().strip_prefix('=');
+    let current = match (name.chars().next(), kw, text.is_some()) {
+        (Some('b'), "v", true) | (Some('e'), "value" | "vol", true) => false,
+        (Some('b'), "i", true) | (Some('g'), "value" | "cur", true) => true,
+        (Some('b'), _, _) => {
+            return Err(perr(ln, "B source needs `V=expr` or `I=expr`"));
+        }
+        _ => return Ok(false),
+    };
+    let text = text.unwrap_or("");
+    // `{a}` and `'a'` group like `(a)`.
+    let mut grouped = String::with_capacity(text.len());
+    let mut quoted = false;
+    for c in text.chars() {
+        grouped.push(match c {
+            '{' => '(',
+            '}' => ')',
+            '\'' => {
+                quoted = !quoted;
+                if quoted { '(' } else { ')' }
+            }
+            c => c,
+        });
+    }
+    if quoted {
+        return Err(perr(ln, "an expression is not closed (odd `'`)"));
+    }
+    budget.spend(&grouped)?;
+    let (expr, probes) =
+        Expr::parse_behavioural(&grouped, &|n| scope.params.func(n)).map_err(|e| perr(ln, e))?;
+    budget.spend_terms(expr.size())?;
+    let expr = expr.bind(&|n| match n {
+        "time" | "temper" => None,
+        _ => scope.params.get(n),
+    });
+    let node = |circuit: &mut Circuit, n: &str| {
+        circuit
+            .node(&scope.node(n))
+            .map_err(|e| perr(ln, e.to_string()))
+    };
+    let mut inputs = Vec::with_capacity(probes.len());
+    for p in probes {
+        inputs.push(match p {
+            Probe::Voltage(a, b) => Quantity::Voltage(
+                node(circuit, &a)?,
+                match b {
+                    Some(b) => node(circuit, &b)?,
+                    None => crate::NodeId::GROUND,
+                },
+            ),
+            Probe::Current(c) => Quantity::Current(scope.element(own_name(&c))),
+        });
+    }
+    circuit
+        .add_between(
+            &scope.element(own_name(name)),
+            ElementKind::Behavioural {
+                current,
+                expr,
+                inputs,
+            },
+            &scope.node(pos),
+            &scope.node(neg),
+        )
+        .map_err(|e| perr(ln, e.to_string()))?;
+    Ok(true)
+}
+
+/// `POLY(n)` controls and coefficients of an `E`/`G` (`n` node pairs) or
+/// `F`/`H` (`n` source names) card, as a behavioural source.
+fn poly(
+    ln: usize,
+    current: bool,
+    by_current: bool,
+    rest: &[String],
+    scope: &Scope<'_>,
+    circuit: &mut Circuit,
+) -> Result<ElementKind> {
+    let dims = match rest.get(1).map(|d| value(ln, d)) {
+        Some(Ok(d)) if d >= 1.0 && d <= crate::expr::MAX_PROBES as f64 && d.fract() == 0.0 => {
+            d as usize
+        }
+        _ => {
+            return Err(perr(
+                ln,
+                format!(
+                    "POLY(n) needs a whole number of controls from 1 to {}",
+                    crate::expr::MAX_PROBES
+                ),
+            ));
+        }
+    };
+    let width = if by_current { dims } else { 2 * dims };
+    let controls = rest.get(2..2 + width).unwrap_or(&[]);
+    let coefficients = rest.get(2 + width..).unwrap_or(&[]);
+    if controls.len() < width || coefficients.is_empty() {
+        return Err(perr(
+            ln,
+            if by_current {
+                format!("POLY({dims}) needs {dims} source names and at least one coefficient")
+            } else {
+                format!("POLY({dims}) needs {dims} node pairs and at least one coefficient")
+            },
+        ));
+    }
+    if coefficients.len() > MAX_POLY_COEFFICIENTS {
+        return Err(perr(
+            ln,
+            format!("POLY has more than {MAX_POLY_COEFFICIENTS} coefficients"),
+        ));
+    }
+    if coefficients.iter().any(|c| c.contains('=')) {
+        return Err(perr(ln, "not yet supported: POLY initial conditions (IC=)"));
+    }
+    let coefficients = coefficients
+        .iter()
+        .map(|c| value(ln, c))
+        .collect::<Result<Vec<_>>>()?;
+    let inputs = if by_current {
+        controls
+            .iter()
+            .map(|c| Quantity::Current(scope.element(own_name(c))))
+            .collect()
+    } else {
+        let mut inputs = Vec::with_capacity(dims);
+        for pair in controls.chunks(2) {
+            let mut ids = Vec::with_capacity(2);
+            for n in pair {
+                ids.push(
+                    circuit
+                        .node(&scope.node(n))
+                        .map_err(|e| perr(ln, e.to_string()))?,
+                );
+            }
+            if let [a, b] = ids.as_slice() {
+                inputs.push(Quantity::Voltage(*a, *b));
+            }
+        }
+        inputs
+    };
+    Ok(ElementKind::Behavioural {
+        current,
+        expr: Expr::polynomial(dims, &coefficients),
+        inputs,
+    })
+}
+
+/// Most coefficients of one `POLY` source.
+pub const MAX_POLY_COEFFICIENTS: usize = 1024;
+
 /// Adds the element of one card (not `X`) to `circuit`, naming its nodes
 /// and itself through `scope`.
 fn parse_element(
@@ -805,6 +1026,14 @@ fn parse_element(
                 ElementKind::CurrentSource { wave }
             }
         }
+        Some(c @ ('e' | 'g' | 'f' | 'h')) if rest.first().is_some_and(|t| t == "poly") => poly(
+            ln,
+            matches!(c, 'g' | 'f'),
+            matches!(c, 'f' | 'h'),
+            rest,
+            scope,
+            circuit,
+        )?,
         Some('e') | Some('g') => {
             let (cp, cn, k) = match rest {
                 [cp, cn, k] => (cp, cn, value(ln, k)?),
@@ -1967,6 +2196,72 @@ mod tests {
     }
 
     #[test]
+    fn behavioural_cards_parse_and_reject_what_is_wrong() {
+        // Spacing around `=`, braces and quotes; inside a subcircuit,
+        // probes name the instance's nodes and parameters bind there.
+        let n = parse(
+            "t\nv1 a 0 1\nb1 o 0 v = {2*v(a)}\nr1 o 0 1k\n\
+             .subckt s p q params: k=1m\nb1 q 0 I='v(p)*k'\n.ends\n\
+             x1 a y s k=2m\nr2 y 0 1k\n.end\n",
+        )
+        .unwrap();
+        let op = crate::run_op(&n.circuit).unwrap();
+        assert!((op.node_voltages["o"] - 2.0).abs() < 1e-6);
+        // 2 mA from q through the source to ground.
+        assert!((op.node_voltages["y"] + 2.0).abs() < 1e-6, "{op:?}");
+        assert!((op.branch_currents["x1.b1"] - 2e-3).abs() < 1e-12);
+        // POLY with one coefficient is a constant.
+        let n = parse("t\ne1 o 0 poly(1) a 0 3\nr1 o 0 1k\nv1 a 0 1\n.end\n").unwrap();
+        assert!((crate::run_op(&n.circuit).unwrap().node_voltages["o"] - 3.0).abs() < 1e-9);
+
+        let err = |deck: &str| parse(deck).unwrap_err().to_string();
+        for (card, want) in [
+            ("b1 o 0 2", "V=expr` or `I=expr"),
+            ("b1 o", "B name n+ n-"),
+            ("b1 o 0 v=v(a", "without `)`"),
+            ("b1 o 0 v=2*", "expression ends"),
+            ("b1 o 0 v='v(a)", "odd `'`"),
+            ("b1 o 0 v=v(a)*kk", "unknown parameter kk"),
+            ("b1 o 0 v=nope(v(a))", "function nope"),
+            ("e1 o 0 poly(0) a 0 1", "whole number"),
+            ("e1 o 0 poly(2) a 0 1 2", "node pairs"),
+            ("g1 o 0 poly(1) a 0", "at least one coefficient"),
+            ("f1 o 0 poly(1) v1 1 ic=0", "initial conditions"),
+            (".func sin(x) {x}", "built-in function sin"),
+            (".func f(x, x) {x}", "given twice"),
+            (".func f(x) {x+", "not closed"),
+            (".func f(x) {x+}", "expression ends"),
+            (".func f {x}", "name(args)"),
+            (".func f(x) {f(x)}\nb1 o 0 v=f(1)", "function f"),
+        ] {
+            let e = err(&format!("t\nv1 a 0 1\n{card}\nr1 o 0 1k\n.end\n"));
+            assert!(e.contains(want), "{card}: {e}");
+        }
+        // i() of an element without a branch current fails when simulated.
+        let n = parse("t\nv1 a 0 1\nr1 a 0 1k\nb1 o 0 v=i(r1)\nr2 o 0 1k\n.end\n").unwrap();
+        let e = crate::run_op(&n.circuit).unwrap_err().to_string();
+        assert!(e.contains("i(r1) needs a voltage source"), "{e}");
+        // Functions that double at every level, or nest without end, stop
+        // with an error instead of exhausting memory or the stack.
+        let mut deck = String::from("t\n.func f0(x) {x}\n");
+        for k in 1..40 {
+            deck.push_str(&format!(".func f{k}(x) {{f{0}(x)+f{0}(x)}}\n", k - 1));
+        }
+        deck.push_str("b1 o 0 v=f39(v(a))\nv1 a 0 1\nr1 o 0 1\n.end\n");
+        assert!(
+            err(&deck).contains("expands to more than"),
+            "{}",
+            err(&deck)
+        );
+        let mut deck = String::from("t\n.func f0(x) {x}\n");
+        for k in 1..1000 {
+            deck.push_str(&format!(".func f{k}(x) {{-(-f{}(x))}}\n", k - 1));
+        }
+        deck.push_str(".param p={f999(1)}\nr1 a 0 1\n.end\n");
+        assert!(err(&deck).contains("deeper than"), "{}", err(&deck));
+    }
+
+    #[test]
     fn rejects_hostile_netlists() {
         for bad in [
             "t\nR1 a\n",
@@ -2143,8 +2438,32 @@ fn mos_model_card(m: &MosModel) -> String {
     format!("{kind}({params})")
 }
 
-/// SPICE type letter for an element kind.
-fn type_letter(kind: &ElementKind) -> char {
+/// SPICE type letter for element `name` of `kind`. A behavioural source
+/// keeps an `E`/`G` name (written with `VALUE=`), and an `F`/`H` name when
+/// it is a `POLY` of currents; any other is a `B` source.
+fn type_letter(name: &str, kind: &ElementKind) -> char {
+    if let ElementKind::Behavioural {
+        current,
+        expr,
+        inputs,
+    } = kind
+    {
+        let poly = expr.polynomial_terms().is_some();
+        let by_current = !inputs.is_empty()
+            && inputs
+                .iter()
+                .all(|q| matches!(q, crate::Quantity::Current(_)));
+        let by_voltage = inputs
+            .iter()
+            .all(|q| matches!(q, crate::Quantity::Voltage(..)));
+        return match (name.chars().next(), current) {
+            (Some('e'), false) if !poly || by_voltage => 'e',
+            (Some('g'), true) if !poly || by_voltage => 'g',
+            (Some('f'), true) if poly && by_current => 'f',
+            (Some('h'), false) if poly && by_current => 'h',
+            _ => 'b',
+        };
+    }
     match kind {
         ElementKind::Resistor { .. } => 'r',
         ElementKind::Capacitor { .. } => 'c',
@@ -2158,6 +2477,7 @@ fn type_letter(kind: &ElementKind) -> char {
         ElementKind::Vccs { .. } => 'g',
         ElementKind::Cccs { .. } => 'f',
         ElementKind::Ccvs { .. } => 'h',
+        ElementKind::Behavioural { .. } => 'b',
     }
 }
 
@@ -2167,7 +2487,7 @@ fn type_letter(kind: &ElementKind) -> char {
 /// (`x1.r1` → `r.x1.r1`, as SPICE lists such devices), which [`parse`]
 /// reads back as `x1.r1`.
 pub fn card_name(name: &str, kind: &ElementKind) -> String {
-    let letter = type_letter(kind);
+    let letter = type_letter(name, kind);
     if name.starts_with(letter) {
         name.to_owned()
     } else if name.starts_with('x') && name.contains('.') {
@@ -2308,6 +2628,46 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
             }
             ElementKind::Cccs { gain, ctrl } | ElementKind::Ccvs { r: gain, ctrl } => {
                 format!("{} {gain:e}", ctrl_name(ctrl))
+            }
+            ElementKind::Behavioural { expr, inputs, .. }
+                if name.starts_with(['e', 'f', 'g', 'h']) && expr.polynomial_terms().is_some() =>
+            {
+                let (dims, coefficients) = expr.polynomial_terms().unwrap_or_default();
+                let mut b = format!("POLY({dims})");
+                for q in inputs {
+                    let _ = match q {
+                        crate::Quantity::Voltage(a, c) => {
+                            write!(b, " {} {}", node(*a), node(*c))
+                        }
+                        crate::Quantity::Current(c) => write!(b, " {}", ctrl_name(c)),
+                    };
+                }
+                for c in coefficients {
+                    let _ = write!(b, " {c:e}");
+                }
+                b
+            }
+            ElementKind::Behavioural {
+                current,
+                expr,
+                inputs,
+            } => {
+                let probe = |k: usize| match inputs.get(k) {
+                    Some(crate::Quantity::Voltage(a, b)) if b.0 == 0 => {
+                        format!("v({})", node(*a))
+                    }
+                    Some(crate::Quantity::Voltage(a, b)) => {
+                        format!("v({},{})", node(*a), node(*b))
+                    }
+                    Some(crate::Quantity::Current(c)) => format!("i({})", ctrl_name(c)),
+                    None => "0".to_owned(),
+                };
+                let key = match (name.chars().next(), current) {
+                    (Some('e' | 'g'), _) => "VALUE",
+                    (_, true) => "I",
+                    (_, false) => "V",
+                };
+                format!("{key}={}", expr.to_text(&probe))
             }
         };
         let terminals = match &e.kind {

@@ -65,7 +65,7 @@ pub fn export(doc: &Document, analyses: &[Directive]) -> Result<String> {
         for name in netlist::parse_library(&def.text)?.subcircuits.keys() {
             if defined.insert(name.clone(), texts.len()).is_some() {
                 return Err(EngineError::Unsupported(format!(
-                    "not yet supported: exporting two different model texts that both define .subckt {name}"
+                    "exporting two different model texts that both define .subckt {name}"
                 )));
             }
         }
@@ -217,7 +217,7 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
     // expand into are not placed one by one.
     if !deck.instances.is_empty() && deck.circuit.nominal_temperature() != DEFAULT_TEMP_C {
         return Err(EngineError::Unsupported(
-            "not yet supported: subcircuits in a deck whose TNOM is not 27 °C".into(),
+            "subcircuits in a deck whose TNOM is not 27 °C".into(),
         ));
     }
     for inst in &deck.instances {
@@ -294,7 +294,7 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
             },
             ElementKind::Mosfet { bulk, .. } if *bulk != e.nodes.1 => {
                 return Err(EngineError::Unsupported(format!(
-                    "not yet supported: a MOSFET whose bulk is not tied to its source in the schematic ({})",
+                    "a MOSFET whose bulk is not tied to its source in the schematic ({})",
                     e.name
                 )));
             }
@@ -306,7 +306,14 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
             ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(number(*gm)), None),
             ElementKind::Cccs { .. } | ElementKind::Ccvs { .. } => {
                 return Err(EngineError::Unsupported(format!(
-                    "not yet supported: current-controlled sources (F/H) in the schematic ({})",
+                    "current-controlled sources (F/H) in the schematic ({})",
+                    e.name
+                )));
+            }
+            ElementKind::Behavioural { .. } => {
+                return Err(EngineError::Unsupported(format!(
+                    "behavioural (B) or POLY sources in the schematic ({}); \
+                     place them inside a subcircuit block's model text",
                     e.name
                 )));
             }

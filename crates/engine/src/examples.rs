@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 16] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -27,6 +27,7 @@ pub const NAMES: [&str; 15] = [
     "opamp_inverting",
     "opamp_bandwidth",
     "param_lowpass",
+    "am_modulator",
 ];
 
 /// The single-pole op-amp macro model of the `opamp_bandwidth` example:
@@ -56,6 +57,15 @@ pub const RC_LOWPASS_MODEL: &str = "\
 R1 in out {r}
 C1 out 0 {1/(2*pi*fc*r)}
 .ends rclp
+";
+
+/// An ideal analog multiplier block: a behavioural (B) source.
+pub const MULTIPLIER_MODEL: &str = "\
+* Analog multiplier block (CircuitCraft example).
+* out = k * v(x) * v(y) against ground; k is in 1/V.
+.subckt vmul x y out PARAMS: k=1
+B1 out 0 V=k*v(x)*v(y)
+.ends vmul
 ";
 
 /// Example metadata: English title (document data) and suggested analysis.
@@ -143,6 +153,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Parametrised subcircuit: two RC low-pass blocks, fc = 1 kHz and 10 kHz (AC)",
             "sim.run_ac",
             json!({ "sweep": "dec", "points": 20, "fstart": 10.0, "fstop": 1e6 }),
+        ),
+        "am_modulator" => (
+            "AM modulator: a 10 kHz carrier times (1 + 0.5 sin 500 Hz) in a multiplier block",
+            "sim.run_tran",
+            json!({ "tstop": 0.002, "tstep": 1e-6 }),
         ),
         _ => return None,
     };
@@ -592,6 +607,47 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("RL1.2", "GND2.1", None)?
             .wire("RL2.2", "GND3.1", None)?
             .wire("V1.2", "GND1.1", None)?;
+        }
+        "am_modulator" => {
+            // out = carrier · modulation: the 10 kHz carrier's envelope
+            // follows 1 + 0.5 sin(2π·500 t), between 0.5 V and 1.5 V. The
+            // multiplier is a block whose model is a B source.
+            let def = crate::convert::subcircuit_definition("vmul", MULTIPLIER_MODEL)?;
+            b.doc.schematic.define_subcircuit("vmul", def)?;
+            let sine = |offset: f64, amplitude: f64, freq: f64| SourceWave::Sine {
+                offset,
+                amplitude,
+                freq,
+                delay: 0.0,
+                damping: 0.0,
+            };
+            b.part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(sine(0.0, 1.0, 10e3)),
+                (4.0, 4.0),
+                0,
+            )?
+            .part(
+                K::VoltageSource,
+                "V2",
+                None,
+                Some(sine(1.0, 0.5, 500.0)),
+                (4.0, 16.0),
+                0,
+            )?
+            .part(K::Subcircuit, "X1", Some("vmul"), None, (16.0, 6.0), 0)?
+            .part(K::Resistor, "RL", Some("10k"), None, (26.0, 8.0), 0)?
+            .part(K::Ground, "GND1", None, None, (4.0, 9.0), 0)?
+            .part(K::Ground, "GND2", None, None, (4.0, 21.0), 0)?
+            .part(K::Ground, "GND3", None, None, (26.0, 13.0), 0)?
+            .wire("V1.1", "X1.x", Some("car"))?
+            .wire("V2.1", "X1.y", Some("mod"))?
+            .wire("X1.out", "RL.1", Some("out"))?
+            .wire("RL.2", "GND3.1", None)?
+            .wire("V1.2", "GND1.1", None)?
+            .wire("V2.2", "GND2.1", None)?;
         }
         other => {
             return Err(EngineError::InvalidParams(format!(

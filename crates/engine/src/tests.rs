@@ -694,6 +694,7 @@ fn examples_match_ngspice_goldens() {
         ("ce_amplifier", Some("bjt_ce_amplifier"), "time"),
         ("cmos_inverter", Some("cmos_inverter_parts"), "sweep"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
+        ("am_modulator", Some("behav_am_parts"), "time"),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -1212,6 +1213,74 @@ fn param_lowpass_example_matches_the_guide() {
     );
 }
 
+/// The numbers quoted in Exercise 15 of `docs/tr/BASLANGIC.md`.
+#[test]
+fn am_modulator_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "am_modulator" }),
+        )
+        .unwrap();
+    let listed = reg
+        .call(&mut s, "schematic.list_subcircuits", &json!({}))
+        .unwrap();
+    assert_eq!(listed["subcircuits"][0]["name"], "vmul");
+    assert_eq!(
+        listed["subcircuits"][0]["params"],
+        json!([{ "name": "k", "default": "1" }])
+    );
+    let cmd = out["suggested_analysis"]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let params = out["suggested_analysis"]["params"].clone();
+    let run = |s: &mut Session| {
+        let res = reg.call(s, &cmd, &params).unwrap();
+        (floats(&res["time"]), floats(&res["signals"]["v(out)"]))
+    };
+    // Carrier crests at 0.525 ms and 1.525 ms meet the envelope's top
+    // (1 + 0.5 sin(0.525 π) = 1.498) and bottom (0.502).
+    let (t, v) = run(&mut s);
+    let top = interp(&t, &v, 0.525e-3);
+    let bottom = interp(&t, &v, 1.525e-3);
+    assert!((top - 1.4985).abs() < 2e-3, "{top}");
+    assert!((bottom - 0.5015).abs() < 2e-3, "{bottom}");
+    let peak = v.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    assert!((peak - 1.5).abs() < 3e-3, "{peak}");
+    // Question: k = 2 doubles the output.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "X1", "params": { "k": 2.0 } }),
+    )
+    .unwrap();
+    let (t2, v2) = run(&mut s);
+    assert!((interp(&t2, &v2, 0.525e-3) - 2.0 * top).abs() < 4e-3);
+    // The export keeps the B source inside the block's model text, and
+    // importing it back gives the same waveform.
+    let deck = reg
+        .call(&mut s, "document.export_spice", &json!({}))
+        .unwrap()["netlist"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(deck.contains("B1 out 0 V=k*v(x)*v(y)"), "{deck}");
+    assert!(deck.contains("\nx1 car mod out vmul k=2e0\n"), "{deck}");
+    let mut back = Session::new();
+    reg.call(
+        &mut back,
+        "document.import_spice",
+        &json!({ "netlist": deck }),
+    )
+    .unwrap();
+    let (t3, v3) = run(&mut back);
+    assert_eq!((t3, v3), (t2, v2));
+}
+
 #[test]
 fn cmos_inverter_example_matches_the_guide() {
     let reg = Registry::builtin();
@@ -1578,10 +1647,21 @@ fn spice_import_reproduces_every_golden_netlist() {
         let text = std::fs::read_to_string(&path).unwrap();
         let mut s = Session::new();
         let out = reg.call(&mut s, "document.import_spice", &json!({ "netlist": text }));
-        if stem == "controlled_op" || stem == "mos_transfer_dc" {
-            // F/H sources have no schematic part yet; MOSFET parts tie the
-            // bulk to the source.
-            assert_eq!(out.unwrap_err().code(), "unsupported", "{stem}");
+        if matches!(
+            stem.as_str(),
+            "controlled_op"
+                | "mos_transfer_dc"
+                | "behav_ac"
+                | "behav_op"
+                | "behav_tran"
+                | "poly_dc"
+        ) {
+            // F/H and top-level B/POLY sources have no schematic part yet;
+            // MOSFET parts tie the bulk to the source.
+            let err = out.unwrap_err();
+            assert_eq!(err.code(), "unsupported", "{stem}");
+            let text = err.to_string();
+            assert_eq!(text.matches("not yet supported").count(), 1, "{text}");
             continue;
         }
         let out = out.unwrap_or_else(|e| panic!("{stem}: {e}"));

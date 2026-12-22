@@ -1,0 +1,12 @@
+AM modulator: an analog multiplier block (B source) in a subcircuit, as in the am_modulator example
+* golden-tol: 2e-3
+* golden-nodes: car mod out
+.subckt vmul x y out PARAMS: k=1
+B1 out 0 V=k*v(x)*v(y)
+.ends vmul
+V1 car 0 SIN(0 1 10k)
+V2 mod 0 SIN(1 0.5 500)
+X1 car mod out vmul
+RL out 0 10k
+.tran 1u 2m
+.end
