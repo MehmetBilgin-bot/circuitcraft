@@ -311,9 +311,28 @@ fn paint_symbol(
     }
 }
 
-/// Symbol `kind` scaled to fit `rect` (library preview).
-fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, kind: &str) {
-    let Some(sym) = symbol::builtin(kind) else {
+/// `NET1`, `NET2` …: the first name no net or label of `sch` uses.
+fn free_label_name(sch: &cc_doc::Schematic) -> String {
+    let mut used: std::collections::BTreeSet<String> = sch
+        .nets()
+        .into_iter()
+        .map(|n| n.name.to_ascii_lowercase())
+        .collect();
+    used.extend(
+        sch.components
+            .values()
+            .filter(|c| c.kind.names_net())
+            .filter_map(|c| c.value.as_deref().map(str::to_ascii_lowercase)),
+    );
+    (1..)
+        .map(|k| format!("NET{k}"))
+        .find(|n| !used.contains(&n.to_ascii_lowercase()))
+        .unwrap_or_else(|| "NET".to_owned())
+}
+
+/// Symbol of a library preset scaled to fit `rect` (library preview).
+fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, part: &crate::library::Part) {
+    let Some(sym) = part.symbol() else {
         return;
     };
     let mut pts: Vec<(f32, f32)> = sym.pins.iter().map(|q| (q.at.x, q.at.y)).collect();
@@ -653,6 +672,10 @@ pub struct CircuitCraftApp {
     /// Open/save window, when shown.
     file_dialog: Option<FileMode>,
     file_path: String,
+    /// Where the open design was last opened from or saved to (Save
+    /// writes there without asking); `None` for a new design, an example,
+    /// a link or an upload.
+    doc_path: Option<String>,
     /// Browser upload waiting to be imported (web build only).
     upload: crate::web_file::Inbox,
     /// Part library search text and highlighted entry.
@@ -878,6 +901,7 @@ impl CircuitCraftApp {
             edit: EditBuffer::default(),
             file_dialog: None,
             file_path,
+            doc_path: None,
             upload: Default::default(),
             lib_query: String::new(),
             lib_selected: None,
@@ -1015,6 +1039,8 @@ impl CircuitCraftApp {
                     "inductor" => Icon::Inductor,
                     "capacitor" => Icon::Capacitor,
                     "ground" => Icon::Ground,
+                    "power_port" => Icon::Power,
+                    "net_label" => Icon::NetLabel,
                     "diode" => Icon::Diode,
                     "led" => Icon::Led,
                     "zener" => Icon::Zener,
@@ -1350,10 +1376,16 @@ impl CircuitCraftApp {
                 .as_ref()
                 .is_some_and(|s| s.has_part(&c.reference));
             let w = (0.1 * view.scale).clamp(1.1, 2.6);
-            let ink = Stroke::new(
-                if selected { w + 0.9 } else { w },
-                if selected { pal.select } else { pal.ink },
-            );
+            // Net names are violet everywhere: wire labels, power ports
+            // and net labels.
+            let colour = if selected {
+                pal.select
+            } else if c.kind.names_net() {
+                pal.net_label
+            } else {
+                pal.ink
+            };
+            let ink = Stroke::new(if selected { w + 0.9 } else { w }, colour);
             let to = |x: f32, y: f32| {
                 let (rx, ry) = cc_doc::rotate_local((x, y), rot);
                 view.to_screen(cx + rx, cy + ry)
@@ -1384,6 +1416,11 @@ impl CircuitCraftApp {
                     (0.2 * view.scale).clamp(1.5, 4.0),
                     Stroke::new(1.0, pal.pin),
                 );
+            }
+            // Power ports and net labels show only their name (part of
+            // the symbol).
+            if c.kind.names_net() {
+                continue;
             }
             // Reference above the value, like a part label on a drawing;
             // a block's sit above its top-left corner.
@@ -1421,10 +1458,19 @@ impl CircuitCraftApp {
             }
         }
         // Operating-point voltages next to each net (cleared on any edit).
+        // The box sits at a real part's pin, so it never covers the flag of
+        // a net label or power port.
         if let Some(op) = &self.session.last_op {
             for net in sch.nets() {
-                let (Some(v), Some(first)) = (op.node_voltages.get(&net.name), net.pins.first())
-                else {
+                let real = net.pins.iter().find(|pin| {
+                    sch.components
+                        .get(&pin.component)
+                        .is_some_and(|c| !c.kind.is_net_symbol())
+                });
+                let (Some(v), Some(first)) = (
+                    op.node_voltages.get(&net.name.to_ascii_lowercase()),
+                    real.or(net.pins.first()),
+                ) else {
                     continue;
                 };
                 if let Some(at) = pin_screen(first) {
@@ -1544,7 +1590,7 @@ impl CircuitCraftApp {
                 .schematic
                 .components
                 .values()
-                .filter(|c| c.kind != cc_doc::ComponentKind::Ground)
+                .filter(|c| !c.kind.is_net_symbol())
                 .count(),
         }
     }
@@ -1556,7 +1602,7 @@ impl CircuitCraftApp {
         };
         let title = match mode {
             FileMode::Open => self.t("file.open"),
-            FileMode::Save => self.t("file.save"),
+            FileMode::Save => self.t("file.save_as"),
         };
         let mut open = true;
         let mut go = false;
@@ -1595,23 +1641,11 @@ impl CircuitCraftApp {
         }
         if go {
             let path = self.file_path.trim().to_owned();
-            let (id, done) = match mode {
-                FileMode::Open => ("document.open", "file.opened"),
-                FileMode::Save => ("document.save", "file.saved"),
+            let done = match mode {
+                FileMode::Open => self.open_path(&path),
+                FileMode::Save => self.save_path(&path),
             };
-            if let Some(out) = self.exec(id, json!({ "path": path })) {
-                if mode == FileMode::Open {
-                    self.refit();
-                    self.run_suggested(&out);
-                }
-                self.log.push(LogLine {
-                    hint: false,
-                    ok: true,
-                    text: self.tr.tf(done, &[("path", &path)]),
-                });
-                if mode == FileMode::Open {
-                    self.selection = None;
-                }
+            if done {
                 self.file_dialog = None;
             }
         }
@@ -1620,12 +1654,49 @@ impl CircuitCraftApp {
         }
     }
 
+    /// `document.open` of a file; returns whether it opened.
+    fn open_path(&mut self, path: &str) -> bool {
+        let Some(out) = self.exec("document.open", json!({ "path": path })) else {
+            return false;
+        };
+        self.selection = None;
+        self.refit();
+        self.run_suggested(&out);
+        self.log.push(LogLine {
+            hint: false,
+            ok: true,
+            text: self.tr.tf("file.opened", &[("path", path)]),
+        });
+        self.file_path = path.to_owned();
+        self.doc_path = Some(path.to_owned());
+        true
+    }
+
+    /// `document.save` to a file; returns whether it was written.
+    fn save_path(&mut self, path: &str) -> bool {
+        if self
+            .exec("document.save", json!({ "path": path }))
+            .is_none()
+        {
+            return false;
+        }
+        self.log.push(LogLine {
+            hint: false,
+            ok: true,
+            text: self.tr.tf("file.saved", &[("path", path)]),
+        });
+        self.file_path = path.to_owned();
+        self.doc_path = Some(path.to_owned());
+        true
+    }
+
     /// Opens a shared link (`#doc=…` / `#example=…`), e.g. the browser
     /// address at start-up. Returns whether a design was loaded.
     pub fn open_link(&mut self, link: &str) -> bool {
         let Some(out) = self.exec("document.open_link", json!({ "link": link })) else {
             return false;
         };
+        self.doc_path = None;
         self.selection = None;
         self.refit();
         self.run_suggested(&out);
@@ -1668,6 +1739,7 @@ impl CircuitCraftApp {
                     self.run_suggested(&out);
                     self.selection = None;
                     self.refit();
+                    self.doc_path = None;
                     self.file_path = up.name.clone();
                     self.log.push(LogLine {
                         hint: false,
@@ -2094,7 +2166,7 @@ impl CircuitCraftApp {
                 let pins: Vec<&str> = def.pins.iter().map(String::as_str).collect();
                 Some(symbol::block(&pins))
             }
-            None => symbol::builtin(crate::library::Part::find(pl.part)?.kind),
+            None => crate::library::Part::find(pl.part)?.symbol(),
         }
     }
 
@@ -2111,6 +2183,14 @@ impl CircuitCraftApp {
             o.insert("x".into(), json!(x));
             o.insert("y".into(), json!(y));
             o.insert("rotation".into(), json!(placing.rotation));
+            // Each new net label gets a name no net has yet (rename it in
+            // the inspector to join another net).
+            if o.get("kind").and_then(Value::as_str) == Some("net_label") {
+                o.insert(
+                    "value".into(),
+                    json!(free_label_name(&self.session.doc.schematic)),
+                );
+            }
         }
         if let Some(v) = self.exec("schematic.add_component", params)
             && let Some(r) = v.get("ref").and_then(Value::as_str)
@@ -2281,7 +2361,7 @@ impl CircuitCraftApp {
                         vec2(ui.available_width(), 90.0),
                         egui::Sense::hover(),
                     );
-                    preview_symbol(ui.painter(), pal, r, part.kind);
+                    preview_symbol(ui.painter(), pal, r, part);
                     if ui
                         .button(self.t("lib.place"))
                         .on_hover_text(self.t("lib.place_hint"))
@@ -2520,6 +2600,23 @@ impl CircuitCraftApp {
                             self.exec("schematic.set_value", json!({ "ref": r, "value": pick }));
                         }
                         edit_model = Some(current);
+                    } else if c.kind.names_net() {
+                        // A power port or net label: its value is a net name.
+                        ui.label(self.t("field.net_name"));
+                        let help = self.t("inspector.port_name_help");
+                        let resp = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.edit.value)
+                                    .desired_width(120.0),
+                            )
+                            .on_hover_text(help);
+                        if resp.lost_focus()
+                            && self.edit.value != c.value.clone().unwrap_or_default()
+                        {
+                            let v = self.edit.value.trim().to_owned();
+                            self.exec("schematic.set_value", json!({ "ref": r, "value": v }));
+                        }
+                        ui.end_row();
                     } else if c.kind.has_expression() {
                         // A behavioural source: its value is a formula.
                         ui.label(self.t("field.expression"));
@@ -2875,13 +2972,20 @@ impl CircuitCraftApp {
         let mut signals: Vec<String> = doc
             .nets()
             .into_iter()
-            .filter(|n| n.name != "0")
+            .filter(|n| {
+                n.name != "0"
+                    && n.pins.iter().any(|p| {
+                        doc.components
+                            .get(&p.component)
+                            .is_some_and(|c| !c.kind.is_net_symbol())
+                    })
+            })
             .map(|n| format!("v({})", n.name.to_ascii_lowercase()))
             .collect();
         signals.extend(
             doc.components
                 .values()
-                .filter(|c| c.kind != K::Ground && c.kind != K::Subcircuit)
+                .filter(|c| !c.kind.is_net_symbol() && c.kind != K::Subcircuit)
                 .map(|c| format!("i({})", c.reference.to_ascii_lowercase())),
         );
         let temperature = cc_engine::TEMP_SWEEP.to_owned();
@@ -3035,6 +3139,7 @@ impl CircuitCraftApp {
         let Some(out) = self.exec("document.load_example", json!({ "name": name })) else {
             return;
         };
+        self.doc_path = None;
         self.run_suggested(&out);
     }
 
@@ -3310,23 +3415,84 @@ fn doc_tab(
 impl CircuitCraftApp {
     fn new_document(&mut self) {
         self.selection = None;
-        self.exec("document.new", json!({}));
+        if self.exec("document.new", json!({})).is_some() {
+            self.doc_path = None;
+        }
     }
 
+    /// Open…: the platform's Open window (the browser's file picker on
+    /// the web), or the path prompt where no window can appear.
     fn open_document(&mut self, ctx: &egui::Context) {
         if cfg!(target_arch = "wasm32") {
             self.browser_open(ctx);
+        } else if let Some(picked) = self.native_dialog(FileMode::Open) {
+            if let Some(path) = picked {
+                self.open_path(&path);
+            }
         } else {
             self.file_dialog = Some(FileMode::Open);
         }
     }
 
+    /// Save: to the file the design came from, else as Save as….
     fn save_document(&mut self) {
+        match self.doc_path.clone() {
+            Some(path) if !cfg!(target_arch = "wasm32") => {
+                self.save_path(&path);
+            }
+            _ => self.save_document_as(),
+        }
+    }
+
+    /// Save as…: the platform's Save window (a download on the web), or
+    /// the path prompt.
+    fn save_document_as(&mut self) {
         if cfg!(target_arch = "wasm32") {
             self.browser_save();
+        } else if let Some(picked) = self.native_dialog(FileMode::Save) {
+            if let Some(path) = picked {
+                self.save_path(&path);
+            }
         } else {
             self.file_dialog = Some(FileMode::Save);
         }
+    }
+
+    /// The platform file window: `None` when none can appear here,
+    /// `Some(None)` when the user cancelled.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_dialog(&self, mode: FileMode) -> Option<Option<String>> {
+        use crate::native_file as nf;
+        if !nf::available() {
+            return None;
+        }
+        let text = [
+            "file.open",
+            "file.save_as",
+            "file.filter_design",
+            "file.filter_spice",
+            "file.filter_all",
+        ]
+        .map(|k| self.t(k));
+        let [open_title, save_title, design, spice, all] = &text;
+        let names = nf::Names {
+            open_title,
+            save_title,
+            design,
+            spice,
+            all,
+        };
+        let start = nf::start_dir(&self.file_path);
+        let picked = match mode {
+            FileMode::Open => nf::open(&names, start.as_deref()),
+            FileMode::Save => nf::save(&names, start.as_deref(), &nf::file_name(&self.file_path)),
+        };
+        Some(picked.map(|p| p.to_string_lossy().into_owned()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn native_dialog(&self, _mode: FileMode) -> Option<Option<String>> {
+        None
     }
 
     /// Operating point; the values also go to the output panel.
@@ -3399,7 +3565,9 @@ impl CircuitCraftApp {
         if pressed(Modifiers::COMMAND, Key::O) {
             self.open_document(ctx);
         }
-        if pressed(Modifiers::COMMAND, Key::S) {
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
+            self.save_document_as();
+        } else if pressed(Modifiers::COMMAND, Key::S) {
             self.save_document();
         }
         if pressed(Modifiers::NONE, Key::F5) {
@@ -3450,8 +3618,14 @@ impl CircuitCraftApp {
                 if menu_item(ui, self.t("file.open"), "Ctrl+O") {
                     self.open_document(ui.ctx());
                 }
+                if menu_item(ui, self.t("file.open_path"), "") {
+                    self.file_dialog = Some(FileMode::Open);
+                }
                 if menu_item(ui, self.t("file.save"), "Ctrl+S") {
                     self.save_document();
+                }
+                if menu_item(ui, self.t("file.save_as"), "Ctrl+Shift+S") {
+                    self.save_document_as();
                 }
                 ui.separator();
                 if ui

@@ -9,6 +9,8 @@ mod app;
 pub mod editor;
 pub mod icons;
 pub mod library;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_file;
 pub mod theme;
 pub mod web_file;
 

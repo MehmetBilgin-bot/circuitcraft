@@ -31,7 +31,7 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 23] = [
+pub const PARTS: [Part; 29] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -193,6 +193,48 @@ pub const PARTS: [Part; 23] = [
         icon: Icon::Ground,
         keywords: "gnd ground 0 earth reference",
     },
+    Part {
+        id: "power_vcc",
+        category: "reference",
+        kind: "power_port",
+        icon: Icon::Power,
+        keywords: "vcc power port supply rail",
+    },
+    Part {
+        id: "power_5v",
+        category: "reference",
+        kind: "power_port",
+        icon: Icon::Power,
+        keywords: "+5v 5v power port supply rail",
+    },
+    Part {
+        id: "power_3v3",
+        category: "reference",
+        kind: "power_port",
+        icon: Icon::Power,
+        keywords: "+3v3 3.3v 3v3 power port supply rail",
+    },
+    Part {
+        id: "power_12v",
+        category: "reference",
+        kind: "power_port",
+        icon: Icon::Power,
+        keywords: "+12v 12v power port supply rail",
+    },
+    Part {
+        id: "power_m12v",
+        category: "reference",
+        kind: "power_port",
+        icon: Icon::Power,
+        keywords: "-12v negative power port supply rail",
+    },
+    Part {
+        id: "net_label",
+        category: "reference",
+        kind: "net_label",
+        icon: Icon::NetLabel,
+        keywords: "net label name tag flag port",
+    },
 ];
 
 impl Part {
@@ -225,6 +267,12 @@ impl Part {
             "vccs" => json!({ "value": "1m" }),
             "behavioural_voltage" => json!({ "value": "1" }),
             "behavioural_current" => json!({ "value": "1m" }),
+            "power_vcc" => json!({ "value": "VCC" }),
+            "power_5v" => json!({ "value": "+5V" }),
+            "power_3v3" => json!({ "value": "+3V3" }),
+            "power_12v" => json!({ "value": "+12V" }),
+            "power_m12v" => json!({ "value": "-12V" }),
+            "net_label" => json!({ "value": "NET1" }),
             _ => json!({}),
         };
         if let (Some(p), Some(extra)) = (p.as_object_mut(), extra.as_object()) {
@@ -233,6 +281,21 @@ impl Part {
             }
         }
         p
+    }
+
+    /// The symbol this preset is drawn with (power ports and net labels
+    /// show their default name).
+    pub fn symbol(&self) -> Option<cc_pcb_geom::symbol::Symbol> {
+        let params = self.params();
+        let name = params
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match self.kind {
+            "power_port" => Some(cc_pcb_geom::symbol::power_port(name)),
+            "net_label" => Some(cc_pcb_geom::symbol::net_label(name)),
+            kind => cc_pcb_geom::symbol::builtin(kind),
+        }
     }
 
     /// Case-insensitive match of every word of `query` against the
@@ -265,8 +328,10 @@ mod tests {
             let r = out["ref"].as_str().unwrap();
             let c = &s.doc.schematic.components[r];
             assert_eq!(c.kind.as_str(), part.kind, "{}", part.id);
-            assert!(
-                cc_pcb_geom::symbol::builtin(part.kind).is_some(),
+            assert!(part.symbol().is_some(), "{}", part.id);
+            assert_eq!(
+                part.symbol(),
+                cc_engine::component_symbol(&s.doc.schematic, c),
                 "{}",
                 part.id
             );

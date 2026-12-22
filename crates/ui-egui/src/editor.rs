@@ -8,7 +8,7 @@
 //! `schematic.remove_components`).
 
 use cc_doc::{Component, PinRef, Schematic};
-use cc_pcb_geom::symbol::SymShape;
+use cc_pcb_geom::symbol::{LABEL_CHAR_WIDTH, SymShape};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 /// Smallest and largest zoom (screen points per grid unit).
@@ -102,8 +102,14 @@ pub fn component_bounds(sch: &Schematic, c: &Component) -> Rect {
                     let m = at(center.x, center.y);
                     r = r.union(Rect::from_center_size(m, Vec2::splat(radius * 2.0)));
                 }
-                // Labels sit inside the outline.
-                SymShape::Text { .. } => {}
+                // Text is drawn upright: its box, approximately.
+                SymShape::Text { at: t, text, align } => {
+                    let w = text.chars().count() as f32 * LABEL_CHAR_WIDTH;
+                    let x0 = t.x - w * (f32::from(*align) + 1.0) * 0.5;
+                    for (x, y) in [(x0, t.y - 0.5), (x0 + w, t.y + 0.5)] {
+                        r.extend_with(at(x, y));
+                    }
+                }
             }
         }
         for p in &s.pins {

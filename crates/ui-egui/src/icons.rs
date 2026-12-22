@@ -9,6 +9,10 @@ pub enum Icon {
     Inductor,
     Source,
     Ground,
+    /// A power port: a bar on a lead.
+    Power,
+    /// A net label: a flag.
+    NetLabel,
     Diode,
     Led,
     Zener,
@@ -93,6 +97,22 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             line(&[(0.15, 0.5), (0.85, 0.5)]);
             line(&[(0.3, 0.68), (0.7, 0.68)]);
             line(&[(0.43, 0.86), (0.57, 0.86)]);
+        }
+        Icon::Power => {
+            line(&[(0.5, 0.35), (0.5, 0.9)]);
+            line(&[(0.2, 0.35), (0.8, 0.35)]);
+            line(&[(0.5, 0.1), (0.5, 0.2)]);
+            line(&[(0.42, 0.15), (0.58, 0.15)]);
+        }
+        Icon::NetLabel => {
+            line(&[
+                (0.05, 0.5),
+                (0.3, 0.3),
+                (0.95, 0.3),
+                (0.95, 0.7),
+                (0.3, 0.7),
+                (0.05, 0.5),
+            ]);
         }
         Icon::Diode => {
             line(&[(0.0, 0.5), (0.35, 0.5)]);
