@@ -229,6 +229,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Parametreli RC alçak geçiren bloklar | AC tarama, 10 Hz … 1 MHz | Bode sekmesi |
 | AM modülatörü | Geçici durum, 2 ms | Osiloskop |
 | Yumuşak sınırlayıcı | Geçici durum, 3 ms | Osiloskop |
+| Gövde etkisi (4 uçlu MOSFET) | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -1109,6 +1110,52 @@ Konsoldan aynı iş:
 sim.step {"ref": "C1", "values": [1e-7, 1e-6, 1e-5], "analysis": "sim.run_tran", "params": {"tstop": 0.005}, "signals": ["v(out)"]}
 ```
 
+### Alıştırma 18: Gövde etkisi (4 uçlu MOSFET)
+
+Ayrık MOSFET'lerde gövde (bulk, B) içeride kaynağa bağlıdır. Tümleşik
+devrelerde ise bütün NMOS'ların gövdesi çoğu zaman toprağa bağlıdır. Kaynak
+gerilimi yükseldikçe kaynak-gövde gerilimi V_SB artar ve eşik gerilimi
+yükselir: **gövde etkisi**. Parça kütüphanesindeki **NMOS transistör, 4
+uçlu (gövde B)** ve **PMOS transistör, 4 uçlu** parçalarının gövde ucu
+ayrıdır.
+
+**Dosya → Örnekler → Gövde etkisi (4 uçlu MOSFET)** devresini açın. İki
+kaynak izleyici aynı kapı gerilimini alır. M1'in gövdesi kaynağına (3 uçlu
+parça), M2'ninki toprağa (4 uçlu parça, sağdaki B ucu) bağlıdır. V1 0'dan
+5 V'a taranır.
+
+![Gövde uçlu MOSFET ile iki kaynak izleyici](../screenshots/desktop-tr-mos4.png)
+
+![İki çıkışın kapı gerilimine göre değişimi](../screenshots/desktop-tr-mos4-dc.png)
+
+**Beklenen sonuç** (V1 = 3 V'ta imleç):
+
+| | Gövde | Çıkış |
+|---|---|---|
+| M1 | kaynakta (V_SB = 0) | v(s1) ≈ 1,645 V |
+| M2 | toprakta (V_SB = v(s2)) | v(s2) ≈ 1,433 V |
+
+M2'nin eşiği V_T = VTO + γ (√(PHI + V_SB) − √PHI) ile
+0,8 + 0,4 · (√(0,7 + 1,433) − √0,7) ≈ 1,05 V'a çıkar; bu yüzden çıkışı
+daha düşüktür.
+
+**Sorular:**
+
+1. Akımlar görünümüne geçin. Hangi transistörden daha az akım geçer?
+   R1 ve R2 aynı olduğuna göre neden?
+2. M2'nin B ucunu topraktan ayırıp kendi S ucuna bağlayın. v(s2) neden
+   v(s1)'e eşit olur?
+3. M2'nin B ucunu hiçbir yere bağlamadan simülasyonu çalıştırın. Hata,
+   M2.B pininin bağlı olmadığını söyler: gövdesi boşta bir MOSFET
+   tanımsızdır.
+
+İpuçları:
+
+* M kartında gövde dördüncü düğümdür: `M2 dd2 g s2 0 nm`. Gövdesi
+  kaynağından farklı bir düğüme bağlı M kartları içe aktarılınca 4 uçlu
+  parça olarak açılır.
+* PMOS'un gövdesi genellikle en yüksek gerilime (VDD) bağlanır.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1264,9 +1311,9 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
 * MOSFET modeli SPICE seviye 1'dir (Shichman-Hodges, Meyer kapı
   kapasitesi). Seviye 2/3 ve BSIM modelleri, yan duvar jonksiyon
-  kapasitesi (CJSW) ve NSUB'dan hesaplanan parametreler henüz yok. Şemadaki
-  NMOS/PMOS parçalarında gövde ucu kaynağa bağlıdır; ayrı gövde ucu
-  henüz yok.
+  kapasitesi (CJSW) ve NSUB'dan hesaplanan parametreler henüz yok. 3 uçlu
+  NMOS/PMOS parçalarında gövde kaynağa bağlıdır; ayrı gövde için 4 uçlu
+  parçaları kullanın (Alıştırma 18).
 * Bir `.subckt` içinde başka bir `.subckt` tanımı henüz yok; bunu
   kullanan üretici modelleri henüz yüklenemez, hata mesajı desteklenmeyen
   kartı söyler. `.include` / `.lib` yalnızca dosyadan açılan netlistlerde

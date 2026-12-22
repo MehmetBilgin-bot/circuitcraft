@@ -114,9 +114,13 @@ else here.
   resistor `.dc` sweeps; Simulation → Parameter sweep… window;
   exercise 17.
 
+## Done (round 27)
+* Four-pin MOSFET parts `nmos4`/`pmos4` with a bulk pin (D33); decks
+  with a separate bulk import; body-effect example (exercise 18).
+
 ## Next, in priority order
 1. **Semiconductor models.**
-   * MOSFET level 3, a 4-terminal MOSFET part, then BSIM-class models.
+   * MOSFET level 3, then BSIM-class models.
    * Each needs ngspice goldens.
 2. **Hierarchy and op-amp realism.**
    * Blocks that open as their own schematic sheet.

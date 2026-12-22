@@ -675,3 +675,18 @@ are reversible; anything that changes the product's goal goes to the owner.
   `.param` names as sweep variables once the document has global
   parameters.
 
+## D33. Four-pin MOSFET parts (round 27)
+* New part kinds `nmos4` / `pmos4` (prefix `M`, pins `D G S B`) share the
+  three-pin parts' models, parameters and defaults; only the bulk node
+  differs. The symbol brings the bulk lead out to the right as pin `B`
+  at (3, 0); the label moves above that lead.
+* An open bulk is an unconnected-pin error like any other pin (no
+  implicit tie), so a design never guesses where the body goes.
+* Import: an `M` card whose bulk is its source stays a three-pin part;
+  any other bulk gives a four-pin part with the bulk wired, so every
+  golden deck now imports (`mos_transfer_dc` included).
+* Example `mos_body_effect` (exercise 18): two followers from one gate,
+  bulk on the source vs on ground; golden `mos_body_parts` (ngspice 42,
+  VG = 3 V: 1.644780 V and 1.433192 V), pinned by an engine test.
+* Next: MOSFET level 3 (needs its own goldens), then BSIM-class models.
+
