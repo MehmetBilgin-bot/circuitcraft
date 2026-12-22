@@ -695,6 +695,7 @@ fn examples_match_ngspice_goldens() {
         ("cmos_inverter", Some("cmos_inverter_parts"), "sweep"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
         ("am_modulator", Some("behav_am_parts"), "time"),
+        ("soft_limiter", Some("behav_limiter_parts"), "time"),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -1279,6 +1280,109 @@ fn am_modulator_example_matches_the_guide() {
     .unwrap();
     let (t3, v3) = run(&mut back);
     assert_eq!((t3, v3), (t2, v2));
+}
+
+/// The numbers quoted for the soft limiter in Exercise 15 of
+/// `docs/tr/BASLANGIC.md`.
+#[test]
+fn soft_limiter_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "soft_limiter" }),
+        )
+        .unwrap();
+    assert_eq!(
+        s.doc.schematic.components["B1"].kind.as_str(),
+        "behavioural_voltage"
+    );
+    let cmd = out["suggested_analysis"]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let params = out["suggested_analysis"]["params"].clone();
+    let peaks = |s: &mut Session| {
+        let res = reg.call(s, &cmd, &params).unwrap();
+        let t = floats(&res["time"]);
+        let peak = |sig: &str| {
+            let v = floats(&res["signals"][sig]);
+            t.iter()
+                .zip(&v)
+                .filter(|(t, _)| **t >= 2e-3)
+                .fold(0.0_f64, |m, (_, x)| m.max(x.abs()))
+        };
+        (peak("v(f)"), peak("v(out)"))
+    };
+    // |H| = 1 / sqrt(1 + (2π·1k·1k·100n)²) = 0.8467; 2·tanh(3·0.8467) = 1.975.
+    let (f, o) = peaks(&mut s);
+    assert!((f - 0.8467).abs() < 1e-3, "{f}");
+    assert!((o - 1.975).abs() < 2e-3, "{o}");
+    // Question: a gentler limiter, 1.5*tanh(v(f)), passes 1.035 V peaks.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "B1", "value": "1.5*tanh(v(f))" }),
+    )
+    .unwrap();
+    assert!((peaks(&mut s).1 - 1.035).abs() < 2e-3);
+    // A typo is caught when the value is set, a net nothing connects to
+    // when the circuit is simulated.
+    let err = reg
+        .call(
+            &mut s,
+            "schematic.set_value",
+            &json!({ "ref": "B1", "value": "2*tanh(3*v(f)" }),
+        )
+        .unwrap_err();
+    assert_eq!(
+        err.hint(),
+        Some((crate::Diagnosis::BadValue, "B1".to_owned())),
+        "{err}"
+    );
+    assert!(err.to_string().contains("not closed"), "{err}");
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "B1", "value": "2*v(nope)" }),
+    )
+    .unwrap();
+    let err = reg.call(&mut s, &cmd, &params).unwrap_err().to_string();
+    assert!(
+        err.contains("v(nope) reads a net that no part is connected to"),
+        "{err}"
+    );
+    // The export is a B card; importing it gives the part back.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "B1", "value": "2*tanh(3*v(f))" }),
+    )
+    .unwrap();
+    let deck = reg
+        .call(&mut s, "document.export_spice", &json!({}))
+        .unwrap()["netlist"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        deck.contains("\nb1 out 0 V=(2e0*tanh((3e0*v(f))))\n"),
+        "{deck}"
+    );
+    let mut back = Session::new();
+    reg.call(
+        &mut back,
+        "document.import_spice",
+        &json!({ "netlist": deck }),
+    )
+    .unwrap();
+    assert_eq!(
+        back.doc.schematic.components["B1"].kind.as_str(),
+        "behavioural_voltage"
+    );
+    assert_eq!(peaks(&mut back), peaks(&mut s));
 }
 
 #[test]

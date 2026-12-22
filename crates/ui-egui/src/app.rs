@@ -10,6 +10,9 @@ use cc_pcb_geom::symbol::{self, SymShape, Symbol};
 use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
+/// Longest value label drawn on the sheet, in characters.
+const MAX_LABEL_CHARS: usize = 16;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Schematic,
@@ -1193,7 +1196,21 @@ impl CircuitCraftApp {
                 if selected { pal.select } else { pal.ink },
             );
             if let Some(v) = c.value.as_deref() {
-                p.text(at + vec2(0.0, gap), Align2::LEFT_CENTER, v, font, pal.value);
+                // Long formulas are shortened on the sheet (the inspector
+                // shows them whole).
+                let shown: std::borrow::Cow<'_, str> = if v.chars().count() > MAX_LABEL_CHARS {
+                    let head: String = v.chars().take(MAX_LABEL_CHARS - 1).collect();
+                    format!("{head}…").into()
+                } else {
+                    v.into()
+                };
+                p.text(
+                    at + vec2(0.0, gap),
+                    Align2::LEFT_CENTER,
+                    shown,
+                    font,
+                    pal.value,
+                );
             }
         }
         // Operating-point voltages next to each net (cleared on any edit).
@@ -1860,6 +1877,26 @@ impl CircuitCraftApp {
                             self.exec("schematic.set_value", json!({ "ref": r, "value": pick }));
                         }
                         edit_model = Some(current);
+                    } else if c.kind.has_expression() {
+                        // A behavioural source: its value is a formula.
+                        ui.label(self.t("field.expression"));
+                        let (hint, help) = (
+                            self.t("inspector.expression_hint"),
+                            self.t("inspector.expression_help"),
+                        );
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.edit.value)
+                                .desired_width(170.0)
+                                .hint_text(hint),
+                        );
+                        let resp = resp.on_hover_text(help);
+                        if resp.lost_focus()
+                            && self.edit.value != c.value.clone().unwrap_or_default()
+                        {
+                            let v = self.edit.value.clone();
+                            self.exec("schematic.set_value", json!({ "ref": r, "value": v }));
+                        }
+                        ui.end_row();
                     } else if c.kind.needs_value() || (c.kind.is_source() && c.source.is_none()) {
                         ui.label(self.t("field.value"));
                         let resp = ui.add(

@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 16] = [
+pub const NAMES: [&str; 17] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -28,6 +28,7 @@ pub const NAMES: [&str; 16] = [
     "opamp_bandwidth",
     "param_lowpass",
     "am_modulator",
+    "soft_limiter",
 ];
 
 /// The single-pole op-amp macro model of the `opamp_bandwidth` example:
@@ -158,6 +159,11 @@ pub fn info(name: &str) -> Option<Info> {
             "AM modulator: a 10 kHz carrier times (1 + 0.5 sin 500 Hz) in a multiplier block",
             "sim.run_tran",
             json!({ "tstop": 0.002, "tstep": 1e-6 }),
+        ),
+        "soft_limiter" => (
+            "Soft limiter: a behavioural source 2*tanh(3*v(f)) after an RC filter",
+            "sim.run_tran",
+            json!({ "tstop": 0.003, "tstep": 2e-6 }),
         ),
         _ => return None,
     };
@@ -648,6 +654,40 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("RL.2", "GND3.1", None)?
             .wire("V1.2", "GND1.1", None)?
             .wire("V2.2", "GND2.1", None)?;
+        }
+        "soft_limiter" => {
+            // R1/C1 low-pass the 1 kHz sine (0.847 V, -32.1°); the
+            // behavioural source B1 limits it softly to ±2 V.
+            let sine = SourceWave::Sine {
+                offset: 0.0,
+                amplitude: 1.0,
+                freq: 1e3,
+                delay: 0.0,
+                damping: 0.0,
+            };
+            b.part(K::VoltageSource, "V1", None, Some(sine), (4.0, 4.0), 0)?
+                .part(K::Resistor, "R1", Some("1k"), None, (10.0, 1.0), 270)?
+                .part(K::Capacitor, "C1", Some("100n"), None, (16.0, 4.0), 0)?
+                .part(
+                    K::BehaviouralVoltage,
+                    "B1",
+                    Some("2*tanh(3*v(f))"),
+                    None,
+                    (24.0, 4.0),
+                    0,
+                )?
+                .part(K::Resistor, "RL", Some("10k"), None, (32.0, 4.0), 0)?
+                .part(K::Ground, "GND1", None, None, (4.0, 9.0), 0)?
+                .part(K::Ground, "GND2", None, None, (16.0, 9.0), 0)?
+                .part(K::Ground, "GND3", None, None, (24.0, 9.0), 0)?
+                .part(K::Ground, "GND4", None, None, (32.0, 9.0), 0)?
+                .wire("V1.1", "R1.1", Some("in"))?
+                .wire("R1.2", "C1.1", Some("f"))?
+                .wire("B1.1", "RL.1", Some("out"))?
+                .wire("V1.2", "GND1.1", None)?
+                .wire("C1.2", "GND2.1", None)?
+                .wire("B1.2", "GND3.1", None)?
+                .wire("RL.2", "GND4.1", None)?;
         }
         other => {
             return Err(EngineError::InvalidParams(format!(
