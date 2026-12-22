@@ -80,6 +80,15 @@ pub enum ElementKind {
         model: crate::bjt::BjtModel,
         base: NodeId,
     },
+    /// MOSFET (level 1). Terminal 1 is the drain, terminal 2 the source;
+    /// the gate and bulk nodes are kept here.
+    Mosfet {
+        model: crate::mosfet::MosModel,
+        #[serde(default)]
+        geometry: crate::mosfet::MosGeometry,
+        gate: NodeId,
+        bulk: NodeId,
+    },
     /// `E`: voltage-controlled voltage source,
     /// `v(1) - v(2) = gain · (v(ctrl.0) - v(ctrl.1))`.
     Vcvs {
@@ -229,7 +238,7 @@ pub(crate) fn junction_at(vj: f64, cj: f64, m: f64, temp_c: f64, tnom_c: f64) ->
 
 /// Silicon band gap (eV) at `t_k` kelvin, the empirical fit of the classic
 /// SPICE junction models: `Eg(T) = 1.16 − 7.02e-4·T²/(T + 1108)`.
-fn silicon_gap(t_k: f64) -> f64 {
+pub(crate) fn silicon_gap(t_k: f64) -> f64 {
     1.16 - 7.02e-4 * t_k * t_k / (t_k + 1108.0)
 }
 
@@ -260,7 +269,10 @@ pub struct AcExcitation {
 impl ElementKind {
     /// Whether this element introduces an MNA branch-current unknown.
     pub fn is_nonlinear(&self) -> bool {
-        matches!(self, Self::Diode { .. } | Self::Bjt { .. })
+        matches!(
+            self,
+            Self::Diode { .. } | Self::Bjt { .. } | Self::Mosfet { .. }
+        )
     }
 
     /// Nodes an element uses besides its two terminals.
@@ -268,6 +280,7 @@ impl ElementKind {
         match self {
             Self::Vcvs { ctrl, .. } | Self::Vccs { ctrl, .. } => vec![ctrl.0, ctrl.1],
             Self::Bjt { base, .. } => vec![*base],
+            Self::Mosfet { gate, bulk, .. } => vec![*gate, *bulk],
             _ => Vec::new(),
         }
     }
@@ -335,6 +348,12 @@ impl ElementKind {
                 }
             }
             Self::Bjt { model, .. } => model.validate(),
+            Self::Mosfet {
+                model, geometry, ..
+            } => {
+                model.validate()?;
+                geometry.validate(model)
+            }
             Self::Vcvs { gain: k, .. }
             | Self::Vccs { gm: k, .. }
             | Self::Cccs { gain: k, .. }
@@ -584,6 +603,9 @@ impl Circuit {
                 (ElementKind::Bjt { model, .. }, ElementKind::Bjt { model: m_new, .. }) => {
                     *model = m_new;
                 }
+                (ElementKind::Mosfet { model, .. }, ElementKind::Mosfet { model: m_new, .. }) => {
+                    *model = m_new;
+                }
                 _ => {}
             }
         }
@@ -620,6 +642,16 @@ impl Circuit {
                 }
                 continue;
             }
+            if let ElementKind::Mosfet {
+                model,
+                geometry,
+                gate,
+                bulk,
+            } = e.kind
+            {
+                c.expand_mosfet(i, &model, &geometry, gate, bulk)?;
+                continue;
+            }
             let ElementKind::Diode { model } = e.kind else {
                 continue;
             };
@@ -641,6 +673,101 @@ impl Circuit {
     /// Appends an internal node `<device>:<tag>` and the resistor
     /// `<device>:r<tag>` from `outer` to it (outer node first, so an
     /// internal node can be traced back to its terminal).
+    /// Appends a simulator-made element `device:tag`.
+    fn add_internal(
+        &mut self,
+        device: &str,
+        tag: &str,
+        kind: ElementKind,
+        nodes: (NodeId, NodeId),
+    ) -> Result<()> {
+        if self.elements.len() >= MAX_ELEMENTS {
+            return Err(SpiceError::Limit(
+                "internal device elements exceed the circuit size limits".into(),
+            ));
+        }
+        self.elements.push(Element {
+            name: format!("{device}:{tag}"),
+            kind,
+            nodes,
+            ac: None,
+            ic: None,
+            tc: None,
+        });
+        Ok(())
+    }
+
+    /// Splits element `i`, a MOSFET, into what the solver stamps: `RD`/`RS`
+    /// to internal drain/source nodes, the bulk-drain and bulk-source
+    /// junctions as diodes (`IS`, `CBD`/`CBS` or `CJ`·area, `PB`, `MJ`,
+    /// `FC`) and the overlap capacitances as capacitors. The channel and
+    /// its Meyer capacitances stay in the element.
+    fn expand_mosfet(
+        &mut self,
+        i: usize,
+        model: &crate::mosfet::MosModel,
+        geometry: &crate::mosfet::MosGeometry,
+        gate: NodeId,
+        bulk: NodeId,
+    ) -> Result<()> {
+        let Some(e) = self.elements.get(i) else {
+            return Ok(());
+        };
+        let (name, (drain, source)) = (e.name.clone(), e.nodes);
+        let split = |c: &mut Circuit, outer: NodeId, ohms: f64, tag: &str| -> Result<NodeId> {
+            if ohms <= 0.0 {
+                return Ok(outer);
+            }
+            c.split_off(&name, outer, ohms, tag)
+        };
+        let d = split(self, drain, model.rd, "d")?;
+        let s = split(self, source, model.rs, "s")?;
+        if let Some(m) = self.elements.get_mut(i) {
+            m.nodes = (d, s);
+            if let ElementKind::Mosfet { model, .. } = &mut m.kind {
+                (model.rd, model.rs) = (0.0, 0.0);
+            }
+        }
+        // Bulk junctions: anode on the p side (the bulk of an n-channel
+        // device, the diffusion of a p-channel one).
+        let n_channel = model.channel == crate::mosfet::Channel::N;
+        for (tag, diffusion, zero_bias, area) in [
+            ("dbd", d, model.cbd, geometry.ad),
+            ("dbs", s, model.cbs, geometry.as_),
+        ] {
+            let cjo = if zero_bias > 0.0 {
+                zero_bias
+            } else {
+                model.cj * area
+            };
+            let diode = DiodeModel {
+                is: model.is,
+                cjo,
+                vj: model.pb,
+                m: model.mj,
+                fc: model.fc,
+                ..DiodeModel::DEFAULT
+            };
+            let nodes = if n_channel {
+                (bulk, diffusion)
+            } else {
+                (diffusion, bulk)
+            };
+            self.add_internal(&name, tag, ElementKind::Diode { model: diode }, nodes)?;
+        }
+        let leff = geometry.leff(model);
+        for (tag, farads, other) in [
+            ("cgso", model.cgso * geometry.w, s),
+            ("cgdo", model.cgdo * geometry.w, d),
+            ("cgbo", model.cgbo * leff, bulk),
+        ] {
+            if farads > 0.0 {
+                self.add_internal(&name, tag, ElementKind::Capacitor { farads }, (gate, other))?;
+            }
+        }
+        Ok(())
+    }
+
     fn split_off(&mut self, device: &str, outer: NodeId, ohms: f64, tag: &str) -> Result<NodeId> {
         if self.node_names.len() >= MAX_NODES || self.elements.len() >= MAX_ELEMENTS {
             return Err(SpiceError::Limit(
@@ -723,6 +850,16 @@ impl Circuit {
                     if bad || hot.vje < 0.01 || hot.vjc < 0.01 {
                         return Err(SpiceError::InvalidCircuit(format!(
                             "{}: transistor parameters at {t} °C are out of range (check XTI/EG/XTB)",
+                            e.name
+                        )));
+                    }
+                    *model = hot;
+                }
+                ElementKind::Mosfet { model, .. } => {
+                    let hot = model.at_temperature(t, t0);
+                    if hot.validate().is_err() {
+                        return Err(SpiceError::InvalidCircuit(format!(
+                            "{}: MOSFET parameters at {t} °C are out of range (PHI, PB or KP)",
                             e.name
                         )));
                     }

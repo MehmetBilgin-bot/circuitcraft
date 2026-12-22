@@ -1,0 +1,14 @@
+NMOS transfer curve with a source resistor: body effect raises the threshold
+* golden-tol: 1e-6
+* golden-itol: 1e-12
+* golden-irel: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-currents: m1
+VDD dd 0 DC 5
+VG g 0 DC 0
+RD dd d 10k
+M1 d g s 0 nm L=1u W=4u
+RS s 0 2k
+.model nm NMOS(LEVEL=1 VTO=0.7 KP=60u GAMMA=0.5 PHI=0.7 LAMBDA=0.02 LD=0.1u)
+.dc VG 0 5 0.05
+.end

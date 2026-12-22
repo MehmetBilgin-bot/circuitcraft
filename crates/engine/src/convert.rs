@@ -3,7 +3,9 @@
 use crate::{Diagnosis, EngineError, Result};
 use cc_doc::{ComponentKind, Document, SourceWave};
 use cc_math::units::parse_si;
-use cc_spice_core::{BjtModel, Circuit, DiodeModel, ElementKind, Polarity, Waveform};
+use cc_spice_core::{
+    BjtModel, Channel, Circuit, DiodeModel, ElementKind, MosGeometry, MosModel, Polarity, Waveform,
+};
 use std::collections::BTreeMap;
 
 fn wave(w: &SourceWave) -> Waveform {
@@ -188,8 +190,108 @@ pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
             // Infinite (no default value to show) stays `None`.
             bjt_param(bjt_model(kind), name).filter(|v| *v != 0.0 || !is_infinite_param(name))
         }
+        (ComponentKind::Nmos | ComponentKind::Pmos, _) => {
+            mos_param(mos_model(kind), mos_geometry(kind), name)
+        }
         (ComponentKind::OpAmp, "gain") => Some(OPAMP_GAIN),
         _ => None,
+    }
+}
+
+/// Default model of the NMOS part: a generic level-1 n-channel device of a
+/// ~1 µm process (VTO 0.8 V, KP 100 µA/V², 20 nm oxide, overlap
+/// capacitances). Teaching values, not a specific part.
+pub const NMOS_MODEL: MosModel = MosModel {
+    channel: Channel::N,
+    vto: 0.8,
+    kp: Some(100e-6),
+    gamma: 0.4,
+    phi: 0.7,
+    lambda: 0.02,
+    tox: Some(20e-9),
+    cgso: 0.3e-9,
+    cgdo: 0.3e-9,
+    ..MosModel::DEFAULT
+};
+
+/// Default model of the PMOS part: the p-channel counterpart (holes are
+/// slower: KP 40 µA/V²).
+pub const PMOS_MODEL: MosModel = MosModel {
+    channel: Channel::P,
+    vto: -0.8,
+    kp: Some(40e-6),
+    gamma: 0.5,
+    lambda: 0.04,
+    ..NMOS_MODEL
+};
+
+/// Default geometry of the MOSFET parts: L = 1 µm, W = 10 µm (NMOS) or
+/// 25 µm (PMOS, so a CMOS inverter switches near half the supply).
+pub fn mos_geometry(kind: ComponentKind) -> MosGeometry {
+    MosGeometry {
+        w: if kind == ComponentKind::Pmos {
+            25e-6
+        } else {
+            10e-6
+        },
+        l: 1e-6,
+        ..MosGeometry::DEFAULT
+    }
+}
+
+/// Default model behind a MOSFET part.
+pub fn mos_model(kind: ComponentKind) -> MosModel {
+    if kind == ComponentKind::Pmos {
+        PMOS_MODEL
+    } else {
+        NMOS_MODEL
+    }
+}
+
+/// The field behind document parameter `name` of a MOSFET part (model or
+/// geometry). `kp` and `tox` are [`BjtField::Infinite`]-style optionals:
+/// `0` leaves them unset.
+pub(crate) fn mos_field<'a>(
+    m: &'a mut MosModel,
+    g: &'a mut MosGeometry,
+    name: &str,
+) -> Option<BjtField<'a>> {
+    use BjtField::{Infinite, Value};
+    Some(match name {
+        "vto" => Value(&mut m.vto),
+        "kp" => Infinite(&mut m.kp),
+        "lambda" => Value(&mut m.lambda),
+        "gamma" => Value(&mut m.gamma),
+        "phi" => Value(&mut m.phi),
+        "tox" => Infinite(&mut m.tox),
+        "cgso" => Value(&mut m.cgso),
+        "cgdo" => Value(&mut m.cgdo),
+        "cgbo" => Value(&mut m.cgbo),
+        "rd" => Value(&mut m.rd),
+        "rs" => Value(&mut m.rs),
+        "cbd" => Value(&mut m.cbd),
+        "cbs" => Value(&mut m.cbs),
+        "is" => Value(&mut m.is),
+        "pb" => Value(&mut m.pb),
+        "cj" => Value(&mut m.cj),
+        "mj" => Value(&mut m.mj),
+        "fc" => Value(&mut m.fc),
+        "u0" => Value(&mut m.u0),
+        "ld" => Value(&mut m.ld),
+        "w" => Value(&mut g.w),
+        "l" => Value(&mut g.l),
+        "ad" => Value(&mut g.ad),
+        "as" => Value(&mut g.as_),
+        _ => return None,
+    })
+}
+
+/// Document value of MOSFET parameter `name` (`0` for an unset `kp` /
+/// `tox`).
+pub(crate) fn mos_param(mut m: MosModel, mut g: MosGeometry, name: &str) -> Option<f64> {
+    match mos_field(&mut m, &mut g, name)? {
+        BjtField::Value(v) => Some(*v),
+        BjtField::Infinite(v) => Some(v.unwrap_or(0.0)),
     }
 }
 
@@ -273,6 +375,31 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                 ElementKind::Vcvs { gain, ctrl },
                 &net("3")?,
                 "0",
+            )?;
+            continue;
+        }
+        if matches!(comp.kind, ComponentKind::Nmos | ComponentKind::Pmos) {
+            let (mut model, mut geometry) = (mos_model(comp.kind), mos_geometry(comp.kind));
+            for (k, v) in &comp.params {
+                match mos_field(&mut model, &mut geometry, k) {
+                    Some(BjtField::Value(f)) => *f = *v,
+                    Some(BjtField::Infinite(f)) => *f = (*v != 0.0).then_some(*v),
+                    None => {}
+                }
+            }
+            // Discrete-style part: the bulk is tied to the source.
+            let source = c.node(&net("S")?)?;
+            let gate = c.node(&net("G")?)?;
+            c.add_between(
+                &comp.reference,
+                ElementKind::Mosfet {
+                    model,
+                    geometry,
+                    gate,
+                    bulk: source,
+                },
+                &net("D")?,
+                &net("S")?,
             )?;
             continue;
         }
@@ -368,6 +495,8 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
             ComponentKind::OpAmp
             | ComponentKind::Npn
             | ComponentKind::Pnp
+            | ComponentKind::Nmos
+            | ComponentKind::Pmos
             | ComponentKind::Ground => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;

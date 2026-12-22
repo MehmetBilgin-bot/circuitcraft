@@ -18,6 +18,7 @@ use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec}
 use crate::bjt::{BjtModel, Polarity};
 use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, TempCoeffs};
 use crate::error::{Result, SpiceError};
+use crate::mosfet::{Channel, MosGeometry, MosModel};
 use crate::waveform::Waveform;
 use cc_math::units::parse_si;
 use std::collections::BTreeMap;
@@ -254,6 +255,32 @@ pub fn parse(text: &str) -> Result<Netlist> {
                 neg = emitter;
                 rest = &[];
                 ElementKind::Bjt { model, base }
+            }
+            // `M drain gate source bulk model [L=..] [W=..] [AD=..] [AS=..]`:
+            // the gate is `neg` here.
+            Some('m') => {
+                let gate = circuit.node(neg).map_err(|e| perr(ln, e.to_string()))?;
+                let (source, bulk, m, params) = match rest {
+                    [s, b, m, params @ ..] => (s.as_str(), b, m, params),
+                    _ => return Err(perr(ln, "MOSFET card needs `M d g s b model`")),
+                };
+                let bulk = circuit.node(bulk).map_err(|e| perr(ln, e.to_string()))?;
+                let model = match models.get(m.as_str()) {
+                    Some(Model::Mos(b)) => *b,
+                    Some(_) => {
+                        return Err(perr(ln, format!("model {m:?} is not an NMOS/PMOS model")));
+                    }
+                    None => return Err(perr(ln, format!("unknown MOSFET model {m:?}"))),
+                };
+                let geometry = mos_geometry(ln, params)?;
+                neg = source;
+                rest = &[];
+                ElementKind::Mosfet {
+                    model,
+                    geometry,
+                    gate,
+                    bulk,
+                }
             }
             _ => {
                 return Err(perr(
@@ -557,6 +584,7 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, Model)> {
     let model = match *kind {
         "d" => Model::Diode(diode_model(ln, &pairs)?),
         "npn" | "pnp" => Model::Bjt(bjt_model(ln, kind, &pairs)?),
+        "nmos" | "pmos" => Model::Mos(mos_model(ln, kind, &pairs)?),
         _ => return Err(perr(ln, format!("not yet supported: model type {kind:?}"))),
     };
     Ok(((*name).to_owned(), model))
@@ -567,6 +595,92 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, Model)> {
 enum Model {
     Diode(DiodeModel),
     Bjt(BjtModel),
+    Mos(MosModel),
+}
+
+/// Instance parameters of an `M` card: `L`, `W`, `AD`, `AS` (`PD`/`PS`
+/// only as 0, `M`/`NRD`/`NRS` only as their defaults).
+fn mos_geometry(ln: usize, params: &[String]) -> Result<MosGeometry> {
+    let joined = params.join(" ").replace(" =", "=").replace("= ", "=");
+    let mut g = MosGeometry::DEFAULT;
+    for item in joined.split_whitespace() {
+        let (key, v) = item.split_once('=').ok_or_else(|| {
+            perr(
+                ln,
+                format!("not yet supported: MOSFET instance parameter {item:?}"),
+            )
+        })?;
+        let v = value(ln, v)?;
+        match key {
+            "l" => g.l = v,
+            "w" => g.w = v,
+            "ad" => g.ad = v,
+            "as" => g.as_ = v,
+            "pd" | "ps" if v == 0.0 => {}
+            "m" if v == 1.0 => {}
+            "nrd" | "nrs" if v == 0.0 => {}
+            other => {
+                return Err(perr(
+                    ln,
+                    format!("not yet supported: MOSFET instance parameter {other}"),
+                ));
+            }
+        }
+    }
+    Ok(g)
+}
+
+/// Level-1 parameters of a `.model NAME NMOS(...)` / `PMOS(...)` card.
+fn mos_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<MosModel> {
+    let mut m = MosModel {
+        channel: if kind == "pmos" {
+            Channel::P
+        } else {
+            Channel::N
+        },
+        ..MosModel::DEFAULT
+    };
+    for &(k, v) in pairs {
+        match k {
+            "level" if v == 1.0 => {}
+            "level" => {
+                return Err(perr(
+                    ln,
+                    format!("not yet supported: MOSFET level {v} (only level 1)"),
+                ));
+            }
+            "vto" | "vt0" => m.vto = v,
+            "kp" => m.kp = Some(v),
+            "gamma" => m.gamma = v,
+            "phi" => m.phi = v,
+            "lambda" => m.lambda = v,
+            "rd" => m.rd = v,
+            "rs" => m.rs = v,
+            "cbd" => m.cbd = v,
+            "cbs" => m.cbs = v,
+            "is" => m.is = v,
+            "pb" => m.pb = v,
+            "cgso" => m.cgso = v,
+            "cgdo" => m.cgdo = v,
+            "cgbo" => m.cgbo = v,
+            "cj" => m.cj = v,
+            "mj" => m.mj = v,
+            "fc" => m.fc = v,
+            "tox" => m.tox = Some(v),
+            "u0" | "uo" => m.u0 = v,
+            "ld" => m.ld = v,
+            // Defaults that change nothing are accepted.
+            "cjsw" | "js" | "rsh" | "kf" | "nss" if v == 0.0 => {}
+            "mjsw" | "af" | "tpg" if v == 0.5 || v == 1.0 => {}
+            other => {
+                return Err(perr(
+                    ln,
+                    format!("not yet supported: MOSFET parameter {other}"),
+                ));
+            }
+        }
+    }
+    Ok(m)
 }
 
 /// Gummel-Poon parameters of a `.model NAME NPN(...)` / `PNP(...)` card.
@@ -764,6 +878,60 @@ mod tests {
             "t\nD1 a 0 dm\n.model dm D(CJO=nan)\n.end",
             "t\nD1 a 0 dm\n.model dm D(BV=0.1)\n.end",
             "t\nD1 a 0 dm\n.model dm D(BV=5 IBV=0)\n.end",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn mosfet_cards_parse_round_trip_and_reject_what_is_missing() {
+        let n = parse(
+            "t\nVD d 0 5\nVG g 0 2\nM1 d g 0 0 nm L=2u W=10u AD=20p AS=20p PD=0\n\
+             M2 0 g d d pm\n\
+             .model nm NMOS(LEVEL=1 VTO=0.8 KP=50u GAMMA=0.45 PHI=0.65 LAMBDA=0.03 RD=5 RS=5\n\
+             + CBD=1f CBS=1f IS=1e-15 PB=0.85 CGSO=0.3n CGDO=0.3n CGBO=0.1n CJ=0.3m MJ=0.45\n\
+             + FC=0.4 TOX=20n UO=550 LD=0.1u CJSW=0)\n\
+             .model pm PMOS(VTO=-0.9)\n.op\n.end",
+        )
+        .unwrap();
+        let ElementKind::Mosfet {
+            model, geometry, ..
+        } = n.circuit.element("m1").unwrap().kind
+        else {
+            panic!("m1")
+        };
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs();
+        assert_eq!((model.channel, model.u0), (Channel::N, 550.0));
+        assert!(near(model.kp.unwrap(), 50e-6) && near(model.tox.unwrap(), 20e-9));
+        assert!(near(geometry.w, 10e-6) && near(geometry.as_, 20e-12));
+        let ElementKind::Mosfet {
+            model: p,
+            geometry: g,
+            ..
+        } = n.circuit.element("m2").unwrap().kind
+        else {
+            panic!("m2")
+        };
+        assert_eq!(
+            (p.channel, p.vto, g),
+            (Channel::P, -0.9, MosGeometry::DEFAULT)
+        );
+        let text = write("t", &n.circuit, &n.analyses);
+        assert!(text.contains("m1 d g 0 0 mm_m1 L=2e-6 W="), "{text}");
+        let again = parse(&text).unwrap();
+        assert_eq!(again.circuit, n.circuit);
+        for bad in [
+            "t\nM1 d g s\n.end",
+            "t\nM1 d g s b nomodel\n.end",
+            "t\nM1 d g s b dm\n.model dm D()\n.end",
+            "t\nM1 d g s b nm W\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm NRD=2\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm L=0\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm L=1u\n.model nm NMOS(LD=0.6u)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(LEVEL=2)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(NSUB=1e15)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(PHI=0)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(KP=-1)\n.end",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -993,6 +1161,47 @@ fn bjt_model_card(m: &BjtModel) -> String {
     format!("{kind}({params})")
 }
 
+/// `NMOS(...)` / `PMOS(...)` card body for `m` (non-default parameters).
+fn mos_model_card(m: &MosModel) -> String {
+    use std::fmt::Write as _;
+    let d = MosModel::DEFAULT;
+    let mut params = String::from("LEVEL=1");
+    for (key, v, default) in [
+        ("VTO", m.vto, d.vto),
+        ("GAMMA", m.gamma, d.gamma),
+        ("PHI", m.phi, d.phi),
+        ("LAMBDA", m.lambda, d.lambda),
+        ("RD", m.rd, d.rd),
+        ("RS", m.rs, d.rs),
+        ("CBD", m.cbd, d.cbd),
+        ("CBS", m.cbs, d.cbs),
+        ("IS", m.is, d.is),
+        ("PB", m.pb, d.pb),
+        ("CGSO", m.cgso, d.cgso),
+        ("CGDO", m.cgdo, d.cgdo),
+        ("CGBO", m.cgbo, d.cgbo),
+        ("CJ", m.cj, d.cj),
+        ("MJ", m.mj, d.mj),
+        ("FC", m.fc, d.fc),
+        ("U0", m.u0, d.u0),
+        ("LD", m.ld, d.ld),
+    ] {
+        if v != default {
+            let _ = write!(params, " {key}={v:e}");
+        }
+    }
+    for (key, v) in [("KP", m.kp), ("TOX", m.tox)] {
+        if let Some(v) = v {
+            let _ = write!(params, " {key}={v:e}");
+        }
+    }
+    let kind = match m.channel {
+        Channel::N => "NMOS",
+        Channel::P => "PMOS",
+    };
+    format!("{kind}({params})")
+}
+
 /// SPICE type letter for an element kind.
 fn type_letter(kind: &ElementKind) -> char {
     match kind {
@@ -1003,6 +1212,7 @@ fn type_letter(kind: &ElementKind) -> char {
         ElementKind::CurrentSource { .. } => 'i',
         ElementKind::Diode { .. } => 'd',
         ElementKind::Bjt { .. } => 'q',
+        ElementKind::Mosfet { .. } => 'm',
         ElementKind::Vcvs { .. } => 'e',
         ElementKind::Vccs { .. } => 'g',
         ElementKind::Cccs { .. } => 'f',
@@ -1118,6 +1328,20 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
                 let _ = writeln!(models, ".model {m} {}", bjt_model_card(model));
                 m
             }
+            ElementKind::Mosfet {
+                model, geometry, ..
+            } => {
+                let m = format!("mm_{}", e.name);
+                let _ = writeln!(models, ".model {m} {}", mos_model_card(model));
+                let g = geometry;
+                let mut card = format!("{m} L={:e} W={:e}", g.l, g.w);
+                for (key, v) in [("AD", g.ad), ("AS", g.as_)] {
+                    if v != 0.0 {
+                        let _ = write!(card, " {key}={v:e}");
+                    }
+                }
+                card
+            }
             ElementKind::Vcvs { gain, ctrl } | ElementKind::Vccs { gm: gain, ctrl } => {
                 format!("{} {} {gain:e}", node(ctrl.0), node(ctrl.1))
             }
@@ -1127,6 +1351,9 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
         };
         let terminals = match &e.kind {
             ElementKind::Bjt { base, .. } => format!("{p} {} {n}", node(*base)),
+            ElementKind::Mosfet { gate, bulk, .. } => {
+                format!("{p} {} {n} {}", node(*gate), node(*bulk))
+            }
             _ => format!("{p} {n}"),
         };
         let _ = writeln!(out, "{name} {terminals} {body}");

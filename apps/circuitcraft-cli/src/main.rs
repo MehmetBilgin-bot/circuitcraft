@@ -48,6 +48,7 @@ enum Example {
     DiodeRecovery,
     ZenerRegulator,
     CeAmplifier,
+    CmosInverter,
     OpampInverting,
 }
 
@@ -66,6 +67,7 @@ impl Example {
             Self::DiodeRecovery => "diode_recovery",
             Self::ZenerRegulator => "zener_regulator",
             Self::CeAmplifier => "ce_amplifier",
+            Self::CmosInverter => "cmos_inverter",
             Self::OpampInverting => "opamp_inverting",
         }
     }

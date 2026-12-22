@@ -1,0 +1,13 @@
+Common-source amplifier: gain and the Miller pole of the gate-oxide and overlap capacitances (AC)
+* golden-tol: 1e-5
+* (We use the CODATA vacuum permittivity for Cox; ngspice's value differs by ~3e-6 relative.)
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+VDD dd 0 DC 5
+VG g 0 DC 1.5 AC 1
+RG g gi 50k
+RD dd d 10k
+M1 d gi 0 0 nm L=2u W=20u AD=40p AS=40p
+CL d 0 0.2p
+.model nm NMOS(LEVEL=1 VTO=0.8 KP=50u GAMMA=0.45 PHI=0.65 LAMBDA=0.03 TOX=20n CGSO=0.3n CGDO=0.3n CGBO=0.2n CJ=0.3m MJ=0.45 PB=0.85)
+.ac dec 10 1k 10g
+.end

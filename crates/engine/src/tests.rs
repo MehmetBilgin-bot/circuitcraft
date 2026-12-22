@@ -692,6 +692,7 @@ fn examples_match_ngspice_goldens() {
         ("diode_recovery", Some("diode_recovery"), "time"),
         ("zener_regulator", Some("zener_regulator"), "sweep"),
         ("ce_amplifier", Some("bjt_ce_amplifier"), "time"),
+        ("cmos_inverter", Some("cmos_inverter_parts"), "sweep"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
     ] {
         let mut s = Session::new();
@@ -857,6 +858,61 @@ fn ce_amplifier_example_matches_the_guide() {
     let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
     let vc = op["node_voltages"]["c"].as_f64().unwrap();
     assert!((vc - 5.79).abs() < 5e-3, "{vc}");
+}
+
+/// The numbers quoted in Exercise 12 of `docs/tr/BASLANGIC.md`.
+#[test]
+fn cmos_inverter_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "cmos_inverter" }),
+        )
+        .unwrap();
+    assert_eq!(out["suggested_analysis"]["view"], "voltages");
+    assert_eq!(s.doc.schematic.components["MN"].kind.as_str(), "nmos");
+    assert_eq!(s.doc.schematic.components["MP"].kind.as_str(), "pmos");
+    // Switching threshold (out = in), peak shoot-through current and the
+    // levels at both ends.
+    let sweep = |s: &mut Session| {
+        let res = reg
+            .call(
+                s,
+                "sim.run_dc",
+                &json!({ "source": "V1", "start": 0.0, "stop": 5.0, "step": 0.01 }),
+            )
+            .unwrap();
+        let (x, out, id) = (
+            floats(&res["sweep"]),
+            floats(&res["signals"]["v(out)"]),
+            floats(&res["signals"]["id(mn)"]),
+        );
+        let k = (1..x.len()).find(|&k| out[k] < x[k]).unwrap();
+        let (d0, d1) = (out[k - 1] - x[k - 1], out[k] - x[k]);
+        let vm = x[k - 1] + (x[k] - x[k - 1]) * d0 / (d0 - d1);
+        let peak = id.iter().copied().fold(0.0, f64::max);
+        (vm, peak, out[0], *out.last().unwrap(), id[0])
+    };
+    let (vm, peak, high, low, idle) = sweep(&mut s);
+    assert!((vm - 2.52).abs() < 0.01, "vm {vm}");
+    assert!((peak - 1.56e-3).abs() < 0.01e-3, "{peak}");
+    assert!(
+        (high - 5.0).abs() < 1e-6 && low.abs() < 1e-6,
+        "{high} {low}"
+    );
+    assert!(idle.abs() < 1e-9, "{idle}");
+    // Question 2: a narrower PMOS (W = 10 µm) moves the threshold down.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "MP", "params": { "w": 10e-6 } }),
+    )
+    .unwrap();
+    let (vm, ..) = sweep(&mut s);
+    assert!((vm - 2.14).abs() < 0.01, "{vm}");
 }
 
 /// Every parameter a part kind accepts is in the command schemas, so MCP
@@ -1171,9 +1227,10 @@ fn spice_import_reproduces_every_golden_netlist() {
         let text = std::fs::read_to_string(&path).unwrap();
         let mut s = Session::new();
         let out = reg.call(&mut s, "document.import_spice", &json!({ "netlist": text }));
-        if stem == "controlled_op" {
-            // F/H sources have no schematic part yet.
-            assert_eq!(out.unwrap_err().code(), "unsupported");
+        if stem == "controlled_op" || stem == "mos_transfer_dc" {
+            // F/H sources have no schematic part yet; MOSFET parts tie the
+            // bulk to the source.
+            assert_eq!(out.unwrap_err().code(), "unsupported", "{stem}");
             continue;
         }
         let out = out.unwrap_or_else(|e| panic!("{stem}: {e}"));

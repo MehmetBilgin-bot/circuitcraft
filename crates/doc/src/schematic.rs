@@ -28,6 +28,11 @@ pub enum ComponentKind {
     Npn,
     /// PNP bipolar transistor, pins as for [`ComponentKind::Npn`].
     Pnp,
+    /// n-channel enhancement MOSFET (level 1), bulk tied to the source as
+    /// in a discrete device. Pins: `D` = drain, `G` = gate, `S` = source.
+    Nmos,
+    /// p-channel enhancement MOSFET, pins as for [`ComponentKind::Nmos`].
+    Pmos,
     /// Operational amplifier (single-pole-free macro model: a VCVS with
     /// open-loop `gain` from the output to ground). Pins: `1` = non-inverting
     /// input, `2` = inverting input, `3` = output.
@@ -41,7 +46,7 @@ pub enum ComponentKind {
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 14] = [
+    pub const ALL: [ComponentKind; 16] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -53,6 +58,8 @@ impl ComponentKind {
         Self::Zener,
         Self::Npn,
         Self::Pnp,
+        Self::Nmos,
+        Self::Pmos,
         Self::OpAmp,
         Self::Vcvs,
         Self::Vccs,
@@ -71,6 +78,8 @@ impl ComponentKind {
             Self::Zener => "zener",
             Self::Npn => "npn",
             Self::Pnp => "pnp",
+            Self::Nmos => "nmos",
+            Self::Pmos => "pmos",
             Self::OpAmp => "opamp",
             Self::Vcvs => "vcvs",
             Self::Vccs => "vccs",
@@ -94,6 +103,7 @@ impl ComponentKind {
             Self::Led => "LED",
             Self::Zener => "D",
             Self::Npn | Self::Pnp => "Q",
+            Self::Nmos | Self::Pmos => "M",
             Self::OpAmp => "U",
             Self::Vcvs => "E",
             Self::Vccs => "G",
@@ -106,6 +116,7 @@ impl ComponentKind {
             Self::Ground => &["1"],
             Self::OpAmp => &["1", "2", "3"],
             Self::Npn | Self::Pnp => &["C", "B", "E"],
+            Self::Nmos | Self::Pmos => &["D", "G", "S"],
             Self::Vcvs | Self::Vccs => &["1", "2", "3", "4"],
             _ => &["1", "2"],
         }
@@ -138,6 +149,13 @@ impl ComponentKind {
                 "is", "bf", "nf", "vaf", "ikf", "ise", "ne", "br", "nr", "var", "ikr", "isc", "nc",
                 "rb", "rc", "re", "cje", "vje", "mje", "cjc", "vjc", "mjc", "fc", "tf", "tr",
                 "xtb", "eg", "xti",
+            ],
+            // Level-1 parameters with their SPICE names, then the channel
+            // width and length (m). A `0` `kp` is derived from `u0` and
+            // `tox`; a `0` `tox` means no gate-oxide capacitance.
+            Self::Nmos | Self::Pmos => &[
+                "vto", "kp", "lambda", "gamma", "phi", "tox", "cgso", "cgdo", "cgbo", "rd", "rs",
+                "cbd", "cbs", "is", "pb", "cj", "mj", "fc", "u0", "ld", "w", "l", "ad", "as",
             ],
             // Temperature coefficients (1/°C, 1/°C²) around 27 °C.
             Self::Resistor => &["tc1", "tc2"],
