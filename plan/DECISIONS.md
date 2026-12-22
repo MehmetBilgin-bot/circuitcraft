@@ -800,3 +800,34 @@ are reversible; anything that changes the product's goal goes to the owner.
   within ΔE76 12 of the brand tones. Pure or cool whites and greys,
   reds, yellows, greens, blues and violets stay allowed.
 * Reversal: none intended; widen the gate rather than narrow it.
+
+## D37. Power ports, net labels and native file dialogs (round 30)
+
+* Two single-pin parts name nets: `power_port` (prefix `PWR`, a bar with a
+  lead, pointing down when the name starts with `-`) and `net_label`
+  (prefix `LBL`, a flag sized to its name). The part's value is the net
+  name: 1–32 characters of letters, digits, `_`, `+`, `-`, with at least
+  one letter or digit.
+* Every port, label and wire label with the same name is one net, whatever
+  the case (SPICE lowercases node names). `GND` and `0` are ground. A
+  wire label (`schematic.label_wire`) that names another net now joins it
+  instead of failing.
+* Net name priority: ground `0`, then the alphabetically first power
+  port, then the first net label, then the first wire label, then `N<k>`
+  skipping names already in use.
+* A port names a net, it does not drive it. A pin whose only connection is
+  a name returns "pin … reaches no other part (only the net name …)";
+  ERC warns `unused_label` for a name that reaches no pin. Net symbols are
+  left out of the SPICE deck, the part count and the signal list.
+* SPICE import keeps `+`/`-` in node names and makes imported labels
+  unique case-insensitively (`+12v` and `-12v` used to collide).
+* Desktop Open and Save as use the system file dialog (`rfd` 0.17, MIT,
+  xdg portal with a zenity fallback on Linux); without either the path
+  prompt opens, and File → Open path or link… always opens it. Save writes
+  back to the opened or saved file; a new design asks for a name. rfd 0.18
+  needs Rust 1.92 and the workspace declares 1.88, so 0.17 stays until the
+  MSRV moves.
+* Example `split_supply` (±12 V rails, divider, OUT labels, exercise in
+  the guide's section 8). Op probes sit at a real part's pin.
+* Not done: hierarchical ports between sheets, bus labels, off-page
+  connectors.

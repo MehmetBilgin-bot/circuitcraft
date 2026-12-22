@@ -124,6 +124,12 @@ else here.
   derivatives; p-channel threshold temperature fix; short-channel
   example (exercise 19); six new goldens.
 
+## Done (round 30)
+* Power ports (VCC, +5V, +3V3, ±12V) and net labels that join nets by
+  name, ground by `GND`/`0`, wire labels that join, `unused_label` ERC
+  (D37); system Open / Save as dialogs on the desktop with Save to the
+  current file; split ±12 V supply example and guide exercise.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -133,7 +139,7 @@ round 33 is provisional. Large rounds may be split.
 | Round | Work |
 |------:|------|
 | 29 | Multi-select, copy/paste, wire corners |
-| 30 | Power symbols, net labels, native file dialogs |
+| 30 | Power symbols, net labels, native file dialogs (done) |
 | 31 | Printing / PDF export and BOM |
 | 32 | Switch, relay, fuse, lamp and motor parts |
 | 33 | Live simulation: glowing LED, clickable switch |

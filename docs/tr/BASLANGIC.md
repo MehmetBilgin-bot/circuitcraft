@@ -19,7 +19,7 @@ karşılaştırın.
 <https://mehmetbilgin-bot.github.io/circuitcraft/> adresini Chrome, Edge veya
 Firefox ile açın. Uygulama tarayıcının içinde çalışır; hiçbir şey kurulmaz.
 
-* **Dosya → Kaydet…** (Ctrl+S) devreyi bilgisayarınıza `.json` dosyası
+* **Dosya → Kaydet** (Ctrl+S) devreyi bilgisayarınıza `.json` dosyası
   olarak indirir (genellikle *İndirilenler* klasörüne).
 * **Dosya → Aç…** (Ctrl+O) bilgisayarınızdan bir `.json` devre dosyası
   seçmenizi ister.
@@ -32,7 +32,8 @@ yapıştırın; öğrenci tıkladığında tarayıcı sürümü aynı devreyle a
 Sunucuya hiçbir şey yüklenmez, devre bağlantının `#doc=` kısmındadır.
 Hazır örnekler için kısa bağlantı da kullanılabilir, örneğin
 `https://mehmetbilgin-bot.github.io/circuitcraft/#example=led_resistor`.
-Masaüstü sürümünde **Dosya → Aç…** kutusuna böyle bir bağlantı yapıştırılabilir.
+Masaüstü sürümünde **Dosya → Yol ya da bağlantı aç…** kutusuna böyle bir
+bağlantı yapıştırılabilir.
 
 ![Tarayıcı sürümü](../screenshots/web-tr.png)
 
@@ -83,7 +84,7 @@ işletim sisteminize uygun `.zip` dosyasını indirin, açın ve `circuitcraft`
 
 | Bölge | Ne işe yarar |
 |---|---|
-| **Menü çubuğu** (en üst) | **Dosya** (Yeni, Aç, Kaydet, Bağlantı paylaş, Örnekler), **Düzen** (Geri al, Yinele, Döndür, Sil), **Görünüm** (sığdırma, tema, dil), **Yerleştir** (bütün parçalar, gruplar halinde), **Simülasyon**, **Yardım** |
+| **Menü çubuğu** (en üst) | **Dosya** (Yeni, Aç, Yol ya da bağlantı aç, Kaydet, Farklı kaydet, Bağlantı paylaş, Örnekler), **Düzen** (Geri al, Yinele, Döndür, Sil), **Görünüm** (sığdırma, tema, dil), **Yerleştir** (bütün parçalar, gruplar halinde), **Simülasyon**, **Yardım** |
 | **Araç çubuğu** | Dosya ve düzenleme simgeleri, sık kullanılan parçalar, sığdırma düğmeleri ve simülasyon grubu: **Çalışma noktası** (Ⓥ), **Bitiş zamanı**, **UIC**, geçici durum (▶, F5), AC taraması ve **DC tarama…** (fareyle üzerine gelince adı görünür) |
 | **Parça kütüphanesi** (sol üst) | Kategorilere ayrılmış, aranabilir parça listesi ve seçili parçanın sembol önizlemesi |
 | **Proje** (sol alt) | Bileşenler, düğümler (net) ve kart bilgisi |
@@ -214,14 +215,14 @@ asıl simülasyonunu hemen çalıştırır:
 |---|---|---|
 | RC alçak geçiren süzgeç | Geçici durum, 5 ms | Osiloskop |
 | Dolu kondansatörün boşalması | Geçici durum (UIC), 5 ms | Osiloskop |
-| Gerilim bölücü | Çalışma noktası | Şema (sarı kutucuklar) |
+| Gerilim bölücü | Çalışma noktası | Şema (mavi kutucuklar) |
 | Yarım dalga doğrultucu | Geçici durum, 40 ms | Osiloskop |
 | Seri RLC salınımı | Geçici durum, 1 ms | Osiloskop |
 | Diyot akım-gerilim eğrisi | DC tarama, −2 V … 5 V | DC tarama sekmesi |
 | Diyot termometre | Sıcaklık taraması, −40 °C … 125 °C | DC tarama sekmesi |
 | Diyodun ters toparlanması | Geçici durum, 150 ns | Osiloskop (Akımlar) |
 | Zener regülatör | DC tarama, 0 V … 20 V | DC tarama sekmesi |
-| Seri dirençli LED | Çalışma noktası | Şema (sarı kutucuklar) |
+| Seri dirençli LED | Çalışma noktası | Şema (mavi kutucuklar) |
 | Ortak emetörlü yükselteç | Geçici durum, 3 ms | Osiloskop |
 | CMOS evirici | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Eviren op-amp yükselteç | Geçici durum, 2 ms | Osiloskop |
@@ -231,6 +232,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Yumuşak sınırlayıcı | Geçici durum, 3 ms | Osiloskop |
 | Gövde etkisi (4 uçlu MOSFET) | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Kısa kanal: seviye 1 ve seviye 3 MOSFET | DC tarama, 0 V … 5 V | DC tarama sekmesi (Akımlar) |
+| Ayrık ±12 V besleme (güç sembolleri ve net etiketleri) | Çalışma noktası | Şema (mavi kutucuklar), bölüm 8 |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -1014,7 +1016,8 @@ RL out 0 {rload}
 .model dz5v1 D(IS=1e-14 RS=5 BV=5.1 IBV=1m)
 ```
 
-**Dosya → Aç…** kutusuna `regulator.cir` dosyasının yolunu yazın. Parçalar
+**Dosya → Aç…** penceresinde `regulator.cir` dosyasını seçin ya da
+**Dosya → Yol ya da bağlantı aç…** kutusuna dosyanın yolunu yazın. Parçalar
 şemaya yerleşir ve çalışma noktası hesaplanır.
 
 ![Aç kutusu](../screenshots/desktop-tr-include-open.png)
@@ -1265,7 +1268,7 @@ dönüş açısıyla birlikte); **Geri al** bir tıkla geri alır.
 | Kaynağı sinüs/darbe yapmak | Kaynağa tıklayın, **Dalga biçimi** kutusundan **Sinüs** ya da **Darbe** seçin |
 | Silmek | Parçaya ya da kabloya tıklayıp (ya da birkaç parça seçip) **Delete** tuşuna basın (veya paneldeki **Sil** düğmesi) |
 | Geri almak | **Geri al** (↶) düğmesi ya da Ctrl+Z (Yinele: Ctrl+Y); her işlem geri alınabilir |
-| Kaydetmek / açmak | **Dosya → Kaydet…** / **Aç…** (Ctrl+S / Ctrl+O), dosya yolu yazılır (ör. `devre.json`) |
+| Kaydetmek / açmak | **Dosya → Aç…** (Ctrl+O) ve **Farklı kaydet…** (Ctrl+Shift+S) işletim sisteminin dosya penceresini açar. **Kaydet** (Ctrl+S) açılan ya da kaydedilen dosyanın üzerine yazar; yeni bir devrede önce dosya adını sorar. Dosya yolunu elle yazmak için **Dosya → Yol ya da bağlantı aç…** |
 
 **Alıştırma:** **Yeni** ile boş bir sayfa açın ve fareyle bir gerilim bölücü
 kurun: gerilim kaynağı (5 V), 4,7 kΩ ve 10 kΩ iki direnç, bir toprak. Kaynağın
@@ -1339,6 +1342,77 @@ Bu işlemlerin her biri bir komuttur (`schematic.copy`, `schematic.paste`,
 `schematic.move_components`, `schematic.connect` ile `corners`,
 `schematic.set_wire_corners`); hepsi **Geri al** ile geri alınır.
 
+### Güç sembolleri ve net etiketleri
+
+Büyük şemalarda besleme kablolarını her parçaya çekmek çizimi kalabalık
+yapar. Profesyonel şema programlarında olduğu gibi bir neti **adıyla**
+bağlayabilirsiniz:
+
+* **Güç sembolü** (VCC, +5V, +3V3, +12V, −12V): tek uçlu bir semboldür,
+  üzerindeki ad netin adıdır. Aynı adlı bütün güç sembolleri kablo
+  çekmeden aynı nettir. Adı `-` ile başlayanlar (ör. −12V) aşağı bakar.
+* **Net etiketi**: bir kabloya ya da pine bağlanan bayrak biçiminde tek
+  uçlu bir semboldür. Aynı adlı etiketler (ve güç sembolleri) birbirine
+  bağlıdır.
+* Her ikisi de parça kütüphanesinde **Toprak, güç ve net etiketleri**
+  altındadır (arama kutusuna `güç`, `vcc` ya da `etiket` yazabilirsiniz).
+  Yeni bir etiket boş bir adla (`NET1`, `NET2` …) gelir; seçip
+  **Özellikler** panelindeki **Net adı** kutusuna istediğiniz adı yazın.
+* Adlarda harf, rakam, `_`, `+` ve `-` kullanılabilir. Büyük/küçük harf
+  fark etmez (`+5V` ile `+5v` aynı nettir, SPICE'ta olduğu gibi). `GND`
+  ya da `0` adı toprak demektir.
+* Bir kablonun **Düğüm adı** kutusuna başka bir netin adını yazarsanız iki
+  net birleşir; etiketlerde olduğu gibi.
+* **Önemli:** güç sembolü yalnızca netine ad verir, gerilim **vermez**.
+  O neti bir kaynak (ör. V1) beslemelidir. Yalnızca bir etikete ya da güç
+  sembolüne bağlı kalan bir pin "bağlı değil" sayılır; simülasyon hangi pin
+  olduğunu söyler.
+
+![Kütüphanede "etiket" araması ve net etiketi yerleştirme](../screenshots/desktop-tr-netlabel.png)
+
+**Alıştırma:** **Dosya → Örnekler → Ayrık ±12 V besleme** devresini açın.
+Solda iki 12 V'luk kaynak seri bağlıdır; ortaları topraktır. V1'in üstü
+**+12V**, V2'nin altı **−12V** güç sembolüne gider. Ortadaki R1 = 10 kΩ ve
+R2 = 20 kΩ bölücü kendi güç sembolleriyle beslenir: kaynaklara hiçbir kablo
+çekilmemiştir. Bölücünün ortası **OUT** etiketiyle sağdaki yük direncine
+(RL = 10 kΩ) gider; arada kablo yoktur. Örnek açılınca çalışma noktası
+hesaplanır. OUT etiketlerinden birine tıklayın: **Net adı** kutusunda
+`OUT` yazar.
+
+![Güç sembolleri, net etiketleri ve çalışma noktası](../screenshots/desktop-tr-power-labels.png)
+
+**Beklenen sonuç:**
+
+| Büyüklük | Değer | Nasıl hesaplanır? |
+|---|---|---|
+| v(+12V), v(−12V) | +12 V, −12 V | Kaynaklar |
+| v(out) | **2,4 V** | Thevenin: 4 V ve 10 kΩ ∥ 20 kΩ = 6,67 kΩ; RL ile 4 V · 10 / 16,67 |
+| i(r1) | 0,96 mA | (12 − 2,4) V / 10 kΩ |
+| i(r2) | 0,72 mA | (2,4 + 12) V / 20 kΩ |
+| i(rl) | 0,24 mA | 2,4 V / 10 kΩ = 0,96 − 0,72 |
+| i(v1), i(v2) | −0,96 mA, −0,72 mA | Eksi işaret: kaynak devreye güç verir |
+
+Akımları görmek için araç çubuğundaki **Çalışma noktası** (Ⓥ) düğmesine
+basın: **Çıktı** paneli her düğümün gerilimini ve her parçanın akımını yazar.
+
+**Sorular:**
+
+1. RL'nin üstündeki etiketin adını `OUT2` yapın ve çalışma noktasını
+   yeniden hesaplayın. Simülasyon ne der, neden? (RL.1 artık yalnızca bir
+   etikete bağlıdır.)
+2. Geri alın (Ctrl+Z). V1'in değerini 15 V yapın. v(out) kaç volt olur?
+   (Thevenin: (15 · 20 − 12 · 10) / 30 = 6 V ve 6,67 kΩ; RL ile
+   6 · 10 / 16,67 = **3,6 V**.)
+3. Geri alın. Kütüphaneden bir **Güç sembolü +5V** yerleştirip RL'nin üst
+   ucuna bağlayın ve çalışma noktasını yeniden hesaplayın. v(+5v) kaç volt
+   çıkar, neden 5 V değil? (Güç sembolü gerilim vermez, yalnızca ad verir.
+   O net artık OUT ile aynı nettir ve 2,4 V'tur; net, güç sembolünün adını
+   alır.)
+
+Bunlar da birer komuttur: güç sembolü ve etiket `schematic.add_component`
+ile (`"kind": "power_port"` ya da `"net_label"`, `"value": "+12V"`), adı
+değiştirmek `schematic.set_value` ile yapılır.
+
 ## 9. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
@@ -1383,8 +1457,8 @@ Sık yapılan hatalarda kırmızı hata satırının altına sarı renkte Türk�
 ### SPICE dosyalarıyla çalışmak
 
 CircuitCraft, birçok devre simülatörünün okuduğu standart **SPICE netlist**
-biçimini okur ve yazar. Masaüstünde **Kaydet…** kutusuna `.cir` (ya da
-`.sp`, `.net`) uzantılı bir ad yazarsanız devre SPICE netlist olarak
+biçimini okur ve yazar. Masaüstünde **Farklı kaydet…** penceresinde `.cir`
+(ya da `.sp`, `.net`) uzantılı bir ad yazarsanız devre SPICE netlist olarak
 kaydedilir. **Aç…** ile böyle bir dosya açıldığında parçalar şemaya bir
 ızgara düzeninde yerleştirilir ve dosyadaki analiz (örneğin `.tran`)
 çalıştırılır. Tarayıcı sürümünde de **Aç…** ile `.cir` dosyası seçilebilir.
@@ -1426,8 +1500,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 
 * Kablolar her zaman pinden pine gider: bir kablonun ortasından başka
   bir kablo çıkarmak (bağlantı noktası) ve veri yolu (bus) henüz yok.
-* Masaüstünde dosya penceresi basit bir yol kutusudur (sistemin dosya
-  seçicisi henüz yok); tarayıcıda ise indirme / dosya seçme kullanılır.
+* Linux'ta sistemin dosya penceresi için masaüstü portalı
+  (xdg-desktop-portal, GNOME ve KDE'de hazır gelir) ya da `zenity` gerekir;
+  ikisi de yoksa **Aç…** ve **Farklı kaydet…** dosya yolu kutusunu açar.
+  Tarayıcıda indirme / dosya seçme kullanılır.
 * Tarayıcı sürümünde MCP sunucusu (yapay zekâ ajanları) çalışmaz.
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
@@ -1445,8 +1521,7 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * Bir `.subckt` içinde başka bir `.subckt` tanımı henüz yok; bunu
   kullanan üretici modelleri henüz yüklenemez, hata mesajı desteklenmeyen
   kartı söyler. `.include` / `.lib` yalnızca dosyadan açılan netlistlerde
-  çalışır (Alıştırma 16). Bir kabloya tek bir pinle ad
-  vermek (etiket ve güç sembolleri) henüz yok. `.step` kartı okunmaz
+  çalışır (Alıştırma 16). `.step` kartı okunmaz
   (Alıştırma 17'deki parametre taramasını kullanın). Alt devre
   bloklarını ayrı bir şema sayfası olarak açmak da henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
@@ -1467,6 +1542,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Gerilim kaynağı | voltage_source |
 | Toprak | ground |
 | Düğüm | net |
+| Güç sembolü | power port (`kind`: `power_port`, değer = net adı) |
+| Net etiketi | net label (`kind`: `net_label`, değer = net adı) |
 | Çalışma noktası | operating point (`sim.run_op`) |
 | Geçici durum analizi | transient (`sim.run_tran`) |
 | DC tarama | DC sweep (`sim.run_dc`) |

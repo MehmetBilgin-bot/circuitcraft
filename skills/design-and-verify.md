@@ -37,3 +37,13 @@ and `schematic.remove_components`. Wires may carry bend points:
 `schematic.connect {"a": ..., "b": ..., "corners": [[x, y], ...]}` or
 `schematic.set_wire_corners` (an empty list routes the wire automatically).
 Corners only change the drawing, never the netlist.
+
+Supplies and long connections can be drawn with names instead of wires.
+A `power_port` (`"value": "+5V"`, `"VCC"`, `"-12V"`) or `net_label`
+(`"value": "OUT"`) is a one-pin part whose value names the net its pin is
+wired to; every port, label and wire label with the same name (case is
+ignored, as in SPICE) is the same net, and `GND` or `0` is ground. Names use
+letters, digits, `_`, `+` and `-`. A power port supplies no voltage: a source
+must still drive the net. A pin that reaches only a port or label is
+reported as unconnected, and `verify.erc` warns about a label wired to
+nothing (`unused_label`).
