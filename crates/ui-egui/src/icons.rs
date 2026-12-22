@@ -11,6 +11,7 @@ pub enum Icon {
     Ground,
     Diode,
     Led,
+    Zener,
     OpAmp,
     Controlled,
     Bode,
@@ -110,6 +111,16 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             line(&[(0.68, 0.02), (0.8, 0.02), (0.8, 0.14)]);
             line(&[(0.75, 0.3), (1.0, 0.07)]);
             line(&[(0.88, 0.07), (1.0, 0.07), (1.0, 0.19)]);
+        }
+        Icon::Zener => {
+            line(&[(0.0, 0.5), (0.35, 0.5)]);
+            p.add(egui::Shape::convex_polygon(
+                vec![at(0.35, 0.2), at(0.65, 0.5), at(0.35, 0.8)],
+                c,
+                Stroke::NONE,
+            ));
+            line(&[(0.53, 0.1), (0.65, 0.2), (0.65, 0.8), (0.77, 0.9)]);
+            line(&[(0.65, 0.5), (1.0, 0.5)]);
         }
         Icon::OpAmp => {
             line(&[(0.2, 0.1), (0.9, 0.5), (0.2, 0.9), (0.2, 0.1)]);

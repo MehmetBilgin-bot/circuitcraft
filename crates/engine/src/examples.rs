@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 11] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -21,6 +21,7 @@ pub const NAMES: [&str; 10] = [
     "diode_iv",
     "diode_thermometer",
     "diode_recovery",
+    "zener_regulator",
     "opamp_inverting",
 ];
 
@@ -30,6 +31,15 @@ pub struct Info {
     pub title: &'static str,
     pub command: &'static str,
     pub params: Value,
+    /// What the result view should open on: `"voltages"` or `"currents"`.
+    pub view: &'static str,
+}
+
+impl Info {
+    /// The `suggested_analysis` object of `document.load_example`.
+    pub fn suggestion(&self) -> Value {
+        json!({ "command": self.command, "params": self.params, "view": self.view })
+    }
 }
 
 pub fn info(name: &str) -> Option<Info> {
@@ -71,6 +81,11 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_tran",
             json!({ "tstop": 1.5e-7, "tstep": 1e-9 }),
         ),
+        "zener_regulator" => (
+            "Zener shunt regulator (DC sweep)",
+            "sim.run_dc",
+            json!({ "source": "V1", "start": 0.0, "stop": 20.0, "step": 0.2 }),
+        ),
         "opamp_inverting" => (
             "Inverting op-amp amplifier (gain -4.7)",
             "sim.run_tran",
@@ -78,11 +93,17 @@ pub fn info(name: &str) -> Option<Info> {
         ),
         _ => return None,
     };
+    // The diode examples are about the current through the diode.
+    let view = match name {
+        "diode_iv" | "diode_recovery" => "currents",
+        _ => "voltages",
+    };
     Some(Info {
         name: NAMES.into_iter().find(|n| *n == name)?,
         title,
         command,
         params,
+        view,
     })
 }
 
@@ -294,6 +315,29 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("R1.2", "D1.1", Some("a"))?
                 .wire("D1.2", "GND1.1", None)?
                 .wire("V1.2", "GND1.1", None)?;
+        }
+        "zener_regulator" => {
+            // A 5.1 V zener (part defaults) across a 1 kΩ load, fed through
+            // 220 Ω: above ~6.2 V in the output stays near 5.1 V
+            // (`zener_regulator.cir`). D1 is turned over: cathode up.
+            b.part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(SourceWave::Dc { value: 12.0 }),
+                (0.0, 0.0),
+                0,
+            )?
+            .part(K::Resistor, "R1", Some("220"), None, (6.0, -6.0), 270)?
+            .part(K::Zener, "D1", None, None, (12.0, 0.0), 180)?
+            .part(K::Resistor, "R2", Some("1k"), None, (18.0, 0.0), 0)?
+            .part(K::Ground, "GND1", None, None, (9.0, 7.0), 0)?
+            .wire("V1.1", "R1.1", Some("in"))?
+            .wire("R1.2", "D1.2", Some("out"))?
+            .wire("D1.2", "R2.1", None)?
+            .wire("D1.1", "GND1.1", None)?
+            .wire("R2.2", "GND1.1", None)?
+            .wire("V1.2", "GND1.1", None)?;
         }
         "diode_thermometer" => {
             // 1 mA into a diode: its forward voltage falls by about 2 mV/°C.

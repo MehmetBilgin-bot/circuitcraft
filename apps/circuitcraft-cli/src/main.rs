@@ -46,6 +46,7 @@ enum Example {
     DiodeIv,
     DiodeThermometer,
     DiodeRecovery,
+    ZenerRegulator,
     OpampInverting,
 }
 
@@ -62,6 +63,7 @@ impl Example {
             Self::DiodeIv => "diode_iv",
             Self::DiodeThermometer => "diode_thermometer",
             Self::DiodeRecovery => "diode_recovery",
+            Self::ZenerRegulator => "zener_regulator",
             Self::OpampInverting => "opamp_inverting",
         }
     }

@@ -763,6 +763,7 @@ impl CircuitCraftApp {
                     "ground" => Icon::Ground,
                     "diode" => Icon::Diode,
                     "led" => Icon::Led,
+                    "zener" => Icon::Zener,
                     "opamp" => Icon::OpAmp,
                     "vcvs" | "vccs" => Icon::Controlled,
                     _ => Icon::Source,
@@ -1662,21 +1663,17 @@ impl CircuitCraftApp {
                     }
                     for name in c.kind.param_names() {
                         let current = c.params.get(*name).copied();
-                        let mut v = current.unwrap_or(match *name {
-                            "is" => 1e-14,
-                            "n" => 1.0,
-                            "xti" => 3.0,
-                            "eg" => 1.11,
-                            "vj" => 1.0,
-                            "m" | "fc" => 0.5,
-                            "gain" => cc_engine::OPAMP_GAIN,
-                            _ => 0.0,
-                        });
+                        // Shown default: what the simulation uses when unset.
+                        let mut v = current
+                            .or_else(|| cc_engine::default_param(c.kind, name))
+                            .unwrap_or(0.0);
                         let label = match (c.kind, *name) {
                             // An inductor's initial condition is a current.
                             (cc_doc::ComponentKind::Inductor, "ic") => {
                                 "field.ic_current".to_owned()
                             }
+                            // A zener always breaks down: no "0 = none".
+                            (cc_doc::ComponentKind::Zener, "bv") => "field.bv_zener".to_owned(),
                             _ => format!("field.{name}"),
                         };
                         ui.label(self.t(&label));
@@ -1684,9 +1681,15 @@ impl CircuitCraftApp {
                         if (resp.drag_stopped() || (resp.changed() && !resp.dragged()))
                             && Some(v) != current
                         {
+                            // No breakdown voltage is written as 0.
+                            let value = if *name == "bv" && v <= 0.0 {
+                                Value::Null
+                            } else {
+                                json!(v)
+                            };
                             self.exec(
                                 "schematic.set_value",
-                                json!({ "ref": r, "params": { *name: v } }),
+                                json!({ "ref": r, "params": { *name: value } }),
                             );
                         }
                         ui.end_row();
@@ -1915,6 +1918,11 @@ impl CircuitCraftApp {
             .cloned()
             .unwrap_or_else(|| json!({}));
         let Some(cmd) = cmd else { return };
+        // Examples say which quantity tells their story.
+        let view = out
+            .pointer("/suggested_analysis/view")
+            .and_then(Value::as_str)
+            .map(|v| v == "currents");
         // A deck's `.temp` comes with its analysis; examples run at 27 °C.
         self.temp_c = params
             .get("temp")
@@ -1927,6 +1935,7 @@ impl CircuitCraftApp {
                 }
                 self.uic = params.get("uic").and_then(Value::as_bool).unwrap_or(false);
                 if self.exec(&cmd, params).is_some() {
+                    self.scope_currents = view.unwrap_or(false);
                     self.tab = Tab::Scope;
                 }
             }
@@ -1944,10 +1953,10 @@ impl CircuitCraftApp {
                 };
                 let temperature = self.dc_form.is_temperature();
                 if self.exec(&cmd, params).is_some() {
-                    // Show the device currents; the source current (SPICE
-                    // sign convention, negative) starts hidden. Against
-                    // temperature the voltages tell the story.
-                    self.dc_currents = !temperature;
+                    // Without a hint show the device currents, except
+                    // against temperature; the source current (SPICE sign
+                    // convention, negative) starts hidden.
+                    self.dc_currents = view.unwrap_or(!temperature);
                     let src = format!("i({})", self.dc_form.source.to_ascii_lowercase());
                     self.hidden.insert(src);
                     self.tab = Tab::Dc;

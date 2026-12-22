@@ -11,7 +11,7 @@
 //! capacitors and inductors, `.ic v(node)=value ...` and `.tran ... uic`,
 //! temperature: `.temp <°C>`, `.options temp=<°C> tnom=<°C>`, resistor
 //! `TC1=`/`TC2=`, diode `XTI`/`EG` and `.dc temp start stop step`, diode
-//! `RS`, `CJO`/`VJ`/`M`/`FC` and `TT`,
+//! `RS`, `CJO`/`VJ`/`M`/`FC`, `TT` and breakdown `BV`/`IBV`,
 //! `.control ... .endc` (skipped), `.end`.
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
@@ -502,7 +502,7 @@ fn parse_source(ln: usize, toks: &[String]) -> Result<(Waveform, Option<(f64, f6
 }
 
 /// `.model NAME D(IS=.. N=.. XTI=.. EG=.. RS=.. CJO=.. VJ=.. M=.. FC=..
-/// TT=..)` — only diode models are supported.
+/// TT=.. BV=.. IBV=..)` — only diode models are supported.
 fn parse_model(ln: usize, lower: &str) -> Result<(String, DiodeModel)> {
     let norm = lower.replace(['(', ')', ','], " ").replace('=', " = ");
     let t: Vec<&str> = norm.split_whitespace().collect();
@@ -536,6 +536,8 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, DiodeModel)> {
             "m" | "mj" => model.m = v,
             "fc" => model.fc = v,
             "tt" => model.tt = v,
+            "bv" => model.bv = Some(v),
+            "ibv" => model.ibv = v,
             other => {
                 return Err(perr(
                     ln,
@@ -628,7 +630,7 @@ mod tests {
     fn junction_parameters_parse_and_round_trip() {
         let n = parse(
             "t\nV1 a 0 PULSE(1 -1 1n)\nD1 a 0 dsw\n\
-             .model dsw D(IS=1e-14 RS=1.5 CJ0=5p PB=0.75 MJ=0.4 FC=0.6 TT=100n)\n\
+             .model dsw D(IS=1e-14 RS=1.5 CJ0=5p PB=0.75 MJ=0.4 FC=0.6 TT=100n BV=5.1 IBV=5m)\n\
              .tran 1n 10n\n.end",
         )
         .unwrap();
@@ -640,6 +642,7 @@ mod tests {
             (1.5, 5e-12, 0.75, 0.4, 0.6)
         );
         assert!((model.tt - 1e-7).abs() < 1e-20);
+        assert_eq!((model.bv, model.ibv), (Some(5.1), 5e-3));
         let again = parse(&write("t", &n.circuit, &n.analyses)).unwrap();
         assert_eq!(again.circuit, n.circuit);
         for bad in [
@@ -649,6 +652,8 @@ mod tests {
             "t\nD1 a 0 dm\n.model dm D(VJ=0)\n.end",
             "t\nD1 a 0 dm\n.model dm D(TT=-1n)\n.end",
             "t\nD1 a 0 dm\n.model dm D(CJO=nan)\n.end",
+            "t\nD1 a 0 dm\n.model dm D(BV=0.1)\n.end",
+            "t\nD1 a 0 dm\n.model dm D(BV=5 IBV=0)\n.end",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -709,7 +714,7 @@ mod tests {
             "t\nV1 a 0 PULSE(1)\n",
             "t\nV1 a 0 PULSE(0 1) DC 1\n",
             "t\nD1 a 0 nomodel\n",
-            "t\nD1 a 0 dm\n.model dm D(IS=1e-14 BV=5)\n",
+            "t\nD1 a 0 dm\n.model dm D(IS=1e-14 NBV=5)\n",
             "t\nD1 a 0 dm\n.model dm Q(IS=1e-14)\n",
             "t\nR1 a 0 1k\n.ac dec 0 1 10\n",
             "t\nR1 a 0 1k\n.ac log 10 1 10\n",
@@ -888,10 +893,14 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
                     ("M", model.m, d.m),
                     ("FC", model.fc, d.fc),
                     ("TT", model.tt, d.tt),
+                    ("IBV", model.ibv, d.ibv),
                 ] {
                     if v != default {
                         let _ = write!(params, " {key}={v:e}");
                     }
+                }
+                if let Some(bv) = model.bv {
+                    let _ = write!(params, " BV={bv:e}");
                 }
                 let _ = writeln!(models, ".model {m} D({params})");
                 m
