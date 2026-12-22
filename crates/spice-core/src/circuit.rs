@@ -21,6 +21,12 @@ const ZERO_CELSIUS_K: f64 = 273.15;
 const BOLTZMANN: f64 = 1.380_649e-23;
 const CHARGE: f64 = 1.602_176_634e-19;
 
+/// Whether a node or element name was made by the simulator (internal
+/// diode nodes and series resistors); user names cannot contain `:`.
+pub fn is_internal(name: &str) -> bool {
+    name.contains(':')
+}
+
 /// Thermal voltage kT/q (V) at `temp_c` °C.
 pub fn thermal_voltage(temp_c: f64) -> f64 {
     BOLTZMANN * (temp_c + ZERO_CELSIUS_K) / CHARGE
@@ -94,8 +100,9 @@ pub enum ElementKind {
     },
 }
 
-/// Shockley junction diode parameters (classic SPICE defaults). Junction
-/// capacitance, series resistance and breakdown are not modelled yet.
+/// Junction diode parameters with the classic SPICE defaults: Shockley
+/// current, series resistance, depletion and diffusion (transit-time)
+/// charge. Breakdown is not modelled yet.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DiodeModel {
     /// Saturation current (A) at the nominal temperature.
@@ -110,6 +117,36 @@ pub struct DiodeModel {
     /// Schottky barrier, 0.67 for germanium).
     #[serde(default = "default_eg")]
     pub eg: f64,
+    /// Ohmic series resistance (Ω, SPICE `RS`); 0 means none.
+    #[serde(default)]
+    pub rs: f64,
+    /// Zero-bias junction capacitance (F, SPICE `CJO`).
+    #[serde(default)]
+    pub cjo: f64,
+    /// Junction potential (V, SPICE `VJ`).
+    #[serde(default = "default_vj")]
+    pub vj: f64,
+    /// Grading coefficient (SPICE `M`).
+    #[serde(default = "default_m")]
+    pub m: f64,
+    /// Forward-bias depletion capacitance coefficient (SPICE `FC`).
+    #[serde(default = "default_fc")]
+    pub fc: f64,
+    /// Transit time (s, SPICE `TT`): diffusion charge `TT · Id`.
+    #[serde(default)]
+    pub tt: f64,
+}
+
+fn default_vj() -> f64 {
+    DiodeModel::DEFAULT.vj
+}
+
+fn default_m() -> f64 {
+    DiodeModel::DEFAULT.m
+}
+
+fn default_fc() -> f64 {
+    DiodeModel::DEFAULT.fc
 }
 
 fn default_xti() -> f64 {
@@ -127,7 +164,18 @@ impl DiodeModel {
         n: 1.0,
         xti: 3.0,
         eg: 1.11,
+        rs: 0.0,
+        cjo: 0.0,
+        vj: 1.0,
+        m: 0.5,
+        fc: 0.5,
+        tt: 0.0,
     };
+
+    /// Whether the junction stores charge (needs a transient companion).
+    pub fn has_charge(&self) -> bool {
+        self.cjo > 0.0 || self.tt > 0.0
+    }
 
     /// Saturation current (A) at `temp_c` for parameters given at `tnom_c`
     /// (°C), with the textbook SPICE temperature law
@@ -139,6 +187,27 @@ impl DiodeModel {
         let nvt = self.n * thermal_voltage(temp_c);
         self.is * ((ratio - 1.0) * self.eg / nvt).exp() * ratio.powf(self.xti / self.n)
     }
+
+    /// Junction potential `VJ` (V) and zero-bias capacitance `CJO` (F) at
+    /// `temp_c` for parameters given at `tnom_c` (P. Antognetti,
+    /// G. Massobrio, "Semiconductor Device Modeling with SPICE", ch. 1):
+    /// `VJ(T) = VJ·T/Tnom − 3·Vt·ln(T/Tnom) − Eg(Tnom)·T/Tnom + Eg(T)` and
+    /// `CJO(T) = CJO·(1 + M·(4e-4·(T − Tnom) − (VJ(T) − VJ)/VJ))`.
+    pub fn junction_at(&self, temp_c: f64, tnom_c: f64) -> (f64, f64) {
+        let (t, t0) = (temp_c + ZERO_CELSIUS_K, tnom_c + ZERO_CELSIUS_K);
+        let ratio = t / t0;
+        let vj =
+            self.vj * ratio - 3.0 * thermal_voltage(temp_c) * ratio.ln() - silicon_gap(t0) * ratio
+                + silicon_gap(t);
+        let cjo = self.cjo * (1.0 + self.m * (4e-4 * (t - t0) - (vj - self.vj) / self.vj));
+        (vj, cjo)
+    }
+}
+
+/// Silicon band gap (eV) at `t_k` kelvin, the empirical fit of the classic
+/// SPICE junction models: `Eg(T) = 1.16 − 7.02e-4·T²/(T + 1108)`.
+fn silicon_gap(t_k: f64) -> f64 {
+    1.16 - 7.02e-4 * t_k * t_k / (t_k + 1108.0)
 }
 
 impl Default for DiodeModel {
@@ -220,7 +289,13 @@ impl ElementKind {
                 };
                 within(model.n, 0.1, 100.0, "emission coefficient N")?;
                 within(model.xti, -50.0, 50.0, "temperature exponent XTI")?;
-                within(model.eg, 0.1, 10.0, "activation energy EG (eV)")
+                within(model.eg, 0.1, 10.0, "activation energy EG (eV)")?;
+                within(model.rs, 0.0, 1e9, "series resistance RS (Ω)")?;
+                within(model.cjo, 0.0, 1.0, "junction capacitance CJO (F)")?;
+                within(model.vj, 0.01, 10.0, "junction potential VJ (V)")?;
+                within(model.m, 0.01, 0.99, "grading coefficient M")?;
+                within(model.fc, 0.0, 0.95, "capacitance coefficient FC")?;
+                within(model.tt, 0.0, 1.0, "transit time TT (s)")
             }
             Self::Vcvs { gain: k, .. }
             | Self::Vccs { gm: k, .. }
@@ -437,10 +512,11 @@ impl Circuit {
 
     /// The same circuit with its device parameters re-expressed for another
     /// nominal temperature, with identical behaviour at every temperature:
-    /// `IS` becomes its value at `tnom_c` (the `XTI`/`EG` law is unchanged
-    /// by moving its reference point) and a resistor's quadratic
-    /// `R·(1 + TC1·ΔT + TC2·ΔT²)` is expanded around `tnom_c`. The circuit
-    /// temperature is kept.
+    /// `IS` and `VJ` become their values at `tnom_c` (their laws are
+    /// unchanged by moving the reference point) and a resistor's quadratic
+    /// `R·(1 + TC1·ΔT + TC2·ΔT²)` is expanded around `tnom_c`. `CJO`'s law
+    /// is linear in `ΔT` and `ΔVJ`, so after a move it agrees to first order
+    /// only. The circuit temperature is kept.
     pub fn with_nominal_temperature(&self, tnom_c: f64) -> Result<Circuit> {
         check_temperature("nominal temperature", tnom_c)?;
         let mut moved = self.clone();
@@ -465,12 +541,57 @@ impl Circuit {
                 }
                 (ElementKind::Diode { model }, ElementKind::Diode { model: m_new }) => {
                     model.is = m_new.is;
+                    model.vj = m_new.vj;
+                    model.cjo = m_new.cjo;
                 }
                 _ => {}
             }
         }
         moved.temp_c = self.temp_c;
         Ok(moved)
+    }
+
+    /// The circuit an analysis actually solves: temperature dependences
+    /// evaluated ([`Circuit::at_temperature`]) and every diode `RS` split
+    /// off as a resistor to an internal node. Internal nodes and elements
+    /// carry names with a `:` (`d1:a`, `d1:rs`), which user names cannot
+    /// contain ([`is_internal`]); results leave them out.
+    pub fn for_analysis(&self) -> Result<Circuit> {
+        let mut c = self.at_temperature()?;
+        for i in 0..c.elements.len() {
+            let Some(e) = c.elements.get(i) else { continue };
+            let ElementKind::Diode { model } = e.kind else {
+                continue;
+            };
+            if model.rs <= 0.0 {
+                continue;
+            }
+            let (anode, name) = (e.nodes.0, e.name.clone());
+            if c.node_names.len() >= MAX_NODES || c.elements.len() >= MAX_ELEMENTS {
+                return Err(SpiceError::Limit(
+                    "internal diode nodes exceed the circuit size limits".into(),
+                ));
+            }
+            let internal = NodeId(c.node_names.len());
+            let node_name = format!("{name}:a");
+            c.node_names.push(node_name.clone());
+            c.lookup.insert(node_name, internal);
+            c.elements.push(Element {
+                name: format!("{name}:rs"),
+                kind: ElementKind::Resistor { ohms: model.rs },
+                nodes: (anode, internal),
+                ac: None,
+                ic: None,
+                tc: None,
+            });
+            if let Some(d) = c.elements.get_mut(i) {
+                d.nodes.0 = internal;
+                if let ElementKind::Diode { model } = &mut d.kind {
+                    model.rs = 0.0;
+                }
+            }
+        }
+        Ok(c)
     }
 
     /// The same circuit with every temperature dependence evaluated at the
@@ -504,6 +625,17 @@ impl Circuit {
                         )));
                     }
                     model.is = is;
+                    if model.cjo > 0.0 && dt != 0.0 {
+                        let (vj, cjo) = model.junction_at(t, t0);
+                        if !(vj.is_finite() && vj >= 0.01 && cjo.is_finite() && cjo >= 0.0) {
+                            return Err(SpiceError::InvalidCircuit(format!(
+                                "{}: junction potential {vj:e} V / capacitance {cjo:e} F at {t} °C is out of range",
+                                e.name
+                            )));
+                        }
+                        model.vj = vj;
+                        model.cjo = cjo;
+                    }
                 }
                 _ => {}
             }

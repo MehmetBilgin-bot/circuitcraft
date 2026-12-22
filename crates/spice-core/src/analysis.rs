@@ -302,10 +302,15 @@ fn check_nonempty(c: &Circuit) -> Result<()> {
 fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
     let mut node_voltages = BTreeMap::new();
     for (i, name) in c.node_names().iter().enumerate().skip(1) {
-        node_voltages.insert(name.clone(), mna::node_voltage(x, crate::NodeId(i)));
+        if !crate::circuit::is_internal(name) {
+            node_voltages.insert(name.clone(), mna::node_voltage(x, crate::NodeId(i)));
+        }
     }
     let mut branch_currents = BTreeMap::new();
     for (e, b) in c.elements().iter().zip(&layout.branch) {
+        if crate::circuit::is_internal(&e.name) {
+            continue;
+        }
         if let Some(v) = b.and_then(|b| x.get(b)) {
             branch_currents.insert(e.name.clone(), *v);
         }
@@ -330,7 +335,7 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
 /// `.op` — DC operating point (capacitors open, inductors short).
 pub fn run_op(c: &Circuit) -> Result<OpResult> {
     check_nonempty(c)?;
-    let c = &c.at_temperature()?;
+    let c = &c.for_analysis()?;
     let layout = Layout::new(c);
     let x = dc_solve(c, &layout, &[], &[], &[])?;
     Ok(collect_op(c, &layout, &x))
@@ -377,7 +382,7 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
             "sweep must produce 1..{MAX_SWEEP_POINTS} points"
         )));
     }
-    let base = c.at_temperature()?;
+    let base = c.for_analysis()?;
     // Temperature changes values, never the structure: one layout serves all.
     let layout = Layout::new(&base);
     let mut out = DcSweepResult {
@@ -390,7 +395,7 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
         let (x, op) = if temp_sweep {
             let mut hot = c.clone();
             hot.set_temperature(v)?;
-            let hot = hot.at_temperature()?;
+            let hot = hot.for_analysis()?;
             let x = dc_solve(&hot, &layout, &[], &[], &guess)?;
             let op = collect_op(&hot, &layout, &x);
             (x, op)
@@ -471,7 +476,7 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
         ));
     }
     let freqs = ac_frequencies(spec)?;
-    let c = &c.at_temperature()?;
+    let c = &c.for_analysis()?;
     let layout = Layout::new(c);
     let op = dc_solve(c, &layout, &[], &[], &[])?;
     let junction = junctions(c, &op);
@@ -730,6 +735,11 @@ fn advance_state(
                     .unwrap_or(0.0);
                 *s = ReactiveState { v, i };
             }
+            ElementKind::Diode { model } if model.has_charge() => {
+                let vt = c.thermal_voltage();
+                let (i, _) = mna::charge_companion(&model, vt, v, h, method, *s);
+                *s = ReactiveState { v, i };
+            }
             _ => {}
         }
     }
@@ -777,6 +787,13 @@ fn uic_start(
             .and_then(|i| ic_nodes.iter().find(|(j, _)| *j == i))
             .map_or(0.0, |(_, v)| *v)
     };
+    // Outer anode of each diode whose `RS` was split off (`d1:rs` runs from
+    // it to the internal node), so the junction starts from user `.ic`s.
+    let outer_anode: BTreeMap<&str, crate::NodeId> = c
+        .elements()
+        .iter()
+        .filter_map(|e| Some((e.name.strip_suffix(":rs")?, e.nodes.0)))
+        .collect();
     let mut state: Vec<ReactiveState> = c
         .elements()
         .iter()
@@ -797,6 +814,17 @@ fn uic_start(
                     v: 0.0,
                     i: e.ic.unwrap_or(0.0),
                 },
+                // Like a capacitor without its own IC: the terminal values.
+                ElementKind::Diode { .. } => {
+                    let anode = outer_anode
+                        .get(e.name.as_str())
+                        .copied()
+                        .unwrap_or(e.nodes.0);
+                    ReactiveState {
+                        v: node_ic(anode) - node_ic(e.nodes.1),
+                        i: 0.0,
+                    }
+                }
                 _ => ReactiveState::default(),
             })
         })
@@ -847,7 +875,7 @@ const UIC_START_STEP: f64 = 1e-7;
 /// holds the grid plus any extra points the error control added.
 pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
     check_nonempty(c)?;
-    let c = &c.at_temperature()?;
+    let c = &c.for_analysis()?;
     let layout = Layout::new(c);
     let pts = time_points(c, spec)?;
     let ic_nodes = initial_node_voltages(c, spec)?;
@@ -869,14 +897,20 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
                     v: 0.0,
                     i: b.and_then(|b| x0.get(b).copied()).unwrap_or(0.0),
                 },
+                // A junction starts with the charge of its operating point.
+                ElementKind::Diode { .. } => ReactiveState {
+                    v: mna::node_voltage(&x0, e.nodes.0) - mna::node_voltage(&x0, e.nodes.1),
+                    i: 0.0,
+                },
                 _ => ReactiveState::default(),
             })
             .collect();
         (x0, state)
     };
 
-    // Quantities under step control: capacitor voltages and inductor
-    // currents (truncation error), node voltages (interpolation error).
+    // Quantities under step control: capacitor and charge-storing junction
+    // voltages and inductor currents (truncation error), node voltages
+    // (interpolation error).
     let mut checked: Vec<Checked> = c
         .elements()
         .iter()
@@ -892,6 +926,12 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
                 a: *b,
                 b: None,
                 abstol: LTE_ABSTOL,
+                estimate: Estimate::Truncation,
+            }),
+            ElementKind::Diode { model } if model.has_charge() => Some(Checked {
+                a: mna::idx(e.nodes.0),
+                b: mna::idx(e.nodes.1),
+                abstol: LTE_VNTOL,
                 estimate: Estimate::Truncation,
             }),
             _ => None,
@@ -1022,9 +1062,13 @@ fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
         .iter()
         .enumerate()
         .skip(1)
+        .filter(|(_, n)| !crate::circuit::is_internal(n))
         .map(|(i, n)| (format!("v({n})"), Probe::Unknown(i - 1)))
         .collect();
     for (ei, (e, b)) in c.elements().iter().zip(&layout.branch).enumerate() {
+        if crate::circuit::is_internal(&e.name) {
+            continue;
+        }
         match (b, &e.kind) {
             (Some(b), _) => v.push((format!("i({})", e.name), Probe::Unknown(*b))),
             (
@@ -1047,7 +1091,15 @@ fn device_current(c: &Circuit, ei: usize, x: &[f64], state: &[ReactiveState]) ->
     let vd = mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1);
     match &e.kind {
         ElementKind::Resistor { ohms } if *ohms != 0.0 => vd / ohms,
-        ElementKind::Diode { model } => mna::diode_iv(vd, model, c.thermal_voltage()).0,
+        // Junction current plus the current charging its capacitance.
+        ElementKind::Diode { model } => {
+            let charge = if model.has_charge() {
+                state.get(ei).map_or(0.0, |s| s.i)
+            } else {
+                0.0
+            };
+            mna::diode_iv(vd, model, c.thermal_voltage()).0 + charge
+        }
         ElementKind::Capacitor { .. } => state.get(ei).map_or(0.0, |s| s.i),
         _ => 0.0,
     }
@@ -1099,6 +1151,103 @@ mod tests {
         // Device currents: the same 2.5 mA flows through both resistors.
         assert!((op.branch_currents["r1"] - 2.5e-3).abs() < 1e-9, "{op:?}");
         assert!((op.branch_currents["r2"] - 2.5e-3).abs() < 1e-9);
+    }
+
+    fn diode_with(model: crate::DiodeModel, source: Waveform) -> Circuit {
+        let mut c = Circuit::new();
+        c.add_between("V1", K::VoltageSource { wave: source }, "in", "0")
+            .unwrap();
+        c.add_between("R1", K::Resistor { ohms: 100.0 }, "in", "a")
+            .unwrap();
+        c.add_between("D1", K::Diode { model }, "a", "0").unwrap();
+        c
+    }
+
+    #[test]
+    fn series_resistance_uses_a_hidden_internal_node() {
+        let model = crate::DiodeModel {
+            rs: 20.0,
+            ..crate::DiodeModel::DEFAULT
+        };
+        let c = diode_with(model, Waveform::dc(5.0));
+        let inner = c.for_analysis().unwrap();
+        assert_eq!(inner.elements().len(), 4);
+        assert!(inner.node_names().iter().any(|n| n == "d1:a"));
+        // Idempotent: the split-off diode has no RS left.
+        assert_eq!(inner.for_analysis().unwrap(), inner);
+        let op = run_op(&c).unwrap();
+        assert_eq!(
+            op.node_voltages.keys().collect::<Vec<_>>(),
+            ["a", "in"],
+            "{op:?}"
+        );
+        assert!(!op.branch_currents.keys().any(|k| k.contains(':')));
+        // Terminal voltage = junction voltage + RS drop.
+        let id = op.branch_currents["d1"];
+        let ir = (5.0 - op.node_voltages["a"]) / 100.0;
+        assert!((id - ir).abs() < 1e-9 * ir, "{id:e} vs {ir:e}");
+        let vt = c.thermal_voltage();
+        let vj = vt * (id / model.is + 1.0).ln();
+        assert!(
+            (op.node_voltages["a"] - (vj + 20.0 * id)).abs() < 1e-9,
+            "{op:?}"
+        );
+        let tran = run_tran(
+            &c,
+            &TranSpec {
+                tstep: 1e-6,
+                tstop: 1e-5,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            tran.signals.keys().all(|k| !k.contains(':')),
+            "{:?}",
+            tran.signals.keys()
+        );
+    }
+
+    #[test]
+    fn stored_charge_delays_the_turn_off_and_runs_repeat_exactly() {
+        let fast = crate::DiodeModel {
+            cjo: 2e-12,
+            ..crate::DiodeModel::DEFAULT
+        };
+        let slow = crate::DiodeModel { tt: 1e-7, ..fast };
+        let pulse = Waveform::Pulse {
+            v1: 5.0,
+            v2: -5.0,
+            delay: 2e-8,
+            rise: 1e-9,
+            fall: 1e-9,
+            width: 1e-6,
+            period: 2e-6,
+        };
+        let spec = TranSpec {
+            tstep: 1e-9,
+            tstop: 1.5e-7,
+            ..Default::default()
+        };
+        // Time the reverse current flows before the junction turns off.
+        let storage = |m| {
+            let r = run_tran(&diode_with(m, pulse.clone()), &spec).unwrap();
+            let off = r
+                .time
+                .iter()
+                .zip(&r.signals["v(a)"])
+                .find(|(t, v)| **t > 2.1e-8 && **v < 0.0)
+                .map(|(t, _)| *t)
+                .unwrap();
+            (off - 2.1e-8, r)
+        };
+        let (t_fast, _) = storage(fast);
+        let (t_slow, a) = storage(slow);
+        assert!(t_fast < 2e-9, "{t_fast:e}");
+        // ts ≈ TT·ln(1 + IF/IR) = 100 ns·ln(1 + 43 mA/57 mA) ≈ 56 ns.
+        assert!((4e-8..7e-8).contains(&t_slow), "{t_slow:e}");
+        let (_, b) = storage(slow);
+        assert_eq!(a.signals, b.signals, "bit-identical repeat");
     }
 
     #[test]
