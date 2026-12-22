@@ -8,7 +8,7 @@
 //! joins every pin of a node to its first pin; layout is for editing only,
 //! connectivity is exact.
 
-use crate::convert::{bjt_model, bjt_param, mos_geometry, mos_model, mos_param, to_circuit};
+use crate::convert::{bjt_model, bjt_param, mos_geometry, mos_model, mos_param};
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use cc_spice_core::netlist::{self, Directive};
@@ -18,10 +18,60 @@ use cc_spice_core::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A free reference designator made from a SPICE name (`x1` → `X1`,
+/// `X1_2` when taken), recorded in `taken`.
+fn unique_ref(taken: &mut BTreeSet<String>, name: &str) -> String {
+    let base = ident(&name.to_ascii_uppercase());
+    let mut r = base.clone();
+    let mut k = 2;
+    while taken.contains(&r) {
+        r = format!("{}_{k}", base.chars().take(28).collect::<String>());
+        k += 1;
+    }
+    taken.insert(r.clone());
+    r
+}
+
 /// SPICE deck for `doc` (no analysis cards unless given).
 pub fn export(doc: &Document, analyses: &[Directive]) -> Result<String> {
-    let circuit = to_circuit(doc)?;
-    Ok(netlist::write(&doc.title, &circuit, analyses))
+    let (circuit, blocks) = crate::convert::to_circuit_and_blocks(doc)?;
+    if blocks.is_empty() {
+        return Ok(netlist::write(&doc.title, &circuit, analyses));
+    }
+    // Subcircuit blocks stay `X` cards; the model texts they use follow,
+    // each once. Two different texts may not define the same `.subckt`.
+    let mut cards = String::new();
+    for b in &blocks {
+        cards.push_str(&format!(
+            "{} {} {}\n",
+            b.name,
+            b.nodes.join(" "),
+            b.subcircuit
+        ));
+    }
+    let mut texts: Vec<&str> = Vec::new();
+    let mut defined: BTreeMap<String, usize> = BTreeMap::new();
+    for b in &blocks {
+        let Some(def) = doc.schematic.subcircuits.get(&b.subcircuit) else {
+            continue;
+        };
+        if texts.contains(&def.text.as_str()) {
+            continue;
+        }
+        for name in netlist::parse_library(&def.text)?.subcircuits.keys() {
+            if defined.insert(name.clone(), texts.len()).is_some() {
+                return Err(EngineError::Unsupported(format!(
+                    "not yet supported: exporting two different model texts that both define .subckt {name}"
+                )));
+            }
+        }
+        texts.push(&def.text);
+    }
+    for t in texts {
+        cards.push_str(t);
+        cards.push('\n');
+    }
+    Ok(netlist::write_with(&doc.title, &circuit, &cards, analyses))
 }
 
 fn doc_wave(w: &Waveform) -> SourceWave {
@@ -158,11 +208,71 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
         _ => None,
     };
 
+    // Top-level `X` cards become subcircuit blocks whose definitions
+    // carry the deck's whole model library; the flattened devices they
+    // expand into are not placed one by one.
+    if !deck.instances.is_empty() && deck.circuit.nominal_temperature() != DEFAULT_TEMP_C {
+        return Err(EngineError::Unsupported(
+            "not yet supported: subcircuits in a deck whose TNOM is not 27 °C".into(),
+        ));
+    }
+    for inst in &deck.instances {
+        if !sch.subcircuits.contains_key(&inst.subcircuit) {
+            let pins = deck
+                .subcircuits
+                .get(&inst.subcircuit)
+                .map(|d| d.ports.clone())
+                .unwrap_or_default();
+            crate::convert::check_subcircuit(&inst.subcircuit, &pins, &deck.library)?;
+            sch.define_subcircuit(
+                &inst.subcircuit,
+                cc_doc::SubcircuitDef {
+                    pins,
+                    text: deck.library.clone(),
+                },
+            )?;
+        }
+    }
+    let inside = |name: &str| {
+        deck.instances.iter().any(|x| {
+            name.strip_prefix(x.name.as_str())
+                .is_some_and(|r| r.starts_with('.'))
+        })
+    };
+
     // Components, laid out on a grid (8 per row).
     let mut refs: BTreeMap<String, String> = BTreeMap::new();
     let mut taken: BTreeSet<String> = BTreeSet::new();
     let mut pins_of_node: BTreeMap<NodeId, Vec<PinRef>> = BTreeMap::new();
-    for (i, e) in c.elements().iter().enumerate() {
+    let placed: Vec<&cc_spice_core::Element> =
+        c.elements().iter().filter(|e| !inside(&e.name)).collect();
+    for (i, inst) in deck.instances.iter().enumerate() {
+        let r = unique_ref(&mut taken, &inst.name);
+        sch.add_component(
+            ComponentKind::Subcircuit,
+            Some(&r),
+            Some(inst.subcircuit.clone()),
+            None,
+        )?;
+        let k = placed.len() + i;
+        sch.move_component(&r, ((k % 8) as f32 * 10.0, (k / 8) as f32 * 12.0))?;
+        let pins = sch
+            .subcircuits
+            .get(&inst.subcircuit)
+            .map(|d| d.pins.clone())
+            .unwrap_or_default();
+        for (pin, node) in pins.iter().zip(&inst.nodes) {
+            let n = c.find_node(node).ok_or_else(|| {
+                EngineError::InvalidParams(format!("{}: unknown node {node}", inst.name))
+            })?;
+            pins_of_node.entry(n).or_default().push(PinRef {
+                component: r.clone(),
+                pin: pin.clone(),
+            });
+        }
+        refs.insert(inst.name.clone(), r);
+    }
+    for (i, e) in placed.into_iter().enumerate() {
         let (kind, value, source) = match &e.kind {
             ElementKind::Resistor { ohms } => (ComponentKind::Resistor, Some(number(*ohms)), None),
             ElementKind::Capacitor { farads } => {
@@ -205,14 +315,7 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
                 )));
             }
         };
-        let mut r = ident(&e.name.to_ascii_uppercase());
-        let base = r.clone();
-        let mut k = 2;
-        while taken.contains(&r) {
-            r = format!("{}_{k}", base.chars().take(28).collect::<String>());
-            k += 1;
-        }
-        taken.insert(r.clone());
+        let r = unique_ref(&mut taken, &e.name);
         sch.add_component(kind, Some(&r), value, source)?;
         let col = (i % 8) as f32;
         let row = (i / 8) as f32;
@@ -308,7 +411,7 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
             g = format!("GND{k}");
             k += 1;
         }
-        let rows = c.elements().len().div_ceil(8) as f32;
+        let rows = (sch.components.len()).div_ceil(8) as f32;
         sch.add_component(ComponentKind::Ground, Some(&g), None, None)?;
         sch.move_component(&g, (0.0, rows * 12.0))?;
         pins_of_node.entry(NodeId::GROUND).or_default().insert(

@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 14] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -25,7 +25,27 @@ pub const NAMES: [&str; 13] = [
     "ce_amplifier",
     "cmos_inverter",
     "opamp_inverting",
+    "opamp_bandwidth",
 ];
+
+/// The single-pole op-amp macro model of the `opamp_bandwidth` example:
+/// a textbook model written for CircuitCraft (MIT OR Apache-2.0), the
+/// kind of text a vendor model file holds.
+pub const OPAMP_MACRO_MODEL: &str = "\
+* Single-pole op-amp macro model (CircuitCraft example)
+* DC gain 100 dB, dominant pole 10 Hz (gain-bandwidth 1 MHz),
+* input resistance 1 Mohm, output resistance 75 ohm.
+.subckt opamp1 inp inn out
+Rin inp inn 1meg
+* Transconductance stage into R1 || C1: gain gm*R1 = 1e5, pole 1/(2 pi R1 C1)
+G1 0 n1 inp inn 1m
+R1 n1 0 100meg
+C1 n1 0 159.155p
+* Unity-gain buffer and output resistance
+E1 n2 0 n1 0 1
+Rout n2 out 75
+.ends opamp1
+";
 
 /// Example metadata: English title (document data) and suggested analysis.
 pub struct Info {
@@ -102,6 +122,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Inverting op-amp amplifier (gain -4.7)",
             "sim.run_tran",
             json!({ "tstop": 0.002, "tstep": 5e-6 }),
+        ),
+        "opamp_bandwidth" => (
+            "Op-amp bandwidth: non-inverting amplifier with a macro-model subcircuit (AC)",
+            "sim.run_ac",
+            json!({ "sweep": "dec", "points": 20, "fstart": 10.0, "fstop": 1e7 }),
         ),
         _ => return None,
     };
@@ -489,6 +514,44 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("U1.1", "GND1.1", None)?
                 .wire("RL.2", "GND1.1", None)?
                 .wire("V1.2", "GND1.1", None)?;
+        }
+        "opamp_bandwidth" => {
+            // Gain 1 + R2/R1 = 11 (20.8 dB) until the op-amp's 1 MHz
+            // gain-bandwidth runs out near 1 MHz / 11 ≈ 90 kHz. The op-amp
+            // is a subcircuit block expanding OPAMP_MACRO_MODEL.
+            let pins = ["inp", "inn", "out"].map(str::to_owned).to_vec();
+            crate::convert::check_subcircuit("opamp1", &pins, OPAMP_MACRO_MODEL)?;
+            b.doc.schematic.define_subcircuit(
+                "opamp1",
+                cc_doc::SubcircuitDef {
+                    pins,
+                    text: OPAMP_MACRO_MODEL.to_owned(),
+                },
+            )?;
+            b.part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(SourceWave::Dc { value: 0.0 }),
+                (4.0, 2.0),
+                0,
+            )?
+            .param("V1", "ac_mag", 1.0)?
+            .part(K::Subcircuit, "X1", Some("opamp1"), None, (16.0, 0.0), 0)?
+            .part(K::Resistor, "R2", Some("10k"), None, (14.0, 4.0), 270)?
+            .part(K::Resistor, "R1", Some("1k"), None, (11.0, 8.0), 0)?
+            .part(K::Resistor, "RL", Some("10k"), None, (24.0, 2.0), 0)?
+            .part(K::Ground, "GND1", None, None, (4.0, 7.0), 0)?
+            .part(K::Ground, "GND2", None, None, (11.0, 13.0), 0)?
+            .part(K::Ground, "GND3", None, None, (24.0, 7.0), 0)?
+            .wire("V1.1", "X1.inp", Some("in"))?
+            .wire("X1.inn", "R2.1", Some("fb"))?
+            .wire("R2.1", "R1.1", None)?
+            .wire("R2.2", "X1.out", None)?
+            .wire("X1.out", "RL.1", Some("out"))?
+            .wire("R1.2", "GND2.1", None)?
+            .wire("RL.2", "GND3.1", None)?
+            .wire("V1.2", "GND1.1", None)?;
         }
         other => {
             return Err(EngineError::InvalidParams(format!(

@@ -862,6 +862,245 @@ fn ce_amplifier_example_matches_the_guide() {
 
 /// The numbers quoted in Exercise 12 of `docs/tr/BASLANGIC.md`.
 #[test]
+fn subcircuit_commands_define_place_wire_and_simulate() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let call = |s: &mut Session, cmd: &str, p: Value| reg.call(s, cmd, &p);
+    let lib = "* two-resistor divider with a local diode clamp\n\
+               .subckt half a b\nR1 a mid 1k\nR2 mid b 1k\nX1 mid b clamp\n.ends\n\
+               .subckt clamp p q\nD1 p q dc\n.model dc D(IS=1e-14)\n.ends\n";
+    let out = call(
+        &mut s,
+        "schematic.define_subcircuit",
+        json!({ "text": lib }),
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        json!({ "name": "half", "pins": ["a", "b"], "replaced": false })
+    );
+    let placed = call(
+        &mut s,
+        "schematic.add_component",
+        json!({ "kind": "subcircuit", "value": "HALF" }),
+    )
+    .unwrap();
+    assert_eq!(placed["pins"], json!(["X1.a", "X1.b"]));
+    for (cmd, p) in [
+        (
+            "schematic.add_component",
+            json!({ "kind": "voltage_source", "ref": "V1", "source": { "type": "dc", "value": 5.0 } }),
+        ),
+        (
+            "schematic.add_component",
+            json!({ "kind": "ground", "ref": "GND1" }),
+        ),
+        (
+            "schematic.connect",
+            json!({ "a": "V1.1", "b": "X1.a", "net": "in" }),
+        ),
+        ("schematic.connect", json!({ "a": "V1.2", "b": "GND1.1" })),
+        ("schematic.connect", json!({ "a": "X1.b", "b": "GND1.1" })),
+    ] {
+        call(&mut s, cmd, p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    }
+    let op = call(&mut s, "sim.run_op", json!({})).unwrap();
+    let mid = op["node_voltages"]["x1.mid"].as_f64().unwrap();
+    assert!((0.55..0.7).contains(&mid), "{mid}");
+    assert!(op["branch_currents"].get("x1.r1").is_some(), "{op}");
+    // The exported deck keeps the block as an `X` card with its model
+    // text, and runs the same.
+    let deck = call(&mut s, "document.export_spice", json!({})).unwrap();
+    let text = deck["netlist"].as_str().unwrap().to_owned();
+    assert!(
+        text.contains("\nx1 in 0 half\n") && text.contains("\n.subckt clamp p q\n"),
+        "{text}"
+    );
+    let flat = cc_spice_core::netlist::parse(&text).unwrap();
+    let again = cc_spice_core::run_op(&flat.circuit).unwrap();
+    assert!((again.node_voltages["x1.mid"] - mid).abs() < 1e-9);
+    // Listing, replacing with other pins while used, removing.
+    let listed = call(
+        &mut s,
+        "schematic.list_subcircuits",
+        json!({ "include_text": true }),
+    )
+    .unwrap();
+    assert_eq!(listed["subcircuits"][0]["used_by"], json!(["X1"]));
+    assert_eq!(listed["subcircuits"][0]["text"], json!(lib));
+    let other = ".subckt half a b c\nR1 a b 1\nR2 b c 1\n.ends\n";
+    let err = call(
+        &mut s,
+        "schematic.define_subcircuit",
+        json!({ "text": other }),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("used by X1"), "{err}");
+    assert!(
+        call(
+            &mut s,
+            "schematic.remove_subcircuit",
+            json!({ "name": "half" })
+        )
+        .is_err()
+    );
+    // A block may switch to another definition with the same pins.
+    call(
+        &mut s,
+        "schematic.define_subcircuit",
+        json!({ "text": ".subckt full a b\nR1 a b 2k\n.ends\n" }),
+    )
+    .unwrap();
+    call(
+        &mut s,
+        "schematic.set_value",
+        json!({ "ref": "X1", "value": "full" }),
+    )
+    .unwrap();
+    let op = call(&mut s, "sim.run_op", json!({})).unwrap();
+    assert!((op["branch_currents"]["x1.r1"].as_f64().unwrap() - 2.5e-3).abs() < 1e-12);
+    call(
+        &mut s,
+        "schematic.remove_subcircuit",
+        json!({ "name": "half" }),
+    )
+    .unwrap();
+    // Model texts are checked before they are stored.
+    for (text, why) in [
+        ("R1 a b 1k\n", "only .subckt definitions"),
+        ("* nothing\n", "no .subckt"),
+        (
+            ".subckt a p\nR1 p 0 1\n.ends\n.subckt b p\nR1 p 0 1\n.ends\n",
+            "several subcircuits",
+        ),
+        (
+            ".subckt a p\nQ1 p p 0 nomodel\n.ends\n",
+            "unknown transistor model",
+        ),
+        (".subckt a p.q\nR1 p.q 0 1\n.ends\n", "no dots"),
+        (".subckt a p\nX1 p a\n.ends\n", "contains itself"),
+    ] {
+        let err = call(
+            &mut s,
+            "schematic.define_subcircuit",
+            json!({ "text": text }),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains(why), "{text:?}: {err}");
+    }
+    let err = call(
+        &mut s,
+        "schematic.add_component",
+        json!({ "kind": "subcircuit", "value": "nosuch" }),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("define it first"), "{err}");
+    // An unwired block pin is a node of its own, as in SPICE.
+    call(
+        &mut s,
+        "schematic.define_subcircuit",
+        json!({ "text": ".subckt tee a b c\nR1 a b 1k\nR2 b c 1k\n.ends\n" }),
+    )
+    .unwrap();
+    call(
+        &mut s,
+        "schematic.add_component",
+        json!({ "kind": "subcircuit", "ref": "X2", "value": "tee" }),
+    )
+    .unwrap();
+    call(
+        &mut s,
+        "schematic.connect",
+        json!({ "a": "V1.1", "b": "X2.a" }),
+    )
+    .unwrap();
+    call(
+        &mut s,
+        "schematic.connect",
+        json!({ "a": "X2.c", "b": "GND1.1" }),
+    )
+    .unwrap();
+    let op = call(&mut s, "sim.run_op", json!({})).unwrap();
+    assert!(
+        (op["node_voltages"]["x2.b"].as_f64().unwrap() - 2.5).abs() < 1e-6,
+        "{op}"
+    );
+}
+
+/// Gain (dB), phase (°) and the -3 dB frequency of an AC result signal.
+fn bode(res: &Value, signal: &str) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64) {
+    let f = floats(&res["freq"]);
+    let db = floats(&res["signals"][signal]["mag_db"]);
+    let ph = floats(&res["signals"][signal]["phase_deg"]);
+    let target = db[0] - 3.0103;
+    let k = (1..f.len()).find(|&k| db[k] < target).unwrap();
+    // Interpolate on log f.
+    let t = (db[k - 1] - target) / (db[k - 1] - db[k]);
+    let f3 = (f[k - 1].ln() + t * (f[k].ln() - f[k - 1].ln())).exp();
+    (f, db, ph, f3)
+}
+
+#[test]
+fn opamp_bandwidth_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "opamp_bandwidth" }),
+        )
+        .unwrap();
+    let x1 = &s.doc.schematic.components["X1"];
+    assert_eq!(x1.kind.as_str(), "subcircuit");
+    assert_eq!(s.doc.schematic.pins_of(x1), ["inp", "inn", "out"]);
+    let cmd = out["suggested_analysis"]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let res = reg
+        .call(&mut s, &cmd, &out["suggested_analysis"]["params"])
+        .unwrap();
+    let (f, db, ph, f3) = bode(&res, "v(out)");
+    // Gain 11 (20.8 dB), -3 dB near 1 MHz / 11, -45° there, unity gain
+    // near 1 MHz.
+    assert!((db[0] - 20.83).abs() < 0.01, "{}", db[0]);
+    assert!((f3 - 89.5e3).abs() < 0.5e3, "{f3}");
+    let at = |hz: f64| f.iter().position(|x| (x / hz - 1.0).abs() < 1e-9).unwrap();
+    assert!((db[at(1e6)] + 0.17).abs() < 0.05, "{}", db[at(1e6)]);
+    assert!((ph[at(1e5)] + 48.2).abs() < 0.5, "{}", ph[at(1e5)]);
+    // Inside the block the expanded nodes are named after it.
+    assert!(res["signals"].get("v(x1.n1)").is_some());
+    // Same numbers as ngspice running the deck with the same model text.
+    let (header, rows) = golden("opamp_bandwidth_parts");
+    let col = header.iter().position(|h| h == "v(out)").unwrap();
+    assert_eq!(rows.len(), f.len());
+    for (k, r) in rows.iter().enumerate() {
+        let want = 20.0 * r[col].hypot(r[col + 1]).log10();
+        assert!(
+            (db[k] - want).abs() < 1e-6,
+            "{} Hz: {} vs {want}",
+            r[0],
+            db[k]
+        );
+    }
+    // Question 2: R2 = 100k gives gain 101 and about a tenth of the
+    // bandwidth (gain × bandwidth stays near 1 MHz).
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "R2", "value": "100k" }),
+    )
+    .unwrap();
+    let res = reg
+        .call(&mut s, &cmd, &out["suggested_analysis"]["params"])
+        .unwrap();
+    let (_, db, _, f3) = bode(&res, "v(out)");
+    assert!((db[0] - 40.08).abs() < 0.02, "{}", db[0]);
+    assert!((f3 - 9.8e3).abs() < 0.2e3, "{f3}");
+}
+
+#[test]
 fn cmos_inverter_example_matches_the_guide() {
     let reg = Registry::builtin();
     let mut s = Session::new();

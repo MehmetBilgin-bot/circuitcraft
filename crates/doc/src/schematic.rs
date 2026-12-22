@@ -43,10 +43,14 @@ pub enum ComponentKind {
     /// Voltage-controlled current source (SPICE `G`), value = gm (S).
     /// Pins as for [`ComponentKind::Vcvs`].
     Vccs,
+    /// A block that expands a SPICE `.subckt` definition stored in the
+    /// schematic ([`Schematic::subcircuits`]); value = the definition's
+    /// name, pins = its ports (see [`Schematic::pins_of`]).
+    Subcircuit,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 16] = [
+    pub const ALL: [ComponentKind; 17] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -63,6 +67,7 @@ impl ComponentKind {
         Self::OpAmp,
         Self::Vcvs,
         Self::Vccs,
+        Self::Subcircuit,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -83,6 +88,7 @@ impl ComponentKind {
             Self::OpAmp => "opamp",
             Self::Vcvs => "vcvs",
             Self::Vccs => "vccs",
+            Self::Subcircuit => "subcircuit",
         }
     }
 
@@ -107,12 +113,16 @@ impl ComponentKind {
             Self::OpAmp => "U",
             Self::Vcvs => "E",
             Self::Vccs => "G",
+            Self::Subcircuit => "X",
         }
     }
 
     /// Pin names. For two-terminal parts pin `1` is the positive terminal.
+    /// A subcircuit block has the ports of its definition instead (none
+    /// here; see [`Schematic::pins_of`]).
     pub fn pins(self) -> &'static [&'static str] {
         match self {
+            Self::Subcircuit => &[],
             Self::Ground => &["1"],
             Self::OpAmp => &["1", "2", "3"],
             Self::Npn | Self::Pnp => &["C", "B", "E"],
@@ -125,7 +135,12 @@ impl ComponentKind {
     pub fn needs_value(self) -> bool {
         matches!(
             self,
-            Self::Resistor | Self::Capacitor | Self::Inductor | Self::Vcvs | Self::Vccs
+            Self::Resistor
+                | Self::Capacitor
+                | Self::Inductor
+                | Self::Vcvs
+                | Self::Vccs
+                | Self::Subcircuit
         )
     }
 
@@ -276,6 +291,85 @@ pub struct Net {
 pub struct Schematic {
     pub components: BTreeMap<String, Component>,
     pub connections: Vec<Connection>,
+    /// SPICE subcircuit definitions used by [`ComponentKind::Subcircuit`]
+    /// blocks, by lower-case name. The text is the user's own model
+    /// (e.g. pasted from a vendor file) and stays in their document.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub subcircuits: BTreeMap<String, SubcircuitDef>,
+}
+
+/// A SPICE model library holding the definition a block expands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubcircuitDef {
+    /// Port names of the definition, in order: the block's pins.
+    pub pins: Vec<String>,
+    /// The `.subckt` definition with every `.subckt` and `.model` card it
+    /// needs (checked by the engine, which simulates it).
+    pub text: String,
+}
+
+/// Most subcircuit definitions in one schematic.
+pub const MAX_SUBCIRCUITS: usize = 256;
+/// Most pins of one subcircuit block.
+pub const MAX_SUBCIRCUIT_PINS: usize = 256;
+/// Largest model text of one definition (bytes).
+pub const MAX_SUBCIRCUIT_TEXT: usize = 1024 * 1024;
+
+/// A subcircuit name: 1-64 ASCII letters, digits, `_`, `-`, `+`, `#`
+/// (stored in lower case).
+fn valid_subcircuit_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '#'))
+}
+
+/// A pin name: 1-32 ASCII letters, digits, `_`, `-`, `+`, `#` (no `.`,
+/// which separates component and pin in "X1.out").
+fn valid_pin_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 32
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '#'))
+}
+
+impl SubcircuitDef {
+    /// Checks the limits and names (`name` is the definition's key).
+    pub fn check(&self, name: &str) -> Result<()> {
+        if !valid_subcircuit_name(name) || name.to_ascii_lowercase() != name {
+            return Err(DocError::Invalid(format!(
+                "subcircuit name {name:?} must be 1-64 lower-case ASCII letters, digits, _ - + #"
+            )));
+        }
+        if self.pins.is_empty() || self.pins.len() > MAX_SUBCIRCUIT_PINS {
+            return Err(DocError::Invalid(format!(
+                "subcircuit {name} must have 1 to {MAX_SUBCIRCUIT_PINS} pins"
+            )));
+        }
+        for (i, pin) in self.pins.iter().enumerate() {
+            if !valid_pin_name(pin) {
+                return Err(DocError::Invalid(format!(
+                    "subcircuit {name}: pin {pin:?} must be 1-32 ASCII letters, digits, _ - + # (no dots)"
+                )));
+            }
+            if self
+                .pins
+                .iter()
+                .take(i)
+                .any(|q| q.eq_ignore_ascii_case(pin))
+            {
+                return Err(DocError::Invalid(format!(
+                    "subcircuit {name}: pin {pin} is listed twice"
+                )));
+            }
+        }
+        if self.text.len() > MAX_SUBCIRCUIT_TEXT {
+            return Err(DocError::Limit(format!(
+                "subcircuit {name}: model text longer than {MAX_SUBCIRCUIT_TEXT} bytes"
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// Largest absolute schematic coordinate accepted (grid units).
@@ -333,6 +427,10 @@ impl Schematic {
         if value.as_ref().is_some_and(|v| v.len() > 64) {
             return Err(DocError::Invalid("value longer than 64 characters".into()));
         }
+        let value = match (kind, value) {
+            (ComponentKind::Subcircuit, Some(v)) => Some(self.definition_name(&v)?),
+            (_, v) => v,
+        };
         let n = self.components.len() as f32;
         let position = ((n % 8.0) * 8.0, (n / 8.0).floor() * 10.0);
         self.components.insert(
@@ -442,15 +540,99 @@ impl Schematic {
             .components
             .get(&p.component)
             .ok_or_else(|| DocError::NotFound(format!("component {}", p.component)))?;
-        if !c.kind.pins().contains(&p.pin.as_str()) {
+        let pins = self.pins_of(c);
+        if !pins.contains(&p.pin.as_str()) {
             return Err(DocError::Invalid(format!(
                 "{} has no pin {:?} (pins: {})",
                 p.component,
                 p.pin,
-                c.kind.pins().join(", ")
+                pins.join(", ")
             )));
         }
         Ok(())
+    }
+
+    /// Pin names of a component: its kind's pins, or for a subcircuit
+    /// block the ports of its definition.
+    pub fn pins_of<'a>(&'a self, c: &'a Component) -> Vec<&'a str> {
+        if c.kind == ComponentKind::Subcircuit {
+            c.value
+                .as_ref()
+                .and_then(|v| self.subcircuits.get(v))
+                .map(|d| d.pins.iter().map(String::as_str).collect())
+                .unwrap_or_default()
+        } else {
+            c.kind.pins().to_vec()
+        }
+    }
+
+    /// The stored (lower-case) name of definition `name`, which must exist.
+    fn definition_name(&self, name: &str) -> Result<String> {
+        let key = name.trim().to_ascii_lowercase();
+        if self.subcircuits.contains_key(&key) {
+            Ok(key)
+        } else {
+            Err(DocError::NotFound(format!(
+                "subcircuit definition {:?} (define it first)",
+                name.chars().take(64).collect::<String>()
+            )))
+        }
+    }
+
+    /// Adds or replaces definition `name` (lower case). A definition that
+    /// blocks use may only be replaced by one with the same pins.
+    /// Returns whether an older definition was replaced.
+    pub fn define_subcircuit(&mut self, name: &str, def: SubcircuitDef) -> Result<bool> {
+        let name = name.trim().to_ascii_lowercase();
+        def.check(&name)?;
+        let replaced = match self.subcircuits.get(&name) {
+            Some(old) => {
+                let users = self.subcircuit_users(&name);
+                if !users.is_empty() && old.pins != def.pins {
+                    return Err(DocError::Invalid(format!(
+                        "subcircuit {name} is used by {} with pins {}; the new definition has pins {}",
+                        users.join(", "),
+                        old.pins.join(" "),
+                        def.pins.join(" ")
+                    )));
+                }
+                true
+            }
+            None => {
+                if self.subcircuits.len() >= MAX_SUBCIRCUITS {
+                    return Err(DocError::Limit(format!(
+                        "more than {MAX_SUBCIRCUITS} subcircuit definitions"
+                    )));
+                }
+                false
+            }
+        };
+        self.subcircuits.insert(name, def);
+        Ok(replaced)
+    }
+
+    /// Removes an unused definition.
+    pub fn remove_subcircuit(&mut self, name: &str) -> Result<SubcircuitDef> {
+        let name = self.definition_name(name)?;
+        let users = self.subcircuit_users(&name);
+        if !users.is_empty() {
+            return Err(DocError::Invalid(format!(
+                "subcircuit {name} is still used by {}",
+                users.join(", ")
+            )));
+        }
+        self.subcircuits
+            .remove(&name)
+            .ok_or_else(|| DocError::NotFound(format!("subcircuit definition {name}")))
+    }
+
+    /// References of the blocks that use definition `name`.
+    pub fn subcircuit_users(&self, name: &str) -> Vec<String> {
+        self.components
+            .values()
+            .filter(|c| c.kind == ComponentKind::Subcircuit && c.value.as_deref() == Some(name))
+            .map(|c| c.reference.clone())
+            .collect()
     }
 
     pub fn connect(&mut self, a: PinRef, b: PinRef, net: Option<String>) -> Result<()> {
@@ -477,7 +659,25 @@ impl Schematic {
 
     /// Re-checks invariants after deserialisation.
     pub fn validate(&self) -> Result<()> {
+        if self.subcircuits.len() > MAX_SUBCIRCUITS {
+            return Err(DocError::Limit(format!(
+                "more than {MAX_SUBCIRCUITS} subcircuit definitions"
+            )));
+        }
+        for (name, def) in &self.subcircuits {
+            def.check(name)?;
+        }
         for (k, c) in &self.components {
+            if c.kind == ComponentKind::Subcircuit
+                && !c
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| self.subcircuits.contains_key(v))
+            {
+                return Err(DocError::Invalid(format!(
+                    "{k}: subcircuit block without a stored definition"
+                )));
+            }
             if *k != c.reference || !valid_ident(k) {
                 return Err(DocError::Invalid(format!(
                     "component key {k:?} mismatches reference"
@@ -510,9 +710,9 @@ impl Schematic {
         self.components
             .values()
             .flat_map(|c| {
-                c.kind.pins().iter().map(|p| PinRef {
+                self.pins_of(c).into_iter().map(|p| PinRef {
                     component: c.reference.clone(),
-                    pin: (*p).to_owned(),
+                    pin: p.to_owned(),
                 })
             })
             .collect()
@@ -633,6 +833,71 @@ mod tests {
 
     fn pr(s: &str) -> PinRef {
         PinRef::parse(s).unwrap()
+    }
+
+    #[test]
+    fn subcircuit_blocks_take_their_pins_from_the_definition() {
+        let mut s = Schematic::default();
+        let def = |pins: &[&str]| SubcircuitDef {
+            pins: pins.iter().map(|p| (*p).to_owned()).collect(),
+            text: ".subckt amp inp inn out\n.ends".into(),
+        };
+        // Blocks need a stored definition.
+        assert!(
+            s.add_component(ComponentKind::Subcircuit, None, Some("amp".into()), None)
+                .is_err()
+        );
+        assert!(
+            !s.define_subcircuit("Amp", def(&["inp", "inn", "out"]))
+                .unwrap()
+        );
+        let x = s
+            .add_component(ComponentKind::Subcircuit, None, Some("AMP".into()), None)
+            .unwrap();
+        assert_eq!(x, "X1");
+        assert_eq!(s.components["X1"].value.as_deref(), Some("amp"));
+        assert_eq!(s.pins_of(&s.components["X1"]), ["inp", "inn", "out"]);
+        let r = s
+            .add_component(ComponentKind::Resistor, None, Some("1k".into()), None)
+            .unwrap();
+        s.connect(pr(&format!("{r}.1")), pr("X1.out"), None)
+            .unwrap();
+        assert!(s.connect(pr(&format!("{r}.2")), pr("X1.3"), None).is_err());
+        assert_eq!(s.all_pins().len(), 5);
+        s.validate().unwrap();
+        // In use: same pins may replace it, other pins may not; no removal.
+        assert!(
+            s.define_subcircuit("amp", def(&["inp", "inn", "out"]))
+                .unwrap()
+        );
+        assert!(s.define_subcircuit("amp", def(&["a", "b"])).is_err());
+        assert!(s.remove_subcircuit("amp").is_err());
+        for (name, pins) in [
+            ("bad name", vec!["a"]),
+            ("", vec!["a"]),
+            ("ok", vec![]),
+            ("ok", vec!["a.b"]),
+            ("ok", vec!["a", "A"]),
+        ] {
+            assert!(
+                s.define_subcircuit(name, def(&pins)).is_err(),
+                "{name} {pins:?}"
+            );
+        }
+        let mut huge = def(&["a"]);
+        huge.text = "*".repeat(MAX_SUBCIRCUIT_TEXT + 1);
+        assert!(s.define_subcircuit("big", huge).is_err());
+        s.remove_component("X1").unwrap();
+        s.remove_subcircuit("amp").unwrap();
+        assert!(s.subcircuits.is_empty());
+        // A loaded document must not hold a block without its definition.
+        let mut broken = Schematic::default();
+        broken.define_subcircuit("amp", def(&["a"])).unwrap();
+        broken
+            .add_component(ComponentKind::Subcircuit, None, Some("amp".into()), None)
+            .unwrap();
+        broken.subcircuits.clear();
+        assert!(broken.validate().is_err());
     }
 
     #[test]

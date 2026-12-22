@@ -22,6 +22,14 @@ pub enum SymShape {
     },
     /// Solid convex polygon (arrowheads).
     Fill(Vec<SymPoint>),
+    /// A short label (pin names of a block), one grid unit high, centred
+    /// vertically on `at`; `align` is -1 (text starts at `at`), 0
+    /// (centred) or 1 (text ends at `at`). Display only.
+    Text {
+        at: SymPoint,
+        text: String,
+        align: i8,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,6 +167,56 @@ fn mosfet(n_channel: bool) -> (Vec<SymShape>, Vec<SymbolPin>) {
         pin("S", p(1.0, 3.0 * source_y.signum())),
     ];
     (shapes, pins)
+}
+
+/// Rough width of one label character in grid units (display fonts at one
+/// grid unit high), used to size blocks.
+pub const LABEL_CHAR_WIDTH: f32 = 0.6;
+
+/// A rectangular block for a subcircuit with these pins: the first half
+/// (rounded up) on the left from top to bottom, the rest on the right,
+/// two grid units apart, each with a short lead and its name inside the
+/// box. Pins sit on whole grid points.
+pub fn block(pins: &[&str]) -> Symbol {
+    use SymShape::*;
+    let left = pins.len().div_ceil(2);
+    let rows = left.max(1);
+    let widest = |side: &[&str]| side.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    let (l, r) = pins.split_at(left.min(pins.len()));
+    let label = (widest(l) + widest(r)) as f32 * LABEL_CHAR_WIDTH + 1.5;
+    let half_w = (label / 2.0).ceil().max(2.0);
+    let top = -(rows as f32 - 1.0);
+    let half_h = if rows == 1 { 1.5 } else { rows as f32 };
+    let mut shapes = vec![Polyline(vec![
+        p(-half_w, -half_h),
+        p(half_w, -half_h),
+        p(half_w, half_h),
+        p(-half_w, half_h),
+        p(-half_w, -half_h),
+    ])];
+    let mut out = Vec::with_capacity(pins.len());
+    for (side, names) in [(-1.0_f32, l), (1.0, r)] {
+        for (k, name) in names.iter().enumerate() {
+            let y = top + 2.0 * k as f32;
+            let edge = side * half_w;
+            let tip = side * (half_w + 2.0);
+            shapes.push(Polyline(vec![p(tip, y), p(edge, y)]));
+            shapes.push(Text {
+                at: p(edge - side * 0.4, y),
+                text: (*name).to_owned(),
+                align: if side < 0.0 { -1 } else { 1 },
+            });
+            out.push(SymbolPin {
+                name: (*name).to_owned(),
+                at: p(tip, y),
+            });
+        }
+    }
+    Symbol {
+        name: "subcircuit".into(),
+        shapes,
+        pins: out,
+    }
 }
 
 /// Built-in symbol by component kind name; `None` for unknown kinds.
@@ -363,6 +421,41 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
         shapes,
         pins,
     })
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::*;
+
+    #[test]
+    fn blocks_put_pins_on_the_grid_left_then_right() {
+        let s = block(&["inp", "inn", "out"]);
+        let at: Vec<(&str, f32, f32)> = s
+            .pins
+            .iter()
+            .map(|q| (q.name.as_str(), q.at.x, q.at.y))
+            .collect();
+        assert_eq!(
+            at,
+            [("inp", -5.0, -1.0), ("inn", -5.0, 1.0), ("out", 5.0, -1.0)]
+        );
+        assert!(
+            s.shapes
+                .iter()
+                .any(|sh| matches!(sh, SymShape::Text { text, .. } if text == "out"))
+        );
+        for n in [1, 2, 5, 8] {
+            let names: Vec<String> = (0..n).map(|i| format!("p{i}")).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let s = block(&refs);
+            assert_eq!(s.pins.len(), n);
+            for q in &s.pins {
+                assert_eq!((q.at.x.fract(), q.at.y.fract()), (0.0, 0.0), "{n}: {q:?}");
+            }
+        }
+        // Long names widen the box.
+        assert!(block(&["a_very_long_port", "b"]).pins[0].at.x <= -8.0);
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,26 @@
+Op-amp bandwidth example: non-inverting amplifier with the single-pole macro model (AC)
+* golden-tol: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-nodes: in fb out x1.n1 x1.n2
+* The engine's `opamp_bandwidth` example as a deck; the example's test
+* compares with this file. The model text is OPAMP_MACRO_MODEL.
+V1 in 0 DC 0 AC 1
+X1 in fb out opamp1
+R2 fb out 10k
+R1 fb 0 1k
+RL out 0 10k
+* Single-pole op-amp macro model (CircuitCraft example)
+* DC gain 100 dB, dominant pole 10 Hz (gain-bandwidth 1 MHz),
+* input resistance 1 Mohm, output resistance 75 ohm.
+.subckt opamp1 inp inn out
+Rin inp inn 1meg
+* Transconductance stage into R1 || C1: gain gm*R1 = 1e5, pole 1/(2 pi R1 C1)
+G1 0 n1 inp inn 1m
+R1 n1 0 100meg
+C1 n1 0 159.155p
+* Unity-gain buffer and output resistance
+E1 n2 0 n1 0 1
+Rout n2 out 75
+.ends opamp1
+.ac dec 20 10 10meg
+.end

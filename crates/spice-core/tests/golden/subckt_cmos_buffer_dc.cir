@@ -8,6 +8,9 @@ VDD vdd 0 DC 5
 VIN in 0 DC 0
 X1 in mid vdd inv
 X2 mid out vdd inv
+* A load capacitor (open in DC) so the output is a wired net when the
+* deck is imported into a schematic.
+CL out 0 1p
 .subckt inv a y vdd
 MP y a vdd vdd pm L=1u W=25u
 MN y a 0 0 nm L=1u W=10u

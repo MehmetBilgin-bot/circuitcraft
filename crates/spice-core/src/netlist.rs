@@ -48,6 +48,9 @@ pub struct Netlist {
     pub subcircuits: BTreeMap<String, Subcircuit>,
     /// Top-level `X` cards, in deck order.
     pub instances: Vec<Instance>,
+    /// The deck's top-level `.model` cards and `.subckt` definitions as
+    /// one model library (see [`parse_library`]).
+    pub library: String,
 }
 
 /// A `.subckt` definition.
@@ -91,38 +94,25 @@ pub fn parse(text: &str) -> Result<Netlist> {
         .next()
         .map(|(_, l)| l.trim().to_owned())
         .unwrap_or_default();
-
-    // Join continuation lines, strip comments.
-    let mut cards: Vec<(usize, String)> = Vec::new();
-    for (i, raw) in lines {
-        let line = raw.split(';').next().unwrap_or("").trim();
-        if line.is_empty() || line.starts_with('*') {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix('+') {
-            match cards.last_mut() {
-                Some((_, prev)) => {
-                    prev.push(' ');
-                    prev.push_str(rest);
-                }
-                None => return Err(perr(i + 1, "continuation line without a preceding card")),
-            }
-        } else {
-            cards.push((i + 1, line.to_owned()));
-        }
-    }
-
+    let cards = join_cards(lines)?;
     let (top, subcircuits) = split_subcircuits(cards)?;
 
     // Top-level `.model` cards may appear anywhere and are seen by every
     // level; a definition's own `.model` cards are local to it.
     let mut models: BTreeMap<String, Model> = BTreeMap::new();
+    let mut library = String::new();
     for (ln, card) in &top {
         let lower = card.to_ascii_lowercase();
         if lower.starts_with(".model") {
             let (name, model) = parse_model(*ln, &lower)?;
             models.insert(name, model);
+            library.push_str(card.trim());
+            library.push('\n');
         }
+    }
+    for def in subcircuits.values() {
+        library.push_str(&def.text);
+        library.push('\n');
     }
     let scope = Scope::top(&models);
     let mut expansion = Expansion {
@@ -193,7 +183,125 @@ pub fn parse(text: &str) -> Result<Netlist> {
         analyses,
         subcircuits,
         instances,
+        library,
     })
+}
+
+/// A model library: `.subckt` definitions and `.model` cards, as in a
+/// vendor model file (no title line, no other cards). Each definition
+/// sees its own `.model` cards first, then the library's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Library {
+    pub subcircuits: BTreeMap<String, Subcircuit>,
+    models: BTreeMap<String, Model>,
+}
+
+/// Parses a model library (see [`Library`]).
+pub fn parse_library(text: &str) -> Result<Library> {
+    if text.len() > MAX_NETLIST_BYTES {
+        return Err(SpiceError::Limit(format!(
+            "model library larger than {MAX_NETLIST_BYTES} bytes"
+        )));
+    }
+    let cards = join_cards(text.lines().enumerate())?;
+    let (top, subcircuits) = split_subcircuits(cards)?;
+    let mut models = BTreeMap::new();
+    for (ln, card) in top {
+        let lower = card.to_ascii_lowercase();
+        if !lower.starts_with(".model") {
+            return Err(perr(
+                ln,
+                "a model library holds only .subckt definitions and .model cards",
+            ));
+        }
+        let (name, model) = parse_model(ln, &lower)?;
+        models.insert(name, model);
+    }
+    Ok(Library {
+        subcircuits,
+        models,
+    })
+}
+
+impl Library {
+    /// Definitions that no other definition of the library uses: the
+    /// parts a library offers (the rest are its building blocks).
+    pub fn roots(&self) -> Vec<&str> {
+        // A definition that (wrongly) uses itself still counts as a root,
+        // so the error comes from expanding it.
+        let used: std::collections::BTreeSet<String> = self
+            .subcircuits
+            .iter()
+            .flat_map(|(name, d)| d.cards.iter().map(move |c| (name, c)))
+            .filter_map(|(name, (_, card))| {
+                let lower = card.to_ascii_lowercase();
+                let t = tokenize(&lower);
+                let sub = t.last()?;
+                (t.first()?.starts_with('x') && !t.iter().any(|x| x.contains('=')) && sub != name)
+                    .then(|| sub.clone())
+            })
+            .collect();
+        self.subcircuits
+            .keys()
+            .filter(|k| !used.contains(*k))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Adds instance `instance` of definition `subcircuit` to `circuit`,
+    /// its ports connected to `nodes` (circuit node names, in port
+    /// order). Inside nodes and elements are named `<instance>.<name>`.
+    pub fn instantiate(
+        &self,
+        subcircuit: &str,
+        instance: &str,
+        nodes: &[String],
+        circuit: &mut Circuit,
+    ) -> Result<()> {
+        let instance = instance.trim().to_ascii_lowercase();
+        let subcircuit = subcircuit.trim().to_ascii_lowercase();
+        let tokens: Vec<String> = std::iter::once(instance)
+            .chain(nodes.iter().map(|n| n.trim().to_ascii_lowercase()))
+            .chain(std::iter::once(subcircuit))
+            .collect();
+        if tokens.iter().any(|t| t.is_empty() || t.contains('=')) {
+            return Err(SpiceError::InvalidCircuit(
+                "subcircuit instance names and nodes must not be empty or contain `=`".into(),
+            ));
+        }
+        let mut expansion = Expansion {
+            subcircuits: &self.subcircuits,
+            global_models: &self.models,
+            instances: 0,
+            active: Vec::new(),
+        };
+        expansion
+            .instantiate(0, &tokens, &Scope::top(&self.models), circuit)
+            .map(|_| ())
+    }
+}
+
+/// Joins `+` continuation lines and drops comments (`*` lines, `;` tails).
+fn join_cards<'t>(lines: impl Iterator<Item = (usize, &'t str)>) -> Result<Vec<Card>> {
+    let mut cards: Vec<Card> = Vec::new();
+    for (i, raw) in lines {
+        let line = raw.split(';').next().unwrap_or("").trim();
+        if line.is_empty() || line.starts_with('*') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('+') {
+            match cards.last_mut() {
+                Some((_, prev)) => {
+                    prev.push(' ');
+                    prev.push_str(rest);
+                }
+                None => return Err(perr(i + 1, "continuation line without a preceding card")),
+            }
+        } else {
+            cards.push((i + 1, line.to_owned()));
+        }
+    }
+    Ok(cards)
 }
 
 /// Lower-case card text split into tokens; parentheses and commas
@@ -233,7 +341,7 @@ fn split_subcircuits(cards: Vec<Card>) -> Result<(Vec<Card>, BTreeMap<String, Su
             match head.as_str() {
                 ".control" => in_control = true,
                 ".end" => break,
-                ".subckt" => open = Some(subckt_header(ln, &lower)?),
+                ".subckt" => open = Some(subckt_header(ln, &card)?),
                 ".ends" => return Err(perr(ln, ".ends without a matching .subckt")),
                 _ => top.push((ln, card)),
             }
@@ -287,7 +395,8 @@ fn split_subcircuits(cards: Vec<Card>) -> Result<(Vec<Card>, BTreeMap<String, Su
 }
 
 /// `.subckt name port...`: the definition's name and an empty body.
-fn subckt_header(ln: usize, lower: &str) -> Result<(usize, String, Subcircuit)> {
+fn subckt_header(ln: usize, card: &str) -> Result<(usize, String, Subcircuit)> {
+    let lower = card.to_ascii_lowercase();
     let mut t = lower.split_whitespace().skip(1);
     let Some(name) = t.next() else {
         return Err(perr(ln, ".subckt needs a name and its ports"));
@@ -320,7 +429,7 @@ fn subckt_header(ln: usize, lower: &str) -> Result<(usize, String, Subcircuit)> 
         }
         ports.push(p.to_owned());
     }
-    let text = format!(".subckt {name} {}\n", ports.join(" "));
+    let text = format!("{}\n", card.trim());
     Ok((
         ln,
         name.to_owned(),
@@ -1425,7 +1534,7 @@ mod tests {
         assert!(
             n.subcircuits["half"]
                 .text
-                .starts_with(".subckt half a b\nR1 a mid 1k")
+                .starts_with(".subckt HALF a b\nR1 a mid 1k")
         );
         assert!(n.subcircuits["leaf"].text.ends_with("D1 p q dm\n.ends"));
         // A definition may follow its use; the flat circuit runs and
@@ -1438,6 +1547,71 @@ mod tests {
             let (a, b) = (op.node_voltages.get(node), op2.node_voltages.get(node));
             assert!(a.is_some() && a == b, "{node}: {a:?} {b:?}");
         }
+    }
+
+    #[test]
+    fn model_libraries_offer_their_root_definitions() {
+        let text = "* vendor-style file\n.model qn NPN(BF=200)\n\
+                    .SUBCKT Amp in out vcc\nQ1 vcc in e qn\nX1 e out stage\n.ENDS\n\
+                    .subckt stage a b\nR1 a b 1k\n+ \n.ends stage\n\
+                    .subckt spare p\nR1 p 0 1\n.ends\n";
+        let lib = parse_library(text).unwrap();
+        assert_eq!(lib.roots(), ["amp", "spare"]);
+        assert_eq!(lib.subcircuits["amp"].ports, ["in", "out", "vcc"]);
+        let mut c = Circuit::new();
+        lib.instantiate(
+            "AMP",
+            "U3",
+            &["n1".into(), "0".into(), "vdd".into()],
+            &mut c,
+        )
+        .unwrap();
+        assert!(c.element("u3.q1").is_some() && c.element("u3.x1.r1").is_some());
+        assert_eq!(
+            c.element("u3.x1.r1").unwrap().nodes.1,
+            crate::NodeId::GROUND
+        );
+        match c.element("u3.q1").unwrap().kind {
+            ElementKind::Bjt { model, .. } => assert_eq!(model.bf, 200.0),
+            ref other => panic!("{other:?}"),
+        }
+        for (bad, why) in [
+            ("R1 a b 1k\n", "only .subckt definitions"),
+            (".op\n", "only .subckt definitions"),
+            (".subckt s a\n", "missing its .ends"),
+        ] {
+            let err = parse_library(bad).unwrap_err().to_string();
+            assert!(err.contains(why), "{bad:?}: {err}");
+        }
+        for (sub, nodes, why) in [
+            ("nosuch", vec!["a".to_owned()], "unknown subcircuit"),
+            (
+                "spare",
+                vec!["a".to_owned(), "b".to_owned()],
+                "connects 2 nodes",
+            ),
+            ("spare", vec!["a=1".to_owned()], "must not be empty"),
+            ("spare", vec![String::new()], "must not be empty"),
+        ] {
+            let err = lib
+                .instantiate(sub, "x9", &nodes, &mut c)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(why), "{sub} {nodes:?}: {err}");
+        }
+        // A deck carries its definitions and models as a library.
+        let deck = parse(&format!("t\n{text}X1 a 0 b amp\n.op\n")).unwrap();
+        let again = parse_library(&deck.library).unwrap();
+        assert_eq!(again.roots(), lib.roots());
+        for (name, def) in &lib.subcircuits {
+            assert_eq!(again.subcircuits[name].ports, def.ports);
+            assert_eq!(again.subcircuits[name].text, def.text);
+        }
+        assert!(
+            lib.subcircuits["amp"]
+                .text
+                .starts_with(".SUBCKT Amp in out vcc\n")
+        );
     }
 
     #[test]
@@ -1757,6 +1931,12 @@ fn own_name(card: &str) -> &str {
 /// other SPICE3-compatible simulators): numbers in plain exponent notation,
 /// one `.model` card per diode, optional analysis cards, then `.end`.
 pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
+    write_with(title, circuit, "", analyses)
+}
+
+/// [`write`] with extra cards (e.g. `X` instances and the `.subckt`
+/// definitions they use) after the elements and their models.
+pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Directive]) -> String {
     use std::fmt::Write as _;
     let node = |id: crate::NodeId| circuit.node_name(id).unwrap_or("0").to_owned();
     let title: String = title.chars().filter(|c| !c.is_control()).collect();
@@ -1881,6 +2061,12 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
         let _ = writeln!(out, "{name} {terminals} {body}");
     }
     out.push_str(&models);
+    for line in cards.lines() {
+        let line = line.trim_end();
+        if !line.is_empty() {
+            let _ = writeln!(out, "{line}");
+        }
+    }
     if circuit.temperature() != DEFAULT_TEMP_C {
         let _ = writeln!(out, ".temp {:e}", circuit.temperature());
     }

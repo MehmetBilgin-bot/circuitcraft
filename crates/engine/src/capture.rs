@@ -8,7 +8,7 @@
 
 use crate::{EngineError, Result};
 use cc_doc::Document;
-use cc_pcb_geom::symbol::{self, SymShape};
+use cc_pcb_geom::symbol::SymShape;
 use cc_spice_core::{AcResult, TranResult};
 
 pub enum Scene<'a> {
@@ -332,7 +332,7 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
     let to = |x: f64, y: f64| (20.0 + (x - minx) * scale, 20.0 + (y - miny) * scale);
     let pin_pos = |r: &str, pin: &str| -> Option<(f64, f64)> {
         let c = doc.schematic.components.get(r)?;
-        let sym = symbol::builtin(c.kind.as_str())?;
+        let sym = crate::component_symbol(&doc.schematic, c)?;
         let p = sym.pins.iter().find(|p| p.name == pin)?;
         let (x, y) = c.place((p.at.x, p.at.y));
         Some(to(f64::from(x), f64::from(y)))
@@ -348,7 +348,7 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
         }
     }
     for c in comps {
-        let Some(sym) = symbol::builtin(c.kind.as_str()) else {
+        let Some(sym) = crate::component_symbol(&doc.schematic, c) else {
             continue;
         };
         let place = |x: f32, y: f32| {
@@ -381,6 +381,8 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
                         .collect();
                     cv.fill(&pts, INK);
                 }
+                // The raster capture draws no text.
+                SymShape::Text { .. } => {}
             }
         }
     }
