@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 13] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -23,6 +23,7 @@ pub const NAMES: [&str; 12] = [
     "diode_recovery",
     "zener_regulator",
     "ce_amplifier",
+    "cmos_inverter",
     "opamp_inverting",
 ];
 
@@ -91,6 +92,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Common-emitter transistor amplifier (gain about -4.6)",
             "sim.run_tran",
             json!({ "tstop": 0.003, "tstep": 1e-5 }),
+        ),
+        "cmos_inverter" => (
+            "CMOS inverter transfer curve (DC sweep)",
+            "sim.run_dc",
+            json!({ "source": "V1", "start": 0.0, "stop": 5.0, "step": 0.05 }),
         ),
         "opamp_inverting" => (
             "Inverting op-amp amplifier (gain -4.7)",
@@ -387,6 +393,40 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("RE.2", "GND2.1", None)?
                 .wire("V1.2", "GND1.1", None)?
                 .wire("V2.2", "GND3.1", None)?;
+        }
+        "cmos_inverter" => {
+            // PMOS on top (source at 5 V), NMOS below (source at ground),
+            // gates joined at the input, drains at the output. The part
+            // defaults (PMOS 2.5 times wider) switch near 2.5 V
+            // (`cmos_inverter_parts.cir`).
+            b.part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(SourceWave::Dc { value: 0.0 }),
+                (4.0, 2.0),
+                0,
+            )?
+            .part(K::Pmos, "MP", None, None, (12.0, -4.0), 0)?
+            .part(K::Nmos, "MN", None, None, (12.0, 4.0), 0)?
+            .part(
+                K::VoltageSource,
+                "V2",
+                None,
+                Some(SourceWave::Dc { value: 5.0 }),
+                (20.0, -4.0),
+                0,
+            )?
+            .part(K::Ground, "GND1", None, None, (4.0, 7.0), 0)?
+            .part(K::Ground, "GND2", None, None, (13.0, 9.0), 0)?
+            .part(K::Ground, "GND3", None, None, (20.0, 1.0), 0)?
+            .wire("V1.1", "MP.G", Some("in"))?
+            .wire("MP.G", "MN.G", None)?
+            .wire("MP.D", "MN.D", Some("out"))?
+            .wire("V2.1", "MP.S", Some("vdd"))?
+            .wire("MN.S", "GND2.1", None)?
+            .wire("V1.2", "GND1.1", None)?
+            .wire("V2.2", "GND3.1", None)?;
         }
         "diode_thermometer" => {
             // 1 mA into a diode: its forward voltage falls by about 2 mV/°C.

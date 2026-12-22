@@ -413,3 +413,41 @@ are reversible; anything that changes the product's goal goes to the owner.
   below an integer dropped its stop point.
 * Reversal / next: MOSFET level 1/3 (next round), then `.subckt` so vendor
   transistor models can be used as-is.
+
+## D26. MOSFET: SPICE level 1 (round 20)
+* `MosModel` implements Shichman-Hodges from the published papers and
+  textbooks (cited in `mosfet.rs`): square-law channel with body effect
+  (`GAMMA`, `PHI`; a smooth `√PHI/(1 + vbs/2PHI)` continuation for a
+  forward-biased bulk), `LAMBDA` in both regions, `W/(L − 2·LD)`, `KP`
+  defaulting to `U0·Cox` when only `TOX` is given. The device is
+  symmetric (drain/source swap for `vds < 0`); p-channel negates every
+  voltage and current. Temperature: `KP ∝ T^−1.5`, `PHI` and `VTO` follow
+  the band gap, bulk `IS`/`PB`/`CJ` the junction laws (agrees with ngspice
+  at 100 °C to 5e-7 relative).
+* Hidden elements (as for the diode `RS` and BJT resistances): `RD`/`RS`,
+  the bulk junctions as diodes `m1:dbd`/`m1:dbs` (`IS`, `CBD`/`CBS` or
+  `CJ`·`AD`/`AS`, `PB`, `MJ`, `FC`), the overlap capacitances
+  `CGSO·W`, `CGDO·W`, `CGBO·Leff` as capacitors. The channel and the Meyer
+  gate capacitances stay in the device; Meyer capacitances are averaged
+  over each step (not charge-conserving, like classic SPICE), using a
+  third reactive-state pair (`v3`, `i3`).
+* Meyer details settled by black-box ngspice runs: the cgs/cgd split
+  uses a saturation voltage of at least 25 mV (continuous in `vds` near
+  threshold), and the subthreshold ramp scales the at-threshold values.
+  `Cox` uses the CODATA vacuum permittivity (ngspice differs by ~3e-6
+  relative; AC goldens allow it).
+* Newton: each channel voltage moves at most `0.5 V + half its previous
+  magnitude` per iteration; the bulk junctions use the diode limiting.
+* `id(m1)` = channel plus drain-bulk junction conduction current, into
+  the drain (equals ngspice's `@m[id]` for n-channel; ngspice reports
+  p-channel drain current with the opposite sign, so PMOS goldens check
+  the load current instead).
+* Parts `nmos`/`pmos` (designator `M`): pins `D`, `G`, `S`, bulk tied to
+  the source like a discrete device; defaults are a generic ~1 µm process
+  (NMOS VTO 0.8 V KP 100 µA/V² W 10 µm; PMOS VTO −0.8 V KP 40 µA/V²
+  W 25 µm; L 1 µm, TOX 20 nm), so a CMOS inverter switches near VDD/2.
+  Importing a deck whose bulk is not the source is "not yet supported".
+* Not yet: `CJSW`/`MJSW` sidewall, `NSUB`/`NSS`/`TPG` process
+  parameters, `JS`, `RSH`, levels 2/3/BSIM, a 4-terminal part.
+* Reversal / next: `.subckt` (vendor models), then a 4-terminal MOSFET
+  part and level 3.

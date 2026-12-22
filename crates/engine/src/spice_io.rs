@@ -8,12 +8,12 @@
 //! joins every pin of a node to its first pin; layout is for editing only,
 //! connectivity is exact.
 
-use crate::convert::{bjt_model, bjt_param, to_circuit};
+use crate::convert::{bjt_model, bjt_param, mos_geometry, mos_model, mos_param, to_circuit};
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use cc_spice_core::netlist::{self, Directive};
 use cc_spice_core::{
-    AcSweep, Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Polarity, Waveform,
+    AcSweep, Channel, Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Polarity, Waveform,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -186,6 +186,16 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
                 Polarity::Npn => (ComponentKind::Npn, None, None),
                 Polarity::Pnp => (ComponentKind::Pnp, None, None),
             },
+            ElementKind::Mosfet { bulk, .. } if *bulk != e.nodes.1 => {
+                return Err(EngineError::Unsupported(format!(
+                    "not yet supported: a MOSFET whose bulk is not tied to its source in the schematic ({})",
+                    e.name
+                )));
+            }
+            ElementKind::Mosfet { model, .. } => match model.channel {
+                Channel::N => (ComponentKind::Nmos, None, None),
+                Channel::P => (ComponentKind::Pmos, None, None),
+            },
             ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(number(*gain)), None),
             ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(number(*gm)), None),
             ElementKind::Cccs { .. } | ElementKind::Ccvs { .. } => {
@@ -227,6 +237,17 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
                 }
                 sch.set_param(&r, "bv", model.bv)?;
             }
+            ElementKind::Mosfet {
+                model, geometry, ..
+            } => {
+                let (part, part_g) = (mos_model(kind), mos_geometry(kind));
+                for key in kind.param_names() {
+                    let v = mos_param(*model, *geometry, key);
+                    if v != mos_param(part, part_g, key) {
+                        sch.set_param(&r, key, v)?;
+                    }
+                }
+            }
             ElementKind::Bjt { model, .. } => {
                 // Only what differs from the part's own defaults.
                 let part = bjt_model(kind);
@@ -261,6 +282,9 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
         }
         let mut terminals = match e.kind {
             ElementKind::Bjt { base, .. } => vec![("C", e.nodes.0), ("B", base), ("E", e.nodes.1)],
+            ElementKind::Mosfet { gate, .. } => {
+                vec![("D", e.nodes.0), ("G", gate), ("S", e.nodes.1)]
+            }
             _ => vec![("1", e.nodes.0), ("2", e.nodes.1)],
         };
         if let Some((cp, cn)) = e.kind.ctrl_nodes() {

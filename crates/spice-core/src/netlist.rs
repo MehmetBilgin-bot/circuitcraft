@@ -884,6 +884,60 @@ mod tests {
     }
 
     #[test]
+    fn mosfet_cards_parse_round_trip_and_reject_what_is_missing() {
+        let n = parse(
+            "t\nVD d 0 5\nVG g 0 2\nM1 d g 0 0 nm L=2u W=10u AD=20p AS=20p PD=0\n\
+             M2 0 g d d pm\n\
+             .model nm NMOS(LEVEL=1 VTO=0.8 KP=50u GAMMA=0.45 PHI=0.65 LAMBDA=0.03 RD=5 RS=5\n\
+             + CBD=1f CBS=1f IS=1e-15 PB=0.85 CGSO=0.3n CGDO=0.3n CGBO=0.1n CJ=0.3m MJ=0.45\n\
+             + FC=0.4 TOX=20n UO=550 LD=0.1u CJSW=0)\n\
+             .model pm PMOS(VTO=-0.9)\n.op\n.end",
+        )
+        .unwrap();
+        let ElementKind::Mosfet {
+            model, geometry, ..
+        } = n.circuit.element("m1").unwrap().kind
+        else {
+            panic!("m1")
+        };
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs();
+        assert_eq!((model.channel, model.u0), (Channel::N, 550.0));
+        assert!(near(model.kp.unwrap(), 50e-6) && near(model.tox.unwrap(), 20e-9));
+        assert!(near(geometry.w, 10e-6) && near(geometry.as_, 20e-12));
+        let ElementKind::Mosfet {
+            model: p,
+            geometry: g,
+            ..
+        } = n.circuit.element("m2").unwrap().kind
+        else {
+            panic!("m2")
+        };
+        assert_eq!(
+            (p.channel, p.vto, g),
+            (Channel::P, -0.9, MosGeometry::DEFAULT)
+        );
+        let text = write("t", &n.circuit, &n.analyses);
+        assert!(text.contains("m1 d g 0 0 mm_m1 L=2e-6 W="), "{text}");
+        let again = parse(&text).unwrap();
+        assert_eq!(again.circuit, n.circuit);
+        for bad in [
+            "t\nM1 d g s\n.end",
+            "t\nM1 d g s b nomodel\n.end",
+            "t\nM1 d g s b dm\n.model dm D()\n.end",
+            "t\nM1 d g s b nm W\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm NRD=2\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm L=0\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm L=1u\n.model nm NMOS(LD=0.6u)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(LEVEL=2)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(NSUB=1e15)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(PHI=0)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(KP=-1)\n.end",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn transistor_cards_parse_round_trip_and_reject_what_is_missing() {
         let n = parse(
             "t\nV1 c 0 5\nV2 b 0 0.7\nQ1 c b 0 qn\nQ2 0 b c qp\n\

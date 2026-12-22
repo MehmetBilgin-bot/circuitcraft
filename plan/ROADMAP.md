@@ -67,9 +67,16 @@ else here.
   seven ngspice goldens (output and Gummel curves, PNP bias, CE AC gain,
   saturating switch, 85 °C bias, amplifier transient).
 
+## Done (round 20)
+* MOSFET level 1, NMOS and PMOS (D26): Shichman-Hodges with body effect,
+  Meyer gate capacitances, overlap and bulk junction capacitances,
+  temperature; `nmos`/`pmos` parts, a CMOS inverter example; nine ngspice
+  goldens (output/transfer curves, PMOS bias, CMOS inverter DC and
+  switching, CS amplifier AC, gate capacitance, 100 °C bias).
+
 ## Next, in priority order
 1. **Semiconductor models.**
-   * MOSFET level 1/3, then BSIM-class models.
+   * MOSFET level 3, a 4-terminal MOSFET part, then BSIM-class models.
    * Each needs ngspice goldens.
 2. **Hierarchy.**
    * `.subckt` / `X` cards, with subcircuits as schematic blocks.

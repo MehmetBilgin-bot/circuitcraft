@@ -14,6 +14,8 @@ pub enum Icon {
     Zener,
     Npn,
     Pnp,
+    Nmos,
+    Pmos,
     OpAmp,
     Controlled,
     Bode,
@@ -158,6 +160,26 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
                     at(base.0 - 0.1 * uy, base.1 + 0.1 * ux),
                     at(base.0 + 0.1 * uy, base.1 - 0.1 * ux),
                 ],
+                c,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Nmos | Icon::Pmos => {
+            // Gate plate, broken channel, drain/source leads and the bulk
+            // arrow (into the channel for n-channel, out for p-channel).
+            let n = icon == Icon::Nmos;
+            let (src, drn) = if n { (0.75, 0.25) } else { (0.25, 0.75) };
+            line(&[(0.0, src), (0.3, src)]);
+            line(&[(0.3, 0.2), (0.3, 0.8)]);
+            for (a, b) in [(0.15, 0.35), (0.42, 0.58), (0.65, 0.85)] {
+                line(&[(0.45, a), (0.45, b)]);
+            }
+            line(&[(0.45, drn), (0.8, drn), (0.8, if n { 0.0 } else { 1.0 })]);
+            line(&[(0.45, src), (0.8, src), (0.8, if n { 1.0 } else { 0.0 })]);
+            line(&[(0.45, 0.5), (0.8, 0.5), (0.8, src)]);
+            let (tip, back) = if n { (0.47, 0.67) } else { (0.78, 0.58) };
+            p.add(egui::Shape::convex_polygon(
+                vec![at(tip, 0.5), at(back, 0.4), at(back, 0.6)],
                 c,
                 Stroke::NONE,
             ));

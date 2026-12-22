@@ -235,8 +235,19 @@ fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, kind: &str) {
 }
 
 /// Model parameters the inspector always shows for parts with long
-/// parameter lists (transistors); the rest sit behind a checkbox.
-const ESSENTIAL_PARAMS: [&str; 9] = ["is", "bf", "vaf", "ikf", "br", "rb", "cje", "cjc", "tf"];
+/// parameter lists (transistors); the rest sit behind a checkbox. `None`:
+/// show every parameter.
+fn essential_params(kind: cc_doc::ComponentKind) -> Option<&'static [&'static str]> {
+    match kind {
+        cc_doc::ComponentKind::Npn | cc_doc::ComponentKind::Pnp => {
+            Some(&["is", "bf", "vaf", "ikf", "br", "rb", "cje", "cjc", "tf"])
+        }
+        cc_doc::ComponentKind::Nmos | cc_doc::ComponentKind::Pmos => {
+            Some(&["vto", "kp", "lambda", "gamma", "tox", "w", "l"])
+        }
+        _ => None,
+    }
+}
 
 /// Where a component's label goes: right of a vertical symbol, below a
 /// horizontal one.
@@ -248,7 +259,10 @@ fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16, kind: cc_doc::Compo
     }
     if matches!(
         kind,
-        cc_doc::ComponentKind::Npn | cc_doc::ComponentKind::Pnp
+        cc_doc::ComponentKind::Npn
+            | cc_doc::ComponentKind::Pnp
+            | cc_doc::ComponentKind::Nmos
+            | cc_doc::ComponentKind::Pmos
     ) {
         // Right of the envelope circle; turned, above the base lead.
         let dy = if rotation == 0 { 0.0 } else { -2.4 };
@@ -786,6 +800,8 @@ impl CircuitCraftApp {
                     "zener" => Icon::Zener,
                     "npn" => Icon::Npn,
                     "pnp" => Icon::Pnp,
+                    "nmos" => Icon::Nmos,
+                    "pmos" => Icon::Pmos,
                     "opamp" => Icon::OpAmp,
                     "vcvs" | "vccs" => Icon::Controlled,
                     _ => Icon::Source,
@@ -1687,9 +1703,10 @@ impl CircuitCraftApp {
                             }
                         }
                     }
-                    let long = c.kind.param_names().len() > ESSENTIAL_PARAMS.len();
+                    let essential = essential_params(c.kind);
+                    let long = essential.is_some();
                     for name in c.kind.param_names() {
-                        if long && !self.all_params && !ESSENTIAL_PARAMS.contains(name) {
+                        if !self.all_params && essential.is_some_and(|e| !e.contains(name)) {
                             continue;
                         }
                         let current = c.params.get(*name).copied();
@@ -1704,6 +1721,11 @@ impl CircuitCraftApp {
                             }
                             // A zener always breaks down: no "0 = none".
                             (cc_doc::ComponentKind::Zener, "bv") => "field.bv_zener".to_owned(),
+                            // MOSFET: source resistance, bulk junctions.
+                            (
+                                cc_doc::ComponentKind::Nmos | cc_doc::ComponentKind::Pmos,
+                                "rs" | "is" | "fc",
+                            ) => format!("field.{name}_mos"),
                             _ => format!("field.{name}"),
                         };
                         ui.label(self.t(&label));

@@ -1,0 +1,14 @@
+CMOS inverter built from the NMOS/PMOS part defaults (DC transfer curve)
+* golden-tol: 1e-5
+* golden-itol: 1e-10
+* golden-irel: 1e-5
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-currents: mn
+V1 in 0 DC 0
+V2 vdd 0 DC 5
+MP out in vdd vdd pm L=1u W=25u
+MN out in 0 0 nm L=1u W=10u
+.model nm NMOS(LEVEL=1 VTO=0.8 KP=100u GAMMA=0.4 PHI=0.7 LAMBDA=0.02 TOX=20n CGSO=0.3n CGDO=0.3n)
+.model pm PMOS(LEVEL=1 VTO=-0.8 KP=40u GAMMA=0.5 PHI=0.7 LAMBDA=0.04 TOX=20n CGSO=0.3n CGDO=0.3n)
+.dc V1 0 5 0.05
+.end

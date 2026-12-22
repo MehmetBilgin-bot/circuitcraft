@@ -44,7 +44,17 @@
   default to a generic small-signal device (BF 200, VAF 100 V for NPN; BF
   150, VAF 80 V for PNP). Results report terminal currents `ic(q1)`,
   `ib(q1)`, `ie(q1)`, positive *into* the terminal (so `ie = -(ic + ib)`,
-  negative for a conducting NPN). Example: `ce_amplifier`. Current sources push their current from pin 1 through the source
+  negative for a conducting NPN). Example: `ce_amplifier`.
+* MOSFETs: `{"kind": "nmos"}` / `{"kind": "pmos"}`, SPICE level 1, pins
+  `D`, `G`, `S` with the bulk tied to the source. Parameters use SPICE
+  names (`vto`, `kp`, `lambda`, `gamma`, `phi`, `tox`, `cgso`, `cgdo`, …)
+  plus the geometry `w`, `l` (m) and `ad`, `as` (m²); `kp` = 0 derives it
+  from `u0` and `tox`, `tox` = 0 drops the gate-oxide capacitance. Part
+  defaults: NMOS VTO 0.8 V, KP 100 µA/V², W 10 µm, L 1 µm; PMOS VTO
+  −0.8 V, KP 40 µA/V², W 25 µm. The drain current `id(m1)` is positive
+  *into* the drain (negative for a conducting PMOS). Example:
+  `cmos_inverter`. SPICE decks may use 4-terminal `M d g s b` cards; the
+  schematic import only accepts a bulk tied to the source. Current sources push their current from pin 1 through the source
   into the net on pin 2 (SPICE `I n+ n-`). Nonlinear circuits are solved with Newton-Raphson; if an analysis
   reports "no convergence", say so instead of guessing.
 * Signals are named `v(<net>)` and `i(<ref>)`, lower case. Label nets with the
@@ -55,7 +65,7 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: MOSFETs, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+* Not yet supported: MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 

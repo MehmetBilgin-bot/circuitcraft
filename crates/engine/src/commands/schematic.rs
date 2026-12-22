@@ -25,7 +25,7 @@ pub fn source_schema() -> Value {
 
 /// Every numeric component parameter with its JSON-schema bounds:
 /// (name, minimum, maximum, minimum is exclusive).
-pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 42] = [
+pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 63] = [
     ("is", Some(0.0), None, true),
     ("n", Some(0.1), Some(100.0), false),
     ("xti", Some(-50.0), Some(50.0), false),
@@ -62,6 +62,27 @@ pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 42] = [
     ("tf", Some(0.0), Some(1.0), false),
     ("tr", Some(0.0), Some(1.0), false),
     ("xtb", Some(-50.0), Some(50.0), false),
+    ("vto", Some(-1e3), Some(1e3), false),
+    ("kp", Some(0.0), Some(1e3), false),
+    ("lambda", Some(0.0), Some(10.0), false),
+    ("gamma", Some(0.0), Some(100.0), false),
+    ("phi", Some(0.01), Some(10.0), false),
+    ("tox", Some(0.0), Some(1e-3), false),
+    ("cgso", Some(0.0), Some(1.0), false),
+    ("cgdo", Some(0.0), Some(1.0), false),
+    ("cgbo", Some(0.0), Some(1.0), false),
+    ("rd", Some(0.0), Some(1e9), false),
+    ("cbd", Some(0.0), Some(1.0), false),
+    ("cbs", Some(0.0), Some(1.0), false),
+    ("pb", Some(0.01), Some(10.0), false),
+    ("cj", Some(0.0), Some(1.0), false),
+    ("mj", Some(0.01), Some(0.99), false),
+    ("u0", Some(1e-3), Some(1e6), false),
+    ("ld", Some(0.0), Some(1.0), false),
+    ("w", Some(1e-9), Some(1.0), false),
+    ("l", Some(1e-9), Some(1.0), false),
+    ("ad", Some(0.0), Some(1.0), false),
+    ("as", Some(0.0), Some(1.0), false),
     ("tc1", Some(-1.0), Some(1.0), false),
     ("tc2", Some(-1.0), Some(1.0), false),
     ("gain", None, None, false),
@@ -90,7 +111,7 @@ pub fn params_schema() -> Value {
     }
     json!({
         "type": "object",
-        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic",
+        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; nmos/pmos (level 1, bulk tied to source): {vto (V), kp (A/V², 0 = u0·Cox), lambda, gamma, phi, tox (m, 0 = no gate-oxide capacitance), cgso, cgdo, cgbo (F/m), rd, rs (Ω), cbd, cbs (F), is, pb, cj (F/m²), mj, fc, u0 (cm²/V·s), ld, w, l (m), ad, as (m²)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic",
         "properties": props,
         "additionalProperties": false
     })
@@ -120,7 +141,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.add_component",
             category: "schematic",
-            summary: "Place a component (passive, source, diode/LED/zener, NPN/PNP transistor, op-amp, controlled source, ground) on the schematic, optionally at a position and rotation.",
+            summary: "Place a component (passive, source, diode/LED/zener, NPN/PNP transistor, NMOS/PMOS MOSFET, op-amp, controlled source, ground) on the schematic, optionally at a position and rotation.",
             mutates: true,
             input_schema: json!({
                 "type": "object",

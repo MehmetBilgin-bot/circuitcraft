@@ -106,6 +106,61 @@ fn bjt(npn: bool) -> (Vec<SymShape>, Vec<SymbolPin>) {
     )
 }
 
+/// Enhancement MOSFET with the bulk tied to the source: gate plate on the
+/// left, a broken channel line, and the bulk arrow (into the channel for
+/// n-channel, out of it for p-channel). The p-channel device is drawn the
+/// usual way up, source at the top.
+fn mosfet(n_channel: bool) -> (Vec<SymShape>, Vec<SymbolPin>) {
+    use SymShape::*;
+    let (top, bottom) = (-1.0, 1.0);
+    let (source_y, drain_y) = if n_channel {
+        (bottom, top)
+    } else {
+        (top, bottom)
+    };
+    let pin = |name: &str, at: SymPoint| SymbolPin {
+        name: name.into(),
+        at,
+    };
+    let arrow = if n_channel {
+        arrowhead(p(0.9, 0.0), p(-0.25, 0.0))
+    } else {
+        arrowhead(p(-0.3, 0.0), p(0.85, 0.0))
+    };
+    let shapes = vec![
+        Circle {
+            center: p(0.2, 0.0),
+            radius: 2.2,
+        },
+        // Gate lead and plate.
+        Polyline(vec![p(-3.0, source_y), p(-0.9, source_y)]),
+        Polyline(vec![p(-0.9, -1.1), p(-0.9, 1.1)]),
+        // Enhancement channel: three segments.
+        Polyline(vec![p(-0.3, -1.5), p(-0.3, -0.7)]),
+        Polyline(vec![p(-0.3, -0.4), p(-0.3, 0.4)]),
+        Polyline(vec![p(-0.3, 0.7), p(-0.3, 1.5)]),
+        // Drain and source leads; the bulk joins the source.
+        Polyline(vec![
+            p(-0.3, drain_y),
+            p(1.0, drain_y),
+            p(1.0, 3.0 * drain_y.signum()),
+        ]),
+        Polyline(vec![
+            p(-0.3, source_y),
+            p(1.0, source_y),
+            p(1.0, 3.0 * source_y.signum()),
+        ]),
+        Polyline(vec![p(-0.3, 0.0), p(1.0, 0.0), p(1.0, source_y)]),
+        arrow,
+    ];
+    let pins = vec![
+        pin("D", p(1.0, 3.0 * drain_y.signum())),
+        pin("G", p(-3.0, source_y)),
+        pin("S", p(1.0, 3.0 * source_y.signum())),
+    ];
+    (shapes, pins)
+}
+
 /// Built-in symbol by component kind name; `None` for unknown kinds.
 pub fn builtin(kind: &str) -> Option<Symbol> {
     use SymShape::*;
@@ -299,6 +354,8 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
         ),
         "npn" => bjt(true),
         "pnp" => bjt(false),
+        "nmos" => mosfet(true),
+        "pmos" => mosfet(false),
         _ => return None,
     };
     Some(Symbol {
@@ -327,6 +384,28 @@ mod tests {
             })
             .unwrap();
         assert!(tip.y * pin2.y > 0.0, "tip {tip:?}, pin 2 {pin2:?}");
+    }
+
+    #[test]
+    fn mosfet_pins_sit_on_the_grid_and_arrows_mark_the_channel_type() {
+        for (kind, inward) in [("nmos", true), ("pmos", false)] {
+            let s = builtin(kind).unwrap();
+            let names: Vec<&str> = s.pins.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names, ["D", "G", "S"]);
+            for p in &s.pins {
+                assert_eq!((p.at.x.fract(), p.at.y.fract()), (0.0, 0.0), "{kind}");
+            }
+            // The arrow tip points at the channel (x < 0) for n-channel.
+            let tip = s
+                .shapes
+                .iter()
+                .find_map(|sh| match sh {
+                    SymShape::Fill(pts) => pts.first().copied(),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(tip.x < 0.0, inward, "{kind}");
+        }
     }
 
     #[test]

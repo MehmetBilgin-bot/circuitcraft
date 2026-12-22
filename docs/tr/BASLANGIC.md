@@ -585,6 +585,74 @@ SPICE dosyalarındaki `Q1 c b e qn` kartı ve
 `.model qn NPN(IS=1e-14 BF=200 VAF=100)` satırı okunur; transistörler
 şemaya NPN / PNP sembolüyle aktarılır.
 
+### Alıştırma 12: CMOS evirici (MOSFET)
+
+MOSFET'te kapıya (G) uygulanan gerilim, akaç (D) ile kaynak (S) arasındaki
+kanalı açar ya da kapatır; kapıdan neredeyse hiç akım akmaz. Bir **NMOS**
+ile bir **PMOS** transistör üst üste bağlanınca bütün sayısal entegrelerin
+temel taşı olan **CMOS evirici** (NOT kapısı) elde edilir.
+
+**Dosya → Örnekler → CMOS evirici** devresini açın. Üstteki **MP**
+(PMOS) kaynağıyla **V2 = 5 V** beslemeye, alttaki **MN** (NMOS) kaynağıyla
+toprağa bağlıdır. İki kapı birleşip **in** girişini, iki akaç birleşip
+**out** çıkışını oluşturur. NMOS ve PMOS transistörler parça kütüphanesinde
+**Yarı iletkenler** altındadır. Pinleri **D** (akaç), **G** (kapı) ve **S**
+(kaynak) diye adlandırılır. Gövde (bulk) ucu, ayrık transistörlerde olduğu
+gibi kaynağa bağlıdır. Oku NMOS'ta kanala doğru, PMOS'ta kanaldan dışarı
+bakar.
+
+![CMOS evirici](../screenshots/desktop-tr-cmos.png)
+
+Transistör seçiliyken Özellikler panelinde eşik gerilimi **VTO**, **KP**,
+**LAMBDA**, **GAMMA**, oksit kalınlığı **TOX** ile kanal genişliği **W** ve
+uzunluğu **L** görünür. Varsayılan NMOS W = 10 µm, PMOS W = 25 µm'dir
+(L = 1 µm). PMOS daha geniştir, çünkü boşlukların hareketliliği
+elektronlarınkinden düşüktür (KP 40 µA/V² ile 100 µA/V²).
+
+Örnek açılınca giriş V1 0'dan 5 V'a taranır:
+
+![CMOS evirici taraması](../screenshots/desktop-tr-cmos-sweep.png)
+
+**Beklenen sonuç:**
+
+| Giriş | Çıkış | MN akımı id(mn) |
+|---|---|---|
+| 0 V | 5,00 V | ≈ 0 |
+| 1,5 V | 4,90 V | 0,27 mA |
+| 2,52 V (eşik) | 2,52 V | ≈ 1,5 mA |
+| 3,5 V | 0,11 V | 0,29 mA |
+| 5 V | 0,00 V | ≈ 0 |
+
+Çıkışın girişe eşit olduğu **anahtarlama eşiği** V<sub>M</sub> ≈ **2,52 V**,
+yani beslemenin neredeyse tam yarısıdır. Nedeni iki transistörün
+β = KP · W / L değerlerinin eşit olmasıdır (100 µ · 10 = 40 µ · 25 =
+1 mA/V²). **Akımlar** görünümünde id(mn) yalnızca geçiş sırasında akar.
+Tepe değeri yaklaşık **1,56 mA**'dir (giriş ≈ 2,54 V). Girişin 0 V ya da
+5 V olduğu durumlarda transistörlerden biri tamamen kapalıdır ve devre
+neredeyse hiç güç harcamaz.
+
+**Sorular:**
+
+1. NMOS doymadayken I<sub>D</sub> = β/2 · (V<sub>GS</sub> − V<sub>TO</sub>)²
+   (λ ihmal) formülünü kullanarak V<sub>M</sub>'yi elle bulun. İpucu:
+   eşikte iki transistörün akımı eşittir.
+2. MP'nin **W** değerini `10u` yapın ve taramayı yeniden çalıştırın. Eşik
+   neden **2,14 V**'a iner?
+3. CMOS kapıların, girişleri sabitken neredeyse hiç akım çekmemesi
+   sayısal devreler için neden önemlidir?
+
+Konsoldan aynı işler:
+
+```
+document.load_example {"name": "cmos_inverter"}
+schematic.set_value {"ref": "MP", "params": {"w": 10e-6}}
+sim.run_dc {"source": "V1", "start": 0, "stop": 5, "step": 0.01}
+```
+
+SPICE dosyalarındaki `M1 d g s b nm L=1u W=10u` kartı ve
+`.model nm NMOS(LEVEL=1 VTO=0.8 KP=100u)` satırı okunur. Gövdesi kaynağa
+bağlı olan MOSFET'ler şemaya NMOS / PMOS sembolüyle aktarılır.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -731,7 +799,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.
 * Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
-  ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok. MOSFET
+  ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
+* MOSFET modeli SPICE seviye 1'dir (Shichman-Hodges, Meyer kapı
+  kapasitesi). Seviye 2/3 ve BSIM modelleri, yan duvar jonksiyon
+  kapasitesi (CJSW) ve NSUB'dan hesaplanan parametreler henüz yok. Şemadaki
+  NMOS/PMOS parçalarında gövde ucu kaynağa bağlıdır; ayrı gövde ucu
   henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
@@ -768,5 +840,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Early gerilimi | Early voltage (`vaf`) |
 | Doyum (transistörde) | saturation |
 | Uç akımları (transistör) | `ic(q1)`, `ib(q1)`, `ie(q1)`: uca giren akım |
+| MOSFET (NMOS / PMOS) | `kind`: `nmos`, `pmos` |
+| Akaç / kapı / kaynak | drain / gate / source (pinler `D`, `G`, `S`) |
+| Eşik gerilimi | threshold voltage (`vto`) |
+| Kanal genişliği / uzunluğu | channel width / length (`w`, `l`) |
+| Akaç akımı | `id(m1)`: akaca giren akım |
+| Evirici | inverter |
 | Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |

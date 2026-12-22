@@ -31,7 +31,7 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 17] = [
+pub const PARTS: [Part; 19] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -122,6 +122,20 @@ pub const PARTS: [Part; 17] = [
         kind: "pnp",
         icon: Icon::Pnp,
         keywords: "q pnp bjt bipolar transistor amplifier switch",
+    },
+    Part {
+        id: "nmos",
+        category: "semiconductors",
+        kind: "nmos",
+        icon: Icon::Nmos,
+        keywords: "m nmos mosfet fet n-channel transistor switch cmos",
+    },
+    Part {
+        id: "pmos",
+        category: "semiconductors",
+        kind: "pmos",
+        icon: Icon::Pmos,
+        keywords: "m pmos mosfet fet p-channel transistor switch cmos",
     },
     Part {
         id: "opamp",
