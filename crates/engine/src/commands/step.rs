@@ -148,7 +148,7 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let signals = wanted(p);
     if analysis != "sim.run_op" {
-        inner["signals"] = json!(signals);
+        put(&mut inner, "signals", json!(signals));
     }
     let max_points = inner
         .get("max_points")
@@ -174,7 +174,7 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             Target::Param(r, name) => trial.doc.schematic.set_param(r, name, Some(v))?,
-            Target::Temperature => params["temp"] = json!(v),
+            Target::Temperature => put(&mut params, "temp", json!(v)),
         }
         crate::schema::validate(&spec.input_schema, &params).map_err(EngineError::InvalidParams)?;
         let label = target.label(v);
@@ -267,8 +267,15 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
             out
         }
     };
-    out["steps"] = json!(steps);
+    put(&mut out, "steps", json!(steps));
     Ok(out)
+}
+
+/// Sets `key` of a JSON object (nothing for other values).
+fn put(v: &mut Value, key: &str, x: Value) {
+    if let Some(map) = v.as_object_mut() {
+        map.insert(key.to_owned(), x);
+    }
 }
 
 /// A signal of an operating point by its analysis name (`v(out)`,

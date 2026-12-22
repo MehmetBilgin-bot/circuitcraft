@@ -2459,8 +2459,8 @@ impl CircuitCraftApp {
             StepAnalysis::Dc => json!({ "source": self.dc_form.source, "start": self.dc_form.start,
                                         "stop": self.dc_form.stop, "step": self.dc_form.step }),
         };
-        if !temperature {
-            params["temp"] = json!(self.temp_c);
+        if !temperature && let Some(map) = params.as_object_mut() {
+            map.insert("temp".into(), json!(self.temp_c));
         }
         let analysis = match f.analysis {
             StepAnalysis::Tran => "sim.run_tran",
