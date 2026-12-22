@@ -2982,8 +2982,10 @@ impl CircuitCraftApp {
         if define {
             let mut params = json!({ "text": self.subckt_form.text });
             let name = self.subckt_form.name.trim().to_owned();
-            if !name.is_empty() {
-                params["name"] = json!(name);
+            if !name.is_empty()
+                && let Some(o) = params.as_object_mut()
+            {
+                o.insert("name".into(), json!(name));
             }
             match self.exec("schematic.define_subcircuit", params) {
                 Some(v) => {
