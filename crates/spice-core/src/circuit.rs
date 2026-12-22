@@ -16,7 +16,7 @@ pub const DEFAULT_TEMP_C: f64 = 27.0;
 /// junction equations under- or overflow.
 pub const TEMP_RANGE_C: std::ops::RangeInclusive<f64> = -200.0..=600.0;
 
-const ZERO_CELSIUS_K: f64 = 273.15;
+pub(crate) const ZERO_CELSIUS_K: f64 = 273.15;
 /// Boltzmann constant (J/K) and elementary charge (C), exact SI 2019 values.
 const BOLTZMANN: f64 = 1.380_649e-23;
 const CHARGE: f64 = 1.602_176_634e-19;
@@ -73,6 +73,12 @@ pub enum ElementKind {
     /// Junction diode; terminal 1 is the anode, terminal 2 the cathode.
     Diode {
         model: DiodeModel,
+    },
+    /// Bipolar junction transistor (Gummel-Poon). Terminal 1 is the
+    /// collector, terminal 2 the emitter; the base node is kept here.
+    Bjt {
+        model: crate::bjt::BjtModel,
+        base: NodeId,
     },
     /// `E`: voltage-controlled voltage source,
     /// `v(1) - v(2) = gain · (v(ctrl.0) - v(ctrl.1))`.
@@ -206,14 +212,19 @@ impl DiodeModel {
     /// `VJ(T) = VJ·T/Tnom − 3·Vt·ln(T/Tnom) − Eg(Tnom)·T/Tnom + Eg(T)` and
     /// `CJO(T) = CJO·(1 + M·(4e-4·(T − Tnom) − (VJ(T) − VJ)/VJ))`.
     pub fn junction_at(&self, temp_c: f64, tnom_c: f64) -> (f64, f64) {
-        let (t, t0) = (temp_c + ZERO_CELSIUS_K, tnom_c + ZERO_CELSIUS_K);
-        let ratio = t / t0;
-        let vj =
-            self.vj * ratio - 3.0 * thermal_voltage(temp_c) * ratio.ln() - silicon_gap(t0) * ratio
-                + silicon_gap(t);
-        let cjo = self.cjo * (1.0 + self.m * (4e-4 * (t - t0) - (vj - self.vj) / self.vj));
-        (vj, cjo)
+        junction_at(self.vj, self.cjo, self.m, temp_c, tnom_c)
     }
+}
+
+/// The junction temperature law of [`DiodeModel::junction_at`] for any
+/// junction (`vj`, `cj`, grading `m`), also used by transistors.
+pub(crate) fn junction_at(vj: f64, cj: f64, m: f64, temp_c: f64, tnom_c: f64) -> (f64, f64) {
+    let (t, t0) = (temp_c + ZERO_CELSIUS_K, tnom_c + ZERO_CELSIUS_K);
+    let ratio = t / t0;
+    let vj_t = vj * ratio - 3.0 * thermal_voltage(temp_c) * ratio.ln() - silicon_gap(t0) * ratio
+        + silicon_gap(t);
+    let cj_t = cj * (1.0 + m * (4e-4 * (t - t0) - (vj_t - vj) / vj));
+    (vj_t, cj_t)
 }
 
 /// Silicon band gap (eV) at `t_k` kelvin, the empirical fit of the classic
@@ -249,7 +260,16 @@ pub struct AcExcitation {
 impl ElementKind {
     /// Whether this element introduces an MNA branch-current unknown.
     pub fn is_nonlinear(&self) -> bool {
-        matches!(self, Self::Diode { .. })
+        matches!(self, Self::Diode { .. } | Self::Bjt { .. })
+    }
+
+    /// Nodes an element uses besides its two terminals.
+    pub fn extra_nodes(&self) -> Vec<NodeId> {
+        match self {
+            Self::Vcvs { ctrl, .. } | Self::Vccs { ctrl, .. } => vec![ctrl.0, ctrl.1],
+            Self::Bjt { base, .. } => vec![*base],
+            _ => Vec::new(),
+        }
     }
 
     pub fn has_branch(&self) -> bool {
@@ -314,6 +334,7 @@ impl ElementKind {
                     None => Ok(()),
                 }
             }
+            Self::Bjt { model, .. } => model.validate(),
             Self::Vcvs { gain: k, .. }
             | Self::Vccs { gm: k, .. }
             | Self::Cccs { gain: k, .. }
@@ -456,8 +477,7 @@ impl Circuit {
                 "duplicate element name {name}"
             )));
         }
-        let ctrl = kind.ctrl_nodes().map_or(Vec::new(), |(p, n)| vec![p, n]);
-        for n in [pos, neg].into_iter().chain(ctrl) {
+        for n in [pos, neg].into_iter().chain(kind.extra_nodes()) {
             if n.0 >= self.node_names.len() {
                 return Err(SpiceError::InvalidCircuit(format!(
                     "element {name} references unknown node {}",
@@ -561,6 +581,9 @@ impl Circuit {
                     model.vj = m_new.vj;
                     model.cjo = m_new.cjo;
                 }
+                (ElementKind::Bjt { model, .. }, ElementKind::Bjt { model: m_new, .. }) => {
+                    *model = m_new;
+                }
                 _ => {}
             }
         }
@@ -577,6 +600,26 @@ impl Circuit {
         let mut c = self.at_temperature()?;
         for i in 0..c.elements.len() {
             let Some(e) = c.elements.get(i) else { continue };
+            if let ElementKind::Bjt { model, base } = e.kind {
+                let (name, (col, emi)) = (e.name.clone(), e.nodes);
+                let mut split = |outer: NodeId, ohms: f64, tag: &str| -> Result<NodeId> {
+                    if ohms <= 0.0 {
+                        return Ok(outer);
+                    }
+                    c.split_off(&name, outer, ohms, tag)
+                };
+                let b = split(base, model.rb, "b")?;
+                let k = split(col, model.rc, "c")?;
+                let em = split(emi, model.re, "e")?;
+                if let Some(q) = c.elements.get_mut(i) {
+                    q.nodes = (k, em);
+                    if let ElementKind::Bjt { model, base } = &mut q.kind {
+                        *base = b;
+                        (model.rb, model.rc, model.re) = (0.0, 0.0, 0.0);
+                    }
+                }
+                continue;
+            }
             let ElementKind::Diode { model } = e.kind else {
                 continue;
             };
@@ -584,23 +627,7 @@ impl Circuit {
                 continue;
             }
             let (anode, name) = (e.nodes.0, e.name.clone());
-            if c.node_names.len() >= MAX_NODES || c.elements.len() >= MAX_ELEMENTS {
-                return Err(SpiceError::Limit(
-                    "internal diode nodes exceed the circuit size limits".into(),
-                ));
-            }
-            let internal = NodeId(c.node_names.len());
-            let node_name = format!("{name}:a");
-            c.node_names.push(node_name.clone());
-            c.lookup.insert(node_name, internal);
-            c.elements.push(Element {
-                name: format!("{name}:rs"),
-                kind: ElementKind::Resistor { ohms: model.rs },
-                nodes: (anode, internal),
-                ac: None,
-                ic: None,
-                tc: None,
-            });
+            let internal = c.split_off(&name, anode, model.rs, "a")?;
             if let Some(d) = c.elements.get_mut(i) {
                 d.nodes.0 = internal;
                 if let ElementKind::Diode { model } = &mut d.kind {
@@ -609,6 +636,30 @@ impl Circuit {
             }
         }
         Ok(c)
+    }
+
+    /// Appends an internal node `<device>:<tag>` and the resistor
+    /// `<device>:r<tag>` from `outer` to it (outer node first, so an
+    /// internal node can be traced back to its terminal).
+    fn split_off(&mut self, device: &str, outer: NodeId, ohms: f64, tag: &str) -> Result<NodeId> {
+        if self.node_names.len() >= MAX_NODES || self.elements.len() >= MAX_ELEMENTS {
+            return Err(SpiceError::Limit(
+                "internal device nodes exceed the circuit size limits".into(),
+            ));
+        }
+        let internal = NodeId(self.node_names.len());
+        let node_name = format!("{device}:{tag}");
+        self.node_names.push(node_name.clone());
+        self.lookup.insert(node_name, internal);
+        self.elements.push(Element {
+            name: format!("{device}:r{tag}"),
+            kind: ElementKind::Resistor { ohms },
+            nodes: (outer, internal),
+            ac: None,
+            ic: None,
+            tc: None,
+        });
+        Ok(internal)
     }
 
     /// The same circuit with every temperature dependence evaluated at the
@@ -662,6 +713,20 @@ impl Circuit {
                         model.vj = vj;
                         model.cjo = cjo;
                     }
+                }
+                ElementKind::Bjt { model, .. } => {
+                    let hot = model.at_temperature(t, t0);
+                    let bad = [hot.is, hot.bf, hot.br, hot.vje, hot.vjc]
+                        .iter()
+                        .any(|v| !(v.is_finite() && *v > 0.0))
+                        || !(hot.cje.is_finite() && hot.cjc.is_finite());
+                    if bad || hot.vje < 0.01 || hot.vjc < 0.01 {
+                        return Err(SpiceError::InvalidCircuit(format!(
+                            "{}: transistor parameters at {t} °C are out of range (check XTI/EG/XTB)",
+                            e.name
+                        )));
+                    }
+                    *model = hot;
                 }
                 _ => {}
             }

@@ -1,0 +1,16 @@
+Saturated NPN switch: turn-on, storage delay and turn-off of a stored-charge transistor
+* golden-tol: 1e-2
+* golden-itol: 1e-5
+* (collector edges swing 5 V in ~2 ns; 1e-2 V is ~4 ps of timing)
+* golden-ref-tmax: 0.1n
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* golden-currents: q1
+* golden-nodes: b c
+VIN in 0 PULSE(-2 5 10n 2n 2n 80n 300n)
+RB in b 4.7k
+Q1 c b 0 qs
+RC vcc c 1k
+VCC vcc 0 DC 5
+.model qs NPN(IS=1e-14 BF=100 BR=2 VAF=100 RB=20 RC=2 CJE=10p VJE=0.75 MJE=0.33 CJC=5p VJC=0.75 MJC=0.33 TF=0.5n TR=20n)
+.tran 1n 200n 0 1n
+.end

@@ -1,0 +1,20 @@
+Common-emitter amplifier with divider bias, coupling and bypass capacitors (small signal)
+* golden-tol: 1e-4
+* (the midband gain is about 104, so this is 1e-6 relative; k/q differ in
+*  the 7th digit from ngspice's)
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+VCC vcc 0 DC 12
+VIN in 0 DC 0 AC 1
+RS in s 600
+C1 s b 10u
+R1 vcc b 47k
+R2 b 0 10k
+Q1 c b e qg
+RC vcc c 3.9k
+RE e 0 1k
+CE e 0 100u
+C2 c out 10u
+RL out 0 10k
+.model qg NPN(IS=1e-14 BF=150 VAF=75 IKF=0.1 ISE=5e-14 NE=1.5 BR=5 RB=10 RC=1 RE=0.5 CJE=20p VJE=0.75 MJE=0.35 CJC=8p VJC=0.75 MJC=0.33 TF=0.4n TR=50n)
+.ac dec 10 1 1g
+.end

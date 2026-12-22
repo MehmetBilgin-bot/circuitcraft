@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analysis;
+pub mod bjt;
 pub mod circuit;
 pub mod error;
 pub mod examples;
@@ -26,6 +27,7 @@ pub use analysis::{
     AcResult, AcSpec, AcSweep, ComplexSeries, DcSweepResult, DcSweepSpec, IntegrationMethod,
     OpResult, TEMP_SWEEP, TranResult, TranSpec, run_ac, run_dc_sweep, run_op, run_tran,
 };
+pub use bjt::{BjtModel, Polarity};
 pub use circuit::{
     AcExcitation, Circuit, DEFAULT_TEMP_C, DiodeModel, Element, ElementKind, NodeId, TEMP_RANGE_C,
     TempCoeffs, thermal_voltage,

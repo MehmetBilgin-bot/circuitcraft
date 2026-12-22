@@ -166,18 +166,35 @@ fn converged(layout: &Layout, old: &[f64], new: &[f64]) -> bool {
     })
 }
 
-/// Junction voltages implied by solution `x` (0 for non-junction elements).
-fn junctions(c: &Circuit, x: &[f64]) -> Vec<f64> {
+/// Junction voltages implied by solution `x`: `[vd, 0]` for a diode,
+/// `[vbe, vbc]` (polarity applied) for a transistor, zero otherwise.
+fn junctions(c: &Circuit, x: &[f64]) -> Vec<[f64; 2]> {
     c.elements()
         .iter()
-        .map(|e| {
-            if e.kind.is_nonlinear() {
-                mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1)
-            } else {
-                0.0
-            }
-        })
+        .map(|e| junction_voltages(e, |n| mna::node_voltage(x, n)))
         .collect()
+}
+
+/// Junction voltages of element `e` with node voltages from `volt`.
+fn junction_voltages(e: &crate::Element, volt: impl Fn(crate::NodeId) -> f64) -> [f64; 2] {
+    match &e.kind {
+        ElementKind::Diode { .. } => [volt(e.nodes.0) - volt(e.nodes.1), 0.0],
+        ElementKind::Bjt { model, base } => {
+            let (p, vb) = (model.polarity.sign(), volt(*base));
+            [p * (vb - volt(e.nodes.1)), p * (vb - volt(e.nodes.0))]
+        }
+        _ => [0.0, 0.0],
+    }
+}
+
+/// Reactive state of a junction device starting at junction voltages
+/// `j` with no charging current.
+fn junction_state(j: [f64; 2]) -> ReactiveState {
+    ReactiveState {
+        v: j[0],
+        v2: j[1],
+        ..ReactiveState::default()
+    }
 }
 
 /// Solves one operating point / time point. Linear circuits take one solve;
@@ -320,6 +337,13 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
         let i = match &e.kind {
             ElementKind::Resistor { ohms } if *ohms != 0.0 => Some(vd / ohms),
             ElementKind::Diode { model } => Some(mna::diode_iv(vd, model, c.thermal_voltage()).0),
+            ElementKind::Bjt { .. } => {
+                let [ic, ib, ie] = terminal_currents(c, e, x, None);
+                for (key, v) in [("ic", ic), ("ib", ib), ("ie", ie)] {
+                    branch_currents.insert(format!("{key}({})", e.name), v);
+                }
+                None
+            }
             _ => None,
         };
         if let Some(i) = i {
@@ -376,7 +400,10 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
             "sweep start/stop/step must be finite and step non-zero".into(),
         ));
     }
-    let n = ((spec.stop - spec.start) / spec.step).floor();
+    // A stop value that is a whole number of steps away must be reached even
+    // when the division rounds just below (0.65 / 0.01 = 64.999…), as in
+    // SPICE.
+    let n = ((spec.stop - spec.start) / spec.step + 1e-9).floor();
     if n.is_nan() || n < 0.0 || n >= MAX_SWEEP_POINTS as f64 {
         return Err(SpiceError::Limit(format!(
             "sweep must produce 1..{MAX_SWEEP_POINTS} points"
@@ -413,10 +440,13 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
                 .push(val);
         }
         for (name, val) in op.branch_currents {
-            out.signals
-                .entry(format!("i({name})"))
-                .or_default()
-                .push(val);
+            // Transistor terminal currents already carry their signal name.
+            let key = if name.contains('(') {
+                name
+            } else {
+                format!("i({name})")
+            };
+            out.signals.entry(key).or_default().push(val);
         }
     }
     Ok(out)
@@ -485,7 +515,7 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
         .into_iter()
         .filter_map(|(n, p)| match p {
             Probe::Unknown(i) => Some((n, i)),
-            Probe::Device(_) => None,
+            Probe::Device(_) | Probe::Terminal(..) => None,
         })
         .collect();
     let mut series: Vec<ComplexSeries> = names.iter().map(|_| ComplexSeries::default()).collect();
@@ -723,7 +753,11 @@ fn advance_state(
         match e.kind {
             ElementKind::Capacitor { farads } => {
                 let (g, ieq) = mna::cap_companion(farads, h, method, *s);
-                *s = ReactiveState { v, i: g * v - ieq };
+                *s = ReactiveState {
+                    v,
+                    i: g * v - ieq,
+                    ..*s
+                };
             }
             ElementKind::Inductor { .. } => {
                 let i = layout
@@ -733,12 +767,29 @@ fn advance_state(
                     .flatten()
                     .and_then(|b| x.get(b).copied())
                     .unwrap_or(0.0);
-                *s = ReactiveState { v, i };
+                *s = ReactiveState { v, i, ..*s };
             }
             ElementKind::Diode { model } if model.has_charge() => {
                 let vt = c.thermal_voltage();
                 let (i, _) = mna::charge_companion(&model, vt, v, h, method, *s);
-                *s = ReactiveState { v, i };
+                *s = ReactiveState { v, i, ..*s };
+            }
+            ElementKind::Bjt { model, .. } if model.has_charge() => {
+                let [vbe, vbc] = junction_voltages(e, |n| mna::node_voltage(x, n));
+                let (ibe, ibc) = mna::bjt_charge_currents(
+                    &model,
+                    c.thermal_voltage(),
+                    (vbe, vbc),
+                    h,
+                    method,
+                    *s,
+                );
+                *s = ReactiveState {
+                    v: vbe,
+                    i: ibe,
+                    v2: vbc,
+                    i2: ibc,
+                };
             }
             _ => {}
         }
@@ -787,13 +838,15 @@ fn uic_start(
             .and_then(|i| ic_nodes.iter().find(|(j, _)| *j == i))
             .map_or(0.0, |(_, v)| *v)
     };
-    // Outer anode of each diode whose `RS` was split off (`d1:rs` runs from
-    // it to the internal node), so the junction starts from user `.ic`s.
-    let outer_anode: BTreeMap<&str, crate::NodeId> = c
+    // Terminal behind each internal device node (the split-off resistor
+    // runs from it), so junctions start from the user's `.ic` values.
+    let outer: BTreeMap<crate::NodeId, crate::NodeId> = c
         .elements()
         .iter()
-        .filter_map(|e| Some((e.name.strip_suffix(":rs")?, e.nodes.0)))
+        .filter(|e| crate::circuit::is_internal(&e.name))
+        .map(|e| (e.nodes.1, e.nodes.0))
         .collect();
+    let terminal_ic = |n: crate::NodeId| node_ic(outer.get(&n).copied().unwrap_or(n));
     let mut state: Vec<ReactiveState> = c
         .elements()
         .iter()
@@ -808,22 +861,15 @@ fn uic_start(
                 ElementKind::Capacitor { .. } => ReactiveState {
                     v: e.ic
                         .unwrap_or_else(|| node_ic(e.nodes.0) - node_ic(e.nodes.1)),
-                    i: 0.0,
+                    ..ReactiveState::default()
                 },
                 ElementKind::Inductor { .. } => ReactiveState {
-                    v: 0.0,
                     i: e.ic.unwrap_or(0.0),
+                    ..ReactiveState::default()
                 },
                 // Like a capacitor without its own IC: the terminal values.
-                ElementKind::Diode { .. } => {
-                    let anode = outer_anode
-                        .get(e.name.as_str())
-                        .copied()
-                        .unwrap_or(e.nodes.0);
-                    ReactiveState {
-                        v: node_ic(anode) - node_ic(e.nodes.1),
-                        i: 0.0,
-                    }
+                ElementKind::Diode { .. } | ElementKind::Bjt { .. } => {
+                    junction_state(junction_voltages(e, terminal_ic))
                 }
                 _ => ReactiveState::default(),
             })
@@ -891,17 +937,16 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
             .map(|(e, b)| match e.kind {
                 ElementKind::Capacitor { .. } => ReactiveState {
                     v: mna::node_voltage(&x0, e.nodes.0) - mna::node_voltage(&x0, e.nodes.1),
-                    i: 0.0,
+                    ..ReactiveState::default()
                 },
                 ElementKind::Inductor { .. } => ReactiveState {
-                    v: 0.0,
                     i: b.and_then(|b| x0.get(b).copied()).unwrap_or(0.0),
+                    ..ReactiveState::default()
                 },
                 // A junction starts with the charge of its operating point.
-                ElementKind::Diode { .. } => ReactiveState {
-                    v: mna::node_voltage(&x0, e.nodes.0) - mna::node_voltage(&x0, e.nodes.1),
-                    i: 0.0,
-                },
+                ElementKind::Diode { .. } | ElementKind::Bjt { .. } => {
+                    junction_state(junction_voltages(e, |n| mna::node_voltage(&x0, n)))
+                }
                 _ => ReactiveState::default(),
             })
             .collect();
@@ -937,6 +982,21 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
             _ => None,
         })
         .collect();
+    // A charge-storing transistor: both junction voltages.
+    for e in c.elements() {
+        if let ElementKind::Bjt { model, base } = &e.kind
+            && model.has_charge()
+        {
+            for other in [e.nodes.1, e.nodes.0] {
+                checked.push(Checked {
+                    a: mna::idx(*base),
+                    b: mna::idx(other),
+                    abstol: LTE_VNTOL,
+                    estimate: Estimate::Truncation,
+                });
+            }
+        }
+    }
     checked.extend((0..layout.nodes).map(|i| Checked {
         a: Some(i),
         b: None,
@@ -1054,6 +1114,9 @@ enum Probe {
     /// resistors and diodes from node voltages, capacitors from their
     /// companion state.
     Device(usize),
+    /// Current into terminal `k` (0 collector, 1 base, 2 emitter) of the
+    /// transistor at element index `ei`.
+    Terminal(usize, usize),
 }
 
 fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
@@ -1077,6 +1140,11 @@ fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
                 | ElementKind::Capacitor { .. }
                 | ElementKind::Diode { .. },
             ) => v.push((format!("i({})", e.name), Probe::Device(ei))),
+            (None, ElementKind::Bjt { .. }) => {
+                for (k, key) in ["ic", "ib", "ie"].iter().enumerate() {
+                    v.push((format!("{key}({})", e.name), Probe::Terminal(ei, k)));
+                }
+            }
             _ => {}
         }
     }
@@ -1105,6 +1173,28 @@ fn device_current(c: &Circuit, ei: usize, x: &[f64], state: &[ReactiveState]) ->
     }
 }
 
+/// Currents into the collector, base and emitter of transistor `e` at
+/// solution `x`, including the charging currents of `state` (transient).
+fn terminal_currents(
+    c: &Circuit,
+    e: &crate::Element,
+    x: &[f64],
+    state: Option<&ReactiveState>,
+) -> [f64; 3] {
+    let ElementKind::Bjt { model, .. } = &e.kind else {
+        return [0.0; 3];
+    };
+    let [vbe, vbc] = junction_voltages(e, |n| mna::node_voltage(x, n));
+    let d = crate::bjt::dc(vbe, vbc, model, c.thermal_voltage());
+    let (mut ic, mut ib) = (d.ic, d.ib);
+    if let Some(s) = state.filter(|_| model.has_charge()) {
+        ib += s.i + s.i2;
+        ic -= s.i2;
+    }
+    let p = model.polarity.sign();
+    [p * ic, p * ib, -p * (ic + ib)]
+}
+
 fn record(
     signals: &mut [Vec<f64>],
     names: &[(String, Probe)],
@@ -1116,6 +1206,14 @@ fn record(
         sig.push(match *probe {
             Probe::Unknown(i) => x.get(i).copied().unwrap_or(0.0),
             Probe::Device(ei) => device_current(c, ei, x, state),
+            Probe::Terminal(ei, k) => c.elements().get(ei).map_or(0.0, |e| {
+                let [ic, ib, ie] = terminal_currents(c, e, x, state.get(ei));
+                match k {
+                    0 => ic,
+                    1 => ib,
+                    _ => ie,
+                }
+            }),
         });
     }
 }
@@ -1206,6 +1304,105 @@ mod tests {
             "{:?}",
             tran.signals.keys()
         );
+    }
+
+    /// A common-emitter stage; `p` = +1 builds it with an NPN, -1 with the
+    /// mirrored PNP (every source negated).
+    fn ce_stage(p: f64) -> Circuit {
+        let model = crate::BjtModel {
+            polarity: if p > 0.0 {
+                crate::Polarity::Npn
+            } else {
+                crate::Polarity::Pnp
+            },
+            vaf: Some(60.0),
+            ikf: Some(0.05),
+            ise: 1e-14,
+            rb: 100.0,
+            rc: 5.0,
+            re: 2.0,
+            ..crate::BjtModel::DEFAULT
+        };
+        let mut c = Circuit::new();
+        c.add_between(
+            "VCC",
+            K::VoltageSource {
+                wave: Waveform::dc(12.0 * p),
+            },
+            "vcc",
+            "0",
+        )
+        .unwrap();
+        c.add_between("R1", K::Resistor { ohms: 47e3 }, "vcc", "b")
+            .unwrap();
+        c.add_between("R2", K::Resistor { ohms: 10e3 }, "b", "0")
+            .unwrap();
+        c.add_between("RC", K::Resistor { ohms: 3.9e3 }, "vcc", "c")
+            .unwrap();
+        c.add_between("RE", K::Resistor { ohms: 1e3 }, "e", "0")
+            .unwrap();
+        let (col, base, emi) = (
+            c.node("c").unwrap(),
+            c.node("b").unwrap(),
+            c.node("e").unwrap(),
+        );
+        c.add("Q1", K::Bjt { model, base }, col, emi).unwrap();
+        c
+    }
+
+    #[test]
+    fn transistor_terminals_balance_and_a_pnp_mirrors_an_npn() {
+        let npn = run_op(&ce_stage(1.0)).unwrap();
+        let pnp = run_op(&ce_stage(-1.0)).unwrap();
+        assert_eq!(
+            npn.node_voltages.keys().collect::<Vec<_>>(),
+            ["b", "c", "e", "vcc"]
+        );
+        let (ic, ib, ie) = (
+            npn.branch_currents["ic(q1)"],
+            npn.branch_currents["ib(q1)"],
+            npn.branch_currents["ie(q1)"],
+        );
+        assert!((ic + ib + ie).abs() < 1e-15, "{npn:?}");
+        // Forward active: a beta below BF (Early and leakage) and ~1 mA.
+        assert!(
+            ic > 0.8e-3 && ic < 1.6e-3 && (50.0..100.0).contains(&(ic / ib)),
+            "{npn:?}"
+        );
+        // All emitter current flows through RE (plus GMIN at the node).
+        assert!((ie + npn.node_voltages["e"] / 1e3).abs() < 1e-11);
+        for (node, v) in &npn.node_voltages {
+            assert!((pnp.node_voltages[node] + v).abs() < 1e-9, "{node}");
+        }
+        for key in ["ic(q1)", "ib(q1)", "ie(q1)"] {
+            assert!(
+                (pnp.branch_currents[key] + npn.branch_currents[key]).abs() < 1e-12,
+                "{key}"
+            );
+        }
+        // The same terminal currents in a sweep and a transient.
+        let dc = run_dc_sweep(
+            &ce_stage(1.0),
+            &DcSweepSpec {
+                source: "vcc".into(),
+                start: 12.0,
+                stop: 12.0,
+                step: 1.0,
+            },
+        )
+        .unwrap();
+        assert!((dc.signals["ic(q1)"][0] - ic).abs() < 1e-12);
+        let tran = run_tran(
+            &ce_stage(1.0),
+            &TranSpec {
+                tstep: 1e-6,
+                tstop: 1e-5,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!((tran.sample("ib(q1)", 5e-6).unwrap() - ib).abs() < 1e-12);
+        assert!(tran.signals.keys().all(|k| !k.contains(':')));
     }
 
     #[test]

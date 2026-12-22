@@ -1,0 +1,14 @@
+NPN bias point at 85 C with parameters at 27 C (IS, beta with XTB, leakage)
+* golden-tol: 2e-6
+* (k/q constants differ in the 7th digit from ngspice's)
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+VCC vcc 0 DC 12
+R1 vcc b 100k
+R2 b 0 22k
+Q1 c b e qg
+RC vcc c 4.7k
+RE e 0 1k
+.model qg NPN(IS=1e-14 BF=150 VAF=75 IKF=0.1 ISE=5e-14 NE=1.5 BR=5 ISC=1e-13 NC=2 XTB=1.5 XTI=3 EG=1.11)
+.temp 85
+.op
+.end
