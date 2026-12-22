@@ -129,6 +129,52 @@ fn number(v: f64) -> String {
     format!("{v:e}")
 }
 
+/// A part value as an engineer writes it (`470`, `4.7k`, `100n`, `2meg`)
+/// when that reads back as exactly `v`, else in exponent form.
+pub(crate) fn part_value(v: f64) -> String {
+    let sci = number(v);
+    let Some((mantissa, exp)) = sci.split_once('e') else {
+        return sci;
+    };
+    let Ok(exp) = exp.parse::<i32>() else {
+        return sci;
+    };
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(m) => ("-", m),
+        None => ("", mantissa),
+    };
+    let e3 = exp.div_euclid(3) * 3;
+    let suffix = match e3 {
+        12 => "t",
+        9 => "g",
+        6 => "meg",
+        3 => "k",
+        0 => "",
+        -3 => "m",
+        -6 => "u",
+        -9 => "n",
+        -12 => "p",
+        -15 => "f",
+        _ => return sci,
+    };
+    // The shortest digits, with the decimal point moved by 0 to 2 places.
+    let mut digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let whole = usize::try_from(exp - e3).unwrap_or(0) + 1;
+    while digits.len() < whole {
+        digits.push('0');
+    }
+    let text = match (digits.get(..whole), digits.get(whole..)) {
+        (Some(w), Some("")) => format!("{sign}{w}{suffix}"),
+        (Some(w), Some(f)) => format!("{sign}{w}.{f}{suffix}"),
+        _ => return sci,
+    };
+    if cc_math::units::parse_si(&text).is_ok_and(|x| x == v) {
+        text
+    } else {
+        sci
+    }
+}
+
 /// Suggested engine call for a netlist analysis card.
 /// Voltage across a capacitor from `.ic` node values (unset nodes count as
 /// 0 V), or `None` when neither node has one.
@@ -336,12 +382,14 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
     }
     for (i, e) in placed.into_iter().enumerate() {
         let (kind, value, source) = match &e.kind {
-            ElementKind::Resistor { ohms } => (ComponentKind::Resistor, Some(number(*ohms)), None),
+            ElementKind::Resistor { ohms } => {
+                (ComponentKind::Resistor, Some(part_value(*ohms)), None)
+            }
             ElementKind::Capacitor { farads } => {
-                (ComponentKind::Capacitor, Some(number(*farads)), None)
+                (ComponentKind::Capacitor, Some(part_value(*farads)), None)
             }
             ElementKind::Inductor { henries } => {
-                (ComponentKind::Inductor, Some(number(*henries)), None)
+                (ComponentKind::Inductor, Some(part_value(*henries)), None)
             }
             ElementKind::VoltageSource { wave } => {
                 (ComponentKind::VoltageSource, None, Some(doc_wave(wave)))
@@ -368,8 +416,8 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                 Channel::N => (ComponentKind::Nmos, None, None),
                 Channel::P => (ComponentKind::Pmos, None, None),
             },
-            ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(number(*gain)), None),
-            ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(number(*gm)), None),
+            ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(part_value(*gain)), None),
+            ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(part_value(*gm)), None),
             // F/H sources and B/POLY sources become behavioural parts whose
             // expression reads the controlling current by name.
             ElementKind::Cccs { gain, ctrl } => (

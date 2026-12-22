@@ -2001,6 +2001,86 @@ fn opening_a_deck_reads_includes_only_from_its_folder() {
 }
 
 #[test]
+fn imported_part_values_read_like_an_engineer_writes_them() {
+    use crate::spice_io::part_value;
+    for (v, text) in [
+        (470.0, "470"),
+        (4.7e3, "4.7k"),
+        (1e-7, "100n"),
+        (2.2e-6, "2.2u"),
+        (1.5e6, "1.5meg"),
+        (0.1, "100m"),
+        (1e5, "100k"),
+        (3.3e-13, "330f"),
+        (-2.5, "-2.5"),
+        (0.0, "0"),
+        (1e20, "1e20"),
+        (1e-18, "1e-18"),
+    ] {
+        assert_eq!(part_value(v), text, "{v}");
+        assert_eq!(cc_math::units::parse_si(text).unwrap(), v, "{text}");
+    }
+    // Whatever the value, the text reads back exactly.
+    let mut x = 1.234_567_890_123e-14;
+    while x < 1e14 {
+        assert_eq!(cc_math::units::parse_si(&part_value(x)).unwrap(), x);
+        x *= 7.3;
+    }
+}
+
+/// The guide's `.lib` exercise: `examples/spice/zener_corners`, typ and
+/// heavy corners (ngspice 42: 5.203840 V and 3.826087 V).
+#[test]
+fn zener_corner_deck_matches_the_guide() {
+    let reg = Registry::builtin();
+    let src = format!(
+        "{}/../../examples/spice/zener_corners",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let dir = std::env::temp_dir().join(format!("cc-zener-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    for f in ["regulator.cir", "models/corners.lib", "models/zener.inc"] {
+        std::fs::copy(format!("{src}/{f}"), dir.join(f)).unwrap();
+    }
+    let deck = dir.join("regulator.cir");
+    let text = std::fs::read_to_string(&deck).unwrap();
+    let vout = |s: &mut Session| {
+        let out = reg
+            .call(
+                s,
+                "document.open",
+                &json!({ "path": deck.to_string_lossy() }),
+            )
+            .unwrap();
+        assert_eq!(out["suggested_analysis"]["command"], "sim.run_op");
+        let res = reg.call(s, "sim.run_op", &json!({})).unwrap();
+        res["node_voltages"]["out"].as_f64().unwrap()
+    };
+    let mut s = Session::new();
+    assert!((vout(&mut s) - 5.203840).abs() < 1e-5);
+    assert_eq!(
+        s.doc.schematic.components["RL"].value.as_deref(),
+        Some("1k")
+    );
+    std::fs::write(&deck, text.replace(" typ\n", " heavy\n")).unwrap();
+    assert!((vout(&mut s) - 3.826087).abs() < 1e-5);
+    std::fs::write(&deck, text.replace(" typ\n", " worst\n")).unwrap();
+    let err = reg
+        .call(
+            &mut s,
+            "document.open",
+            &json!({ "path": deck.to_string_lossy() }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("netlist line 6: library models/corners.lib has no section worst"),
+        "{err}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn add_component_places_with_position_and_rotation() {
     let reg = Registry::builtin();
     let mut s = Session::new();

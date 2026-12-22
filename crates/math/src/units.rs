@@ -137,26 +137,43 @@ pub fn parse_si(input: &str) -> Result<f64, MathError> {
     let (num, rest) = (s.get(..end).unwrap_or(""), s.get(end..).unwrap_or(""));
     let base: f64 = num.parse().map_err(|_| err("invalid number"))?;
     let lower = rest.to_ascii_lowercase();
-    let mult = if lower.starts_with("meg") {
-        1e6
+    // Decimal prefixes shift the exponent, so `100n` is exactly the
+    // number 100e-9 is (not 100 times the rounded 1e-9).
+    let exp10 = if lower.starts_with("meg") {
+        Some(6)
     } else if lower.starts_with("mil") {
-        25.4e-6
+        None
     } else {
         match lower.chars().next() {
-            None => 1.0,
-            Some('t') => 1e12,
-            Some('g') => 1e9,
-            Some('k') => 1e3,
-            Some('m') => 1e-3,
-            Some('u') | Some('µ') => 1e-6,
-            Some('n') => 1e-9,
-            Some('p') => 1e-12,
-            Some('f') => 1e-15,
-            Some(c) if c.is_alphabetic() || c == 'Ω' => 1.0,
+            None => Some(0),
+            Some('t') => Some(12),
+            Some('g') => Some(9),
+            Some('k') => Some(3),
+            Some('m') => Some(-3),
+            Some('u') | Some('µ') => Some(-6),
+            Some('n') => Some(-9),
+            Some('p') => Some(-12),
+            Some('f') => Some(-15),
+            Some(c) if c.is_alphabetic() || c == 'Ω' => Some(0),
             Some(_) => return Err(err("unknown suffix")),
         }
     };
-    let v = base * mult;
+    let v = match exp10 {
+        None => base * 25.4e-6,
+        Some(0) => base,
+        Some(shift) => {
+            let (digits, exp) = match num.find(['e', 'E']) {
+                Some(i) => (
+                    num.get(..i).unwrap_or(""),
+                    num.get(i + 1..).and_then(|e| e.parse::<i32>().ok()),
+                ),
+                None => (num, Some(0)),
+            };
+            exp.and_then(|e| e.checked_add(shift))
+                .and_then(|e| format!("{digits}e{e}").parse::<f64>().ok())
+                .unwrap_or(base * 10f64.powi(shift))
+        }
+    };
     if v.is_finite() {
         Ok(v)
     } else {
@@ -204,6 +221,13 @@ mod tests {
         assert_eq!(parse_si("4.7k").unwrap(), 4700.0);
         assert!((parse_si("10uF").unwrap() - 10e-6).abs() < 1e-18);
         assert_eq!(parse_si("2meg").unwrap(), 2e6);
+        // Prefixes are exact decimal shifts.
+        assert_eq!(parse_si("100n").unwrap(), 1e-7);
+        assert_eq!(parse_si("0.1u").unwrap(), 1e-7);
+        assert_eq!(parse_si("3.3p").unwrap(), 3.3e-12);
+        assert_eq!(parse_si("1.5e2k").unwrap(), 1.5e5);
+        assert_eq!(parse_si("-.5m").unwrap(), -5e-4);
+        assert_eq!(parse_si("10mil").unwrap(), 10.0 * 25.4e-6);
         assert_eq!(parse_si("1e-9").unwrap(), 1e-9);
         assert_eq!(parse_si("1E3").unwrap(), 1e3);
         assert_eq!(parse_si("5V").unwrap(), 5.0);
