@@ -739,3 +739,44 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Next: BSIM-class models (BSIM3v3) need their own careful black-box
   plan; hierarchy sheets / op-amp realism come first on the roadmap.
 
+## D35. Multi-select, copy/paste and wire corners (round 29)
+* Order of the next rounds agreed after a review with the maintainer
+  (ROADMAP.md "Next, by round"): schematic editing, parts, live
+  simulation, PCB, then the MCU. PCB before Arduino is provisional.
+* Wires stay pin-to-pin connections (exact connectivity). A wire may carry
+  bend points (`Connection.corners`, grid units, from `a` to `b`, at most
+  64, optional in the v1 JSON so older files load unchanged). Each leg
+  between two points is drawn as the same L route as before; corners
+  never reach the netlist. Moving a group shifts the corners of wires
+  inside it; wires to the outside keep theirs.
+* New commands: `schematic.move_components` (offset), `rotate_components`
+  (a quarter turn about the grid point nearest the middle of the parts'
+  positions, rigid, wires inside turn too), `remove_components`, `copy`
+  (non-mutating, returns a `clip`), `paste` (`dx`/`dy`, default 4, 4),
+  `set_wire_corners`; `schematic.connect` takes `corners` so a wire
+  drawn by clicks is one undo step.
+* A clip (`format: "circuitcraft.clip"`) holds the parts, the wires
+  between them and the subcircuit definitions their blocks use. It is
+  hostile input: it must validate as a schematic of its own, fit the
+  document limits and keep positions in range, or nothing changes.
+  References free in the target are kept (cut and paste keeps names),
+  others get the next free designator of their kind. Net labels already
+  used in the target are dropped, so a pasted copy never joins the
+  original by name. A definition with the same name must be identical.
+* UI conventions (general CAD practice): a selection box dragged
+  rightwards picks parts wholly inside it (solid frame), leftwards every
+  part it touches (dashed frame); Shift/Ctrl+click toggles a part; Ctrl+A
+  all; dragging any selected part moves the group; R and Delete act on the
+  group. Clicking a pin starts a wire drawn by clicks (each click on the
+  sheet adds a corner, a pin ends it, Backspace removes the last corner,
+  Esc cancels); the old press-and-drag from pin to pin still works. A
+  selected wire shows corner handles: drag to move, drag the wire to add,
+  double-click to remove; "Remove corners" in the inspector.
+* Clipboard: the platform's copy/cut/paste events carry the clip as JSON
+  text (desktop and browser), with an in-app copy as fallback. Text that
+  is not a clip is ignored. Paste puts the clip's top-left part at the
+  pointer; Ctrl+D pastes just below the selection.
+* Not done: junction dots/T-joints in the middle of a wire, buses, wire
+  dragging that keeps right angles when parts move (rubber-banding with
+  new corners).
+

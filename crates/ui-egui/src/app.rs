@@ -3721,17 +3721,6 @@ impl CircuitCraftApp {
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal();
         ui.horizontal_centered(|ui| {
-            let (hint, active) = &self.status_hint;
-            let hint = if self.tab == Tab::Schematic {
-                hint.as_str()
-            } else {
-                ""
-            };
-            ui.label(egui::RichText::new(hint).small().color(if *active {
-                pal.accent
-            } else {
-                pal.text_dim
-            }));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let c = if self.mcp.ready.is_some() {
                     pal.ok
@@ -3753,7 +3742,7 @@ impl CircuitCraftApp {
                         Selection::Wire(a, b) => format!("{a} – {b}"),
                         Selection::Many(set) => self
                             .tr
-                            .tf("inspector.many", &[("count", &set.len().to_string())]),
+                            .tf("status.parts", &[("count", &set.len().to_string())]),
                     };
                     ui.separator();
                     ui.label(small(self.tr.tf("status.selected", &[("what", &what)])));
@@ -3790,6 +3779,21 @@ impl CircuitCraftApp {
                         );
                     }
                 }
+                // The hint takes the room left of the status fields and is
+                // cut short rather than run under them.
+                let (hint, active) = &self.status_hint;
+                let hint = if self.tab == Tab::Schematic {
+                    hint.as_str()
+                } else {
+                    ""
+                };
+                let color = if *active { pal.accent } else { pal.text_dim };
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(hint).small().color(color)).truncate(),
+                    )
+                    .on_hover_text(hint);
+                });
             });
         });
     }

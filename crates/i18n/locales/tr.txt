@@ -386,3 +386,4 @@ wire.corners = Köşeler: {count}
 wire.corners_help = Köşe tutamacını sürükleyerek taşıyın, kabloyu sürükleyerek köşe ekleyin, tutamaca çift tıklayarak silin.
 wire.clear_corners = Köşeleri kaldır
 wire.routing_hint = Kablo çiziliyor: tıklayınca köşe eklenir · bir pine tıklayınca biter · Backspace: son köşeyi sil · Esc: vazgeç
+status.parts = {count} parça

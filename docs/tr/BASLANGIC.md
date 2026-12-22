@@ -1256,12 +1256,14 @@ dönüş açısıyla birlikte); **Geri al** bir tıkla geri alır.
 |---|---|
 | Parça eklemek | Parça kütüphanesinden parçayı alın, şemada istediğiniz yere tıklayın (yukarıya bakın) |
 | Parçayı taşımak | Parçanın gövdesini sürükleyin (ızgaraya oturur) |
-| Parçayı döndürmek | Parçaya tıklayıp **R** tuşuna basın (ya da paneldeki **Döndür**); her basışta 90° döner |
+| Parçayı döndürmek | Parçaya tıklayıp **R** tuşuna basın (ya da paneldeki **Döndür**); her basışta 90° döner. Birden çok parça seçiliyse hepsi birlikte döner |
 | Yakınlaştırmak / kaydırmak | Fare tekerleği yakınlaştırır; sağ (veya orta) tuşla sürükleyince şema kayar; **Parçaları sığdır** (Home) tüm devreyi, **Sayfayı sığdır** bütün sayfayı gösterir |
-| Kablo çekmek | Bir pinin üzerine gelin (turuncu halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin |
+| Kablo çekmek | Bir pinin üzerine gelin (turuncu halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin; ya da pine tıklayın, köşe istediğiniz yerlere tıklayın ve öbür pine tıklayın (aşağıya bakın) |
+| Birden çok parça seçmek | Boş bir yerden kutu çizin (sağa doğru: tamamen içindekiler, sola doğru: kutunun değdiği her parça); **Shift**+tık bir parçayı ekler ya da çıkarır; **Ctrl+A** hepsini seçer |
+| Kopyalamak / yapıştırmak | **Ctrl+C** / **Ctrl+X** / **Ctrl+V** (yapıştırılan parçalar farenin olduğu yere gelir); **Ctrl+D** seçimi hemen altına çoğaltır; **Düzen** menüsünde de var |
 | Değer değiştirmek | Parçaya tıklayın, **Özellikler** panelinde `4.7k`, `100n`, `1m` gibi yazın |
 | Kaynağı sinüs/darbe yapmak | Kaynağa tıklayın, **Dalga biçimi** kutusundan **Sinüs** ya da **Darbe** seçin |
-| Silmek | Parçaya ya da kabloya tıklayıp **Delete** tuşuna basın (veya paneldeki **Sil** düğmesi) |
+| Silmek | Parçaya ya da kabloya tıklayıp (ya da birkaç parça seçip) **Delete** tuşuna basın (veya paneldeki **Sil** düğmesi) |
 | Geri almak | **Geri al** (↶) düğmesi ya da Ctrl+Z (Yinele: Ctrl+Y); her işlem geri alınabilir |
 | Kaydetmek / açmak | **Dosya → Kaydet…** / **Aç…** (Ctrl+S / Ctrl+O), dosya yolu yazılır (ör. `devre.json`) |
 
@@ -1274,6 +1276,68 @@ kutucuklarla gösterilir. Orta noktada yaklaşık **3,40 V** görmelisiniz.
 Her fare işlemi arka planda bir komut çalıştırır (`schematic.move_component`,
 `schematic.connect` ...); alttaki **Çıktı** panelinde hangi komutun çalıştığını
 görebilirsiniz.
+
+### Seçmek, kopyalamak ve köşeli kablolar
+
+Aynı katı ikinci kez kurmak yerine kopyalayabilirsiniz. Bu alıştırmada
+açılıştaki RC süzgecinden **iki katlı** bir süzgeç yapacağız.
+
+1. Şemada **C1**'in sağındaki boş bir yere basın ve fareyi basılı tutarak
+   sola, **R1**'in üstüne doğru çekin. Sola doğru çizilen kutu kesik
+   çizgilidir ve **değdiği** her parçayı seçer (sağa doğru çizilen düz
+   çizgili kutu yalnızca **tamamen içinde** kalanları seçer). R1 ve C1
+   turuncu olur; **Özellikler** panelinde "2 parça seçili" yazar.
+
+   ![Kutu ile seçim](../screenshots/desktop-tr-select.png)
+
+2. **Ctrl+C** ile kopyalayın. Fareyi C1'in sağındaki boş bir yere götürüp
+   **Ctrl+V**'ye basın. Kopyalar **R2** ve **C2** adını alır; aralarındaki
+   kablo da gelir. Yeni parçalar seçili kalır: birini sürükleyince ikisi
+   birlikte taşınır. R2'yi R1 ile aynı hizaya getirin.
+3. **Köşeli kablo:** C1'in üst pinine **tıklayın** (basılı tutmayın).
+   Kablo fareyi izler. R2'nin hemen solunda, R2'nin üst pini hizasında bir
+   noktaya tıklayın: orada bir köşe oluşur. Sonra R2'nin üst pinine
+   tıklayın. **Backspace** son köşeyi geri alır, **Esc** vazgeçer.
+4. C2'nin alt pinine tıklayıp C1'in alt pinine tıklayın (toprak).
+5. R2 ile C2 arasındaki kabloya tıklayın, **Düğüm adı** kutusuna `out2`
+   yazıp Enter'a basın. (Kopyalanan kablonun `out` adı yapıştırırken
+   bırakılır; yoksa iki düğüm aynı adla kısa devre olurdu.)
+
+![İki katlı RC süzgeç; köşeli kablo seçili](../screenshots/desktop-tr-two-stage.png)
+
+Seçili bir kablonun köşeleri küçük karelerle görünür. Bir kareyi
+sürükleyerek köşeyi taşıyabilir, kablonun bir parçasını sürükleyerek yeni
+köşe ekleyebilir, kareye çift tıklayarak köşeyi silebilirsiniz.
+**Köşeleri kaldır** düğmesi kabloyu yeniden otomatik L biçimine döndürür.
+Köşeler yalnızca çizimi değiştirir; devre (netlist) aynı kalır.
+
+Şimdi **AC taraması** düğmesine basın ve **Bode** sekmesine bakın.
+
+![İki katlı süzgecin Bode grafiği](../screenshots/desktop-tr-two-stage-bode.png)
+
+**Beklenen sonuç** (imleç 1 kHz'te):
+
+| Düğüm | Tek kat (Alıştırma 2) | İki katlı devrede |
+|---|---|---|
+| v(out) | −16,1 dB | ≈ −16,57 dB |
+| v(out2) | – | ≈ −32,64 dB |
+
+v(out2)'nin −3 dB frekansı yaklaşık **59,6 Hz**'dir (tek katta 159 Hz).
+Eğim de iki katına çıkar: yüksek frekanslarda frekans 10 kat artınca
+genlik 40 dB düşer (ikinci dereceden süzgeç).
+
+**Sorular:**
+
+1. Neden −3 dB frekansı 159 Hz / 2 değil de 59,6 Hz? (İkinci kat
+   birincinin yükü olur. Aktarım işlevi 1 / (1 + 3sRC + (sRC)²), yani
+   x = ωRC için (1 − x²)² + 9x² = 2.)
+2. v(out) neden tek kat devresindekinden biraz daha düşük? (C1'e paralel
+   olarak R2 + C2 kolu bağlıdır.)
+3. İki kat arasına bir gerilim izleyici (op-amp) koyarsanız ne değişir?
+
+Bu işlemlerin her biri bir komuttur (`schematic.copy`, `schematic.paste`,
+`schematic.move_components`, `schematic.connect` ile `corners`,
+`schematic.set_wire_corners`); hepsi **Geri al** ile geri alınır.
 
 ## 9. Komut konsolunu kullanmak
 
@@ -1360,7 +1424,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 
 ## 10. Bilinen sınırlamalar (bu sürüm)
 
-* Kablolar pinden pine L biçiminde çizilir; ara köşe noktası eklenemez.
+* Kablolar her zaman pinden pine gider: bir kablonun ortasından başka
+  bir kablo çıkarmak (bağlantı noktası) ve veri yolu (bus) henüz yok.
 * Masaüstünde dosya penceresi basit bir yol kutusudur (sistemin dosya
   seçicisi henüz yok); tarayıcıda ise indirme / dosya seçme kullanılır.
 * Tarayıcı sürümünde MCP sunucusu (yapay zekâ ajanları) çalışmaz.

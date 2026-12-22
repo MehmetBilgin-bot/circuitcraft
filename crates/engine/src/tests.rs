@@ -1211,6 +1211,61 @@ fn bode(res: &Value, signal: &str) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64) {
     (f, db, ph, f3)
 }
 
+/// Guide section 8: copy the RC stage, paste it, wire the copy behind the
+/// first stage (one wire with a corner) and compare the Bode plots.
+#[test]
+fn two_stage_rc_from_copy_and_paste_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "rc_lowpass" }),
+    )
+    .unwrap();
+    let clip = reg
+        .call(&mut s, "schematic.copy", &json!({ "refs": ["R1", "C1"] }))
+        .unwrap()["clip"]
+        .clone();
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.paste",
+            &json!({ "clip": clip, "dx": 22, "dy": 0 }),
+        )
+        .unwrap();
+    assert_eq!(out["renamed"], json!({ "C1": "C2", "R1": "R2" }));
+    let steps = json!([
+        { "command": "schematic.connect", "params": { "a": "C1.1", "b": "R2.1", "corners": [[20, -9]] } },
+        { "command": "schematic.connect", "params": { "a": "C2.2", "b": "GND1.1" } },
+        { "command": "schematic.label_wire", "params": { "a": "R2.2", "b": "C2.1", "net": "out2" } }
+    ]);
+    reg.batch(&mut s, &steps).unwrap();
+    let ac = reg
+        .call(
+            &mut s,
+            "sim.run_ac",
+            &json!({ "fstart": 1, "fstop": 1e6, "points": 50, "signals": ["v(out)", "v(out2)"] }),
+        )
+        .unwrap();
+    // Two equal loaded stages: H = 1 / (1 + 3sRC + (sRC)^2).
+    let (f, db, _, f3) = bode(&ac, "v(out2)");
+    assert!((f3 - 59.56).abs() < 0.3, "{f3}");
+    let at = |hz: f64| {
+        let k = f.iter().position(|&x| (x / hz - 1.0).abs() < 1e-6).unwrap();
+        db[k]
+    };
+    assert!((at(100.0) + 5.93).abs() < 0.01, "{}", at(100.0));
+    assert!((at(1000.0) + 32.64).abs() < 0.01, "{}", at(1000.0));
+    // The first stage, now loaded, falls faster than on its own (-16.1 dB).
+    let (_, first, _, _) = bode(&ac, "v(out)");
+    let k = f
+        .iter()
+        .position(|&x| (x / 1000.0 - 1.0).abs() < 1e-6)
+        .unwrap();
+    assert!(first[k] < -16.5, "{}", first[k]);
+}
+
 #[test]
 fn opamp_bandwidth_example_matches_the_guide() {
     let reg = Registry::builtin();

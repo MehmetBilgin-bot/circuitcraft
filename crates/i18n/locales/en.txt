@@ -385,3 +385,4 @@ wire.corners = Corners: {count}
 wire.corners_help = Drag a corner handle to move it, drag the wire to add one, double-click a handle to remove it.
 wire.clear_corners = Remove corners
 wire.routing_hint = Drawing a wire: click to add a corner · click a pin to finish · Backspace: remove last corner · Esc: cancel
+status.parts = {count} parts
