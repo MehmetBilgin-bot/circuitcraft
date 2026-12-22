@@ -75,14 +75,23 @@ pub fn idx(n: NodeId) -> Option<usize> {
 
 /// Per-element reactive state carried between time steps: a voltage and
 /// the current it drives (capacitors, junctions, inductors). A transistor
-/// uses both pairs: base-emitter (`v`, `i`) and base-collector (`v2`, `i2`).
+/// uses two pairs: base-emitter (`v`, `i`) and base-collector (`v2`, `i2`);
+/// a MOSFET's Meyer capacitances use three: gate-source, gate-drain and
+/// gate-bulk (`v3`, `i3`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReactiveState {
     pub v: f64,
     pub i: f64,
     pub v2: f64,
     pub i2: f64,
+    pub v3: f64,
+    pub i3: f64,
 }
+
+/// Controlling voltages of a nonlinear device at the last iterate (after
+/// limiting): `[vd, 0, 0]` for a diode, `[vbe, vbc, 0]` for a transistor,
+/// `[vgs, vds, vbs]` for a MOSFET (polarity applied).
+pub type Junction = [f64; 3];
 
 pub enum Mode<'a> {
     /// DC operating point at source time `t`.
@@ -451,6 +460,73 @@ fn add_bjt_charge(
     l.g[3] += k * (q.cbe_bc + q.cbc_bc);
 }
 
+/// Total gate-oxide capacitance `Cox·W·Leff` (F) of a MOSFET.
+pub fn mos_cox_total(model: &crate::mosfet::MosModel, g: &crate::mosfet::MosGeometry) -> f64 {
+    model.cox() * g.w * g.leff(model)
+}
+
+/// Meyer gate charging currents and their companion conductances for one
+/// step of size `h` from state `s`, as `[(i, g); 3]` for the gate-source,
+/// gate-drain and gate-bulk capacitances (channel frame). Each capacitance
+/// is the average of its values at both ends of the step, as in the
+/// classic SPICE treatment of the (not charge-based) Meyer model.
+pub fn mos_charge_currents(
+    model: &crate::mosfet::MosModel,
+    geometry: &crate::mosfet::MosGeometry,
+    [vgs, vds, vbs]: Junction,
+    h: f64,
+    method: IntegrationMethod,
+    s: ReactiveState,
+) -> [(f64, f64); 3] {
+    let cox = mos_cox_total(model, geometry);
+    if cox <= 0.0 {
+        return [(0.0, 0.0); 3];
+    }
+    let now = crate::mosfet::meyer(vgs, vgs - vds, vbs, model, cox);
+    let before = crate::mosfet::meyer(s.v, s.v2, s.v - s.v3, model, cox);
+    let v = [vgs, vgs - vds, vgs - vbs];
+    let (v0, i0) = ([s.v, s.v2, s.v3], [s.i, s.i2, s.i3]);
+    let k = charge_factor(h, method);
+    let mut out = [(0.0, 0.0); 3];
+    for (slot, ((((c1, c0), v1), v0), i0)) in out
+        .iter_mut()
+        .zip(now.iter().zip(&before).zip(&v).zip(&v0).zip(&i0))
+    {
+        let cap = 0.5 * (c1 + c0);
+        *slot = (
+            charge_current(cap * (v1 - v0), 0.0, *i0, h, method),
+            k * cap,
+        );
+    }
+    out
+}
+
+/// Stamps a MOSFET channel linearised as `d` (see [`crate::mosfet::MosDc`])
+/// between drain, gate, source and bulk: the drain current depends on
+/// `vgs`, `vds` and `vbs`; the channel polarity cancels.
+fn stamp_mos_channel<T: Scalar + From<f64>>(
+    m: &mut SparseBuilder<T>,
+    (d, g, s, b): (Option<usize>, Option<usize>, Option<usize>, Option<usize>),
+    lin: &crate::mosfet::MosDc,
+) -> Result<()> {
+    let (gm, gds, gmbs) = (T::from(lin.gm), T::from(lin.gds), T::from(lin.gmbs));
+    let mut total = T::ZERO;
+    for v in [gm, gds, gmbs] {
+        total.add_assign(v);
+    }
+    let zero = T::ZERO;
+    let cols = [(g, gm), (d, gds), (b, gmbs), (s, zero - total)];
+    for (row, sign) in [(d, T::from(1.0)), (s, T::from(-1.0))] {
+        let Some(r) = row else { continue };
+        for (col, v) in cols {
+            if let Some(k) = col {
+                m.add(r, k, sign * v)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Stamps the transistor conductances `g` (see [`BjtLinear`]) between the
 /// collector, base and emitter unknowns. With `vbe = p·(vb − ve)` and
 /// `vbc = p·(vb − vc)` and currents `p·i`, the polarity cancels here.
@@ -519,7 +595,7 @@ pub fn assemble(
     layout: &Layout,
     mode: &Mode<'_>,
     guess: &[f64],
-    junction: &mut [[f64; 2]],
+    junction: &mut [Junction],
 ) -> Result<System> {
     let mut m = SparseBuilder::new(layout.size);
     let mut rhs = vec![0.0; layout.size];
@@ -601,7 +677,7 @@ pub fn assemble(
                 let (vd, lim) = limit_junction(proposed, old, model, vt);
                 limited |= lim;
                 if let Some(slot) = junction.get_mut(ei) {
-                    *slot = [vd, 0.0];
+                    *slot = [vd, 0.0, 0.0];
                 }
                 let (mut id, mut gd) = diode_iv(vd, model, vt);
                 if let Mode::Tran {
@@ -630,7 +706,7 @@ pub fn assemble(
                 let ((vbe, vbc), lim) = crate::bjt::limit(proposed, old, model, vt);
                 limited |= lim;
                 if let Some(slot) = junction.get_mut(ei) {
-                    *slot = [vbe, vbc];
+                    *slot = [vbe, vbc, 0.0];
                 }
                 let mut l = bjt_linear(model, vt, vbe, vbc);
                 if let Mode::Tran {
@@ -649,6 +725,50 @@ pub fn assemble(
                 add_rhs(&mut rhs, a, -ic0);
                 add_rhs(&mut rhs, idx(*base), -ib0);
                 add_rhs(&mut rhs, b, ic0 + ib0);
+            }
+            ElementKind::Mosfet {
+                model,
+                geometry,
+                gate,
+                bulk,
+            } => {
+                let p = model.channel.sign();
+                let vs = node_voltage(guess, e.nodes.1);
+                let proposed = [
+                    p * (node_voltage(guess, *gate) - vs),
+                    p * (node_voltage(guess, e.nodes.0) - vs),
+                    p * (node_voltage(guess, *bulk) - vs),
+                ];
+                let old = junction.get(ei).copied().unwrap_or_default();
+                let (v, lim) = crate::mosfet::limit(proposed, old);
+                limited |= lim;
+                if let Some(slot) = junction.get_mut(ei) {
+                    *slot = v;
+                }
+                let [vgs, vds, vbs] = v;
+                let d = crate::mosfet::dc(vgs, vds, vbs, model, geometry.beta(model));
+                let (g, bk) = (idx(*gate), idx(*bulk));
+                stamp_mos_channel(&mut m, (a, g, b, bk), &d)?;
+                let i0 = p * (d.ids - d.gm * vgs - d.gds * vds - d.gmbs * vbs);
+                add_rhs(&mut rhs, a, -i0);
+                add_rhs(&mut rhs, b, i0);
+                if let Mode::Tran {
+                    h, method, state, ..
+                } = mode
+                {
+                    let s = state.get(ei).copied().unwrap_or_default();
+                    let gate_caps = mos_charge_currents(model, geometry, v, *h, *method, s);
+                    let vgx = [vgs, vgs - vds, vgs - vbs];
+                    for ((other, (i, gq)), vk) in [b, a, bk].into_iter().zip(gate_caps).zip(vgx) {
+                        if gq == 0.0 && i == 0.0 {
+                            continue;
+                        }
+                        stamp_g(&mut m, g, other, gq)?;
+                        let ieq = p * (i - gq * vk);
+                        add_rhs(&mut rhs, g, -ieq);
+                        add_rhs(&mut rhs, other, ieq);
+                    }
+                }
             }
             kind => {
                 stamp_controlled(&mut m, layout, ei, kind, (a, b))?;
@@ -678,7 +798,7 @@ pub fn assemble_ac(
     c: &Circuit,
     layout: &Layout,
     omega: f64,
-    junction: &[[f64; 2]],
+    junction: &[Junction],
 ) -> Result<(SparseBuilder<Complex>, Vec<Complex>)> {
     let mut m = SparseBuilder::<Complex>::new(layout.size);
     let mut rhs = vec![Complex::ZERO; layout.size];
@@ -732,6 +852,29 @@ pub fn assemble_ac(
                     Complex::from(d.gb_bc) + jw(q.cbe_bc + q.cbc_bc),
                 ];
                 stamp_bjt(&mut m, (a, idx(*base), b), &g)?;
+            }
+            ElementKind::Mosfet {
+                model,
+                geometry,
+                gate,
+                bulk,
+            } => {
+                let [vgs, vds, vbs] = junction.get(ei).copied().unwrap_or_default();
+                let d = crate::mosfet::dc(vgs, vds, vbs, model, geometry.beta(model));
+                let (g, bk) = (idx(*gate), idx(*bulk));
+                stamp_mos_channel(&mut m, (a, g, b, bk), &d)?;
+                let caps = crate::mosfet::meyer(
+                    vgs,
+                    vgs - vds,
+                    vbs,
+                    model,
+                    mos_cox_total(model, geometry),
+                );
+                for (other, cap) in [b, a, bk].into_iter().zip(caps) {
+                    if cap > 0.0 {
+                        stamp_g(&mut m, g, other, Complex::new(0.0, omega * cap))?;
+                    }
+                }
             }
             kind => {
                 stamp_controlled(&mut m, layout, ei, kind, (a, b))?;

@@ -114,7 +114,22 @@ fn matches_ngspice_goldens() {
             Some(Directive::Op) => {
                 let op = run_op(&netlist.circuit).unwrap();
                 let row = &reference.rows[0];
+                let mut worst_i = (0.0_f64, String::new());
                 for (col, expected) in reference.columns.iter().zip(row).skip(1) {
+                    if is_current(col) {
+                        // `i(r1)` is keyed `r1`; terminal currents keep
+                        // their full name (`ic(q1)`, `id(m1)`).
+                        let key = col
+                            .strip_prefix("i(")
+                            .and_then(|k| k.strip_suffix(')'))
+                            .unwrap_or(col);
+                        let got = op.branch_currents[key];
+                        let err = ((got - expected).abs() - irel * expected.abs()).max(0.0);
+                        if err > worst_i.0 || worst_i.1.is_empty() {
+                            worst_i = (err.max(worst_i.0), col.clone());
+                        }
+                        continue;
+                    }
                     let node = col.trim_start_matches("v(").trim_end_matches(')');
                     let got = op.node_voltages[node];
                     let err = (got - expected).abs();
@@ -122,6 +137,7 @@ fn matches_ngspice_goldens() {
                         worst = (err, col.clone());
                     }
                 }
+                check_currents(&name, worst_i, itol);
             }
             Some(Directive::Tran(spec)) => {
                 let tran = run_tran(&netlist.circuit, spec).unwrap();

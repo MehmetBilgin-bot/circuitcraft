@@ -20,6 +20,7 @@ pub mod circuit;
 pub mod error;
 pub mod examples;
 mod mna;
+pub mod mosfet;
 pub mod netlist;
 pub mod waveform;
 
@@ -33,4 +34,5 @@ pub use circuit::{
     TempCoeffs, thermal_voltage,
 };
 pub use error::SpiceError;
+pub use mosfet::{Channel, MosGeometry, MosModel};
 pub use waveform::Waveform;

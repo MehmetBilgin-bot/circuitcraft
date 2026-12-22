@@ -166,9 +166,8 @@ fn converged(layout: &Layout, old: &[f64], new: &[f64]) -> bool {
     })
 }
 
-/// Junction voltages implied by solution `x`: `[vd, 0]` for a diode,
-/// `[vbe, vbc]` (polarity applied) for a transistor, zero otherwise.
-fn junctions(c: &Circuit, x: &[f64]) -> Vec<[f64; 2]> {
+/// Junction voltages implied by solution `x` (see [`mna::Junction`]).
+fn junctions(c: &Circuit, x: &[f64]) -> Vec<mna::Junction> {
     c.elements()
         .iter()
         .map(|e| junction_voltages(e, |n| mna::node_voltage(x, n)))
@@ -176,23 +175,39 @@ fn junctions(c: &Circuit, x: &[f64]) -> Vec<[f64; 2]> {
 }
 
 /// Junction voltages of element `e` with node voltages from `volt`.
-fn junction_voltages(e: &crate::Element, volt: impl Fn(crate::NodeId) -> f64) -> [f64; 2] {
+fn junction_voltages(e: &crate::Element, volt: impl Fn(crate::NodeId) -> f64) -> mna::Junction {
     match &e.kind {
-        ElementKind::Diode { .. } => [volt(e.nodes.0) - volt(e.nodes.1), 0.0],
+        ElementKind::Diode { .. } => [volt(e.nodes.0) - volt(e.nodes.1), 0.0, 0.0],
         ElementKind::Bjt { model, base } => {
             let (p, vb) = (model.polarity.sign(), volt(*base));
-            [p * (vb - volt(e.nodes.1)), p * (vb - volt(e.nodes.0))]
+            [p * (vb - volt(e.nodes.1)), p * (vb - volt(e.nodes.0)), 0.0]
         }
-        _ => [0.0, 0.0],
+        ElementKind::Mosfet {
+            model, gate, bulk, ..
+        } => {
+            let (p, vs) = (model.channel.sign(), volt(e.nodes.1));
+            [
+                p * (volt(*gate) - vs),
+                p * (volt(e.nodes.0) - vs),
+                p * (volt(*bulk) - vs),
+            ]
+        }
+        _ => [0.0; 3],
     }
 }
 
 /// Reactive state of a junction device starting at junction voltages
-/// `j` with no charging current.
-fn junction_state(j: [f64; 2]) -> ReactiveState {
+/// `j` with no charging current. A MOSFET keeps its gate-source,
+/// gate-drain and gate-bulk voltages.
+fn junction_state(kind: &ElementKind, [a, b, c]: mna::Junction) -> ReactiveState {
+    let (v, v2, v3) = match kind {
+        ElementKind::Mosfet { .. } => (a, a - b, a - c),
+        _ => (a, b, c),
+    };
     ReactiveState {
-        v: j[0],
-        v2: j[1],
+        v,
+        v2,
+        v3,
         ..ReactiveState::default()
     }
 }
@@ -342,6 +357,11 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
                 for (key, v) in [("ic", ic), ("ib", ib), ("ie", ie)] {
                     branch_currents.insert(format!("{key}({})", e.name), v);
                 }
+                None
+            }
+            ElementKind::Mosfet { .. } => {
+                let id = drain_current(c, e, x, drain_junction(c, &e.name));
+                branch_currents.insert(format!("id({})", e.name), id);
                 None
             }
             _ => None,
@@ -515,7 +535,7 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
         .into_iter()
         .filter_map(|(n, p)| match p {
             Probe::Unknown(i) => Some((n, i)),
-            Probe::Device(_) | Probe::Terminal(..) => None,
+            Probe::Device(_) | Probe::Terminal(..) | Probe::Drain(..) => None,
         })
         .collect();
     let mut series: Vec<ComplexSeries> = names.iter().map(|_| ComplexSeries::default()).collect();
@@ -775,7 +795,7 @@ fn advance_state(
                 *s = ReactiveState { v, i, ..*s };
             }
             ElementKind::Bjt { model, .. } if model.has_charge() => {
-                let [vbe, vbc] = junction_voltages(e, |n| mna::node_voltage(x, n));
+                let [vbe, vbc, _] = junction_voltages(e, |n| mna::node_voltage(x, n));
                 let (ibe, ibc) = mna::bjt_charge_currents(
                     &model,
                     c.thermal_voltage(),
@@ -789,6 +809,23 @@ fn advance_state(
                     i: ibe,
                     v2: vbc,
                     i2: ibc,
+                    ..*s
+                };
+            }
+            ElementKind::Mosfet {
+                model, geometry, ..
+            } => {
+                let j = junction_voltages(e, |n| mna::node_voltage(x, n));
+                let [(i, _), (i2, _), (i3, _)] =
+                    mna::mos_charge_currents(&model, &geometry, j, h, method, *s);
+                let [vgs, vds, vbs] = j;
+                *s = ReactiveState {
+                    v: vgs,
+                    i,
+                    v2: vgs - vds,
+                    i2,
+                    v3: vgs - vbs,
+                    i3,
                 };
             }
             _ => {}
@@ -868,8 +905,10 @@ fn uic_start(
                     ..ReactiveState::default()
                 },
                 // Like a capacitor without its own IC: the terminal values.
-                ElementKind::Diode { .. } | ElementKind::Bjt { .. } => {
-                    junction_state(junction_voltages(e, terminal_ic))
+                ElementKind::Diode { .. }
+                | ElementKind::Bjt { .. }
+                | ElementKind::Mosfet { .. } => {
+                    junction_state(&e.kind, junction_voltages(e, terminal_ic))
                 }
                 _ => ReactiveState::default(),
             })
@@ -944,8 +983,10 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
                     ..ReactiveState::default()
                 },
                 // A junction starts with the charge of its operating point.
-                ElementKind::Diode { .. } | ElementKind::Bjt { .. } => {
-                    junction_state(junction_voltages(e, |n| mna::node_voltage(&x0, n)))
+                ElementKind::Diode { .. }
+                | ElementKind::Bjt { .. }
+                | ElementKind::Mosfet { .. } => {
+                    junction_state(&e.kind, junction_voltages(e, |n| mna::node_voltage(&x0, n)))
                 }
                 _ => ReactiveState::default(),
             })
@@ -1117,6 +1158,9 @@ enum Probe {
     /// Current into terminal `k` (0 collector, 1 base, 2 emitter) of the
     /// transistor at element index `ei`.
     Terminal(usize, usize),
+    /// Drain current of the MOSFET at element index `ei`, with the index of
+    /// its hidden drain-bulk junction diode.
+    Drain(usize, Option<usize>),
 }
 
 fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
@@ -1144,6 +1188,10 @@ fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
                 for (k, key) in ["ic", "ib", "ie"].iter().enumerate() {
                     v.push((format!("{key}({})", e.name), Probe::Terminal(ei, k)));
                 }
+            }
+            (None, ElementKind::Mosfet { .. }) => {
+                let junction = drain_junction(c, &e.name);
+                v.push((format!("id({})", e.name), Probe::Drain(ei, junction)));
             }
             _ => {}
         }
@@ -1173,6 +1221,40 @@ fn device_current(c: &Circuit, ei: usize, x: &[f64], state: &[ReactiveState]) ->
     }
 }
 
+/// Index of the hidden drain-bulk junction diode of MOSFET `name`.
+fn drain_junction(c: &Circuit, name: &str) -> Option<usize> {
+    let tag = format!("{name}:dbd");
+    c.elements().iter().position(|e| e.name == tag)
+}
+
+/// Conduction current into the drain of MOSFET `e` at solution `x`: the
+/// channel plus the drain-bulk junction diode `junction` (static part;
+/// capacitive currents are not included).
+fn drain_current(c: &Circuit, e: &crate::Element, x: &[f64], junction: Option<usize>) -> f64 {
+    let ElementKind::Mosfet {
+        model, geometry, ..
+    } = &e.kind
+    else {
+        return 0.0;
+    };
+    let [vgs, vds, vbs] = junction_voltages(e, |n| mna::node_voltage(x, n));
+    let p = model.channel.sign();
+    let channel = p * crate::mosfet::dc(vgs, vds, vbs, model, geometry.beta(model)).ids;
+    let diode = junction
+        .and_then(|j| c.elements().get(j))
+        .and_then(|d| match &d.kind {
+            ElementKind::Diode { model } => {
+                let v = mna::node_voltage(x, d.nodes.0) - mna::node_voltage(x, d.nodes.1);
+                Some(mna::diode_iv(v, model, c.thermal_voltage()).0)
+            }
+            _ => None,
+        })
+        .unwrap_or(0.0);
+    // n-channel: the diode runs bulk → drain (out of the drain node);
+    // p-channel: drain → bulk (into the drain terminal).
+    channel - p * diode
+}
+
 /// Currents into the collector, base and emitter of transistor `e` at
 /// solution `x`, including the charging currents of `state` (transient).
 fn terminal_currents(
@@ -1184,7 +1266,7 @@ fn terminal_currents(
     let ElementKind::Bjt { model, .. } = &e.kind else {
         return [0.0; 3];
     };
-    let [vbe, vbc] = junction_voltages(e, |n| mna::node_voltage(x, n));
+    let [vbe, vbc, _] = junction_voltages(e, |n| mna::node_voltage(x, n));
     let d = crate::bjt::dc(vbe, vbc, model, c.thermal_voltage());
     let (mut ic, mut ib) = (d.ic, d.ib);
     if let Some(s) = state.filter(|_| model.has_charge()) {
@@ -1206,6 +1288,10 @@ fn record(
         sig.push(match *probe {
             Probe::Unknown(i) => x.get(i).copied().unwrap_or(0.0),
             Probe::Device(ei) => device_current(c, ei, x, state),
+            Probe::Drain(ei, junction) => c
+                .elements()
+                .get(ei)
+                .map_or(0.0, |e| drain_current(c, e, x, junction)),
             Probe::Terminal(ei, k) => c.elements().get(ei).map_or(0.0, |e| {
                 let [ic, ib, ie] = terminal_currents(c, e, x, state.get(ei));
                 match k {

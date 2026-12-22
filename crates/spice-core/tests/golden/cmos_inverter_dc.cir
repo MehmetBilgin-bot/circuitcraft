@@ -1,0 +1,14 @@
+CMOS inverter transfer curve (DC sweep of the input)
+* golden-tol: 1e-5
+* golden-itol: 1e-10
+* golden-irel: 1e-5
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-currents: mn
+VDD dd 0 DC 5
+VIN in 0 DC 0
+MP out in dd dd pm L=1u W=5u
+MN out in 0 0 nm L=1u W=2u
+.model nm NMOS(LEVEL=1 VTO=0.7 KP=110u GAMMA=0.4 PHI=0.7 LAMBDA=0.04)
+.model pm PMOS(LEVEL=1 VTO=-0.7 KP=40u GAMMA=0.5 PHI=0.7 LAMBDA=0.05)
+.dc VIN 0 5 0.02
+.end
