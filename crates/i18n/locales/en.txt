@@ -179,6 +179,18 @@ field.w = Channel width W (m)
 field.l = Channel length L (m)
 field.ad = Drain area AD (m²)
 field.as = Source area AS (m²)
+field.level = Model level LEVEL (1 = Shichman-Hodges, 3 = short channel)
+field.rsh = Drain/source sheet resistance RSH (Ω/square)
+field.theta = Mobility modulation THETA (1/V, level 3)
+field.eta = Static feedback (DIBL) ETA (level 3)
+field.kappa = Saturation field factor KAPPA (level 3)
+field.vmax = Maximum carrier drift velocity VMAX (m/s, level 3, 0 = none)
+field.delta = Width effect on threshold DELTA (level 3)
+field.nfs = Fast surface state density NFS (1/cm², level 3)
+field.xj = Metallurgical junction depth XJ (m, level 3)
+field.nsub = Substrate doping NSUB (1/cm³)
+field.nrd = Drain squares NRD
+field.nrs = Source squares NRS
 field.position = Position
 kind.resistor = Resistor
 kind.capacitor = Capacitor
@@ -340,6 +352,7 @@ example.param_lowpass = Parametrised RC low-pass blocks (subcircuit PARAMS, AC)
 example.am_modulator = AM modulator: multiplier block with a B source (transient)
 example.soft_limiter = Soft limiter: behavioural source part (transient)
 example.mos_body_effect = Body effect: MOSFET with a bulk pin (DC sweep)
+example.mos_short_channel = Short channel: level-1 and level-3 MOSFET (DC sweep)
 lib.cat.subcircuits = Subcircuits (SPICE models)
 lib.subckt.add = Add SPICE model…
 lib.subckt.entry = {name} ({pins} pins)

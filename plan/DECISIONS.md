@@ -690,3 +690,52 @@ are reversible; anything that changes the product's goal goes to the owner.
   VG = 3 V: 1.644780 V and 1.433192 V), pinned by an engine test.
 * Next: MOSFET level 3 (needs its own goldens), then BSIM-class models.
 
+## D34. MOSFET level 3 (round 28)
+* Equations from the public SPICE2 description (Vladimirescu & Liu,
+  UCB/ERL M80/7, 1980; Antognetti & Massobrio ch. 4): DIBL `ETA`, narrow
+  width `DELTA`, short channel `XJ`/`NSUB`, mobility `THETA`, velocity
+  saturation `VMAX`, channel-length modulation `KAPPA` and weak inversion
+  `NFS` (`crates/spice-core/src/mos3.rs`). No simulator source was read.
+* What the papers leave open was measured on ngspice 42 as a black box
+  (probe decks of single devices on ideal sources, 1e-14 agreement):
+  * without `VMAX`, `ΔL = xd·√(KAPPA·f)` uses `f = vds − 7/8·vdsat` above
+    saturation and `f = vdsat/8·(vds/vdsat)⁸` below it (smooth, so the
+    linear region already shortens a little);
+  * with `VMAX` there is no shortening below saturation and above it
+    `ΔL = √(a² + KAPPA·xd²·(vds − vdsat)) − a`, `a = KAPPA·xd²·vc·(vc +
+    vdsat)/(2·Leff·vdsat)`;
+  * past `ΔL > Leff/2` the length is `Leff²/(4·ΔL)`;
+  * `Fs = 1` unless both `XJ` and `NSUB` are given; `U0` follows `KP`'s
+    `T^−1.5` law (velocity saturation uses it);
+  * the Meyer capacitances use `von` and the model's `vdsat` (floored at
+    25 mV as for level 1).
+* Derivatives come from forward-mode automatic differentiation (a small
+  `Dual` type), so they are exact. ngspice's level-3 conductances are
+  approximations (we measured up to ~7 % against finite differences of
+  its own current), so level-3 AC gains differ from ngspice by that
+  much; DC, sweeps and transients agree. No level-3 AC golden for that
+  reason.
+* Constants: oxide capacitance now uses the SPICE vacuum permittivity
+  8.854214871e-12 F/m (3e-6 above SI) for both levels, so cards extracted
+  with SPICE simulators reproduce. Boltzmann and charge stay the exact SI
+  values; ngspice 42 uses CODATA 2014 ones, which shows as ~4e-6
+  relative in weak inversion (`mos3_transfer_dc` allows 1e-5).
+* Card rules: `LAMBDA` at level 3 is an error (ngspice ignores it with a
+  warning); level-3 names at level 1 are refused; `NSUB` without `VTO`
+  or `PHI` is "not yet supported" (their derivation from `NSUB`, `NSS`,
+  `TPG` is not implemented); `GAMMA` missing with `NSUB` is
+  `√(2·q·εsi·NSUB)/Cox`; `TOX` defaults to 100 nm at level 3. `CJSW`/
+  `MJSW`/`NSS`/`TPG` are accepted without effect (perimeters `PD`/`PS`
+  are only accepted as 0). `RSH` with instance `NRD`/`NRS` (default 1
+  square) adds series resistance where `RD`/`RS` are 0 (both levels).
+* Held at 0: the published short-channel factor turns negative when `XJ`
+  is large against `L`; ngspice then returns negative currents, we hold
+  `Fs ≥ 0` so the device stays physical.
+* Fix found on the way: a p-channel threshold moved the wrong way with
+  temperature (the band-gap term changed sign); golden `mos_pmos_hot_op`.
+* Parts: `level` is a document parameter of the MOSFET parts (1 or 3,
+  shown first in the inspector) next to the level-3 ones; example
+  `mos_short_channel` (exercise 19) puts the NMOS part at both levels.
+* Next: BSIM-class models (BSIM3v3) need their own careful black-box
+  plan; hierarchy sheets / op-amp realism come first on the roadmap.
+

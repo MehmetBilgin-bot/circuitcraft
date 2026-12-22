@@ -118,9 +118,15 @@ else here.
 * Four-pin MOSFET parts `nmos4`/`pmos4` with a bulk pin (D33); decks
   with a separate bulk import; body-effect example (exercise 18).
 
+## Done (round 28)
+* MOSFET level 3 (D34): short-channel, velocity saturation, channel
+  length modulation, weak inversion; `RSH`/`NRD`/`NRS`; exact AD
+  derivatives; p-channel threshold temperature fix; short-channel
+  example (exercise 19); six new goldens.
+
 ## Next, in priority order
 1. **Semiconductor models.**
-   * MOSFET level 3, then BSIM-class models.
+   * BSIM-class models (MOSFET level 3 done in round 28).
    * Each needs ngspice goldens.
 2. **Hierarchy and op-amp realism.**
    * Blocks that open as their own schematic sheet.

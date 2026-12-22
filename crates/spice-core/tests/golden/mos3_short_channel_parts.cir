@@ -1,0 +1,14 @@
+Short channel: the NMOS part at level 1 (M1) and at level 3 (M2), output curves at VG = 3 V
+* golden-tol: 1e-6
+* golden-itol: 1e-12
+* golden-irel: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-currents: m1 m2
+V1 g 0 DC 3
+V2 d 0 DC 0
+M1 d g 0 0 mm_m1 L=1e-6 W=1e-5
+M2 d g 0 0 mm_m2 L=1e-6 W=1e-5
+.model mm_m1 NMOS(LEVEL=1 VTO=0.8 KP=100u GAMMA=0.4 PHI=0.7 LAMBDA=0.02 TOX=20n CGSO=0.3n CGDO=0.3n)
+.model mm_m2 NMOS(LEVEL=3 VTO=0.8 KP=100u GAMMA=0.4 PHI=0.7 TOX=20n CGSO=0.3n CGDO=0.3n THETA=0.06 ETA=0.05 KAPPA=0.3 VMAX=1.5e5 XJ=0.2u NSUB=1.5e16)
+.dc V2 0 5 0.05
+.end

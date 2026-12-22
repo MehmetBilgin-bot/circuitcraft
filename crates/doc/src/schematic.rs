@@ -214,12 +214,16 @@ impl ComponentKind {
                 "rb", "rc", "re", "cje", "vje", "mje", "cjc", "vjc", "mjc", "fc", "tf", "tr",
                 "xtb", "eg", "xti",
             ],
-            // Level-1 parameters with their SPICE names, then the channel
-            // width and length (m). A `0` `kp` is derived from `u0` and
-            // `tox`; a `0` `tox` means no gate-oxide capacitance.
+            // The model level (1 or 3), its parameters with their SPICE
+            // names (`theta` … `nsub` only act at level 3, `lambda` only at
+            // level 1), then the instance geometry (m, m², squares). A `0`
+            // `kp` is derived from `u0` and `tox`; a `0` `tox` means no
+            // gate-oxide capacitance at level 1 and 100 nm at level 3.
             Self::Nmos | Self::Pmos | Self::Nmos4 | Self::Pmos4 => &[
-                "vto", "kp", "lambda", "gamma", "phi", "tox", "cgso", "cgdo", "cgbo", "rd", "rs",
-                "cbd", "cbs", "is", "pb", "cj", "mj", "fc", "u0", "ld", "w", "l", "ad", "as",
+                "level", "vto", "kp", "lambda", "gamma", "phi", "tox", "cgso", "cgdo", "cgbo",
+                "rd", "rs", "rsh", "cbd", "cbs", "is", "pb", "cj", "mj", "fc", "u0", "ld", "theta",
+                "eta", "kappa", "vmax", "delta", "nfs", "xj", "nsub", "w", "l", "ad", "as", "nrd",
+                "nrs",
             ],
             // Temperature coefficients (1/°C, 1/°C²) around 27 °C.
             Self::Resistor => &["tc1", "tc2"],

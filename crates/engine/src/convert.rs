@@ -247,7 +247,7 @@ pub fn mos_model(kind: ComponentKind) -> MosModel {
 
 /// The field behind document parameter `name` of a MOSFET part (model or
 /// geometry). `kp` and `tox` are [`BjtField::Infinite`]-style optionals:
-/// `0` leaves them unset.
+/// `0` leaves them unset. `level` is not a field: see [`set_mos_param`].
 pub(crate) fn mos_field<'a>(
     m: &'a mut MosModel,
     g: &'a mut MosGeometry,
@@ -275,17 +275,49 @@ pub(crate) fn mos_field<'a>(
         "fc" => Value(&mut m.fc),
         "u0" => Value(&mut m.u0),
         "ld" => Value(&mut m.ld),
+        "rsh" => Value(&mut m.rsh),
+        "theta" => Value(&mut m.theta),
+        "eta" => Value(&mut m.eta),
+        "kappa" => Value(&mut m.kappa),
+        "vmax" => Value(&mut m.vmax),
+        "delta" => Value(&mut m.delta),
+        "nfs" => Value(&mut m.nfs),
+        "xj" => Value(&mut m.xj),
+        "nsub" => Value(&mut m.nsub),
         "w" => Value(&mut g.w),
         "l" => Value(&mut g.l),
         "ad" => Value(&mut g.ad),
         "as" => Value(&mut g.as_),
+        "nrd" => Value(&mut g.nrd),
+        "nrs" => Value(&mut g.nrs),
         _ => return None,
     })
+}
+
+/// Sets MOSFET document parameter `name` to `v` in `m`/`g`. A `level`
+/// other than 1 or 3 is kept as 0, which the model's validation reports.
+pub(crate) fn set_mos_param(m: &mut MosModel, g: &mut MosGeometry, name: &str, v: f64) {
+    if name == "level" {
+        m.level = match v {
+            1.0 => 1,
+            3.0 => 3,
+            _ => 0,
+        };
+        return;
+    }
+    match mos_field(m, g, name) {
+        Some(BjtField::Value(f)) => *f = v,
+        Some(BjtField::Infinite(f)) => *f = (v != 0.0).then_some(v),
+        None => {}
+    }
 }
 
 /// Document value of MOSFET parameter `name` (`0` for an unset `kp` /
 /// `tox`).
 pub(crate) fn mos_param(mut m: MosModel, mut g: MosGeometry, name: &str) -> Option<f64> {
+    if name == "level" {
+        return Some(f64::from(m.level));
+    }
     match mos_field(&mut m, &mut g, name)? {
         BjtField::Value(v) => Some(*v),
         BjtField::Infinite(v) => Some(v.unwrap_or(0.0)),
@@ -488,11 +520,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
         if comp.kind.is_mosfet() {
             let (mut model, mut geometry) = (mos_model(comp.kind), mos_geometry(comp.kind));
             for (k, v) in &comp.params {
-                match mos_field(&mut model, &mut geometry, k) {
-                    Some(BjtField::Value(f)) => *f = *v,
-                    Some(BjtField::Infinite(f)) => *f = (*v != 0.0).then_some(*v),
-                    None => {}
-                }
+                set_mos_param(&mut model, &mut geometry, k, *v);
             }
             // Discrete-style part: the bulk is tied to the source; the
             // four-pin parts bring it out.

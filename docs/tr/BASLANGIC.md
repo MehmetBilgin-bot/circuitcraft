@@ -230,6 +230,7 @@ asıl simülasyonunu hemen çalıştırır:
 | AM modülatörü | Geçici durum, 2 ms | Osiloskop |
 | Yumuşak sınırlayıcı | Geçici durum, 3 ms | Osiloskop |
 | Gövde etkisi (4 uçlu MOSFET) | DC tarama, 0 V … 5 V | DC tarama sekmesi |
+| Kısa kanal: seviye 1 ve seviye 3 MOSFET | DC tarama, 0 V … 5 V | DC tarama sekmesi (Akımlar) |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -1156,6 +1157,67 @@ daha düşüktür.
   parça olarak açılır.
 * PMOS'un gövdesi genellikle en yüksek gerilime (VDD) bağlanır.
 
+### Alıştırma 19: Kısa kanal etkileri (MOSFET seviye 3)
+
+Seviye 1 modeli (Shichman-Hodges) uzun kanallı transistörler içindir:
+doymada akım (V_GS − V_T)² ile büyür ve drenaj gerilimiyle neredeyse hiç
+değişmez. Kanal boyu 1–2 µm'ye inince başka etkiler öne çıkar: taşıyıcı
+hızı doyar (VMAX), kapı alanı hareketliliği düşürür (THETA), drenaj
+gerilimi eşiği düşürür (ETA) ve doymada etkin kanal kısalır (KAPPA).
+SPICE **seviye 3** modeli bunları ölçülebilir parametrelerle anlatır;
+yaklaşık 1 µm'lik CMOS süreçlerinin model kartlarının çoğu bu seviyededir.
+
+**Dosya → Örnekler → Kısa kanal: seviye 1 ve seviye 3 MOSFET** devresini
+açın. Aynı NMOS parçasının iki kopyası aynı kapı (V1 = 3 V) ve drenaj
+kaynağını (V2) paylaşır. M1 seviye 1'de kalır. M2'yi seçince denetçide
+**level = 3** ve kısa kanal parametreleri görünür (diğer parametreleri
+göster kutusu): theta = 0,06, eta = 0,05, kappa = 0,3, vmax = 1,5·10⁵ m/s,
+xj = 0,2 µm, nsub = 1,5·10¹⁶ cm⁻³. VTO, KP, GAMMA, PHI ve TOX iki parçada
+aynıdır. V2 0'dan 5 V'a taranır; DC tarama sekmesi drenaj akımlarını
+gösterir.
+
+![Aynı NMOS parçası seviye 1 ve seviye 3 modelle](../screenshots/desktop-tr-mos3.png)
+
+![İki transistörün çıkış eğrileri](../screenshots/desktop-tr-mos3-dc.png)
+
+**Beklenen sonuç** (V2 = 5 V'ta imleç):
+
+| | Model | Drenaj akımı |
+|---|---|---|
+| M1 | seviye 1 | id(M1) ≈ 2,662 mA |
+| M2 | seviye 3 | id(M2) ≈ 1,685 mA |
+
+M2 aynı VTO ve KP ile M1'in akımının yalnızca üçte ikisini verir: hız
+doyması ve hareketlilik düşüşü. Doymadan sonra M2'nin eğrisi belirgin
+biçimde yükselmeye devam eder (V2 = 3 V'tan 5 V'a %15; M1'de
+lambda = 0,02 ile yalnızca %4): kanal kısalması ve drenajın eşiği
+düşürmesi.
+
+**Sorular:**
+
+1. M2'nin vmax değerini 0 yapın (hız doyması yok). V2 = 5 V'ta id(M2)
+   kaç olur? Neden M1'den bile fazladır? (≈ 3,137 mA: kappa ve eta
+   akımı artırmayı sürdürür.)
+2. M2'nin level değerini yeniden 1 yapın. İki eğri neden tam üst üste
+   biner? (Seviye 1, seviye 3 parametrelerini kullanmaz; lambda ise iki
+   parçada da 0,02'dir.)
+3. level = 2 yazıp simülasyonu çalıştırın. Hata mesajı ne der?
+
+İpuçları:
+
+* Üreticilerin seviye 3 model kartları (`.model ... NMOS(LEVEL=3 ...)`)
+  **Dosya → Aç** ile .cir dosyasından ya da bir alt devre modeli olarak
+  yüklenebilir. NSUB verilen bir kartta VTO ve PHI de verilmelidir;
+  GAMMA verilmemişse NSUB'dan hesaplanır.
+* Seviye 3'te LAMBDA yoktur; kanal boyu modülasyonu KAPPA ve NSUB ile
+  gelir.
+* RSH (Ω/kare) ve NRD/NRS (kare sayısı, varsayılan 1) drenaja ve kaynağa
+  seri direnç ekler; RD/RS verilmişse onlar kullanılır.
+* AC analizinde CircuitCraft seviye 3'ün tam türevlerini kullanır.
+  ngspice'ın küçük sinyal iletkenlikleri yaklaşıktır; bu yüzden AC
+  kazançları birkaç yüzde farklı çıkabilir. DC tarama ve geçici durum
+  sonuçları ngspice ile aynıdır.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1309,9 +1371,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
-* MOSFET modeli SPICE seviye 1'dir (Shichman-Hodges, Meyer kapı
-  kapasitesi). Seviye 2/3 ve BSIM modelleri, yan duvar jonksiyon
-  kapasitesi (CJSW) ve NSUB'dan hesaplanan parametreler henüz yok. 3 uçlu
+* MOSFET modeli SPICE seviye 1 (Shichman-Hodges) ve seviye 3'tür (kısa
+  kanal, Alıştırma 19), ikisi de Meyer kapı kapasitesiyle. Seviye 2 ve
+  BSIM modelleri, yan duvar jonksiyon kapasitesi (CJSW, PD/PS) ve
+  NSUB'dan hesaplanan VTO/PHI henüz yok. 3 uçlu
   NMOS/PMOS parçalarında gövde kaynağa bağlıdır; ayrı gövde için 4 uçlu
   parçaları kullanın (Alıştırma 18).
 * Bir `.subckt` içinde başka bir `.subckt` tanımı henüz yok; bunu

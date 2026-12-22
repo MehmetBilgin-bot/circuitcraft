@@ -45,7 +45,7 @@
   150, VAF 80 V for PNP). Results report terminal currents `ic(q1)`,
   `ib(q1)`, `ie(q1)`, positive *into* the terminal (so `ie = -(ic + ib)`,
   negative for a conducting NPN). Example: `ce_amplifier`.
-* MOSFETs: `{"kind": "nmos"}` / `{"kind": "pmos"}`, SPICE level 1, pins
+* MOSFETs: `{"kind": "nmos"}` / `{"kind": "pmos"}`, SPICE level 1 or 3, pins
   `D`, `G`, `S` with the bulk tied to the source. Parameters use SPICE
   names (`vto`, `kp`, `lambda`, `gamma`, `phi`, `tox`, `cgso`, `cgdo`, …)
   plus the geometry `w`, `l` (m) and `ad`, `as` (m²); `kp` = 0 derives it
@@ -57,7 +57,16 @@
   bulk as pin `B` (wire it: an open bulk is an error); `M d g s b` cards
   whose bulk is not the source import as these parts. Example:
   `mos_body_effect` (VG = 3 V: v(s1) 1.645 V bulk on source, v(s2)
-  1.433 V bulk on ground).
+  1.433 V bulk on ground). `"level": 3` switches a part to the level-3
+  short-channel model: `theta`, `eta`, `kappa` (default 0.2), `vmax`
+  (m/s), `delta`, `nfs` (cm⁻²), `xj` (m), `nsub` (cm⁻³); `lambda` only
+  acts at level 1, `tox` 0 means 100 nm at level 3. `rsh` (Ω/square) with
+  `nrd`/`nrs` (default 1) adds series resistance where `rd`/`rs` are 0.
+  `.model … NMOS(LEVEL=3 …)` cards import; with `NSUB` they must give
+  `VTO` and `PHI`. Level-3 AC uses exact derivatives (ngspice's are
+  approximate, so AC gains can differ by a few %). Example:
+  `mos_short_channel` (VG = 3 V, VD = 5 V: id(M1) 2.662 mA at level 1,
+  id(M2) 1.685 mA at level 3).
 * Subcircuits (vendor macro models): `schematic.define_subcircuit
   {"text": ".subckt opamp1 inp inn out ... .ends"}` stores the model text
   (with the `.model` and nested `.subckt` cards it uses) in the document
@@ -128,7 +137,7 @@
   come back against the values like a DC sweep. `sim.run_dc` and `.dc`
   also sweep a resistor: `{"source": "R2", "start": 1e3, ...}`.
 * Not yet supported: single-pin net labels, `.step` cards (use
-  `sim.step`), MOSFET levels 2/3/BSIM, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+  `sim.step`), MOSFET level 2 and BSIM, sidewall junctions (`PD`/`PS`), BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 

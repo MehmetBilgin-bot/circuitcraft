@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 18] = [
+pub const NAMES: [&str; 19] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -30,6 +30,7 @@ pub const NAMES: [&str; 18] = [
     "am_modulator",
     "soft_limiter",
     "mos_body_effect",
+    "mos_short_channel",
 ];
 
 /// The single-pole op-amp macro model of the `opamp_bandwidth` example:
@@ -171,11 +172,16 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_dc",
             json!({ "source": "V1", "start": 0.0, "stop": 5.0, "step": 0.05 }),
         ),
+        "mos_short_channel" => (
+            "Short channel: the same NMOS at level 1 (M1) and level 3 (M2), output curves at VG = 3 V (DC sweep)",
+            "sim.run_dc",
+            json!({ "source": "V2", "start": 0.0, "stop": 5.0, "step": 0.05 }),
+        ),
         _ => return None,
     };
-    // The diode examples are about the current through the diode.
+    // The diode and output-curve examples are about device currents.
     let view = match name {
-        "diode_iv" | "diode_recovery" => "currents",
+        "diode_iv" | "diode_recovery" | "mos_short_channel" => "currents",
         _ => "voltages",
     };
     Some(Info {
@@ -692,6 +698,37 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("V2.2", "GND3.1", None)?
                 .wire("R2.2", "GND5.1", None)?
                 .wire("V3.2", "GND6.1", None)?;
+        }
+        "mos_short_channel" => {
+            // One gate and one drain supply for two copies of the NMOS
+            // part: M1 stays at level 1, M2 is switched to level 3 with a
+            // ~1 µm process's short-channel parameters. Velocity
+            // saturation (VMAX) cuts M2's current; KAPPA and ETA keep it
+            // rising past saturation (`mos3_short_channel_parts.cir`).
+            let dc = |v: f64| Some(SourceWave::Dc { value: v });
+            b.part(K::VoltageSource, "V1", None, dc(3.0), (0.0, 10.0), 0)?
+                .part(K::Nmos, "M1", None, None, (8.0, 0.0), 0)?
+                .part(K::Nmos, "M2", None, None, (18.0, 0.0), 0)?
+                .param("M2", "level", 3.0)?
+                .param("M2", "theta", 0.06)?
+                .param("M2", "eta", 0.05)?
+                .param("M2", "kappa", 0.3)?
+                .param("M2", "vmax", 1.5e5)?
+                .param("M2", "xj", 0.2e-6)?
+                .param("M2", "nsub", 1.5e16)?
+                .part(K::VoltageSource, "V2", None, dc(0.0), (28.0, -1.0), 0)?
+                .part(K::Ground, "GND1", None, None, (0.0, 15.0), 0)?
+                .part(K::Ground, "GND2", None, None, (9.0, 6.0), 0)?
+                .part(K::Ground, "GND3", None, None, (19.0, 6.0), 0)?
+                .part(K::Ground, "GND4", None, None, (28.0, 4.0), 0)?
+                .wire("V1.1", "M1.G", Some("g"))?
+                .wire("V1.1", "M2.G", None)?
+                .wire("M1.D", "M2.D", Some("d"))?
+                .wire("M2.D", "V2.1", None)?
+                .wire("M1.S", "GND2.1", None)?
+                .wire("M2.S", "GND3.1", None)?
+                .wire("V1.2", "GND1.1", None)?
+                .wire("V2.2", "GND4.1", None)?;
         }
         "soft_limiter" => {
             // R1/C1 low-pass the 1 kHz sine (0.847 V, -32.1°); the

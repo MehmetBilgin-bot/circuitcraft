@@ -2637,6 +2637,7 @@ fn mos_model_card(m: &MosModel) -> String {
     let d = MosModel::DEFAULT;
     let mut params = format!("LEVEL={}", m.level);
     let lambda = if m.level == 3 { d.lambda } else { m.lambda };
+    let l3 = |v: f64, default: f64| if m.level == 3 { v } else { default };
     // A level-3 card with NSUB must state VTO, PHI and GAMMA (else they
     // would be derived from NSUB).
     if m.level == 3 && m.nsub > 0.0 {
@@ -2674,14 +2675,15 @@ fn mos_model_card(m: &MosModel) -> String {
         ("U0", m.u0, d.u0),
         ("LD", m.ld, d.ld),
         ("RSH", m.rsh, d.rsh),
-        ("THETA", m.theta, d.theta),
-        ("ETA", m.eta, d.eta),
-        ("KAPPA", m.kappa, d.kappa),
-        ("VMAX", m.vmax, d.vmax),
-        ("DELTA", m.delta, d.delta),
-        ("NFS", m.nfs, d.nfs),
-        ("XJ", m.xj, d.xj),
-        ("NSUB", m.nsub, d.nsub),
+        // Level-3 parameters (a level-1 card cannot carry them).
+        ("THETA", l3(m.theta, d.theta), d.theta),
+        ("ETA", l3(m.eta, d.eta), d.eta),
+        ("KAPPA", l3(m.kappa, d.kappa), d.kappa),
+        ("VMAX", l3(m.vmax, d.vmax), d.vmax),
+        ("DELTA", l3(m.delta, d.delta), d.delta),
+        ("NFS", l3(m.nfs, d.nfs), d.nfs),
+        ("XJ", l3(m.xj, d.xj), d.xj),
+        ("NSUB", l3(m.nsub, d.nsub), d.nsub),
     ] {
         if v != default {
             let _ = write!(params, " {key}={v:e}");

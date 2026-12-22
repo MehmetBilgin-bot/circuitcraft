@@ -272,6 +272,19 @@ fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, kind: &str) {
     paint_symbol(p, &sym, &to, scale, Stroke::new(1.6, pal.ink), 0);
 }
 
+/// Whether signal `name` belongs in the currents view (`currents`) or the
+/// voltages view: branch currents `i(…)` and device terminal currents
+/// (`id(m1)`, `ic(q1)`, `ib(q1)`, `ie(q1)`) against node voltages `v(…)`.
+fn shows_signal(name: &str, currents: bool) -> bool {
+    if currents {
+        ["i(", "id(", "ic(", "ib(", "ie("]
+            .iter()
+            .any(|p| name.starts_with(p))
+    } else {
+        name.starts_with("v(")
+    }
+}
+
 /// Model parameters the inspector always shows for parts with long
 /// parameter lists (transistors); the rest sit behind a checkbox. `None`:
 /// show every parameter.
@@ -280,7 +293,7 @@ fn essential_params(kind: cc_doc::ComponentKind) -> Option<&'static [&'static st
         cc_doc::ComponentKind::Npn | cc_doc::ComponentKind::Pnp => {
             Some(&["is", "bf", "vaf", "ikf", "br", "rb", "cje", "cjc", "tf"])
         }
-        k if k.is_mosfet() => Some(&["vto", "kp", "lambda", "gamma", "tox", "w", "l"]),
+        k if k.is_mosfet() => Some(&["level", "vto", "kp", "lambda", "gamma", "tox", "w", "l"]),
         _ => None,
     }
 }
@@ -2152,18 +2165,18 @@ impl CircuitCraftApp {
                     ui.radio_value(&mut self.scope_currents, false, self.tr.t("dc.voltages"));
                     ui.radio_value(&mut self.scope_currents, true, self.tr.t("dc.currents"));
                 });
-                let prefix = if self.scope_currents { "i(" } else { "v(" };
+                let currents = self.scope_currents;
                 let names: Vec<String> = tran
                     .signals
                     .keys()
-                    .filter(|k| k.starts_with(prefix))
+                    .filter(|k| shows_signal(k, currents))
                     .cloned()
                     .collect();
                 signal_toggles(ui, self.theme.palette(), &names, &mut self.hidden);
                 let series: Vec<(String, Vec<f64>)> = tran
                     .signals
                     .iter()
-                    .filter(|(k, _)| k.starts_with(prefix) && !self.hidden.contains(*k))
+                    .filter(|(k, _)| shows_signal(k, currents) && !self.hidden.contains(*k))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 let unit = if self.scope_currents { "A" } else { "V" };
@@ -2207,18 +2220,18 @@ impl CircuitCraftApp {
             ui.radio_value(&mut self.dc_currents, false, self.tr.t("dc.voltages"));
             ui.radio_value(&mut self.dc_currents, true, self.tr.t("dc.currents"));
         });
-        let prefix = if self.dc_currents { "i(" } else { "v(" };
+        let currents = self.dc_currents;
         let names: Vec<String> = dc
             .signals
             .keys()
-            .filter(|k| k.starts_with(prefix))
+            .filter(|k| shows_signal(k, currents))
             .cloned()
             .collect();
         signal_toggles(ui, self.theme.palette(), &names, &mut self.hidden);
         let series: Vec<(String, Vec<f64>)> = dc
             .signals
             .iter()
-            .filter(|(k, _)| k.starts_with(prefix) && !self.hidden.contains(*k))
+            .filter(|(k, _)| shows_signal(k, currents) && !self.hidden.contains(*k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let x_unit = self
@@ -2480,7 +2493,7 @@ impl CircuitCraftApp {
             return;
         }
         self.hidden.clear();
-        let currents = f.signal.starts_with("i(");
+        let currents = shows_signal(&f.signal, true);
         match f.analysis {
             StepAnalysis::Tran => {
                 self.scope_currents = currents;
@@ -3699,7 +3712,20 @@ fn plot_xy(
 
 #[cfg(test)]
 mod tests {
-    use super::{default_wave, nearest_index, nice_step, nice_ticks, si_unit, wave_fields};
+    use super::{
+        default_wave, nearest_index, nice_step, nice_ticks, shows_signal, si_unit, wave_fields,
+    };
+
+    #[test]
+    fn device_currents_sit_with_the_branch_currents() {
+        for name in ["i(v1)", "id(m1)", "ic(q1)", "ib(q1)", "ie(q1)"] {
+            assert!(
+                shows_signal(name, true) && !shows_signal(name, false),
+                "{name}"
+            );
+        }
+        assert!(shows_signal("v(out)", false) && !shows_signal("v(out)", true));
+    }
 
     #[test]
     fn plot_ticks_are_round_values() {

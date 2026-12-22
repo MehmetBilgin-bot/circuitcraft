@@ -697,6 +697,11 @@ fn examples_match_ngspice_goldens() {
         ("am_modulator", Some("behav_am_parts"), "time"),
         ("soft_limiter", Some("behav_limiter_parts"), "time"),
         ("mos_body_effect", Some("mos_body_parts"), "sweep"),
+        (
+            "mos_short_channel",
+            Some("mos3_short_channel_parts"),
+            "sweep",
+        ),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -2088,6 +2093,67 @@ fn mos_body_effect_example_matches_the_guide() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("M2.B"), "{err}");
+}
+
+/// Guide exercise 19: short-channel effects (ngspice 42 at VG = 3 V, VD =
+/// 5 V: id(M1) = 2.662 mA at level 1, id(M2) = 1.685 mA at level 3; with
+/// M2's VMAX at 0, 3.137 mA; with M2 back at level 1, M1's current).
+#[test]
+fn mos_short_channel_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "mos_short_channel" }),
+        )
+        .unwrap();
+    assert_eq!(out["suggested_analysis"]["view"], "currents");
+    let params = out["suggested_analysis"]["params"].clone();
+    let at_5v = |s: &mut Session| {
+        let dc = reg.call(s, "sim.run_dc", &params).unwrap();
+        let sweep = floats(&dc["sweep"]);
+        let at = sweep.iter().position(|v| (v - 5.0).abs() < 1e-9).unwrap();
+        let i = |m: &str| floats(&dc["signals"][m])[at];
+        (i("id(m1)"), i("id(m2)"))
+    };
+    let (i1, i2) = at_5v(&mut s);
+    assert!((i1 - 2.662e-3).abs() < 1e-6, "{i1}");
+    assert!((i2 - 1.685272e-3).abs() < 1e-8, "{i2}");
+    // The level-3 card carries no LAMBDA.
+    let net = reg
+        .call(&mut s, "document.export_spice", &json!({}))
+        .unwrap();
+    let text = net["netlist"].as_str().unwrap();
+    assert!(text.contains("NMOS(LEVEL=3 VTO=8e-1"), "{text}");
+    // Question 1: no velocity saturation.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "M2", "params": { "vmax": 0.0 } }),
+    )
+    .unwrap();
+    let (_, i2) = at_5v(&mut s);
+    assert!((i2 - 3.136619e-3).abs() < 1e-8, "{i2}");
+    // Question 2: back at level 1, M2 is M1 again.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "M2", "params": { "level": 1.0 } }),
+    )
+    .unwrap();
+    let (i1, i2) = at_5v(&mut s);
+    assert_eq!(i1, i2);
+    // A level the model does not have is refused when simulating.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "M2", "params": { "level": 2.0 } }),
+    )
+    .unwrap();
+    let err = reg.call(&mut s, "sim.run_dc", &params).unwrap_err();
+    assert!(err.to_string().contains("level must be 1 or 3"), "{err}");
 }
 
 /// The guide's parameter-sweep exercise: the RC low-pass step response

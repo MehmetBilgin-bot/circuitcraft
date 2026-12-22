@@ -180,6 +180,18 @@ field.w = Kanal genişliği W (m)
 field.l = Kanal uzunluğu L (m)
 field.ad = Akaç alanı AD (m²)
 field.as = Kaynak alanı AS (m²)
+field.level = Model seviyesi LEVEL (1 = Shichman-Hodges, 3 = kısa kanal)
+field.rsh = Akaç/kaynak tabaka direnci RSH (Ω/kare)
+field.theta = Hareketlilik modülasyonu THETA (1/V, seviye 3)
+field.eta = Statik geri besleme (DIBL) ETA (seviye 3)
+field.kappa = Doyma alanı katsayısı KAPPA (seviye 3)
+field.vmax = En büyük taşıyıcı sürüklenme hızı VMAX (m/s, seviye 3, 0 = yok)
+field.delta = Genişliğin eşiğe etkisi DELTA (seviye 3)
+field.nfs = Hızlı yüzey durumu yoğunluğu NFS (1/cm², seviye 3)
+field.xj = Metalurjik eklem derinliği XJ (m, seviye 3)
+field.nsub = Alttaş katkı yoğunluğu NSUB (1/cm³)
+field.nrd = Akaç kare sayısı NRD
+field.nrs = Kaynak kare sayısı NRS
 field.position = Konum
 kind.resistor = Direnç
 kind.capacitor = Kondansatör
@@ -341,6 +353,7 @@ example.param_lowpass = Parametreli RC alçak geçiren bloklar (alt devre PARAMS
 example.am_modulator = AM modülatörü: B kaynaklı çarpıcı blok (geçici durum)
 example.soft_limiter = Yumuşak sınırlayıcı: davranışsal kaynak parçası (geçici durum)
 example.mos_body_effect = Gövde etkisi: gövde uçlu MOSFET (DC tarama)
+example.mos_short_channel = Kısa kanal: seviye 1 ve seviye 3 MOSFET (DC tarama)
 lib.cat.subcircuits = Alt devreler (SPICE modelleri)
 lib.subckt.add = SPICE modeli ekle…
 lib.subckt.entry = {name} ({pins} pin)
