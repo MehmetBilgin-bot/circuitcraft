@@ -348,11 +348,31 @@ pub fn dc(vgs: f64, vds: f64, vbs: f64, m: &MosModel, beta: f64) -> MosDc {
     }
 }
 
+/// Smallest saturation voltage the Meyer capacitances use (V). Near
+/// threshold `vgs − vth` tends to 0, which would make the split between
+/// `cgs` and `cgd` jump between its linear-region and saturation values at
+/// the smallest `vds`; the floor keeps it continuous in `vds` (and agrees
+/// with ngspice, run as a black box).
+pub const MEYER_VDSAT_MIN: f64 = 0.025;
+
+/// Meyer channel capacitances above threshold `[cgs, cgd]` / `Cox·W·L`·3/2
+/// for saturation voltage `vdsat` and `vds ≥ 0`.
+fn meyer_on(vdsat: f64, vds: f64) -> [f64; 2] {
+    if vds >= vdsat {
+        [1.0, 0.0]
+    } else {
+        let d = 2.0 * vdsat - vds;
+        let (a, b) = ((vdsat - vds) / d, vdsat / d);
+        [1.0 - a * a, 1.0 - b * b]
+    }
+}
+
 /// Meyer gate capacitances `[cgs, cgd, cgb]` (F) at gate-source and
 /// gate-drain voltages `vgs`, `vgd` and bulk-source voltage `vbs`
 /// (n-channel frame), for a total oxide capacitance `cox_total`
-/// (`Cox·W·Leff`). Below threshold the gate couples to the bulk; `cgs` rises
-/// linearly over the last `PHI/2` before threshold so it is continuous.
+/// (`Cox·W·Leff`). Below threshold the gate couples to the bulk; over the
+/// last `PHI/2` before threshold the channel capacitances ramp up linearly
+/// to their value at threshold, so they are continuous.
 pub fn meyer(vgs: f64, vgd: f64, vbs: f64, m: &MosModel, cox_total: f64) -> [f64; 3] {
     if cox_total <= 0.0 {
         return [0.0; 3];
@@ -368,22 +388,16 @@ pub fn meyer(vgs: f64, vgd: f64, vbs: f64, m: &MosModel, cox_total: f64) -> [f64
     let vgst = vgx - vth;
     let phi = m.phi;
     let two_thirds = 2.0 / 3.0 * cox_total;
+    let [on_s, on_d] = meyer_on(vgst.max(MEYER_VDSAT_MIN), vds_f);
     let [cs, cd, cb] = if vgst <= -phi {
         [0.0, 0.0, cox_total]
     } else if vgst <= -phi / 2.0 {
         [0.0, 0.0, -vgst * cox_total / phi]
     } else if vgst <= 0.0 {
-        [
-            two_thirds * (1.0 + 2.0 * vgst / phi),
-            0.0,
-            -vgst * cox_total / phi,
-        ]
-    } else if vds_f >= vgst {
-        [two_thirds, 0.0, 0.0]
+        let ramp = two_thirds * (1.0 + 2.0 * vgst / phi);
+        [ramp * on_s, ramp * on_d, -vgst * cox_total / phi]
     } else {
-        let d = 2.0 * vgst - vds_f;
-        let (a, b) = ((vgst - vds_f) / d, vgst / d);
-        [two_thirds * (1.0 - a * a), two_thirds * (1.0 - b * b), 0.0]
+        [two_thirds * on_s, two_thirds * on_d, 0.0]
     };
     if swapped { [cd, cs, cb] } else { [cs, cd, cb] }
 }

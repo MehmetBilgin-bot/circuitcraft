@@ -1,0 +1,13 @@
+CMOS inverter switching a 50 fF load (gate-oxide, overlap and junction capacitances)
+* golden-tol: 1e-2
+* golden-ref-tmax: 0.005n
+* golden-options: reltol=1e-6
+VDD dd 0 DC 5
+VIN in 0 PULSE(0 5 1n 0.5n 0.5n 5n 12n)
+MP out in dd dd pm L=1u W=6u AD=12p AS=12p
+MN out in 0 0 nm L=1u W=2u AD=4p AS=4p
+CL out 0 50f
+.model nm NMOS(LEVEL=1 VTO=0.7 KP=110u GAMMA=0.4 PHI=0.7 LAMBDA=0.04 TOX=20n CGSO=0.3n CGDO=0.3n CJ=0.3m MJ=0.5 PB=0.8)
+.model pm PMOS(LEVEL=1 VTO=-0.7 KP=40u GAMMA=0.5 PHI=0.7 LAMBDA=0.05 TOX=20n CGSO=0.3n CGDO=0.3n CJ=0.5m MJ=0.5 PB=0.8)
+.tran 0.02n 12n
+.end
