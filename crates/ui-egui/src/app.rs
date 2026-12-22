@@ -1666,6 +1666,8 @@ impl CircuitCraftApp {
                             "n" => 1.0,
                             "xti" => 3.0,
                             "eg" => 1.11,
+                            "vj" => 1.0,
+                            "m" | "fc" => 0.5,
                             "gain" => cc_engine::OPAMP_GAIN,
                             _ => 0.0,
                         });

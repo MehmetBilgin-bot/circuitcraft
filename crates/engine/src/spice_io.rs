@@ -202,8 +202,18 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
                 sch.set_param(&r, "is", Some(model.is))?;
                 sch.set_param(&r, "n", Some(model.n))?;
                 let d = DiodeModel::DEFAULT;
-                sch.set_param(&r, "xti", (model.xti != d.xti).then_some(model.xti))?;
-                sch.set_param(&r, "eg", (model.eg != d.eg).then_some(model.eg))?;
+                for (key, v, default) in [
+                    ("xti", model.xti, d.xti),
+                    ("eg", model.eg, d.eg),
+                    ("rs", model.rs, d.rs),
+                    ("cjo", model.cjo, d.cjo),
+                    ("vj", model.vj, d.vj),
+                    ("m", model.m, d.m),
+                    ("fc", model.fc, d.fc),
+                    ("tt", model.tt, d.tt),
+                ] {
+                    sch.set_param(&r, key, (v != default).then_some(v))?;
+                }
             }
             ElementKind::Resistor { .. } => {
                 if let Some(tc) = e.tc {

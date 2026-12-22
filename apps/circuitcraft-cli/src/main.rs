@@ -45,6 +45,7 @@ enum Example {
     RlcRinging,
     DiodeIv,
     DiodeThermometer,
+    DiodeRecovery,
     OpampInverting,
 }
 
@@ -60,6 +61,7 @@ impl Example {
             Self::RlcRinging => "rlc_ringing",
             Self::DiodeIv => "diode_iv",
             Self::DiodeThermometer => "diode_thermometer",
+            Self::DiodeRecovery => "diode_recovery",
             Self::OpampInverting => "opamp_inverting",
         }
     }

@@ -689,6 +689,7 @@ fn examples_match_ngspice_goldens() {
         ("rlc_ringing", Some("rlc_ring"), "time"),
         ("diode_iv", Some("diode_dc"), "sweep"),
         ("diode_thermometer", Some("diode_temp_sweep"), "sweep"),
+        ("diode_recovery", Some("diode_recovery"), "time"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
     ] {
         let mut s = Session::new();
