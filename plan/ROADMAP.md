@@ -89,10 +89,17 @@ else here.
   their parameters in the inspector and commands; parametrised RC
   low-pass example; four ngspice goldens.
 
+## Done (round 23)
+* Behavioural sources (D29): `B` sources with `V=`/`I=` expressions of
+  node voltages, source currents, time and temperature; `E`/`G`
+  `VALUE=`; `POLY(n)` for `E`/`G`/`F`/`H`; `.func` user functions;
+  exact slopes for Newton and AC; ngspice power rules; AM modulator
+  example with a multiplier block; six ngspice goldens.
+
 ## Next, in priority order
 1. **Vendor model coverage.**
-   * POLY and B (behavioural) sources and `.func`, so typical vendor
-     op-amp and regulator models load.
+   * A schematic part for B sources (expression in the inspector), so
+     decks with top-level B/POLY sources import.
    * `.include`/`.lib` limited to the sandboxed project folder.
    * `.step` parameter sweeps and parameters as DC sweep variables.
 2. **Semiconductor models.**

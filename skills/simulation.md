@@ -66,8 +66,8 @@
   used model must keep its pins and the parameters blocks set. The
   hierarchy is flattened for simulation: nodes inside block X1 are
   `v(x1.n1)`, devices `i(x1.r1)`; an unwired block pin is its own node
-  `x1.<pin>`. Not yet supported in model text: POLY and B sources,
-  `.func`, `.subckt` nested inside a definition, `.include`/`.lib`. Example:
+  `x1.<pin>`. Not yet supported in model text: `.subckt` nested inside a
+  definition, `.include`/`.lib`. Example:
   `opamp_bandwidth` (gain 11, -3 dB near 89.5 kHz).
 * Parameters: model texts and decks may use `.param a=1k b={a*2}`,
   `.subckt name ports PARAMS: fc=1k r=10k` and `{expr}` / `'expr'`
@@ -80,7 +80,19 @@
   "X2", "params": {"fc": 10e3}}` (`null` restores the default). An
   instance value replaces the default and defaults may use it; inner
   levels see the parameters of the level that placed them. Example:
-  `param_lowpass`. Current sources push their current from pin 1 through the source
+  `param_lowpass`.
+* Behavioural sources (in a block's model text): `B1 out 0 V=k*v(x)*v(y)`
+  or `I=expr` (the current flows from n+ through the source to n-),
+  `E1 n+ n- VALUE={expr}`, `G1 n+ n- VALUE={expr}` (or `CUR=`), and
+  `POLY(n)` on E/G (n node pairs) and F/H (n source names) with SPICE
+  coefficient order. Expressions read `v(a)`, `v(a,b)`, `i(vsource)`,
+  `time`, `temper`, parameters, `u(x)`, `uramp(x)` and `.func name(args)
+  {body}` user functions. Powers follow ngspice: `x^y` is `|x|^y`; in B
+  sources `pow` is `|x|^y` and `pwr` keeps the sign (in parameters the
+  other way round). AC linearises them at the operating point. A deck
+  with a top-level B/POLY source cannot be imported into the schematic
+  yet. Example: `am_modulator` (envelope 0.5 V to 1.5 V).
+* Current sources push their current from pin 1 through the source
   into the net on pin 2 (SPICE `I n+ n-`). Nonlinear circuits are solved with Newton-Raphson; if an analysis
   reports "no convergence", say so instead of guessing.
 * Signals are named `v(<net>)` and `i(<ref>)`, lower case. Label nets with the
@@ -91,7 +103,7 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: POLY/B sources, `.func`, `.step`, `.include`, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+* Not yet supported: a schematic part for B sources, `.step`, `.include`, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 
