@@ -780,3 +780,23 @@ are reversible; anything that changes the product's goal goes to the owner.
   dragging that keeps right angles when parts move (rubber-banding with
   new corners).
 
+## D36. No Claude/Anthropic brand colours (maintainer's rule, 2026-12-22)
+
+* The maintainer asked that no Claude/Anthropic brand or theme colour
+  appears anywhere in the program, now and in every later round: light
+  and dark themes, desktop and browser, icons, plots, PNG/SVG exports, the
+  web page and the guide's screenshots.
+* Palettes (`crates/ui-egui/src/theme.rs`): cool grey chrome, a pure
+  white sheet with a cool grey grid, green wires, violet net labels, blue
+  selection and probes, a neutral graphite cursor, a magenta fifth trace
+  and an olive/yellow warning tone. LED glow is pure red. The headless PNG
+  capture (`engine::capture`) uses the same white sheet and trace colours.
+* Gate: `cargo xtask colours` (also part of `ci`) reads every colour
+  literal in `crates/` and `apps/` (`rgb(..)`, `from_rgb*`/`from_rgba_*`,
+  `[r, g, b, 255]`, CSS `rgb()`/`rgba()`, `#rrggbb`) and refuses
+  `Color32::ORANGE`/`BROWN`/`KHAKI`, any colour of the orange /
+  terracotta / tan hue band (8°–45°, saturation ≥ 0.25), any warm neutral
+  (chroma ≤ 40 with red above blue: cream, beige, warm grey) and anything
+  within ΔE76 12 of the brand tones. Pure or cool whites and greys,
+  reds, yellows, greens, blues and violets stay allowed.
+* Reversal: none intended; widen the gate rather than narrow it.

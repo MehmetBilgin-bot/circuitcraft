@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-22 — round 29 (multi-select, copy/paste, wire corners; round 28: MOSFET level 3; see ROADMAP.md for rounds 30–40).
+Last updated: 2026-12-22 — colour rule D36 (no Claude/Anthropic brand colours, `cargo xtask colours`); round 29 (multi-select, copy/paste, wire corners; round 28: MOSFET level 3; see ROADMAP.md for rounds 30–40).
 
 | Unit | State | Owner | Notes |
 |------|-------|-------|-------|
@@ -21,7 +21,7 @@ Professional-use priorities: [ROADMAP.md](ROADMAP.md).
 
 ## Architecture decisions
 Defaults for the round-1 open questions are recorded with reasons and
-reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D35).
+reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D36).
 
 ## Docs for students
 [docs/tr/BASLANGIC.md](../docs/tr/BASLANGIC.md) — Turkish getting-started guide; its example scripts are regression-tested (`guide_example_scripts_run_and_match_the_guide`).

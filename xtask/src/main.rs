@@ -1,13 +1,15 @@
 //! `cargo xtask <task>` — project automation gates.
 //!
-//! * `ci`               fmt, clippy -D warnings, tests, layers, licences, skills, assets, wasm
+//! * `ci`               fmt, clippy -D warnings, tests, layers, licences, skills, assets, colours, wasm
 //! * `layers`           crate dependency boundaries (direct and transitive)
 //! * `licences [--check]` licence policy + THIRD-PARTY-LICENSES.txt (write or verify)
 //! * `assets`           no bundled third-party images/fonts/icons in our crates
 //! * `wasm`             cargo check of every browser-capable crate for wasm32
 //! * `skills`           agent skill files are well-formed
+//! * `colours`          no Claude/Anthropic brand colours in code, web page or plots
 #![forbid(unsafe_code)]
 
+mod colours;
 mod layers;
 mod licences;
 
@@ -27,8 +29,11 @@ fn main() -> ExitCode {
         "assets" => assets(&root()),
         "wasm" => wasm(),
         "skills" => skills(&root()),
+        "colours" | "colors" => colours::run(&root()),
         _ => {
-            eprintln!("usage: cargo xtask <ci|layers|licences [--check]|assets|wasm|skills>");
+            eprintln!(
+                "usage: cargo xtask <ci|layers|licences [--check]|assets|wasm|skills|colours>"
+            );
             Err(format!("unknown task {task:?}"))
         }
     };
@@ -96,6 +101,7 @@ fn ci() -> Result {
     step("licences", || licences::run(&r, true), &mut failures);
     step("skills", || skills(&r), &mut failures);
     step("assets", || assets(&r), &mut failures);
+    step("colours", || colours::run(&r), &mut failures);
     step("wasm", wasm, &mut failures);
     println!();
     if failures.is_empty() {

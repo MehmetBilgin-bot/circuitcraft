@@ -41,6 +41,12 @@ Code, comments, commit messages and technical docs are written in English.
    fixed-point geometric model. Meshes and rasters are display-only.
 7. **Targets.** Pure Rust; builds for desktop and `wasm32-unknown-unknown`
    (checked by `cargo xtask wasm`).
+8. **No Claude/Anthropic brand colours.** Nowhere in the program (light and
+   dark themes, icons, plots, PNG/SVG output, the web page, screenshots):
+   no orange, terracotta, tan or warm cream/beige tones. Use the palettes in
+   `crates/ui-egui/src/theme.rs` (cool neutrals, blue selection, violet net
+   labels). `cargo xtask colours` checks every colour literal; never bypass
+   it (maintainer's rule, D36).
 
 ## 2. Crate layers (enforced by `cargo xtask layers`)
 
@@ -69,6 +75,7 @@ Nothing below `ui-egui` may depend — even transitively — on `egui`,
 | `cargo xtask layers` | layer table, transitive UI ban, lint opt-in, `forbid(unsafe_code)` |
 | `cargo xtask licences [--check]` | SPDX policy; regenerate / verify `THIRD-PARTY-LICENSES.txt` |
 | `cargo xtask assets` | no bundled image/font/icon files in crates (icons are drawn in code) |
+| `cargo xtask colours` | no Claude/Anthropic brand-like colour literal (orange/tan hues, warm neutrals, brand tones) in crates or apps |
 | `cargo xtask wasm` | `cargo check --target wasm32-unknown-unknown` for core, UI and web app |
 | `cargo xtask skills` | `.agents/skills/*/SKILL.md` front matter; `skills/*.md` served over MCP |
 

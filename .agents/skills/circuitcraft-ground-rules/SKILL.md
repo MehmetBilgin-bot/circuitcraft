@@ -23,6 +23,12 @@ description: Clean-room, licence and never-crash rules every CircuitCraft code c
 - Bound every input: sizes, counts, string lengths, finite numbers.
 - Every crash fix adds a regression test with the hostile input.
 
+**Colours**
+- No Claude/Anthropic brand colours anywhere: no orange, terracotta, tan or
+  warm cream/beige tones in themes, icons, plots, exports or the web page.
+  Take colours from `crates/ui-egui/src/theme.rs`; `cargo xtask colours`
+  must pass.
+
 **Determinism**
 - No global mutable state; no time- or hash-order-dependent results
   (use `BTreeMap`, explicit seeds).
