@@ -649,3 +649,29 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Reversal / next: a project file listing extra model folders; `.step`;
   single-pin net labels and power ports.
 
+## D32. Parameter sweeps (round 26)
+* `.step` is not an ngspice card (ngspice 42 reports "unimplemented dot
+  command"), and its syntax comes from commercial simulators, so decks
+  do not get it (clean room); a deck using it keeps failing with the
+  directive named. Sweeps are an engine command instead.
+* `.dc Rname start stop step` sweeps a resistor's resistance, as ngspice
+  does (black box); the netlist, `sim.run_dc` and the DC window accept a
+  resistor. Golden `dc_resistor_sweep`.
+* `sim.step {ref, param?, values, analysis, params, signals}` runs
+  `sim.run_op`/`run_tran`/`run_ac`/`run_dc` once per value (1..=32) of a
+  part's value (R, C, L, E, G), one of its parameters (`param`, e.g. a
+  transistor's `bf` or a block's `fc`) or the temperature (`ref:
+  "temp"`), each on a copy of the document (the design is unchanged).
+  Inner params go through the analysis' own schema. Signals (1..=8) come
+  back once per value named `v(out) #2 C1=1u` (the number keeps the
+  value order in sorted lists). Transients go on one uniform grid as
+  fine as the finest run (at most `max_points`); operating points become
+  a DC result against the stepped value. The merged result replaces the
+  session's last result of that kind, so the plots show the family.
+* Desktop: Simulation → Parameter sweep… (part or temperature, values
+  as text, analysis, signal). Exercise 17 (RC step response for three
+  capacitors) is pinned by an engine test.
+* Next: nested sweeps in the window (DC families are already possible),
+  `.param` names as sweep variables once the document has global
+  parameters.
+

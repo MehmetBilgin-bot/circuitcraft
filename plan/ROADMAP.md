@@ -108,16 +108,20 @@ else here.
   exact SI prefixes and readable imported values; zener corner deck
   (exercise 16).
 
+## Done (round 26)
+* Parameter sweeps (D32): `sim.step` over a part's value, a parameter or
+  the temperature for op/tran/AC/DC with curve families in the plots;
+  resistor `.dc` sweeps; Simulation → Parameter sweep… window;
+  exercise 17.
+
 ## Next, in priority order
-1. **Vendor model coverage.**
-   * `.step` parameter sweeps and parameters as DC sweep variables.
-2. **Semiconductor models.**
+1. **Semiconductor models.**
    * MOSFET level 3, a 4-terminal MOSFET part, then BSIM-class models.
    * Each needs ngspice goldens.
-3. **Hierarchy and op-amp realism.**
+2. **Hierarchy and op-amp realism.**
    * Blocks that open as their own schematic sheet.
    * Single-pole GBW macro model, output swing limits and slew rate.
-4. **Schematic productivity.**
+3. **Schematic productivity.**
    * Wire corners and buses.
    * Multi-select, copy and paste.
    * Net labels and power ports.
