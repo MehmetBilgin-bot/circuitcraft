@@ -5,7 +5,8 @@
 //! `scripts/regen-spice-goldens.sh` (ngspice used as a black box only).
 //! Tolerance is the absolute voltage error given by `* golden-tol:` in the
 //! netlist; device-current columns (`i(x)`, from `* golden-currents:`) use the
-//! absolute current error `* golden-itol:`. Our samples are linearly interpolated onto ngspice's time points.
+//! absolute current error `* golden-itol:` (`.tran` and `.dc`), beyond an
+//! optional relative allowance `* golden-irel:`. Our samples are linearly interpolated onto ngspice's time points.
 
 // Integration-test file: helpers outside #[test] fns may panic on bad fixtures.
 #![allow(
@@ -49,11 +50,43 @@ fn tolerance(netlist: &str) -> f64 {
         .expect("netlist must declare `* golden-tol:`")
 }
 
+/// Optional relative part of the current tolerance (`* golden-irel:`): a
+/// current passes when `|err| <= irel·|expected| + itol`, for sweeps that
+/// span many decades of current.
+fn relative_current_tolerance(netlist: &str) -> f64 {
+    netlist
+        .lines()
+        .find_map(|l| l.strip_prefix("* golden-irel:"))
+        .map_or(0.0, |v| v.trim().parse().expect("golden-irel"))
+}
+
 fn current_tolerance(netlist: &str) -> Option<f64> {
     netlist
         .lines()
         .find_map(|l| l.strip_prefix("* golden-itol:"))
         .map(|v| v.trim().parse().unwrap())
+}
+
+/// Device-current columns: `i(r1)`, `ic(q1)`, `ib(q1)` ...
+fn is_current(col: &str) -> bool {
+    col.starts_with('i')
+}
+
+fn check_currents(name: &str, worst_i: (f64, String), itol: Option<f64>) {
+    if worst_i.1.is_empty() {
+        return;
+    }
+    let itol = itol.unwrap_or_else(|| panic!("{name}: currents need `* golden-itol:`"));
+    eprintln!(
+        "{name}: worst current error {:.3e} A at {} (itol {itol:e})",
+        worst_i.0, worst_i.1
+    );
+    assert!(
+        worst_i.0 <= itol,
+        "{name}: current error {:e} > {itol:e} at {}",
+        worst_i.0,
+        worst_i.1
+    );
 }
 
 #[test]
@@ -73,6 +106,7 @@ fn matches_ngspice_goldens() {
         let text = std::fs::read_to_string(&cir).unwrap();
         let tol = tolerance(&text);
         let itol = current_tolerance(&text);
+        let irel = relative_current_tolerance(&text);
         let netlist = parse(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
         let reference = load_reference(&cir.with_extension("ngspice.txt"));
         let mut worst = (0.0_f64, String::new());
@@ -99,7 +133,9 @@ fn matches_ngspice_goldens() {
                             .sample(col, t)
                             .unwrap_or_else(|| panic!("{name}: no signal {col}"));
                         let err = (got - expected).abs();
-                        if col.starts_with("i(") {
+                        if is_current(col) {
+                            // Error beyond the relative allowance.
+                            let err = (err - irel * expected.abs()).max(0.0);
                             if err > worst_i.0 {
                                 worst_i = (err, format!("{col} @ t={t:e}"));
                             }
@@ -110,23 +146,11 @@ fn matches_ngspice_goldens() {
                         }
                     }
                 }
-                if !worst_i.1.is_empty() {
-                    let itol =
-                        itol.unwrap_or_else(|| panic!("{name}: currents need `* golden-itol:`"));
-                    eprintln!(
-                        "{name}: worst current error {:.3e} A at {} (itol {itol:e})",
-                        worst_i.0, worst_i.1
-                    );
-                    assert!(
-                        worst_i.0 <= itol,
-                        "{name}: current error {:e} > {itol:e} at {}",
-                        worst_i.0,
-                        worst_i.1
-                    );
-                }
+                check_currents(&name, worst_i, itol);
             }
             Some(Directive::Dc(spec)) => {
                 let dc = run_dc_sweep(&netlist.circuit, spec).unwrap();
+                let mut worst_i = (0.0_f64, String::new());
                 assert_eq!(dc.sweep.len(), reference.rows.len(), "{name}: sweep length");
                 for (k, row) in reference.rows.iter().enumerate() {
                     assert!(
@@ -135,6 +159,16 @@ fn matches_ngspice_goldens() {
                     );
                     for (col, expected) in reference.columns.iter().zip(row).skip(1) {
                         let err = (dc.signals[col][k] - expected).abs();
+                        if is_current(col) {
+                            let err = (err - irel * expected.abs()).max(0.0);
+                            if err > worst_i.0 {
+                                worst_i = (
+                                    err,
+                                    format!("{col} @ {}={:e}", reference.columns[0], row[0]),
+                                );
+                            }
+                            continue;
+                        }
                         if err > worst.0 {
                             worst = (
                                 err,
@@ -143,6 +177,7 @@ fn matches_ngspice_goldens() {
                         }
                     }
                 }
+                check_currents(&name, worst_i, itol);
             }
             Some(Directive::Ac(spec)) => {
                 // ngspice writes each complex vector as two columns (re, im).

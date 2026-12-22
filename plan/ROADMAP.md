@@ -60,9 +60,15 @@ else here.
   goldens (sweep, clipper transient, 85 °C op point, breakdown AC,
   regulator).
 
+## Done (round 19)
+* Gummel-Poon BJT, NPN and PNP (D25): Early effect, high injection,
+  leakage, RB/RC/RE, junction and transit-time charges, temperature;
+  `npn`/`pnp` parts with C/B/E pins, a common-emitter amplifier example;
+  seven ngspice goldens (output and Gummel curves, PNP bias, CE AC gain,
+  saturating switch, 85 °C bias, amplifier transient).
+
 ## Next, in priority order
 1. **Semiconductor models.**
-   * BJT (Gummel-Poon level 1).
    * MOSFET level 1/3, then BSIM-class models.
    * Each needs ngspice goldens.
 2. **Hierarchy.**

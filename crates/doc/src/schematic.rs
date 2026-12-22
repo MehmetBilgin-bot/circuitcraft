@@ -23,6 +23,11 @@ pub enum ComponentKind {
     /// Zener diode: a diode with reverse breakdown (`bv`, default 5.1 V).
     /// Pin `1` is the anode, as for every diode.
     Zener,
+    /// NPN bipolar transistor (Gummel-Poon model). Pins are named after
+    /// the terminals: `C` = collector, `B` = base, `E` = emitter.
+    Npn,
+    /// PNP bipolar transistor, pins as for [`ComponentKind::Npn`].
+    Pnp,
     /// Operational amplifier (single-pole-free macro model: a VCVS with
     /// open-loop `gain` from the output to ground). Pins: `1` = non-inverting
     /// input, `2` = inverting input, `3` = output.
@@ -36,7 +41,7 @@ pub enum ComponentKind {
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 12] = [
+    pub const ALL: [ComponentKind; 14] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -46,6 +51,8 @@ impl ComponentKind {
         Self::Diode,
         Self::Led,
         Self::Zener,
+        Self::Npn,
+        Self::Pnp,
         Self::OpAmp,
         Self::Vcvs,
         Self::Vccs,
@@ -62,6 +69,8 @@ impl ComponentKind {
             Self::Diode => "diode",
             Self::Led => "led",
             Self::Zener => "zener",
+            Self::Npn => "npn",
+            Self::Pnp => "pnp",
             Self::OpAmp => "opamp",
             Self::Vcvs => "vcvs",
             Self::Vccs => "vccs",
@@ -84,6 +93,7 @@ impl ComponentKind {
             Self::Diode => "D",
             Self::Led => "LED",
             Self::Zener => "D",
+            Self::Npn | Self::Pnp => "Q",
             Self::OpAmp => "U",
             Self::Vcvs => "E",
             Self::Vccs => "G",
@@ -95,6 +105,7 @@ impl ComponentKind {
         match self {
             Self::Ground => &["1"],
             Self::OpAmp => &["1", "2", "3"],
+            Self::Npn | Self::Pnp => &["C", "B", "E"],
             Self::Vcvs | Self::Vccs => &["1", "2", "3", "4"],
             _ => &["1", "2"],
         }
@@ -120,6 +131,13 @@ impl ComponentKind {
             // reverse breakdown (bv, ibv; no bv means no breakdown).
             Self::Diode | Self::Led | Self::Zener => &[
                 "is", "n", "xti", "eg", "rs", "cjo", "vj", "m", "fc", "tt", "bv", "ibv",
+            ],
+            // Gummel-Poon parameters with their SPICE names. A `0` Early
+            // voltage (vaf, var) or knee current (ikf, ikr) means infinite.
+            Self::Npn | Self::Pnp => &[
+                "is", "bf", "nf", "vaf", "ikf", "ise", "ne", "br", "nr", "var", "ikr", "isc", "nc",
+                "rb", "rc", "re", "cje", "vje", "mje", "cjc", "vjc", "mjc", "fc", "tf", "tr",
+                "xtb", "eg", "xti",
             ],
             // Temperature coefficients (1/°C, 1/°C²) around 27 °C.
             Self::Resistor => &["tc1", "tc2"],

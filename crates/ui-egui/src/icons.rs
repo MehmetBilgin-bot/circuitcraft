@@ -12,6 +12,8 @@ pub enum Icon {
     Diode,
     Led,
     Zener,
+    Npn,
+    Pnp,
     OpAmp,
     Controlled,
     Bode,
@@ -121,6 +123,44 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             ));
             line(&[(0.53, 0.1), (0.65, 0.2), (0.65, 0.8), (0.77, 0.9)]);
             line(&[(0.65, 0.5), (1.0, 0.5)]);
+        }
+        Icon::Npn | Icon::Pnp => {
+            // Base, bar, collector and emitter leads; the emitter arrow
+            // points out of the bar for NPN and into it for PNP.
+            let npn = icon == Icon::Npn;
+            let (upper, lower) = ([(0.35, 0.38), (0.75, 0.12)], [(0.35, 0.62), (0.75, 0.88)]);
+            line(&[(0.0, 0.5), (0.35, 0.5)]);
+            line(&[(0.35, 0.18), (0.35, 0.82)]);
+            line(&[upper[0], upper[1], (0.75, 0.0)]);
+            line(&[lower[0], lower[1], (0.75, 1.0)]);
+            let [bar, end] = if npn { lower } else { upper };
+            let (from, tip) = if npn {
+                (
+                    bar,
+                    (
+                        bar.0 + 0.85 * (end.0 - bar.0),
+                        bar.1 + 0.85 * (end.1 - bar.1),
+                    ),
+                )
+            } else {
+                (
+                    end,
+                    (bar.0 + 0.2 * (end.0 - bar.0), bar.1 + 0.2 * (end.1 - bar.1)),
+                )
+            };
+            let (dx, dy) = (tip.0 - from.0, tip.1 - from.1);
+            let len = dx.hypot(dy).max(1e-3);
+            let (ux, uy) = (dx / len, dy / len);
+            let base = (tip.0 - 0.2 * ux, tip.1 - 0.2 * uy);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    at(tip.0, tip.1),
+                    at(base.0 - 0.1 * uy, base.1 + 0.1 * ux),
+                    at(base.0 + 0.1 * uy, base.1 - 0.1 * ux),
+                ],
+                c,
+                Stroke::NONE,
+            ));
         }
         Icon::OpAmp => {
             line(&[(0.2, 0.1), (0.9, 0.5), (0.2, 0.9), (0.2, 0.1)]);

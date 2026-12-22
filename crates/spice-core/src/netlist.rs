@@ -15,6 +15,7 @@
 //! `.control ... .endc` (skipped), `.end`.
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
+use crate::bjt::{BjtModel, Polarity};
 use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, TempCoeffs};
 use crate::error::{Result, SpiceError};
 use crate::waveform::Waveform;
@@ -78,7 +79,7 @@ pub fn parse(text: &str) -> Result<Netlist> {
     }
 
     // First pass: `.model` cards may appear anywhere.
-    let mut models: BTreeMap<String, DiodeModel> = BTreeMap::new();
+    let mut models: BTreeMap<String, Model> = BTreeMap::new();
     let mut skipping = false;
     for (ln, card) in &cards {
         let lower = card.to_ascii_lowercase();
@@ -139,11 +140,11 @@ pub fn parse(text: &str) -> Result<Netlist> {
             }
             continue;
         }
-        let (name, pos, neg) = match (tokens.first(), tokens.get(1), tokens.get(2)) {
+        let (name, pos, mut neg) = match (tokens.first(), tokens.get(1), tokens.get(2)) {
             (Some(n), Some(p), Some(m)) => (n.as_str(), p.as_str(), m.as_str()),
             _ => return Err(perr(ln, "element card needs a name and two nodes")),
         };
-        let rest = tokens.get(3..).unwrap_or(&[]);
+        let mut rest = tokens.get(3..).unwrap_or(&[]);
         let mut ac = None;
         let mut ic = None;
         let mut tc = None;
@@ -210,10 +211,13 @@ pub fn parse(text: &str) -> Result<Netlist> {
             }
             Some('d') => {
                 let model = match rest {
-                    [m] => models
-                        .get(m)
-                        .copied()
-                        .ok_or_else(|| perr(ln, format!("unknown diode model {m:?}")))?,
+                    [m] => match models.get(m) {
+                        Some(Model::Diode(d)) => *d,
+                        Some(_) => {
+                            return Err(perr(ln, format!("model {m:?} is not a diode model")));
+                        }
+                        None => return Err(perr(ln, format!("unknown diode model {m:?}"))),
+                    },
                     [] => return Err(perr(ln, "diode card needs a model name")),
                     _ => {
                         return Err(perr(
@@ -223,6 +227,33 @@ pub fn parse(text: &str) -> Result<Netlist> {
                     }
                 };
                 ElementKind::Diode { model }
+            }
+            // `Q collector base emitter model`: the base is `neg` here.
+            Some('q') => {
+                let base = circuit.node(neg).map_err(|e| perr(ln, e.to_string()))?;
+                let (emitter, m) = match rest {
+                    [e, m] => (e.as_str(), m),
+                    [_, second, ..] if models.contains_key(second.as_str()) => {
+                        return Err(perr(
+                            ln,
+                            "not yet supported: transistor area/instance parameters",
+                        ));
+                    }
+                    [_, _, ..] => {
+                        return Err(perr(ln, "not yet supported: transistor substrate node"));
+                    }
+                    _ => return Err(perr(ln, "transistor card needs `Q c b e model`")),
+                };
+                let model = match models.get(m.as_str()) {
+                    Some(Model::Bjt(b)) => *b,
+                    Some(_) => {
+                        return Err(perr(ln, format!("model {m:?} is not an NPN/PNP model")));
+                    }
+                    None => return Err(perr(ln, format!("unknown transistor model {m:?}"))),
+                };
+                neg = emitter;
+                rest = &[];
+                ElementKind::Bjt { model, base }
             }
             _ => {
                 return Err(perr(
@@ -503,20 +534,17 @@ fn parse_source(ln: usize, toks: &[String]) -> Result<(Waveform, Option<(f64, f6
 
 /// `.model NAME D(IS=.. N=.. XTI=.. EG=.. RS=.. CJO=.. VJ=.. M=.. FC=..
 /// TT=.. BV=.. IBV=..)` — only diode models are supported.
-fn parse_model(ln: usize, lower: &str) -> Result<(String, DiodeModel)> {
+fn parse_model(ln: usize, lower: &str) -> Result<(String, Model)> {
     let norm = lower.replace(['(', ')', ','], " ").replace('=', " = ");
     let t: Vec<&str> = norm.split_whitespace().collect();
     let (Some(name), Some(kind)) = (t.get(1), t.get(2)) else {
         return Err(perr(ln, ".model needs a name and a type"));
     };
-    if *kind != "d" {
-        return Err(perr(ln, format!("not yet supported: model type {kind:?}")));
-    }
-    let mut model = DiodeModel::default();
     let params = t.get(3..).unwrap_or(&[]);
     if params.len() % 3 != 0 {
         return Err(perr(ln, "model parameters must be NAME=VALUE pairs"));
     }
+    let mut pairs = Vec::with_capacity(params.len() / 3);
     for chunk in params.chunks(3) {
         let (Some(k), Some(eq), Some(v)) = (chunk.first(), chunk.get(1), chunk.get(2)) else {
             return Err(perr(ln, "model parameters must be NAME=VALUE pairs"));
@@ -524,8 +552,90 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, DiodeModel)> {
         if *eq != "=" {
             return Err(perr(ln, "model parameters must be NAME=VALUE pairs"));
         }
-        let v = value(ln, v)?;
-        match *k {
+        pairs.push((*k, value(ln, v)?));
+    }
+    let model = match *kind {
+        "d" => Model::Diode(diode_model(ln, &pairs)?),
+        "npn" | "pnp" => Model::Bjt(bjt_model(ln, kind, &pairs)?),
+        _ => return Err(perr(ln, format!("not yet supported: model type {kind:?}"))),
+    };
+    Ok(((*name).to_owned(), model))
+}
+
+/// A parsed `.model` card.
+#[derive(Debug, Clone, Copy)]
+enum Model {
+    Diode(DiodeModel),
+    Bjt(BjtModel),
+}
+
+/// Gummel-Poon parameters of a `.model NAME NPN(...)` / `PNP(...)` card.
+fn bjt_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<BjtModel> {
+    let mut m = BjtModel {
+        polarity: if kind == "pnp" {
+            Polarity::Pnp
+        } else {
+            Polarity::Npn
+        },
+        ..BjtModel::DEFAULT
+    };
+    for &(k, v) in pairs {
+        match k {
+            "is" => m.is = v,
+            "bf" => m.bf = v,
+            "nf" => m.nf = v,
+            // As in SPICE, 0 means "infinite" for the Early voltages and knees.
+            "vaf" | "va" => m.vaf = (v != 0.0).then_some(v),
+            "ikf" | "ik" => m.ikf = (v != 0.0).then_some(v),
+            "ise" => m.ise = v,
+            "ne" => m.ne = v,
+            "br" => m.br = v,
+            "nr" => m.nr = v,
+            "var" | "vb" => m.var = (v != 0.0).then_some(v),
+            "ikr" => m.ikr = (v != 0.0).then_some(v),
+            "isc" => m.isc = v,
+            "nc" => m.nc = v,
+            "rb" => m.rb = v,
+            "rc" => m.rc = v,
+            "re" => m.re = v,
+            "cje" => m.cje = v,
+            "vje" | "pe" => m.vje = v,
+            "mje" | "me" => m.mje = v,
+            "cjc" => m.cjc = v,
+            "vjc" | "pc" => m.vjc = v,
+            "mjc" | "mc" => m.mjc = v,
+            "fc" => m.fc = v,
+            "tf" => m.tf = v,
+            "tr" => m.tr = v,
+            "xtb" => m.xtb = v,
+            "eg" => m.eg = v,
+            "xti" => m.xti = v,
+            // Defaults that change nothing are accepted.
+            "xcjc" if v == 1.0 => {}
+            "cjs" | "ccs" if v == 0.0 => {}
+            "irb" | "rbm" | "xtf" | "vtf" | "itf" | "ptf" | "xcjc" | "cjs" | "ccs" | "vjs"
+            | "mjs" | "kf" | "af" => {
+                return Err(perr(
+                    ln,
+                    format!("not yet supported: transistor parameter {k}"),
+                ));
+            }
+            other => {
+                return Err(perr(
+                    ln,
+                    format!("not yet supported: transistor parameter {other}"),
+                ));
+            }
+        }
+    }
+    m.validate().map_err(|e| perr(ln, e))?;
+    Ok(m)
+}
+
+fn diode_model(ln: usize, pairs: &[(&str, f64)]) -> Result<DiodeModel> {
+    let mut model = DiodeModel::default();
+    for &(k, v) in pairs {
+        match k {
             "is" => model.is = v,
             "n" => model.n = v,
             "xti" => model.xti = v,
@@ -546,7 +656,7 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, DiodeModel)> {
             }
         }
     }
-    Ok(((*name).to_owned(), model))
+    Ok(model)
 }
 
 fn parse_ac(ln: usize, t: &[String]) -> Result<AcSpec> {
@@ -654,6 +764,52 @@ mod tests {
             "t\nD1 a 0 dm\n.model dm D(CJO=nan)\n.end",
             "t\nD1 a 0 dm\n.model dm D(BV=0.1)\n.end",
             "t\nD1 a 0 dm\n.model dm D(BV=5 IBV=0)\n.end",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn transistor_cards_parse_round_trip_and_reject_what_is_missing() {
+        let n = parse(
+            "t\nV1 c 0 5\nV2 b 0 0.7\nQ1 c b 0 qn\nQ2 0 b c qp\n\
+             .model qn NPN(IS=2e-14 BF=150 VAF=75 IKF=0.1 ISE=5e-14 NE=1.5 BR=5 VAR=20 IKR=0.05\n\
+             + ISC=1e-13 NC=2 RB=10 RC=1 RE=0.5 CJE=20p VJE=0.7 MJE=0.35 CJC=8p VJC=0.6 MJC=0.4\n\
+             + FC=0.6 TF=0.4n TR=50n XTB=1.5 EG=1.12 XTI=3.5 XCJC=1 CJS=0)\n\
+             .model qp PNP(BF=80 VAF=0 IKF=0)\n.op\n.end",
+        )
+        .unwrap();
+        let q1 = n.circuit.element("q1").unwrap();
+        let ElementKind::Bjt { model, .. } = q1.kind else {
+            panic!("q1")
+        };
+        assert_eq!(
+            (model.polarity, model.vaf, model.ikr, model.cjc, model.xti),
+            (Polarity::Npn, Some(75.0), Some(0.05), 8e-12, 3.5)
+        );
+        let ElementKind::Bjt { model: qp, .. } = n.circuit.element("q2").unwrap().kind else {
+            panic!("q2")
+        };
+        // Zero Early voltage / knee current means infinite, as in SPICE.
+        assert_eq!(
+            (qp.polarity, qp.bf, qp.vaf, qp.ikf),
+            (Polarity::Pnp, 80.0, None, None)
+        );
+        let text = write("t", &n.circuit, &n.analyses);
+        assert!(text.contains("q1 c b 0 qm_q1"), "{text}");
+        let again = parse(&text).unwrap();
+        assert_eq!(again.circuit, n.circuit);
+        for bad in [
+            "t\nQ1 c b e\n.end",
+            "t\nQ1 c b e nomodel\n.end",
+            "t\nQ1 c b e s qn\n.model qn NPN()\n.end",
+            "t\nQ1 c b e qn 2\n.model qn NPN()\n.end",
+            "t\nQ1 c b e dm\n.model dm D()\n.end",
+            "t\nD1 a 0 qn\n.model qn NPN()\n.end",
+            "t\nQ1 c b e qn\n.model qn NPN(IRB=1m)\n.end",
+            "t\nQ1 c b e qn\n.model qn NPN(BF=0)\n.end",
+            "t\nQ1 c b e qn\n.model qn NPN(VAF=-5)\n.end",
+            "t\nQ1 c b e qn\n.model qn NJF()\n.end",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -786,6 +942,57 @@ mod tests {
     }
 }
 
+/// `NPN(IS=.. BF=.. ...)` with every parameter that differs from the
+/// default.
+fn bjt_model_card(m: &BjtModel) -> String {
+    use std::fmt::Write as _;
+    let d = BjtModel::DEFAULT;
+    let mut params = format!("IS={:e} BF={:e}", m.is, m.bf);
+    for (key, v, default) in [
+        ("NF", m.nf, d.nf),
+        ("ISE", m.ise, d.ise),
+        ("NE", m.ne, d.ne),
+        ("BR", m.br, d.br),
+        ("NR", m.nr, d.nr),
+        ("ISC", m.isc, d.isc),
+        ("NC", m.nc, d.nc),
+        ("RB", m.rb, d.rb),
+        ("RC", m.rc, d.rc),
+        ("RE", m.re, d.re),
+        ("CJE", m.cje, d.cje),
+        ("VJE", m.vje, d.vje),
+        ("MJE", m.mje, d.mje),
+        ("CJC", m.cjc, d.cjc),
+        ("VJC", m.vjc, d.vjc),
+        ("MJC", m.mjc, d.mjc),
+        ("FC", m.fc, d.fc),
+        ("TF", m.tf, d.tf),
+        ("TR", m.tr, d.tr),
+        ("XTB", m.xtb, d.xtb),
+        ("EG", m.eg, d.eg),
+        ("XTI", m.xti, d.xti),
+    ] {
+        if v != default {
+            let _ = write!(params, " {key}={v:e}");
+        }
+    }
+    for (key, v) in [
+        ("VAF", m.vaf),
+        ("IKF", m.ikf),
+        ("VAR", m.var),
+        ("IKR", m.ikr),
+    ] {
+        if let Some(v) = v {
+            let _ = write!(params, " {key}={v:e}");
+        }
+    }
+    let kind = match m.polarity {
+        Polarity::Npn => "NPN",
+        Polarity::Pnp => "PNP",
+    };
+    format!("{kind}({params})")
+}
+
 /// SPICE type letter for an element kind.
 fn type_letter(kind: &ElementKind) -> char {
     match kind {
@@ -795,6 +1002,7 @@ fn type_letter(kind: &ElementKind) -> char {
         ElementKind::VoltageSource { .. } => 'v',
         ElementKind::CurrentSource { .. } => 'i',
         ElementKind::Diode { .. } => 'd',
+        ElementKind::Bjt { .. } => 'q',
         ElementKind::Vcvs { .. } => 'e',
         ElementKind::Vccs { .. } => 'g',
         ElementKind::Cccs { .. } => 'f',
@@ -905,6 +1113,11 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
                 let _ = writeln!(models, ".model {m} D({params})");
                 m
             }
+            ElementKind::Bjt { model, .. } => {
+                let m = format!("qm_{}", e.name);
+                let _ = writeln!(models, ".model {m} {}", bjt_model_card(model));
+                m
+            }
             ElementKind::Vcvs { gain, ctrl } | ElementKind::Vccs { gm: gain, ctrl } => {
                 format!("{} {} {gain:e}", node(ctrl.0), node(ctrl.1))
             }
@@ -912,7 +1125,11 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
                 format!("{} {gain:e}", ctrl_name(ctrl))
             }
         };
-        let _ = writeln!(out, "{name} {p} {n} {body}");
+        let terminals = match &e.kind {
+            ElementKind::Bjt { base, .. } => format!("{p} {} {n}", node(*base)),
+            _ => format!("{p} {n}"),
+        };
+        let _ = writeln!(out, "{name} {terminals} {body}");
     }
     out.push_str(&models);
     if circuit.temperature() != DEFAULT_TEMP_C {

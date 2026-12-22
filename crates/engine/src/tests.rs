@@ -691,6 +691,7 @@ fn examples_match_ngspice_goldens() {
         ("diode_thermometer", Some("diode_temp_sweep"), "sweep"),
         ("diode_recovery", Some("diode_recovery"), "time"),
         ("zener_regulator", Some("zener_regulator"), "sweep"),
+        ("ce_amplifier", Some("bjt_ce_amplifier"), "time"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
     ] {
         let mut s = Session::new();
@@ -778,6 +779,107 @@ fn examples_match_ngspice_goldens() {
                 );
             }
             assert!(id.last().unwrap() > &0.03, "forward current at 5 V");
+        }
+    }
+}
+
+/// The numbers quoted in Exercise 11 of `docs/tr/BASLANGIC.md`.
+#[test]
+fn ce_amplifier_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "ce_amplifier" }),
+        )
+        .unwrap();
+    assert_eq!(out["suggested_analysis"]["view"], "voltages");
+    assert_eq!(s.doc.schematic.components["Q1"].kind.as_str(), "npn");
+    // Bias point: v(b) 2.05 V, v(e) 1.38 V, v(c) 5.53 V, IC 1.38 mA,
+    // IB 7.0 µA (beta ≈ 197).
+    let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    let v = |n: &str| op["node_voltages"][n].as_f64().unwrap();
+    let i = |n: &str| op["branch_currents"][n].as_f64().unwrap();
+    for (n, want) in [("b", 2.05), ("e", 1.38), ("c", 5.53)] {
+        assert!((v(n) - want).abs() < 5e-3, "v({n}) = {}", v(n));
+    }
+    assert!((i("ic(q1)") - 1.38e-3).abs() < 5e-6, "{}", i("ic(q1)"));
+    assert!((i("ib(q1)") - 7.0e-6).abs() < 0.05e-6, "{}", i("ib(q1)"));
+    assert!((196.0..198.0).contains(&(i("ic(q1)") / i("ib(q1)"))));
+    // Terminal currents balance: ie = -(ic + ib).
+    assert!((i("ie(q1)") + i("ic(q1)") + i("ib(q1)")).abs() < 1e-12);
+
+    // Transient: 0.4 V peak-to-peak in, 1.83 V out, gain about 4.6.
+    let swing = |s: &mut Session| {
+        let res = reg
+            .call(s, "sim.run_tran", &json!({ "tstop": 0.003, "tstep": 1e-5 }))
+            .unwrap();
+        let t = floats(&res["time"]);
+        let c = floats(&res["signals"]["v(c)"]);
+        let after: Vec<f64> = t
+            .iter()
+            .zip(&c)
+            .filter(|(t, _)| **t >= 1e-3)
+            .map(|(_, v)| *v)
+            .collect();
+        let max = after.iter().copied().fold(f64::MIN, f64::max);
+        let min = after.iter().copied().fold(f64::MAX, f64::min);
+        (min, max)
+    };
+    let (min, max) = swing(&mut s);
+    assert!(((max - min) - 1.83).abs() < 0.01, "{min} .. {max}");
+    assert!(((max - min) / 0.4 - 4.58).abs() < 0.03);
+
+    // Question 2: 1 V in; the upper half still follows the gain (+4.6 V)
+    // but the lower half is clipped near 2.2 V (saturation).
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "V1", "source": {
+            "type": "sine", "offset": 0.0, "amplitude": 1.0, "freq": 1e3,
+            "delay": 0.0, "damping": 0.0
+        } }),
+    )
+    .unwrap();
+    let (min, max) = swing(&mut s);
+    assert!((max - 5.53 - 4.6).abs() < 0.1, "{max}");
+    assert!((min - 2.2).abs() < 0.05, "{min}");
+
+    // Question 3: halving BF moves v(c) only from 5.53 V to 5.79 V.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "Q1", "params": { "bf": 100 } }),
+    )
+    .unwrap();
+    let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    let vc = op["node_voltages"]["c"].as_f64().unwrap();
+    assert!((vc - 5.79).abs() < 5e-3, "{vc}");
+}
+
+/// Every parameter a part kind accepts is in the command schemas, so MCP
+/// agents and scripts can set it.
+#[test]
+fn every_part_parameter_is_in_the_command_schemas() {
+    let reg = Registry::builtin();
+    let add = &reg.get("schematic.add_component").unwrap().input_schema;
+    let set = &reg.get("schematic.set_value").unwrap().input_schema;
+    for kind in cc_doc::ComponentKind::ALL {
+        for name in kind.param_names() {
+            assert!(
+                add["properties"]["params"]["properties"]
+                    .get(*name)
+                    .is_some(),
+                "add_component lacks {name}"
+            );
+            assert!(
+                set["properties"]["params"]["properties"]
+                    .get(*name)
+                    .is_some(),
+                "set_value lacks {name}"
+            );
         }
     }
 }

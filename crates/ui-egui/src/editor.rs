@@ -91,7 +91,7 @@ pub fn component_bounds(c: &Component) -> Rect {
     if let Some(s) = symbol::builtin(c.kind.as_str()) {
         for shape in &s.shapes {
             match shape {
-                SymShape::Polyline(pts) => {
+                SymShape::Polyline(pts) | SymShape::Fill(pts) => {
                     for q in pts {
                         r.extend_with(at(q.x, q.y));
                     }

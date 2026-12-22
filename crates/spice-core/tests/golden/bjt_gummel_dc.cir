@@ -1,0 +1,14 @@
+NPN Gummel plot: Vbe sweep at Vce = 5 V (leakage at low current, high injection at high current)
+* golden-tol: 1e-6
+* golden-itol: 1e-15
+* golden-irel: 2e-5
+* (currents follow exp(V/Vt): k/q differ from ngspice's in the 7th digit, a
+*  few 1e-6 relative after the exponential)
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-currents: q1
+VCE c 0 DC 5
+VBE b 0 DC 0
+Q1 c b 0 qg
+.model qg NPN(IS=1e-14 BF=150 VAF=75 IKF=0.1 ISE=5e-14 NE=1.5 BR=5 VAR=20 IKR=0.05 ISC=1e-13 NC=2 RB=10 RC=1 RE=0.5)
+.dc VBE 0.3 0.95 0.01
+.end

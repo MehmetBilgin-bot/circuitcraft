@@ -513,6 +513,78 @@ sim.run_op {}
 SPICE dosyalarındaki `.model dz D(IS=1e-14 BV=5.1 IBV=1m)` satırı okunur;
 BV'si olan diyotlar şemaya zener sembolüyle aktarılır.
 
+### Alıştırma 11: Ortak emetörlü transistör yükselteç
+
+Bipolar transistörde (BJT) küçük bir **baz akımı**, ondan yaklaşık
+**β (beta)** kat büyük bir **kolektör akımını** kontrol eder. Ortak
+emetörlü (OE) bağlantı en çok kullanılan yükselteç devresidir: giriş baza,
+çıkış kolektörden alınır.
+
+**Dosya → Örnekler → Ortak emetörlü yükselteç** devresini açın. NPN
+transistör **Q1**, **R1 = 47 kΩ** ve **R2 = 10 kΩ** gerilim bölücüsüyle
+kutuplanır; kolektörde **RC = 4,7 kΩ**, emetörde **RE = 1 kΩ** vardır ve
+devre **V2 = 12 V** ile beslenir. **V1** (0,2 V tepe, 1 kHz sinüs) baza
+**C1 = 10 µF** kuplaj kondansatörü üzerinden bağlanır. NPN ve PNP
+transistörler parça kütüphanesinde **Yarı iletkenler** altındadır.
+Pinleri **C** (kolektör), **B** (baz) ve **E** (emetör) diye adlandırılır;
+emetördeki ok NPN'de dışarı, PNP'de içeri bakar.
+
+![Ortak emetörlü yükselteç](../screenshots/desktop-tr-bjt.png)
+
+Transistör seçiliyken Özellikler panelinde en çok kullanılan model
+parametreleri (IS, BF, VAF, …) görünür; **Tüm model parametrelerini
+göster** kutusu Gummel-Poon modelinin 28 parametresinin hepsini açar.
+VAF, VAR, IKF ve IKR için 0 "sonsuz" demektir (SPICE'taki gibi).
+
+Örnek açılınca 3 ms'lik geçici durum analizi çalışır:
+
+![Yükselteç osiloskopu](../screenshots/desktop-tr-bjt-scope.png)
+
+**Beklenen sonuç (çalışma noktası, Ⓥ):**
+
+| Büyüklük | Simülasyon | Elle yaklaşık hesap |
+|---|---|---|
+| v(b) | 2,05 V | 12 · 10k / 57k ≈ 2,1 V |
+| v(e) | 1,38 V | v(b) − 0,65 V ≈ 1,45 V |
+| ic(q1) | 1,38 mA | v(e) / RE ≈ 1,45 mA |
+| ib(q1) | 7,0 µA | ic / β |
+| v(c) | 5,53 V | 12 − 4,7k · ic ≈ 5,2 V |
+
+Elle hesap bölücüden akan baz akımını ve 0,66 V'luk gerçek V<sub>BE</sub>'yi
+ihmal ettiği için biraz farklıdır. Simülasyonda β = ic / ib ≈ 197'dir
+(modeldeki BF = 200; kaçak akım ve Early etkisi küçük bir fark yaratır).
+
+Osiloskopta girişin 0,4 V tepeden tepeye salınımı kolektörde **1,83 V**
+olur ve **ters döner**: kazanç yaklaşık **−4,6**. Emetör direnci olan bir
+OE katında kazanç yaklaşık **−RC / RE = −4,7**'dir; aradaki fark
+transistörün kendi iç emetör direncinden (r<sub>e</sub> ≈ 26 mV / I<sub>E</sub>
+≈ 19 Ω) gelir. Akımlar görünümünde **ic(q1)**, **ib(q1)** ve **ie(q1)**
+uç akımları vardır (uca giren akım pozitif; ie = −(ic + ib)).
+
+**Sorular:**
+
+1. Tablodaki elle hesabı siz de yapın. v(c) için hangi varsayım en büyük
+   farkı yaratıyor?
+2. V1'in genliğini `1` V yapın ve geçici durumu yeniden çalıştırın. Çıkışın
+   üst yarısı hâlâ yaklaşık 4,6 V salınırken alt yarısı neden 2,2 V
+   civarında kırpılıyor? İpucu: v(c) ile v(e)'yi aynı anda izleyin;
+   transistör **doyuma** girer.
+3. Q1'in **BF** değerini `100` yapın (β yarıya iner) ve Ⓥ ile çalıştırın.
+   v(c) yalnızca 5,53 V'tan 5,79 V'a çıkar. Emetör direnci kutuplamayı
+   β'dan neden bu kadar bağımsız kılıyor?
+
+Konsoldan aynı işler:
+
+```
+document.load_example {"name": "ce_amplifier"}
+schematic.set_value {"ref": "Q1", "params": {"bf": 100}}
+sim.run_op {}
+```
+
+SPICE dosyalarındaki `Q1 c b e qn` kartı ve
+`.model qn NPN(IS=1e-14 BF=200 VAF=100)` satırı okunur; transistörler
+şemaya NPN / PNP sembolüyle aktarılır.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -656,8 +728,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
-  ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok. Transistörler
-  (BJT, MOSFET) henüz yok.
+  ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.
+* Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
+  (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
+  ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok. MOSFET
+  henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
@@ -687,5 +762,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Ters toparlanma | reverse recovery |
 | Zener diyot | zener (`kind`: `zener`) |
 | Kırılma gerilimi / akımı | breakdown voltage / current (`bv`, `ibv`) |
+| Bipolar transistör (NPN / PNP) | bipolar transistor (`kind`: `npn`, `pnp`) |
+| Kolektör / baz / emetör | collector / base / emitter (pinler `C`, `B`, `E`) |
+| Akım kazancı (β) | forward beta (`bf`) |
+| Early gerilimi | Early voltage (`vaf`) |
+| Doyum (transistörde) | saturation |
+| Uç akımları (transistör) | `ic(q1)`, `ib(q1)`, `ie(q1)`: uca giren akım |
 | Akım (cihaz üzerinden) | `i(r1)`, `i(d1)`: 1. uçtan 2. uca (diyotta anottan katoda) |
 | AC analizi | AC analysis (`sim.run_ac`) |

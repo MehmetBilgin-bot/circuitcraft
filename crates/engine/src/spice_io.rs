@@ -8,11 +8,13 @@
 //! joins every pin of a node to its first pin; layout is for editing only,
 //! connectivity is exact.
 
-use crate::convert::to_circuit;
+use crate::convert::{bjt_model, bjt_param, to_circuit};
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use cc_spice_core::netlist::{self, Directive};
-use cc_spice_core::{AcSweep, Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Waveform};
+use cc_spice_core::{
+    AcSweep, Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Polarity, Waveform,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -180,6 +182,10 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
                 (ComponentKind::Zener, None, None)
             }
             ElementKind::Diode { .. } => (ComponentKind::Diode, None, None),
+            ElementKind::Bjt { model, .. } => match model.polarity {
+                Polarity::Npn => (ComponentKind::Npn, None, None),
+                Polarity::Pnp => (ComponentKind::Pnp, None, None),
+            },
             ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(number(*gain)), None),
             ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(number(*gm)), None),
             ElementKind::Cccs { .. } | ElementKind::Ccvs { .. } => {
@@ -221,6 +227,16 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
                 }
                 sch.set_param(&r, "bv", model.bv)?;
             }
+            ElementKind::Bjt { model, .. } => {
+                // Only what differs from the part's own defaults.
+                let part = bjt_model(kind);
+                for key in kind.param_names() {
+                    let v = bjt_param(*model, key);
+                    if v != bjt_param(part, key) {
+                        sch.set_param(&r, key, v)?;
+                    }
+                }
+            }
             ElementKind::Resistor { .. } => {
                 if let Some(tc) = e.tc {
                     sch.set_param(&r, "tc1", Some(tc.tc1))?;
@@ -243,7 +259,10 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
             }
             _ => {}
         }
-        let mut terminals = vec![("1", e.nodes.0), ("2", e.nodes.1)];
+        let mut terminals = match e.kind {
+            ElementKind::Bjt { base, .. } => vec![("C", e.nodes.0), ("B", base), ("E", e.nodes.1)],
+            _ => vec![("1", e.nodes.0), ("2", e.nodes.1)],
+        };
         if let Some((cp, cn)) = e.kind.ctrl_nodes() {
             terminals.push(("3", cp));
             terminals.push(("4", cn));

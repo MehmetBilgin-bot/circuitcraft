@@ -31,7 +31,7 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 15] = [
+pub const PARTS: [Part; 17] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -108,6 +108,20 @@ pub const PARTS: [Part; 15] = [
         kind: "zener",
         icon: Icon::Zener,
         keywords: "d z zener diode regulator reference breakdown 5.1v",
+    },
+    Part {
+        id: "npn",
+        category: "semiconductors",
+        kind: "npn",
+        icon: Icon::Npn,
+        keywords: "q npn bjt bipolar transistor amplifier switch",
+    },
+    Part {
+        id: "pnp",
+        category: "semiconductors",
+        kind: "pnp",
+        icon: Icon::Pnp,
+        keywords: "q pnp bjt bipolar transistor amplifier switch",
     },
     Part {
         id: "opamp",

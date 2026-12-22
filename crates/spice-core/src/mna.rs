@@ -73,11 +73,15 @@ pub fn idx(n: NodeId) -> Option<usize> {
     n.0.checked_sub(1)
 }
 
-/// Per-element reactive state carried between time steps.
+/// Per-element reactive state carried between time steps: a voltage and
+/// the current it drives (capacitors, junctions, inductors). A transistor
+/// uses both pairs: base-emitter (`v`, `i`) and base-collector (`v2`, `i2`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReactiveState {
     pub v: f64,
     pub i: f64,
+    pub v2: f64,
+    pub i2: f64,
 }
 
 pub enum Mode<'a> {
@@ -254,7 +258,7 @@ pub fn limit_junction(vnew: f64, vold: f64, model: &DiodeModel, vt: f64) -> (f64
 
 /// The SPICE2 step limit for one exponential `exp(v / nvt)` with critical
 /// voltage `vc`.
-fn limit_exponential(vnew: f64, vold: f64, nvt: f64, vc: f64) -> (f64, bool) {
+pub fn limit_exponential(vnew: f64, vold: f64, nvt: f64, vc: f64) -> (f64, bool) {
     if vnew > vc && (vnew - vold).abs() > 2.0 * nvt {
         let v = if vold > 0.0 {
             let arg = 1.0 + (vnew - vold) / nvt;
@@ -272,7 +276,7 @@ fn limit_exponential(vnew: f64, vold: f64, nvt: f64, vc: f64) -> (f64, bool) {
 /// linearly: far beyond any real device, so only wild Newton iterates reach
 /// it. Expressed as a current rather than a fixed exponent because a cold
 /// junction's tiny `IS` needs a larger exponent for ordinary currents.
-const LINEAR_ABOVE_A: f64 = 1e20;
+pub const LINEAR_ABOVE_A: f64 = 1e20;
 
 /// Diode current and small-signal conductance at junction voltage `vd`.
 /// The exponential is continued linearly where the current would exceed
@@ -296,7 +300,7 @@ pub fn diode_iv(vd: f64, model: &DiodeModel, vt: f64) -> (f64, f64) {
 }
 
 /// `exp(arg)` and its derivative, continued linearly above `max_arg`.
-fn exp_linear_above(arg: f64, max_arg: f64) -> (f64, f64) {
+pub fn exp_linear_above(arg: f64, max_arg: f64) -> (f64, f64) {
     if arg > max_arg {
         let em = max_arg.exp();
         (em * (1.0 + arg - max_arg), em)
@@ -321,29 +325,55 @@ pub fn breakdown_knee(model: &DiodeModel, vt: f64) -> Option<f64> {
 /// 1975; P. Antognetti, G. Massobrio, "Semiconductor Device Modeling with
 /// SPICE", ch. 1). Continuous with a continuous derivative at `FC·VJ`.
 pub fn diode_charge(vd: f64, model: &DiodeModel, vt: f64) -> (f64, f64) {
-    let (cjo, vj, m, fc) = (model.cjo, model.vj, model.m, model.fc);
-    let (mut q, mut cap) = (0.0, 0.0);
-    if cjo > 0.0 {
-        let fcv = fc * vj;
-        if vd < fcv {
-            let arg = 1.0 - vd / vj;
-            let s = arg.powf(-m);
-            q = cjo * vj * (1.0 - arg * s) / (1.0 - m);
-            cap = cjo * s;
-        } else {
-            let f1 = vj * (1.0 - (1.0 - fc).powf(1.0 - m)) / (1.0 - m);
-            let f2 = (1.0 - fc).powf(1.0 + m);
-            let f3 = 1.0 - fc * (1.0 + m);
-            q = cjo * (f1 + (f3 * (vd - fcv) + m / (2.0 * vj) * (vd * vd - fcv * fcv)) / f2);
-            cap = cjo * (f3 + m * vd / vj) / f2;
-        }
-    }
+    let (mut q, mut cap) = depletion_charge(vd, model.cjo, model.vj, model.m, model.fc);
     if model.tt > 0.0 {
         let (id, gd) = diode_iv(vd, model, vt);
         q += model.tt * id;
         cap += model.tt * gd;
     }
     (q, cap)
+}
+
+/// Depletion charge (C) and capacitance (F) of a junction with zero-bias
+/// capacitance `cj`, potential `vj` and grading `m` at voltage `v`, with the
+/// SPICE2 linear-capacitance extension above `fc·vj`.
+pub fn depletion_charge(v: f64, cj: f64, vj: f64, m: f64, fc: f64) -> (f64, f64) {
+    if cj <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let fcv = fc * vj;
+    if v < fcv {
+        let arg = 1.0 - v / vj;
+        let s = arg.powf(-m);
+        (cj * vj * (1.0 - arg * s) / (1.0 - m), cj * s)
+    } else {
+        let f1 = vj * (1.0 - (1.0 - fc).powf(1.0 - m)) / (1.0 - m);
+        let f2 = (1.0 - fc).powf(1.0 + m);
+        let f3 = 1.0 - fc * (1.0 + m);
+        (
+            cj * (f1 + (f3 * (v - fcv) + m / (2.0 * vj) * (v * v - fcv * fcv)) / f2),
+            cj * (f3 + m * v / vj) / f2,
+        )
+    }
+}
+
+/// Integration-rule factor `k` of a charge companion: the charging current
+/// is `k·(q − q_prev) − i_prev·[trapezoidal]` and its conductance `k·C`.
+pub fn charge_factor(h: f64, method: IntegrationMethod) -> f64 {
+    match method {
+        IntegrationMethod::BackwardEuler => 1.0 / h,
+        IntegrationMethod::Trapezoidal => 2.0 / h,
+    }
+}
+
+/// Charging current for charge `q` after a step from `q0` whose previous
+/// charging current was `i0`.
+pub fn charge_current(q: f64, q0: f64, i0: f64, h: f64, method: IntegrationMethod) -> f64 {
+    let k = charge_factor(h, method);
+    match method {
+        IntegrationMethod::BackwardEuler => k * (q - q0),
+        IntegrationMethod::Trapezoidal => k * (q - q0) - i0,
+    }
 }
 
 /// Charging current and its conductance at `vd` for one integration step
@@ -359,10 +389,122 @@ pub fn charge_companion(
 ) -> (f64, f64) {
     let (q, cap) = diode_charge(vd, model, vt);
     let (q0, _) = diode_charge(s.v, model, vt);
-    match method {
-        IntegrationMethod::BackwardEuler => ((q - q0) / h, cap / h),
-        IntegrationMethod::Trapezoidal => (2.0 * (q - q0) / h - s.i, 2.0 * cap / h),
+    (
+        charge_current(q, q0, s.i, h, method),
+        charge_factor(h, method) * cap,
+    )
+}
+
+/// A transistor linearised at one iterate (NPN convention): collector and
+/// base currents and `g = [∂ic/∂vbe, ∂ic/∂vbc, ∂ib/∂vbe, ∂ib/∂vbc]`.
+pub struct BjtLinear {
+    pub ic: f64,
+    pub ib: f64,
+    pub g: [f64; 4],
+}
+
+fn bjt_linear(model: &crate::bjt::BjtModel, vt: f64, vbe: f64, vbc: f64) -> BjtLinear {
+    let d = crate::bjt::dc(vbe, vbc, model, vt);
+    BjtLinear {
+        ic: d.ic,
+        ib: d.ib,
+        g: [d.gc_be, d.gc_bc, d.gb_be, d.gb_bc],
     }
+}
+
+/// Base-emitter and base-collector charging currents for one step of size
+/// `h` from state `s`.
+pub fn bjt_charge_currents(
+    model: &crate::bjt::BjtModel,
+    vt: f64,
+    (vbe, vbc): (f64, f64),
+    h: f64,
+    method: IntegrationMethod,
+    s: ReactiveState,
+) -> (f64, f64) {
+    let q = crate::bjt::charges(vbe, vbc, model, &crate::bjt::dc(vbe, vbc, model, vt));
+    let q0 = crate::bjt::charges(s.v, s.v2, model, &crate::bjt::dc(s.v, s.v2, model, vt));
+    (
+        charge_current(q.qbe, q0.qbe, s.i, h, method),
+        charge_current(q.qbc, q0.qbc, s.i2, h, method),
+    )
+}
+
+/// Adds the charge companions of a transient step to `l`.
+fn add_bjt_charge(
+    l: &mut BjtLinear,
+    model: &crate::bjt::BjtModel,
+    vt: f64,
+    (vbe, vbc): (f64, f64),
+    h: f64,
+    method: IntegrationMethod,
+    s: ReactiveState,
+) {
+    let d = crate::bjt::dc(vbe, vbc, model, vt);
+    let q = crate::bjt::charges(vbe, vbc, model, &d);
+    let (ibe, ibc) = bjt_charge_currents(model, vt, (vbe, vbc), h, method, s);
+    let k = charge_factor(h, method);
+    l.ib += ibe + ibc;
+    l.ic -= ibc;
+    l.g[1] -= k * q.cbc_bc;
+    l.g[2] += k * q.cbe_be;
+    l.g[3] += k * (q.cbe_bc + q.cbc_bc);
+}
+
+/// Stamps the transistor conductances `g` (see [`BjtLinear`]) between the
+/// collector, base and emitter unknowns. With `vbe = p·(vb − ve)` and
+/// `vbc = p·(vb − vc)` and currents `p·i`, the polarity cancels here.
+fn stamp_bjt<T: Scalar + From<f64>>(
+    m: &mut SparseBuilder<T>,
+    (c, b, e): (Option<usize>, Option<usize>, Option<usize>),
+    g: &[T; 4],
+) -> Result<()> {
+    let [gc_be, gc_bc, gb_be, gb_bc] = *g;
+    let zero = T::ZERO;
+    let sum = |terms: &[T]| {
+        let mut z = T::ZERO;
+        for t in terms {
+            z.add_assign(*t);
+        }
+        z
+    };
+    let rows = [
+        // Collector current: gc_be·(vb − ve) + gc_bc·(vb − vc).
+        (
+            c,
+            [
+                (b, sum(&[gc_be, gc_bc])),
+                (e, zero - gc_be),
+                (c, zero - gc_bc),
+            ],
+        ),
+        (
+            b,
+            [
+                (b, sum(&[gb_be, gb_bc])),
+                (e, zero - gb_be),
+                (c, zero - gb_bc),
+            ],
+        ),
+        // Emitter current: minus the sum of the other two.
+        (
+            e,
+            [
+                (b, zero - sum(&[gc_be, gc_bc, gb_be, gb_bc])),
+                (e, sum(&[gc_be, gb_be])),
+                (c, sum(&[gc_bc, gb_bc])),
+            ],
+        ),
+    ];
+    for (row, cols) in rows {
+        let Some(r) = row else { continue };
+        for (col, v) in cols {
+            if let Some(k) = col {
+                m.add(r, k, v)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn node_voltage(x: &[f64], n: NodeId) -> f64 {
@@ -370,14 +512,14 @@ pub fn node_voltage(x: &[f64], n: NodeId) -> f64 {
 }
 
 /// Assembles the real system for `mode`, linearising nonlinear devices around
-/// `guess`. `junction` holds the last (limited) junction voltage per element
+/// `guess`. `junction` holds the last (limited) junction voltages per element
 /// and is updated in place.
 pub fn assemble(
     c: &Circuit,
     layout: &Layout,
     mode: &Mode<'_>,
     guess: &[f64],
-    junction: &mut [f64],
+    junction: &mut [[f64; 2]],
 ) -> Result<System> {
     let mut m = SparseBuilder::new(layout.size);
     let mut rhs = vec![0.0; layout.size];
@@ -455,11 +597,11 @@ pub fn assemble(
             }
             ElementKind::Diode { model } => {
                 let proposed = node_voltage(guess, e.nodes.0) - node_voltage(guess, e.nodes.1);
-                let old = junction.get(ei).copied().unwrap_or(0.0);
+                let old = junction.get(ei).map_or(0.0, |j| j[0]);
                 let (vd, lim) = limit_junction(proposed, old, model, vt);
                 limited |= lim;
                 if let Some(slot) = junction.get_mut(ei) {
-                    *slot = vd;
+                    *slot = [vd, 0.0];
                 }
                 let (mut id, mut gd) = diode_iv(vd, model, vt);
                 if let Mode::Tran {
@@ -476,6 +618,37 @@ pub fn assemble(
                 stamp_g(&mut m, a, b, gd)?;
                 add_rhs(&mut rhs, a, -ieq);
                 add_rhs(&mut rhs, b, ieq);
+            }
+            ElementKind::Bjt { model, base } => {
+                let p = model.polarity.sign();
+                let vb = node_voltage(guess, *base);
+                let proposed = (
+                    p * (vb - node_voltage(guess, e.nodes.1)),
+                    p * (vb - node_voltage(guess, e.nodes.0)),
+                );
+                let old = junction.get(ei).map_or((0.0, 0.0), |j| (j[0], j[1]));
+                let ((vbe, vbc), lim) = crate::bjt::limit(proposed, old, model, vt);
+                limited |= lim;
+                if let Some(slot) = junction.get_mut(ei) {
+                    *slot = [vbe, vbc];
+                }
+                let mut l = bjt_linear(model, vt, vbe, vbc);
+                if let Mode::Tran {
+                    h, method, state, ..
+                } = mode
+                    && model.has_charge()
+                {
+                    let s = state.get(ei).copied().unwrap_or_default();
+                    add_bjt_charge(&mut l, model, vt, (vbe, vbc), *h, *method, s);
+                }
+                let nodes = (a, idx(*base), b);
+                stamp_bjt(&mut m, nodes, &l.g)?;
+                // Constant parts of the linearised terminal currents.
+                let ic0 = p * (l.ic - l.g[0] * vbe - l.g[1] * vbc);
+                let ib0 = p * (l.ib - l.g[2] * vbe - l.g[3] * vbc);
+                add_rhs(&mut rhs, a, -ic0);
+                add_rhs(&mut rhs, idx(*base), -ib0);
+                add_rhs(&mut rhs, b, ic0 + ib0);
             }
             kind => {
                 stamp_controlled(&mut m, layout, ei, kind, (a, b))?;
@@ -505,7 +678,7 @@ pub fn assemble_ac(
     c: &Circuit,
     layout: &Layout,
     omega: f64,
-    junction: &[f64],
+    junction: &[[f64; 2]],
 ) -> Result<(SparseBuilder<Complex>, Vec<Complex>)> {
     let mut m = SparseBuilder::<Complex>::new(layout.size);
     let mut rhs = vec![Complex::ZERO; layout.size];
@@ -538,11 +711,27 @@ pub fn assemble_ac(
                 add_rhs(&mut rhs, b, excitation);
             }
             ElementKind::Diode { model } => {
-                let vd = junction.get(ei).copied().unwrap_or(0.0);
+                let vd = junction.get(ei).map_or(0.0, |j| j[0]);
                 let vt = c.thermal_voltage();
                 let (_, gd) = diode_iv(vd, model, vt);
                 let (_, cap) = diode_charge(vd, model, vt);
                 stamp_g(&mut m, a, b, Complex::new(gd, omega * cap))?;
+            }
+            ElementKind::Bjt { model, base } => {
+                let (vbe, vbc) = junction.get(ei).map_or((0.0, 0.0), |j| (j[0], j[1]));
+                let vt = c.thermal_voltage();
+                let d = crate::bjt::dc(vbe, vbc, model, vt);
+                let q = crate::bjt::charges(vbe, vbc, model, &d);
+                let jw = |cap: f64| Complex::new(0.0, omega * cap);
+                // Charging currents: qbe and qbc into the base, qbe out of
+                // the emitter, qbc out of the collector.
+                let g = [
+                    Complex::from(d.gc_be),
+                    Complex::from(d.gc_bc) - jw(q.cbc_bc),
+                    Complex::from(d.gb_be) + jw(q.cbe_be),
+                    Complex::from(d.gb_bc) + jw(q.cbe_bc + q.cbc_bc),
+                ];
+                stamp_bjt(&mut m, (a, idx(*base), b), &g)?;
             }
             kind => {
                 stamp_controlled(&mut m, layout, ei, kind, (a, b))?;

@@ -1,0 +1,14 @@
+NPN output characteristic: Vce sweep at a fixed 20 uA base current (Gummel-Poon with Early, knee, leakage, RB/RC/RE)
+* golden-tol: 1e-6
+* golden-itol: 1e-15
+* golden-irel: 2e-5
+* (currents follow exp(V/Vt): k/q differ from ngspice's in the 7th digit, a
+*  few 1e-6 relative after the exponential)
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-currents: q1
+VCE c 0 DC 0
+I1 0 b DC 20u
+Q1 c b 0 qg
+.model qg NPN(IS=1e-14 BF=150 VAF=75 IKF=0.1 ISE=5e-14 NE=1.5 BR=5 VAR=20 IKR=0.05 ISC=1e-13 NC=2 RB=10 RC=1 RE=0.5)
+.dc VCE 0 10 0.1
+.end

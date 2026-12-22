@@ -171,6 +171,42 @@ impl Canvas {
         }
     }
 
+    /// Fills a convex polygon (pixel centres inside every edge, either
+    /// winding).
+    fn fill(&mut self, pts: &[(f64, f64)], c: Rgba) {
+        if pts.len() < 3 || !pts.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+            return;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for &(x, y) in pts {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        let clamp = |v: f64, hi: i64| (v.floor() as i64).clamp(0, hi);
+        let (x0, x1) = (clamp(x0, self.w - 1), clamp(x1, self.w - 1));
+        let (y0, y1) = (clamp(y0, self.h - 1), clamp(y1, self.h - 1));
+        let edges: Vec<((f64, f64), (f64, f64))> = pts
+            .iter()
+            .zip(pts.iter().cycle().skip(1))
+            .map(|(a, b)| (*a, *b))
+            .collect();
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                let sides = edges
+                    .iter()
+                    .map(|((ax, ay), (bx, by))| (bx - ax) * (py - ay) - (by - ay) * (px - ax));
+                let (mut pos, mut neg) = (false, false);
+                for s in sides {
+                    pos |= s > 0.0;
+                    neg |= s < 0.0;
+                }
+                if !(pos && neg) {
+                    self.set(x, y, c);
+                }
+            }
+        }
+    }
+
     fn circle(&mut self, cx: f64, cy: f64, r: f64, c: Rgba) {
         let n = (r * 8.0).clamp(12.0, 512.0) as usize;
         let pt = |k: usize| {
@@ -334,6 +370,16 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
                     let (px, py) = place(center.x, center.y);
                     let (cx, cy) = to(px, py);
                     cv.circle(cx, cy, f64::from(*radius) * scale, INK);
+                }
+                SymShape::Fill(pts) => {
+                    let pts: Vec<(f64, f64)> = pts
+                        .iter()
+                        .map(|q| {
+                            let (px, py) = place(q.x, q.y);
+                            to(px, py)
+                        })
+                        .collect();
+                    cv.fill(&pts, INK);
                 }
             }
         }

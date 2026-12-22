@@ -374,3 +374,42 @@ are reversible; anything that changes the product's goal goes to the owner.
   suggested analysis so the UI opens the telling plot.
 * Reversal / next: `TCV`, low-level breakdown (`IBVL`/`NBVL`), separate
   `NBV` if vendor models need them (currently "not yet supported").
+
+## D25. Bipolar transistor: Gummel-Poon level 1 (round 19)
+* `BjtModel` implements the SPICE2/3 Gummel-Poon equations from the
+  published papers and textbooks (cited in `bjt.rs`): transport current
+  `(If − Ir)/qb` with Early voltages `VAF`/`VAR` and high-injection knees
+  `IKF`/`IKR`, B-E/B-C leakage `ISE/NE`, `ISC/NC`, depletion charges
+  (`CJE/VJE/MJE`, `CJC/VJC/MJC`, `FC`) and transit-time charges
+  `TF·If/qb`, `TR·Ir`; temperature laws for `IS` (`XTI`, `EG`), the betas
+  (`XTB`), the leakage currents and the junction potentials/capacitances.
+  A PNP is the NPN evaluated with all voltages and currents negated.
+  The q1 (Early) denominator is floored at 1e-3 so hostile biases never
+  divide by zero.
+* `RB`/`RC`/`RE` are hidden internal nodes `q1:b`, `q1:c`, `q1:e` (same
+  mechanism as the diode `RS`, now a shared `split_off` helper). Not yet:
+  `IRB`/`RBM` (current-dependent base resistance), `XTF`/`VTF`/`ITF`/`PTF`,
+  substrate (`CJS`), area factor, `XCJC` ≠ 1 — each "not yet supported".
+* SPICE convention kept: 0 for `VAF`/`VAR`/`IKF`/`IKR` means infinite, in
+  netlists and in the document.
+* Newton: both junctions are limited with the diode's logarithmic damping.
+  LTE control covers both junction charges.
+* Results: terminal currents `ic(q1)`, `ib(q1)`, `ie(q1)` (positive into
+  the terminal, including charge currents in transients), in `.op`, `.dc`
+  and `.tran`. Goldens: `* golden-currents: q1` asks ngspice for
+  `@q1[ic]`/`@q1[ib]`; `* golden-irel:` adds a relative current allowance
+  because ngspice's rounded k/q constants shift exponential currents by
+  ~1e-6 relative.
+* Parts `npn`/`pnp` (designator `Q`): pins named `C`, `B`, `E` instead of
+  numbers, because transistor pin numbering depends on the package
+  (TO-92 EBC vs CBE) and belongs to the footprint, not the symbol. Default
+  models are generic small-signal teaching values (not a vendor part).
+  SPICE import stores only the parameters that differ from the part
+  default. The inspector shows nine common parameters and the rest behind
+  "Show all model parameters".
+* `SymShape::Fill` (solid convex polygon) added for the emitter arrow; the
+  headless capture rasterises it too.
+* Bug fixed on the way: a DC sweep whose `(stop−start)/step` rounds just
+  below an integer dropped its stop point.
+* Reversal / next: MOSFET level 1/3 (next round), then `.subckt` so vendor
+  transistor models can be used as-is.
