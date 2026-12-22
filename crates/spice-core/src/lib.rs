@@ -19,9 +19,11 @@ pub mod bjt;
 pub mod circuit;
 pub mod error;
 pub mod examples;
+pub mod expr;
 mod mna;
 pub mod mosfet;
 pub mod netlist;
+pub mod params;
 pub mod waveform;
 
 pub use analysis::{

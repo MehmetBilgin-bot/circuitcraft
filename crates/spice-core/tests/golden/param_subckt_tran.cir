@@ -1,0 +1,32 @@
+Subcircuit parameters: defaults, instance values, local .param, models and nested instances
+* golden-tol: 1e-3
+* golden-options: reltol=1e-6
+* golden-nodes: in o1 o2 o3 x1.mid x3.m x3.xy.mid
+.param period=1m tr={period/100}
+V1 in 0 PULSE(0 1 0 {tr} {tr} {period/2 - tr} {period})
+X1 in o1 rc
+X2 in o2 rc r=2k
+X3 in o3 two tau=0.2m
+* Probe loads, so every output is a wired net.
+RL1 o1 0 1meg
+RL2 o2 0 1meg
+RL3 o3 0 1meg
+.subckt rc a b r=1k tau=0.1m c={tau/r}
+R1 a mid {r/2}
+R2 mid b {r/2}
+C1 b 0 {c}
+.ends
+.subckt two a b tau=0.1m
+.param rr={tau/100n}
+X1 a m rc r={rr} tau={tau}
+Xy m b half
+.ends
+.subckt half a b
+* Uses the parameter tau of the instance that placed it.
+R1 a mid {tau/0.1m*500}
+D1 mid b dmod
+.model dmod D(IS={1e-14*tau/0.1m})
+R2 b 0 10k
+.ends
+.tran 10u 2m
+.end

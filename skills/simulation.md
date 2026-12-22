@@ -63,12 +63,24 @@
   `schematic.add_component {"kind": "subcircuit", "value": "opamp1"}`; its
   pins are `"X1.inp"` etc. `schematic.list_subcircuits` lists the models,
   `schematic.remove_subcircuit` deletes an unused one, and redefining a
-  used model must keep its pins. The hierarchy is flattened for
-  simulation: nodes inside block X1 are `v(x1.n1)`, devices `i(x1.r1)`;
-  an unwired block pin is its own node `x1.<pin>`. Not yet supported in
-  model text: `PARAMS:`, `.param`, `{expressions}`, POLY and B sources,
-  `.subckt` nested inside a definition, `.include`/`.lib`. Example:
-  `opamp_bandwidth` (gain 11, -3 dB near 89.5 kHz). Current sources push their current from pin 1 through the source
+  used model must keep its pins and the parameters blocks set. The
+  hierarchy is flattened for simulation: nodes inside block X1 are
+  `v(x1.n1)`, devices `i(x1.r1)`; an unwired block pin is its own node
+  `x1.<pin>`. Not yet supported in model text: POLY and B sources,
+  `.func`, `.subckt` nested inside a definition, `.include`/`.lib`. Example:
+  `opamp_bandwidth` (gain 11, -3 dB near 89.5 kHz).
+* Parameters: model texts and decks may use `.param a=1k b={a*2}`,
+  `.subckt name ports PARAMS: fc=1k r=10k` and `{expr}` / `'expr'`
+  values (numbers with suffixes, `+ - * / ^ **`, comparisons, `&& || !`,
+  `c ? a : b`, `abs sqrt exp ln log(=ln) log10 sin cos tan asin acos atan
+  sinh cosh tanh floor ceil int sgn pow pwr(=|x|^y) min max` of two
+  values, `pi`). `schematic.define_subcircuit` and
+  `schematic.list_subcircuits` report a model's `params` with their
+  default text; set a block's values with `schematic.set_value {"ref":
+  "X2", "params": {"fc": 10e3}}` (`null` restores the default). An
+  instance value replaces the default and defaults may use it; inner
+  levels see the parameters of the level that placed them. Example:
+  `param_lowpass`. Current sources push their current from pin 1 through the source
   into the net on pin 2 (SPICE `I n+ n-`). Nonlinear circuits are solved with Newton-Raphson; if an analysis
   reports "no convergence", say so instead of guessing.
 * Signals are named `v(<net>)` and `i(<ref>)`, lower case. Label nets with the
@@ -79,7 +91,7 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: subcircuit parameters and expressions, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+* Not yet supported: POLY/B sources, `.func`, `.step`, `.include`, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 

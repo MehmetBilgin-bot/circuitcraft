@@ -860,7 +860,7 @@ fn ce_amplifier_example_matches_the_guide() {
     assert!((vc - 5.79).abs() < 5e-3, "{vc}");
 }
 
-/// The numbers quoted in Exercise 12 of `docs/tr/BASLANGIC.md`.
+/// Subcircuit models: define, place, wire, simulate and export.
 #[test]
 fn subcircuit_commands_define_place_wire_and_simulate() {
     let reg = Registry::builtin();
@@ -877,7 +877,7 @@ fn subcircuit_commands_define_place_wire_and_simulate() {
     .unwrap();
     assert_eq!(
         out,
-        json!({ "name": "half", "pins": ["a", "b"], "replaced": false })
+        json!({ "name": "half", "pins": ["a", "b"], "params": [], "replaced": false })
     );
     let placed = call(
         &mut s,
@@ -1098,6 +1098,118 @@ fn opamp_bandwidth_example_matches_the_guide() {
     let (_, db, _, f3) = bode(&res, "v(out)");
     assert!((db[0] - 40.08).abs() < 0.02, "{}", db[0]);
     assert!((f3 - 9.8e3).abs() < 0.2e3, "{f3}");
+}
+
+/// The numbers quoted in Exercise 14 of `docs/tr/BASLANGIC.md`.
+#[test]
+fn param_lowpass_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "param_lowpass" }),
+        )
+        .unwrap();
+    let listed = reg
+        .call(&mut s, "schematic.list_subcircuits", &json!({}))
+        .unwrap();
+    assert_eq!(
+        listed["subcircuits"][0]["params"],
+        json!([{ "name": "fc", "default": "1k" }, { "name": "r", "default": "10k" }])
+    );
+    assert_eq!(s.doc.schematic.components["X2"].params["fc"], 10e3);
+    let cmd = out["suggested_analysis"]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let params = out["suggested_analysis"]["params"].clone();
+    let res = reg.call(&mut s, &cmd, &params).unwrap();
+    let (f, db1, ph1, f1) = bode(&res, "v(out1)");
+    let (_, db2, ph2, f2) = bode(&res, "v(out2)");
+    // 1 MΩ loads: gain 1M / 1.01M (-0.086 dB), corners 1 % above fc.
+    assert!((db2[0] + 0.0864).abs() < 1e-3, "{}", db2[0]);
+    assert!((f1 - 1009.6).abs() < 1.0, "{f1}");
+    assert!((f2 - 10095.0).abs() < 10.0, "{f2}");
+    let at = |hz: f64| f.iter().position(|x| (x / hz - 1.0).abs() < 1e-9).unwrap();
+    assert!((db1[at(1e3)] + 3.05).abs() < 0.01, "{}", db1[at(1e3)]);
+    assert!((ph1[at(1e3)] + 44.7).abs() < 0.05, "{}", ph1[at(1e3)]);
+    assert!((db1[at(1e4)] + 20.04).abs() < 0.01, "{}", db1[at(1e4)]);
+    assert!((ph1[at(1e4)] + 84.2).abs() < 0.05, "{}", ph1[at(1e4)]);
+    assert!((db2[at(1e4)] + 3.05).abs() < 0.01, "{}", db2[at(1e4)]);
+    assert!((ph2[at(1e4)] + 44.7).abs() < 0.05, "{}", ph2[at(1e4)]);
+    assert!((db2[at(1e3)] + 0.13).abs() < 0.005, "{}", db2[at(1e3)]);
+    assert!((ph2[at(1e3)] + 5.65).abs() < 0.05, "{}", ph2[at(1e3)]);
+    // Same numbers as ngspice running the deck with the same model.
+    let (header, rows) = golden("param_lowpass_parts");
+    for sig in ["v(out1)", "v(out2)"] {
+        let (_, db, _, _) = bode(&res, sig);
+        let col = header.iter().position(|h| h == sig).unwrap();
+        assert_eq!(rows.len(), db.len());
+        for (k, r) in rows.iter().enumerate() {
+            let want = 20.0 * r[col].hypot(r[col + 1]).log10();
+            assert!((db[k] - want).abs() < 1e-6, "{sig} {} Hz", r[0]);
+        }
+    }
+    // Question: X2 with fc = 100 kHz; removing the value restores the
+    // default 1 kHz.
+    let set = |s: &mut Session, v: Value| {
+        reg.call(
+            s,
+            "schematic.set_value",
+            &json!({ "ref": "X2", "params": { "fc": v } }),
+        )
+    };
+    set(&mut s, json!(100e3)).unwrap();
+    let res = reg.call(&mut s, &cmd, &params).unwrap();
+    assert!((bode(&res, "v(out2)").3 - 100.95e3).abs() < 100.0);
+    set(&mut s, Value::Null).unwrap();
+    assert!(!s.doc.schematic.components["X2"].params.contains_key("fc"));
+    let res = reg.call(&mut s, &cmd, &params).unwrap();
+    assert!((bode(&res, "v(out2)").3 - 1009.6).abs() < 1.0);
+    set(&mut s, json!(10e3)).unwrap();
+    // Question 3: X1 with r = 1k keeps fc but R || RL is now 999 Ω.
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "X1", "params": { "r": 1e3 } }),
+    )
+    .unwrap();
+    let res = reg.call(&mut s, &cmd, &params).unwrap();
+    assert!((bode(&res, "v(out1)").3 - 1001.0).abs() < 0.5);
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "X1", "params": { "r": null } }),
+    )
+    .unwrap();
+    let err = reg
+        .call(
+            &mut s,
+            "schematic.set_value",
+            &json!({ "ref": "X1", "params": { "gbw": 1.0 } }),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("accepted: fc, r"), "{err}");
+    // The export keeps the block and its value; importing it back gives
+    // the same circuit.
+    let deck = reg
+        .call(&mut s, "document.export_spice", &json!({}))
+        .unwrap()["netlist"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(deck.contains("\nx2 in out2 rclp fc=1e4\n"), "{deck}");
+    let mut t = Session::new();
+    reg.call(&mut t, "document.import_spice", &json!({ "netlist": deck }))
+        .unwrap();
+    assert_eq!(t.doc.schematic.components["X2"].params["fc"], 10e3);
+    let again = reg.call(&mut t, &cmd, &params).unwrap();
+    assert_eq!(
+        bode(&again, "v(out2)").1,
+        bode(&reg.call(&mut s, &cmd, &params).unwrap(), "v(out2)").1
+    );
 }
 
 #[test]

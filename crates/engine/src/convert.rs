@@ -1,7 +1,9 @@
 //! Document → simulator circuit conversion (exact connectivity from nets).
 
 use crate::{Diagnosis, EngineError, Result};
-use cc_doc::{Component, ComponentKind, Document, Schematic, SourceWave};
+use cc_doc::{
+    Component, ComponentKind, Document, Schematic, SourceWave, SubcircuitDef, SubcircuitParam,
+};
 use cc_math::units::parse_si;
 use cc_pcb_geom::symbol::{self, Symbol};
 use cc_spice_core::{
@@ -325,24 +327,29 @@ pub fn component_symbol(sch: &Schematic, c: &Component) -> Option<Symbol> {
     }
 }
 
-/// Parses and checks the model text of a subcircuit definition: it must
-/// define `name` with exactly the ports `pins`, and expand on its own.
-pub fn check_subcircuit(name: &str, pins: &[String], text: &str) -> Result<()> {
+/// The document definition of subcircuit `name` from a model text: its
+/// pins (the `.subckt` ports) and parameters. The text must define
+/// `name` and expand on its own with the default parameters.
+pub fn subcircuit_definition(name: &str, text: &str) -> Result<SubcircuitDef> {
     let lib = cc_spice_core::netlist::parse_library(text)?;
     let def = lib.subcircuits.get(name).ok_or_else(|| {
         EngineError::InvalidParams(format!("the model text does not define .subckt {name}"))
     })?;
-    if def.ports != pins {
-        return Err(EngineError::InvalidParams(format!(
-            "subcircuit {name} has ports {} in its model text, not {}",
-            def.ports.join(" "),
-            pins.join(" ")
-        )));
-    }
     let mut scratch = Circuit::new();
-    let nodes: Vec<String> = (0..pins.len()).map(|i| format!("p{i}")).collect();
-    lib.instantiate(name, "x", &nodes, &mut scratch)?;
-    Ok(())
+    let nodes: Vec<String> = (0..def.ports.len()).map(|i| format!("p{i}")).collect();
+    lib.instantiate(name, "x", &nodes, &[], &mut scratch)?;
+    Ok(SubcircuitDef {
+        pins: def.ports.clone(),
+        params: def
+            .params
+            .iter()
+            .map(|p| SubcircuitParam {
+                name: p.name.clone(),
+                default: p.expr.clone(),
+            })
+            .collect(),
+        text: text.to_owned(),
+    })
 }
 
 /// A subcircuit block left unexpanded by [`to_circuit_and_blocks`].
@@ -352,6 +359,8 @@ pub struct Block {
     pub subcircuit: String,
     /// Circuit nodes of its pins, in pin order.
     pub nodes: Vec<String>,
+    /// Parameter values set on the block (the rest keep their defaults).
+    pub params: Vec<(String, f64)>,
 }
 
 pub fn to_circuit(doc: &Document) -> Result<Circuit> {
@@ -439,6 +448,8 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                         .unwrap_or_else(|_| format!("{}.{p}", comp.reference.to_ascii_lowercase()))
                 })
                 .collect();
+            let params: Vec<(String, f64)> =
+                comp.params.iter().map(|(k, v)| (k.clone(), *v)).collect();
             if !expand {
                 let r = comp.reference.to_ascii_lowercase();
                 blocks.push(Block {
@@ -449,6 +460,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                     },
                     subcircuit: name.to_owned(),
                     nodes,
+                    params,
                 });
                 continue;
             }
@@ -458,7 +470,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                     e.insert(cc_spice_core::netlist::parse_library(&def.text)?)
                 }
             };
-            lib.instantiate(name, &comp.reference, &nodes, &mut c)
+            lib.instantiate(name, &comp.reference, &nodes, &params, &mut c)
                 .map_err(|e| {
                     EngineError::InvalidParams(format!(
                         "{} (subcircuit {name}): {e}",

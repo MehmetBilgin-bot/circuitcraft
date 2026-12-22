@@ -111,9 +111,10 @@ pub fn params_schema() -> Value {
     }
     json!({
         "type": "object",
-        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; nmos/pmos (level 1, bulk tied to source): {vto (V), kp (A/V², 0 = u0·Cox), lambda, gamma, phi, tox (m, 0 = no gate-oxide capacitance), cgso, cgdo, cgbo (F/m), rd, rs (Ω), cbd, cbs (F), is, pb, cj (F/m²), mj, fc, u0 (cm²/V·s), ld, w, l (m), ad, as (m²)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic",
+        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; nmos/pmos (level 1, bulk tied to source): {vto (V), kp (A/V², 0 = u0·Cox), lambda, gamma, phi, tox (m, 0 = no gate-oxide capacitance), cgso, cgdo, cgbo (F/m), rd, rs (Ω), cbd, cbs (F), is, pb, cj (F/m²), mj, fc, u0 (cm²/V·s), ld, w, l (m), ad, as (m²)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic; subcircuit block: the parameters of its definition (`.subckt ... PARAMS: name=default`, see schematic.list_subcircuits), absent = the default",
         "properties": props,
-        "additionalProperties": false
+        "additionalProperties": { "type": "number" },
+        "maxProperties": 256
     })
 }
 
@@ -123,7 +124,12 @@ fn set_params_schema() -> Value {
         .iter()
         .map(|(name, ..)| ((*name).to_owned(), json!({ "type": ["number", "null"] })))
         .collect();
-    json!({ "type": "object", "properties": props, "additionalProperties": false })
+    json!({
+        "type": "object",
+        "properties": props,
+        "additionalProperties": { "type": ["number", "null"] },
+        "maxProperties": 256
+    })
 }
 
 fn apply_params(s: &mut Session, r: &str, p: &Value) -> Result<()> {
@@ -477,6 +483,15 @@ fn same_pin_definition(s: &Session, r: &str, name: &str) -> Result<String> {
             new.pins.join(" ")
         )));
     }
+    if let Some(p) = sch
+        .components
+        .get(r)
+        .and_then(|c| c.params.keys().find(|p| !new.has_param(p)))
+    {
+        return Err(EngineError::InvalidParams(format!(
+            "{r} sets parameter {p}, which subcircuit {key} does not have (remove it first)"
+        )));
+    }
     Ok(key)
 }
 
@@ -508,22 +523,22 @@ fn define_subcircuit(s: &mut Session, p: &Value) -> Result<Value> {
             }
         },
     };
-    let pins = lib
-        .subcircuits
-        .get(&name)
-        .map(|d| d.ports.clone())
-        .ok_or_else(|| {
-            EngineError::InvalidParams(format!("the model text does not define .subckt {name}"))
-        })?;
-    crate::convert::check_subcircuit(&name, &pins, text)?;
-    let replaced = s.doc.schematic.define_subcircuit(
-        &name,
-        cc_doc::SubcircuitDef {
-            pins: pins.clone(),
-            text: text.to_owned(),
-        },
-    )?;
-    Ok(json!({ "name": name, "pins": pins, "replaced": replaced }))
+    let def = crate::convert::subcircuit_definition(&name, text)?;
+    let out = json!({ "name": name, "pins": def.pins, "params": params_json(&def) });
+    let replaced = s.doc.schematic.define_subcircuit(&name, def)?;
+    let mut out = out;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("replaced".into(), Value::Bool(replaced));
+    }
+    Ok(out)
+}
+
+/// `[{"name", "default"}]` of a definition's parameters.
+fn params_json(def: &cc_doc::SubcircuitDef) -> Value {
+    def.params
+        .iter()
+        .map(|p| json!({ "name": p.name, "default": p.default }))
+        .collect()
 }
 
 fn remove_subcircuit(s: &mut Session, p: &Value) -> Result<Value> {
@@ -542,8 +557,12 @@ fn list_subcircuits(s: &mut Session, p: &Value) -> Result<Value> {
         .subcircuits
         .iter()
         .map(|(name, d)| {
-            let mut v =
-                json!({ "name": name, "pins": d.pins, "used_by": sch.subcircuit_users(name) });
+            let mut v = json!({
+                "name": name,
+                "pins": d.pins,
+                "params": params_json(d),
+                "used_by": sch.subcircuit_users(name)
+            });
             if with_text && let Some(o) = v.as_object_mut() {
                 o.insert("text".into(), Value::from(d.text.clone()));
             }

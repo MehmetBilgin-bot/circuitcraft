@@ -303,10 +303,29 @@ pub struct Schematic {
 pub struct SubcircuitDef {
     /// Port names of the definition, in order: the block's pins.
     pub pins: Vec<String>,
+    /// Parameters of the definition (`.subckt name ports PARAMS: r=1k`),
+    /// in order: a block may set them in [`Component::params`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<SubcircuitParam>,
     /// The `.subckt` definition with every `.subckt` and `.model` card it
     /// needs (checked by the engine, which simulates it).
     pub text: String,
 }
+
+/// A parameter of a subcircuit definition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubcircuitParam {
+    /// Lower-case name.
+    pub name: String,
+    /// Default as written in the model text (an expression such as `1k`
+    /// or `tau/r`), for display.
+    pub default: String,
+}
+
+/// Most parameters of one subcircuit definition.
+pub const MAX_SUBCIRCUIT_PARAMS: usize = 256;
+/// Longest default expression of a subcircuit parameter (bytes).
+pub const MAX_PARAM_DEFAULT: usize = 4096;
 
 /// Most subcircuit definitions in one schematic.
 pub const MAX_SUBCIRCUITS: usize = 256;
@@ -368,7 +387,40 @@ impl SubcircuitDef {
                 "subcircuit {name}: model text longer than {MAX_SUBCIRCUIT_TEXT} bytes"
             )));
         }
+        if self.params.len() > MAX_SUBCIRCUIT_PARAMS {
+            return Err(DocError::Limit(format!(
+                "subcircuit {name}: more than {MAX_SUBCIRCUIT_PARAMS} parameters"
+            )));
+        }
+        for (i, p) in self.params.iter().enumerate() {
+            let ok = valid_ident(&p.name)
+                && p.name.to_ascii_lowercase() == p.name
+                && !p.name.starts_with(|c: char| c.is_ascii_digit());
+            if !ok {
+                return Err(DocError::Invalid(format!(
+                    "subcircuit {name}: parameter name {:?} must be 1-32 lower-case ASCII letters, digits, _",
+                    p.name
+                )));
+            }
+            if p.default.len() > MAX_PARAM_DEFAULT {
+                return Err(DocError::Limit(format!(
+                    "subcircuit {name}: default of {} longer than {MAX_PARAM_DEFAULT} bytes",
+                    p.name
+                )));
+            }
+            if self.params.iter().take(i).any(|q| q.name == p.name) {
+                return Err(DocError::Invalid(format!(
+                    "subcircuit {name}: parameter {} is listed twice",
+                    p.name
+                )));
+            }
+        }
         Ok(())
+    }
+
+    /// Whether the definition has a parameter called `name`.
+    pub fn has_param(&self, name: &str) -> bool {
+        self.params.iter().any(|p| p.name == name)
     }
 }
 
@@ -450,16 +502,33 @@ impl Schematic {
 
     /// Sets (or with `None`, removes) a numeric parameter of a component.
     pub fn set_param(&mut self, reference: &str, name: &str, value: Option<f64>) -> Result<()> {
+        let accepted: Vec<String> = self
+            .components
+            .get(reference)
+            .map(|c| {
+                self.param_names_of(c)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
         let c = self
             .components
             .get_mut(reference)
             .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
-        if !c.kind.param_names().contains(&name) {
-            return Err(DocError::Invalid(format!(
-                "{} does not take parameter {name:?} (accepted: {})",
-                c.kind.as_str(),
-                c.kind.param_names().join(", ")
-            )));
+        if !accepted.iter().any(|a| a == name) {
+            let what = match (c.kind, &c.value) {
+                (ComponentKind::Subcircuit, Some(v)) => format!("subcircuit {v}"),
+                _ => c.kind.as_str().to_owned(),
+            };
+            return Err(DocError::Invalid(if accepted.is_empty() {
+                format!("{what} takes no parameters (given {name:?})")
+            } else {
+                format!(
+                    "{what} does not take parameter {name:?} (accepted: {})",
+                    accepted.join(", ")
+                )
+            }));
         }
         match value {
             Some(v) if v.is_finite() => {
@@ -596,6 +665,16 @@ impl Schematic {
                         def.pins.join(" ")
                     )));
                 }
+                for u in &users {
+                    let Some(c) = self.components.get(u) else {
+                        continue;
+                    };
+                    if let Some(p) = c.params.keys().find(|p| !def.has_param(p)) {
+                        return Err(DocError::Invalid(format!(
+                            "{u} sets parameter {p}, which the new definition of {name} does not have"
+                        )));
+                    }
+                }
                 true
             }
             None => {
@@ -690,8 +769,9 @@ impl Schematic {
                     c.rotation
                 )));
             }
+            let accepted = self.param_names_of(c);
             for (name, v) in &c.params {
-                if !c.kind.param_names().contains(&name.as_str()) || !v.is_finite() {
+                if !accepted.contains(&name.as_str()) || !v.is_finite() {
                     return Err(DocError::Invalid(format!(
                         "{k}: invalid parameter {name}={v}"
                     )));
@@ -703,6 +783,20 @@ impl Schematic {
             self.check_pin(&c.b)?;
         }
         Ok(())
+    }
+
+    /// Parameter names a component accepts: its kind's, or for a
+    /// subcircuit block its definition's.
+    pub fn param_names_of<'s>(&'s self, c: &Component) -> Vec<&'s str> {
+        if c.kind == ComponentKind::Subcircuit {
+            c.value
+                .as_ref()
+                .and_then(|v| self.subcircuits.get(v))
+                .map(|d| d.params.iter().map(|p| p.name.as_str()).collect())
+                .unwrap_or_default()
+        } else {
+            c.kind.param_names().to_vec()
+        }
     }
 
     /// All pins in deterministic order.
@@ -839,6 +933,7 @@ mod tests {
     fn subcircuit_blocks_take_their_pins_from_the_definition() {
         let mut s = Schematic::default();
         let def = |pins: &[&str]| SubcircuitDef {
+            params: Vec::new(),
             pins: pins.iter().map(|p| (*p).to_owned()).collect(),
             text: ".subckt amp inp inn out\n.ends".into(),
         };
@@ -887,6 +982,42 @@ mod tests {
         let mut huge = def(&["a"]);
         huge.text = "*".repeat(MAX_SUBCIRCUIT_TEXT + 1);
         assert!(s.define_subcircuit("big", huge).is_err());
+        // Blocks take the parameters of their definition.
+        let with = |names: &[&str]| SubcircuitDef {
+            params: names
+                .iter()
+                .map(|n| SubcircuitParam {
+                    name: (*n).into(),
+                    default: "1k".into(),
+                })
+                .collect(),
+            ..def(&["inp", "inn", "out"])
+        };
+        s.define_subcircuit("amp", with(&["gbw", "rout"])).unwrap();
+        assert_eq!(s.param_names_of(&s.components["X1"]), ["gbw", "rout"]);
+        s.set_param("X1", "gbw", Some(2e6)).unwrap();
+        let e = s.set_param("X1", "is", Some(1.0)).unwrap_err().to_string();
+        assert!(e.contains("subcircuit amp does not take parameter"), "{e}");
+        assert!(s.set_param("X1", "rout", Some(f64::NAN)).is_err());
+        s.validate().unwrap();
+        // A new model text must keep the parameters blocks set.
+        let e = s
+            .define_subcircuit("amp", with(&["rout"]))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("X1 sets parameter gbw"), "{e}");
+        for bad in [&["Gbw"][..], &["1a"], &["a", "a"], &["a-b"]] {
+            assert!(s.define_subcircuit("amp", with(bad)).is_err(), "{bad:?}");
+        }
+        let mut long = with(&["gbw"]);
+        if let Some(p) = long.params.first_mut() {
+            p.default = "1".repeat(MAX_PARAM_DEFAULT + 1);
+        }
+        assert!(s.define_subcircuit("amp", long).is_err());
+        s.set_param("X1", "gbw", None).unwrap();
+        s.define_subcircuit("amp", def(&["inp", "inn", "out"]))
+            .unwrap();
+        assert!(s.param_names_of(&s.components["X1"]).is_empty());
         s.remove_component("X1").unwrap();
         s.remove_subcircuit("amp").unwrap();
         assert!(s.subcircuits.is_empty());

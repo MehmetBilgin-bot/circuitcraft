@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -26,6 +26,7 @@ pub const NAMES: [&str; 14] = [
     "cmos_inverter",
     "opamp_inverting",
     "opamp_bandwidth",
+    "param_lowpass",
 ];
 
 /// The single-pole op-amp macro model of the `opamp_bandwidth` example:
@@ -45,6 +46,16 @@ C1 n1 0 159.155p
 E1 n2 0 n1 0 1
 Rout n2 out 75
 .ends opamp1
+";
+
+/// A parametrised RC low-pass block: `fc` sets the corner frequency.
+pub const RC_LOWPASS_MODEL: &str = "\
+* RC low-pass filter block (CircuitCraft example).
+* fc sets the corner frequency 1/(2 pi R C); r is the series resistor.
+.subckt rclp in out PARAMS: fc=1k r=10k
+R1 in out {r}
+C1 out 0 {1/(2*pi*fc*r)}
+.ends rclp
 ";
 
 /// Example metadata: English title (document data) and suggested analysis.
@@ -127,6 +138,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Op-amp bandwidth: non-inverting amplifier with a macro-model subcircuit (AC)",
             "sim.run_ac",
             json!({ "sweep": "dec", "points": 20, "fstart": 10.0, "fstop": 1e7 }),
+        ),
+        "param_lowpass" => (
+            "Parametrised subcircuit: two RC low-pass blocks, fc = 1 kHz and 10 kHz (AC)",
+            "sim.run_ac",
+            json!({ "sweep": "dec", "points": 20, "fstart": 10.0, "fstop": 1e6 }),
         ),
         _ => return None,
     };
@@ -519,15 +535,8 @@ pub fn build(name: &str) -> Result<Document> {
             // Gain 1 + R2/R1 = 11 (20.8 dB) until the op-amp's 1 MHz
             // gain-bandwidth runs out near 1 MHz / 11 ≈ 90 kHz. The op-amp
             // is a subcircuit block expanding OPAMP_MACRO_MODEL.
-            let pins = ["inp", "inn", "out"].map(str::to_owned).to_vec();
-            crate::convert::check_subcircuit("opamp1", &pins, OPAMP_MACRO_MODEL)?;
-            b.doc.schematic.define_subcircuit(
-                "opamp1",
-                cc_doc::SubcircuitDef {
-                    pins,
-                    text: OPAMP_MACRO_MODEL.to_owned(),
-                },
-            )?;
+            let def = crate::convert::subcircuit_definition("opamp1", OPAMP_MACRO_MODEL)?;
+            b.doc.schematic.define_subcircuit("opamp1", def)?;
             b.part(
                 K::VoltageSource,
                 "V1",
@@ -551,6 +560,37 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("X1.out", "RL.1", Some("out"))?
             .wire("R1.2", "GND2.1", None)?
             .wire("RL.2", "GND3.1", None)?
+            .wire("V1.2", "GND1.1", None)?;
+        }
+        "param_lowpass" => {
+            // One model, two blocks: X1 keeps the default fc = 1 kHz, X2
+            // sets fc = 10 kHz. RL1/RL2 are 1 MΩ probe loads, so each
+            // corner sits 1 % above fc (R || RL drives C).
+            let def = crate::convert::subcircuit_definition("rclp", RC_LOWPASS_MODEL)?;
+            b.doc.schematic.define_subcircuit("rclp", def)?;
+            b.part(
+                K::VoltageSource,
+                "V1",
+                None,
+                Some(SourceWave::Dc { value: 0.0 }),
+                (4.0, 4.0),
+                0,
+            )?
+            .param("V1", "ac_mag", 1.0)?
+            .part(K::Subcircuit, "X1", Some("rclp"), None, (14.0, 2.0), 0)?
+            .part(K::Subcircuit, "X2", Some("rclp"), None, (14.0, 14.0), 0)?
+            .param("X2", "fc", 10e3)?
+            .part(K::Resistor, "RL1", Some("1meg"), None, (24.0, 4.0), 0)?
+            .part(K::Resistor, "RL2", Some("1meg"), None, (24.0, 16.0), 0)?
+            .part(K::Ground, "GND1", None, None, (4.0, 9.0), 0)?
+            .part(K::Ground, "GND2", None, None, (24.0, 9.0), 0)?
+            .part(K::Ground, "GND3", None, None, (24.0, 21.0), 0)?
+            .wire("V1.1", "X1.in", Some("in"))?
+            .wire("X1.in", "X2.in", None)?
+            .wire("X1.out", "RL1.1", Some("out1"))?
+            .wire("X2.out", "RL2.1", Some("out2"))?
+            .wire("RL1.2", "GND2.1", None)?
+            .wire("RL2.2", "GND3.1", None)?
             .wire("V1.2", "GND1.1", None)?;
         }
         other => {

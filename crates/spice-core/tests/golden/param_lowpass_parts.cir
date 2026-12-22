@@ -1,0 +1,16 @@
+Parametrised RC low-pass blocks, the circuit of the param_lowpass example (AC)
+* golden-tol: 1e-6
+* golden-nodes: out1 out2
+V1 in 0 DC 0 AC 1
+X1 in out1 rclp
+X2 in out2 rclp fc=10k
+RL1 out1 0 1meg
+RL2 out2 0 1meg
+.subckt rclp in out PARAMS: fc=1k r=10k
+* ngspice parameters have no pi; 2*pi in double precision.
+.param two_pi=6.283185307179586
+R1 in out {r}
+C1 out 0 {1/(two_pi*fc*r)}
+.ends rclp
+.ac dec 20 10 1meg
+.end

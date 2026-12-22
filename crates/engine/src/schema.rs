@@ -1,6 +1,7 @@
 //! Minimal JSON-Schema validator for the subset used by command I/O schemas:
-//! `type`, `properties`, `required`, `additionalProperties: false`, `enum`,
-//! `minimum`, `exclusiveMinimum`, `maximum`, `maxLength`, `items`, `maxItems`.
+//! `type`, `properties`, `required`, `additionalProperties` (`false` or a
+//! schema for the other properties), `maxProperties`, `enum`, `minimum`,
+//! `exclusiveMinimum`, `maximum`, `maxLength`, `items`, `maxItems`.
 
 use serde_json::Value;
 
@@ -85,12 +86,22 @@ fn check(schema: &Value, v: &Value, path: &str, depth: usize) -> Result<(), Stri
                 }
             }
         }
-        let closed = schema.get("additionalProperties") == Some(&Value::Bool(false));
+        if let Some(max) = schema.get("maxProperties").and_then(Value::as_u64)
+            && obj.len() as u64 > max
+        {
+            return Err(format!("{path}: more than {max} properties"));
+        }
+        let extra = schema.get("additionalProperties");
+        let closed = extra == Some(&Value::Bool(false));
         for (k, val) in obj {
             match props.and_then(|p| p.get(k)) {
                 Some(s) => check(s, val, &format!("{path}.{k}"), depth + 1)?,
                 None if closed => return Err(format!("{path}: unknown property {k:?}")),
-                None => {}
+                None => {
+                    if let Some(s) = extra.filter(|e| e.is_object()) {
+                        check(s, val, &format!("{path}.{k}"), depth + 1)?;
+                    }
+                }
             }
         }
     }
@@ -116,5 +127,10 @@ mod tests {
         assert!(validate(&nullable, &json!(null)).is_ok());
         assert!(validate(&nullable, &json!(1.5)).is_ok());
         assert!(validate(&nullable, &json!("x")).is_err());
+        let open = json!({"type":"object","properties":{"a":{"type":"string"}},
+            "additionalProperties":{"type":"number"},"maxProperties":2});
+        assert!(validate(&open, &json!({"a": "x", "r": 1.0})).is_ok());
+        assert!(validate(&open, &json!({"r": "x"})).is_err());
+        assert!(validate(&open, &json!({"r": 1, "s": 2, "t": 3})).is_err());
     }
 }

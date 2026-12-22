@@ -1,0 +1,23 @@
+Parametrised op-amp macro model: gain-bandwidth from PARAMS, gain from .param (AC)
+* golden-tol: 1e-6
+* golden-nodes: out fb out2 fb2
+.param gain=11 rg=1k rf={(gain - 1)*rg}
+V1 in 0 DC 0 AC 1
+X1 in fb out opamp gbw=2meg
+Rf out fb {rf}
+Rg fb 0 {rg}
+RL out 0 10k
+X2 in fb2 out2 opamp
+Rf2 out2 fb2 {rf}
+Rg2 fb2 0 {rg}
+.subckt opamp inp inn out a0=100k gbw=1meg rout=75
+.param two_pi=6.283185307179586 rp=100meg
+Rin inp inn 1meg
+G1 0 n1 inp inn {a0/rp}
+R1 n1 0 {rp}
+C1 n1 0 {a0/(two_pi*gbw*rp)}
+E1 n2 0 n1 0 1
+Rout n2 out {rout}
+.ends
+.ac dec 10 10 10meg
+.end
