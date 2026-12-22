@@ -20,6 +20,7 @@ pub mod circuit;
 pub mod error;
 pub mod examples;
 pub mod expr;
+pub mod include;
 mod mna;
 pub mod mosfet;
 pub mod netlist;

@@ -16,13 +16,16 @@
 //! port... / .ends [name]` definitions (with local `.model` cards, any
 //! order, no parameters) and `X name node... subcircuit` instances,
 //! nested up to [`MAX_SUBCKT_DEPTH`] levels and flattened into the
-//! circuit with SPICE's `<instance>.<name>` naming.
+//! circuit with SPICE's `<instance>.<name>` naming; `.include path` and
+//! `.lib path section` when the caller reads files (see
+//! [`crate::include`]).
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
 use crate::bjt::{BjtModel, Polarity};
 use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, Quantity, TempCoeffs};
 use crate::error::{Result, SpiceError};
 use crate::expr::{Expr, Probe};
+use crate::include::{self, NoFiles, Source};
 use crate::mosfet::{Channel, MosGeometry, MosModel};
 use crate::params::{
     self, Budget, FuncDef, ParamDef, Params, assignments, func_def, resolve, substitute,
@@ -92,12 +95,25 @@ fn perr(line: usize, message: impl Into<String>) -> SpiceError {
     }
 }
 
+/// Parses a deck; `.include` and `.lib` cards are refused (see
+/// [`parse_with`]).
 pub fn parse(text: &str) -> Result<Netlist> {
+    parse_with(text, &mut NoFiles)
+}
+
+/// Parses a deck whose `.include` and `.lib` files `files` reads (see
+/// [`crate::include`]).
+pub fn parse_with(text: &str, files: &mut dyn Source) -> Result<Netlist> {
     if text.len() > MAX_NETLIST_BYTES {
         return Err(SpiceError::Limit(format!(
             "netlist larger than {MAX_NETLIST_BYTES} bytes"
         )));
     }
+    let expanded = include::expand(text, true, files)?;
+    parse_expanded(&expanded.text).map_err(|e| expanded.locate(e))
+}
+
+fn parse_expanded(text: &str) -> Result<Netlist> {
     let mut lines = text.lines().enumerate();
     let title = lines
         .next()
@@ -219,13 +235,19 @@ pub struct Library {
     params: Params<'static>,
 }
 
-/// Parses a model library (see [`Library`]).
+/// Parses a model library (see [`Library`]); `.include` and `.lib` cards
+/// are refused.
 pub fn parse_library(text: &str) -> Result<Library> {
     if text.len() > MAX_NETLIST_BYTES {
         return Err(SpiceError::Limit(format!(
             "model library larger than {MAX_NETLIST_BYTES} bytes"
         )));
     }
+    let expanded = include::expand(text, false, &mut NoFiles)?;
+    library_cards(&expanded.text).map_err(|e| expanded.locate(e))
+}
+
+fn library_cards(text: &str) -> Result<Library> {
     let cards = join_cards(text.lines().enumerate())?;
     let (top, subcircuits) = split_subcircuits(cards)?;
     if let Some((ln, _)) = top
@@ -251,6 +273,54 @@ pub fn parse_library(text: &str) -> Result<Library> {
         models,
         params,
     })
+}
+
+/// The part of model library `text` that subcircuit `name` can use: its
+/// definition and the definitions it instantiates, the `.model` cards
+/// their cards mention, and every `.param` and `.func` card. Mentions are
+/// found by word, so this keeps too much rather than too little; a vendor
+/// library of many parts shrinks to the one a block uses.
+pub fn library_for(text: &str, name: &str) -> Result<String> {
+    let cards = join_cards(text.lines().enumerate())?;
+    let (top, subcircuits) = split_subcircuits(cards)?;
+    let mut words: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut used: Vec<&str> = Vec::new();
+    let mut queue = vec![name.to_ascii_lowercase()];
+    while let Some(next) = queue.pop() {
+        let Some((key, def)) = subcircuits.get_key_value(&next) else {
+            continue;
+        };
+        if used.contains(&key.as_str()) {
+            continue;
+        }
+        used.push(key);
+        for w in tokenize(&def.text.to_ascii_lowercase()) {
+            if subcircuits.contains_key(&w) && !used.contains(&w.as_str()) {
+                queue.push(w.clone());
+            }
+            words.insert(w);
+        }
+    }
+    let mut out = String::new();
+    for (_, card) in &top {
+        let lower = card.to_ascii_lowercase();
+        let keep = match head_word(&lower).as_str() {
+            ".param" | ".func" => true,
+            ".model" => tokenize(&lower).get(1).is_some_and(|m| words.contains(m)),
+            _ => false,
+        };
+        if keep {
+            out.push_str(card.trim());
+            out.push('\n');
+        }
+    }
+    for (key, def) in &subcircuits {
+        if used.contains(&key.as_str()) {
+            out.push_str(&def.text);
+            out.push('\n');
+        }
+    }
+    Ok(out)
 }
 
 /// Lower-case first word of a card.
@@ -2345,6 +2415,31 @@ mod tests {
     }
 
     #[test]
+    fn library_for_keeps_what_a_block_uses() {
+        let lib = ".param g=2\n.model dx D\n.model dy D\n\
+                   .subckt top a b\nX1 a m mid\nR1 m b {g}\n.ends\n\
+                   .subckt mid a b\nD1 a b dx\n.ends\n\
+                   .subckt other a\nD1 a 0 dy\n.ends\n";
+        let text = library_for(lib, "TOP").unwrap();
+        assert!(
+            text.contains(".param g=2") && text.contains(".model dx"),
+            "{text}"
+        );
+        assert!(
+            text.contains(".subckt top") && text.contains(".subckt mid"),
+            "{text}"
+        );
+        assert!(!text.contains("dy") && !text.contains("other"), "{text}");
+        // What is kept still defines the block.
+        let mut c = Circuit::new();
+        parse_library(&text)
+            .unwrap()
+            .instantiate("top", "x", &["p".into(), "q".into()], &[], &mut c)
+            .unwrap();
+        assert_eq!(c.elements().len(), 2);
+    }
+
+    #[test]
     fn rejects_hostile_netlists() {
         for bad in [
             "t\nR1 a\n",
@@ -2836,6 +2931,28 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
 mod writer_tests {
     use super::*;
 
+    /// Included files of the golden decks, relative to the including file.
+    struct Golden;
+
+    impl Source for Golden {
+        fn read(
+            &mut self,
+            from: Option<&str>,
+            path: &str,
+        ) -> std::result::Result<(String, String), String> {
+            let dir = from.and_then(|f| f.rsplit_once('/')).map_or("", |(d, _)| d);
+            let name = if dir.is_empty() {
+                path.to_owned()
+            } else {
+                format!("{dir}/{path}")
+            };
+            let full = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/");
+            let text =
+                std::fs::read_to_string(format!("{full}{name}")).map_err(|e| e.to_string())?;
+            Ok((name, text))
+        }
+    }
+
     #[test]
     fn written_netlists_parse_back_to_the_same_circuit() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
@@ -2846,7 +2963,7 @@ mod writer_tests {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
-            let a = parse(&text).unwrap();
+            let a = parse_with(&text, &mut Golden).unwrap();
             let written = write(&a.title, &a.circuit, &a.analyses);
             let b =
                 parse(&written).unwrap_or_else(|e| panic!("{}: {e}\n{written}", path.display()));

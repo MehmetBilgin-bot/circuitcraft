@@ -11,12 +11,14 @@
 use crate::convert::{bjt_model, bjt_param, mos_geometry, mos_model, mos_param};
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
+use cc_spice_core::include::{NoFiles, Source};
 use cc_spice_core::netlist::{self, Directive};
 use cc_spice_core::{
     AcSweep, Channel, Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Polarity, Waveform,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// A free reference designator made from a SPICE name (`x1` → `X1`,
 /// `X1_2` when taken), recorded in `taken`.
@@ -127,6 +129,52 @@ fn number(v: f64) -> String {
     format!("{v:e}")
 }
 
+/// A part value as an engineer writes it (`470`, `4.7k`, `100n`, `2meg`)
+/// when that reads back as exactly `v`, else in exponent form.
+pub(crate) fn part_value(v: f64) -> String {
+    let sci = number(v);
+    let Some((mantissa, exp)) = sci.split_once('e') else {
+        return sci;
+    };
+    let Ok(exp) = exp.parse::<i32>() else {
+        return sci;
+    };
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(m) => ("-", m),
+        None => ("", mantissa),
+    };
+    let e3 = exp.div_euclid(3) * 3;
+    let suffix = match e3 {
+        12 => "t",
+        9 => "g",
+        6 => "meg",
+        3 => "k",
+        0 => "",
+        -3 => "m",
+        -6 => "u",
+        -9 => "n",
+        -12 => "p",
+        -15 => "f",
+        _ => return sci,
+    };
+    // The shortest digits, with the decimal point moved by 0 to 2 places.
+    let mut digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let whole = usize::try_from(exp - e3).unwrap_or(0) + 1;
+    while digits.len() < whole {
+        digits.push('0');
+    }
+    let text = match (digits.get(..whole), digits.get(whole..)) {
+        (Some(w), Some("")) => format!("{sign}{w}{suffix}"),
+        (Some(w), Some(f)) => format!("{sign}{w}.{f}{suffix}"),
+        _ => return sci,
+    };
+    if cc_math::units::parse_si(&text).is_ok_and(|x| x == v) {
+        text
+    } else {
+        sci
+    }
+}
+
 /// Suggested engine call for a netlist analysis card.
 /// Voltage across a capacitor from `.ic` node values (unset nodes count as
 /// 0 V), or `None` when neither node has one.
@@ -178,10 +226,72 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
     }
 }
 
+/// Reads the `.include` and `.lib` files of a deck opened from a file:
+/// only files inside the deck's folder (or its subfolders), after
+/// following links, so a deck cannot reach the rest of the disk.
+pub struct FolderFiles {
+    root: PathBuf,
+}
+
+impl FolderFiles {
+    /// Files of the folder `dir` (the deck's folder).
+    pub fn new(dir: &Path) -> Result<Self> {
+        let root = std::fs::canonicalize(dir)
+            .map_err(|e| EngineError::Io(format!("{}: {e}", dir.display())))?;
+        Ok(Self { root })
+    }
+
+    /// The folder of the deck at `path`.
+    pub fn for_deck(path: &str) -> Result<Self> {
+        match Path::new(path).parent() {
+            Some(d) if !d.as_os_str().is_empty() => Self::new(d),
+            _ => Self::new(Path::new(".")),
+        }
+    }
+}
+
+impl Source for FolderFiles {
+    fn read(
+        &mut self,
+        from: Option<&str>,
+        path: &str,
+    ) -> std::result::Result<(String, String), String> {
+        let base = from
+            .and_then(|f| Path::new(f).parent())
+            .map_or_else(|| self.root.clone(), |d| self.root.join(d));
+        let real = std::fs::canonicalize(base.join(path)).map_err(|e| format!("{path}: {e}"))?;
+        let inside = real
+            .strip_prefix(&self.root)
+            .map_err(|_| format!("{path} is outside the deck's folder"))?;
+        let name = inside
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        let meta = std::fs::metadata(&real).map_err(|e| format!("{name}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("{name} is not a file"));
+        }
+        if meta.len() > netlist::MAX_NETLIST_BYTES as u64 {
+            return Err(format!("{name}: file too large"));
+        }
+        let text = std::fs::read_to_string(&real).map_err(|e| format!("{name}: {e}"))?;
+        Ok((name, text))
+    }
+}
+
 /// Builds a document from a SPICE deck. Returns the document and the
-/// suggested analysis (first analysis card), if any.
+/// suggested analysis (first analysis card), if any. `.include` and
+/// `.lib` cards are refused (see [`import_with`]).
 pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
-    let deck = netlist::parse(text)?;
+    import_with(text, &mut NoFiles)
+}
+
+/// Like [`import`], reading `.include` and `.lib` files from `files`.
+/// What the files define is copied into the document, which then needs
+/// them no more.
+pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Option<Value>)> {
+    let deck = netlist::parse_with(text, files)?;
     // Document parameters are given at 27 °C: re-express a deck's other
     // `tnom` exactly (same behaviour at every temperature).
     let c = &deck.circuit.with_nominal_temperature(DEFAULT_TEMP_C)?;
@@ -222,7 +332,9 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
     }
     for inst in &deck.instances {
         if !sch.subcircuits.contains_key(&inst.subcircuit) {
-            let def = crate::convert::subcircuit_definition(&inst.subcircuit, &deck.library)?;
+            // Only what the block uses, not a whole vendor library.
+            let text = netlist::library_for(&deck.library, &inst.subcircuit)?;
+            let def = crate::convert::subcircuit_definition(&inst.subcircuit, &text)?;
             sch.define_subcircuit(&inst.subcircuit, def)?;
         }
     }
@@ -270,12 +382,14 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
     }
     for (i, e) in placed.into_iter().enumerate() {
         let (kind, value, source) = match &e.kind {
-            ElementKind::Resistor { ohms } => (ComponentKind::Resistor, Some(number(*ohms)), None),
+            ElementKind::Resistor { ohms } => {
+                (ComponentKind::Resistor, Some(part_value(*ohms)), None)
+            }
             ElementKind::Capacitor { farads } => {
-                (ComponentKind::Capacitor, Some(number(*farads)), None)
+                (ComponentKind::Capacitor, Some(part_value(*farads)), None)
             }
             ElementKind::Inductor { henries } => {
-                (ComponentKind::Inductor, Some(number(*henries)), None)
+                (ComponentKind::Inductor, Some(part_value(*henries)), None)
             }
             ElementKind::VoltageSource { wave } => {
                 (ComponentKind::VoltageSource, None, Some(doc_wave(wave)))
@@ -302,8 +416,8 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
                 Channel::N => (ComponentKind::Nmos, None, None),
                 Channel::P => (ComponentKind::Pmos, None, None),
             },
-            ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(number(*gain)), None),
-            ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(number(*gm)), None),
+            ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(part_value(*gain)), None),
+            ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(part_value(*gm)), None),
             // F/H sources and B/POLY sources become behavioural parts whose
             // expression reads the controlling current by name.
             ElementKind::Cccs { gain, ctrl } => (

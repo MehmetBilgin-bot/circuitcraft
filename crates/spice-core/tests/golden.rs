@@ -16,9 +16,26 @@
     clippy::indexing_slicing
 )]
 
-use circuitcraft_spice_core::netlist::{Directive, parse};
+use circuitcraft_spice_core::include::Source;
+use circuitcraft_spice_core::netlist::{Directive, parse_with};
 use circuitcraft_spice_core::{run_ac, run_dc_sweep, run_op, run_tran};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// `.include`/`.lib` files of the golden decks, relative to the including
+/// file (as ngspice reads them).
+struct GoldenFiles(PathBuf);
+
+impl Source for GoldenFiles {
+    fn read(&mut self, from: Option<&str>, path: &str) -> Result<(String, String), String> {
+        let dir = from
+            .and_then(|f| Path::new(f).parent())
+            .map_or_else(PathBuf::new, Path::to_path_buf);
+        let name = dir.join(path).to_string_lossy().replace('\\', "/");
+        let text =
+            std::fs::read_to_string(self.0.join(&name)).map_err(|e| format!("{name}: {e}"))?;
+        Ok((name, text))
+    }
+}
 
 struct Reference {
     columns: Vec<String>,
@@ -107,7 +124,8 @@ fn matches_ngspice_goldens() {
         let tol = tolerance(&text);
         let itol = current_tolerance(&text);
         let irel = relative_current_tolerance(&text);
-        let netlist = parse(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let netlist = parse_with(&text, &mut GoldenFiles(dir.clone()))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         let reference = load_reference(&cir.with_extension("ngspice.txt"));
         let mut worst = (0.0_f64, String::new());
         match netlist.analyses.first() {

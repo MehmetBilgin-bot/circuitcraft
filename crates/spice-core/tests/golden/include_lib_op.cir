@@ -1,0 +1,15 @@
+include and lib: a corner library section and a shared model file
+* golden-nodes: in mid out
+* golden-currents: d1
+* golden-tol: 1e-6
+* golden-itol: 1e-12
+* golden-irel: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+V1 in 0 5
+.lib 'include/corners.lib' slow
+.include include/parts.inc
+X1 in mid divider
+D1 mid out dclamp
+RL out 0 {rload}
+.op
+.end

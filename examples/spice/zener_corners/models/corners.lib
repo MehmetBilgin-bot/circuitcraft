@@ -1,0 +1,8 @@
+.lib typ
+.param rload=1k
+.include zener.inc
+.endl typ
+.lib heavy
+.param rload=220
+.include zener.inc
+.endl heavy

@@ -1,0 +1,8 @@
+Zener regulator with corner models
+V1 in 0 12
+R1 in out 470
+.lib models/corners.lib typ
+D1 0 out dz5v1
+RL out 0 {rload}
+.op
+.end

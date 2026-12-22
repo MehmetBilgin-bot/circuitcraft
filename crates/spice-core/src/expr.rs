@@ -1335,7 +1335,7 @@ mod tests {
         assert_eq!(ev("(1+2)*(3+4)"), 21.0);
         assert_eq!(ev("4.7k"), 4700.0);
         assert_eq!(ev("1meg/1e3"), 1000.0);
-        assert_eq!(ev("10uF*2"), 10.0 * 1e-6 * 2.0);
+        assert_eq!(ev("10uF*2"), 2e-5);
         assert_eq!(ev(".5"), 0.5);
         assert_eq!(ev("1e-3*1e3"), 1.0);
         assert_eq!(ev("2.5e+2"), 250.0);

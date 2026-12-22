@@ -67,7 +67,7 @@
   hierarchy is flattened for simulation: nodes inside block X1 are
   `v(x1.n1)`, devices `i(x1.r1)`; an unwired block pin is its own node
   `x1.<pin>`. Not yet supported in model text: `.subckt` nested inside a
-  definition, `.include`/`.lib`. Example:
+  definition, `.include`/`.lib` (model text has no folder). Example:
   `opamp_bandwidth` (gain 11, -3 dB near 89.5 kHz).
 * Parameters: model texts and decks may use `.param a=1k b={a*2}`,
   `.subckt name ports PARAMS: fc=1k r=10k` and `{expr}` / `'expr'`
@@ -109,7 +109,14 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: single-pin net labels, `.step`, `.include`, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+* Model files: a deck opened with `document.open {"path": ".../deck.cir"}`
+  may use `.include file` and `.lib file section` (sections are `.lib
+  name` ... `.endl`); paths are relative to the including file and must
+  stay inside the deck's folder. Pasted netlists (`document.import_spice`)
+  cannot include files. Errors name the file and line
+  (`netlist line 4: models/x.lib line 2: ...`). Example deck:
+  `examples/spice/zener_corners/regulator.cir` (typ 5.204 V, heavy 3.826 V).
+* Not yet supported: single-pin net labels, `.step`, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 
