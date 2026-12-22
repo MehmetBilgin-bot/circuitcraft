@@ -56,6 +56,7 @@ enum Example {
     SoftLimiter,
     MosBodyEffect,
     MosShortChannel,
+    SplitSupply,
 }
 
 impl Example {
@@ -81,6 +82,7 @@ impl Example {
             Self::SoftLimiter => "soft_limiter",
             Self::MosBodyEffect => "mos_body_effect",
             Self::MosShortChannel => "mos_short_channel",
+            Self::SplitSupply => "split_supply",
         }
     }
 }

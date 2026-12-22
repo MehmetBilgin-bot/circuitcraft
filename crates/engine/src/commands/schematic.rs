@@ -167,7 +167,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "kind": { "type": "string", "enum": kinds },
                     "ref": { "type": "string", "maxLength": 32, "description": "Reference designator; auto-assigned if omitted." },
-                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a behavioural source takes an expression such as \"2*v(in)\" (at most 64 characters for other parts)." },
+                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a behavioural source takes an expression such as \"2*v(in)\"; a power_port or net_label takes its net name (letters, digits, _, + and -, at most 32 characters; GND or 0 is ground) (at most 64 characters for other parts)." },
                     "source": source_schema(),
                     "params": params_schema(),
                     "x": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Grid position; automatic if omitted." },
@@ -489,7 +489,7 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
                 subject: v.chars().take(64).collect(),
                 message: e,
             })?;
-        } else if kind != ComponentKind::Subcircuit {
+        } else if kind != ComponentKind::Subcircuit && !kind.names_net() {
             crate::convert::check_value(v)?;
         }
     }
@@ -836,6 +836,9 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
                 subject: r.clone(),
                 message: format!("{r}: {e}"),
             })?;
+            v.to_owned()
+        } else if kind.names_net() {
+            // A net name, checked by `check_value_text`.
             v.to_owned()
         } else {
             crate::convert::check_value(v)?;

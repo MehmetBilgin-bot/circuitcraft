@@ -119,7 +119,13 @@ fn doc_wave(w: &Waveform) -> SourceWave {
 /// `[A-Za-z0-9_]{1,32}` version of `s` (other characters become `_`).
 fn ident(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '+' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
         .take(32)
         .collect()
 }
@@ -558,12 +564,19 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
     }
 
     // Wires: every pin of a node to the node's first pin, labelled with the
-    // node name when it is a valid label.
+    // node name when it is a valid label. Equal labels join nets, so a
+    // name two nodes would share after the clean-up (or a ground name)
+    // is left out and the net gets an automatic name.
+    let mut labelled: BTreeSet<String> = BTreeSet::new();
     for (node, pins) in &pins_of_node {
         let label = (*node != NodeId::GROUND)
             .then(|| c.node_name(*node).map(ident))
             .flatten()
-            .filter(|l| !l.is_empty());
+            .filter(|l| {
+                cc_doc::schematic::valid_net_name(l)
+                    && !cc_doc::schematic::is_ground_name(l)
+                    && labelled.insert(l.to_ascii_lowercase())
+            });
         let mut it = pins.iter();
         let Some(first) = it.next() else { continue };
         for (k, p) in it.enumerate() {

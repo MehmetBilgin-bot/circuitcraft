@@ -119,8 +119,18 @@ fn erc(s: &mut Session, _p: &Value) -> Result<Value> {
                 .pins
                 .into_iter()
                 .map(|p| {
-                    let kind = match sch.components.get(&p.component).map(|c| c.kind) {
+                    let c = sch.components.get(&p.component);
+                    let kind = match c.map(|c| c.kind) {
                         Some(ComponentKind::Ground) => PinKind::Ground,
+                        Some(k) if k.names_net() => {
+                            if c.and_then(|c| c.value.as_deref())
+                                .is_some_and(cc_doc::schematic::is_ground_name)
+                            {
+                                PinKind::Ground
+                            } else {
+                                PinKind::Label
+                            }
+                        }
                         _ => PinKind::Passive,
                     };
                     ErcPin {

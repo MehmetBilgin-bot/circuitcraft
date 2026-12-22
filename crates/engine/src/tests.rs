@@ -865,6 +865,7 @@ fn examples_match_ngspice_goldens() {
             Some("mos3_short_channel_parts"),
             "sweep",
         ),
+        ("split_supply", None, ""),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -897,6 +898,12 @@ fn examples_match_ngspice_goldens() {
                 // 5 V * 10k / 14.7k.
                 let v = res["node_voltages"]["out"].as_f64().unwrap();
                 assert!((v - 5.0 * 10.0 / 14.7).abs() < 1e-6, "{v}");
+            } else if example == "split_supply" {
+                // Thevenin 4 V behind 10k || 20k, loaded by 10k: 2.4 V.
+                let v = &res["node_voltages"];
+                assert!((v["out"].as_f64().unwrap() - 2.4).abs() < 1e-6, "{v}");
+                assert!((v["+12v"].as_f64().unwrap() - 12.0).abs() < 1e-9, "{v}");
+                assert!((v["-12v"].as_f64().unwrap() + 12.0).abs() < 1e-9, "{v}");
             } else {
                 // RC step: 5 V * (1 - exp(-t / 1 ms)).
                 let t = floats(&res["time"]);
@@ -1595,7 +1602,14 @@ fn soft_limiter_example_matches_the_guide() {
     )
     .unwrap();
     assert!((peaks(&mut s).1 - o).abs() < 1e-12);
-    for bad in [json!("out"), json!("0"), json!("gnd"), json!("a b")] {
+    // A name another net has joins that net, as equal labels do (D37) …
+    let before = s.doc.schematic.nets().len();
+    assert_eq!(label(&mut s, json!("out")).unwrap()["net"], "out");
+    assert_eq!(s.doc.schematic.nets().len(), before - 1);
+    // … and naming the wire again parts them.
+    assert_eq!(label(&mut s, json!("filt")).unwrap()["net"], "filt");
+    assert_eq!(s.doc.schematic.nets().len(), before);
+    for bad in [json!("0"), json!("gnd"), json!("a b"), json!("v(x)")] {
         assert!(label(&mut s, bad.clone()).is_err(), "{bad}");
     }
     // null gives the net an automatic name again.
@@ -2729,4 +2743,142 @@ fn spice_import_keeps_temperature_and_rebases_tnom() {
         text.contains("TC1=") && text.contains("XTI=2e0") && text.contains("EG=7e-1"),
         "{text}"
     );
+}
+
+#[test]
+fn power_ports_and_net_labels_connect_by_name() {
+    use crate::Diagnosis as D;
+    let reg = Registry::builtin();
+    let add = |kind: &str, r: &str, value: Option<&str>| {
+        let mut p = json!({ "kind": kind, "ref": r });
+        if let Some(v) = value {
+            p["value"] = json!(v);
+        }
+        json!({ "command": "schematic.add_component", "params": p })
+    };
+    let wire =
+        |a: &str, b: &str| json!({ "command": "schematic.connect", "params": { "a": a, "b": b } });
+    let mut s = Session::new();
+    reg.batch(
+        &mut s,
+        &json!([
+            json!({ "command": "schematic.add_component", "params": {
+                "kind": "voltage_source", "ref": "V1", "source": { "type": "dc", "value": 5.0 }
+            } }),
+            add("resistor", "R1", Some("1k")),
+            add("resistor", "R2", Some("1k")),
+            add("power_port", "PWR1", Some("+5V")),
+            add("power_port", "PWR2", Some("+5v")),
+            add("net_label", "LBL1", Some("MID")),
+            add("net_label", "LBL2", Some("MID")),
+            add("power_port", "PWR3", Some("GND")),
+            wire("V1.1", "PWR1.1"),
+            wire("PWR2.1", "R1.1"),
+            wire("R1.2", "LBL1.1"),
+            wire("LBL2.1", "R2.1"),
+            wire("R2.2", "PWR3.1"),
+            wire("V1.2", "PWR3.1"),
+        ]),
+    )
+    .unwrap();
+    // A GND power port is ground: no ground symbol is needed.
+    let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    let v = &op["node_voltages"];
+    assert!((v["+5v"].as_f64().unwrap() - 5.0).abs() < 1e-9, "{op}");
+    assert!((v["mid"].as_f64().unwrap() - 2.5).abs() < 1e-6, "{op}");
+    assert!((op["branch_currents"]["v1"].as_f64().unwrap() + 2.5e-3).abs() < 1e-8);
+    // Net symbols carry no current and are no circuit element.
+    assert!(op["branch_currents"].get("pwr1").is_none(), "{op}");
+    let deck = reg
+        .call(&mut s, "document.export_spice", &json!({}))
+        .unwrap();
+    let deck = deck["netlist"].as_str().unwrap();
+    assert!(!deck.to_ascii_lowercase().contains("pwr"), "{deck}");
+    assert!(deck.contains("+5v") && deck.contains("mid"), "{deck}");
+    // Nothing is unconnected; an unwired label is reported by ERC.
+    let erc = |s: &mut Session| reg.call(s, "verify.erc", &json!({})).unwrap()["findings"].clone();
+    assert_eq!(erc(&mut s), json!([]));
+    reg.batch(&mut s, &json!([add("net_label", "LBL3", Some("SPARE"))]))
+        .unwrap();
+    let findings = erc(&mut s);
+    assert!(
+        findings
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["rule"] == "unused_label"),
+        "{findings}"
+    );
+    // A pin that reaches only a label is as good as unconnected.
+    reg.batch(
+        &mut s,
+        &json!([
+            add("resistor", "R3", Some("1k")),
+            wire("R3.1", "LBL3.1"),
+            wire("R3.2", "PWR3.1"),
+        ]),
+    )
+    .unwrap();
+    let err = reg.call(&mut s, "sim.run_op", &json!({})).unwrap_err();
+    assert_eq!(
+        err.hint(),
+        Some((D::UnconnectedPin, "R3.1".into())),
+        "{err}"
+    );
+    assert!(err.to_string().contains("SPARE"), "{err}");
+    // Renaming the label to MID connects R3 there (one command, undoable).
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "LBL3", "value": "MID" }),
+    )
+    .unwrap();
+    reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    assert!(reg.call(&mut s, "sim.run_op", &json!({})).is_err());
+    // Names are checked like any value.
+    for bad in ["5 V", "+", "v(x)", "", "a\u{7}"] {
+        assert!(
+            reg.call(
+                &mut s,
+                "schematic.set_value",
+                &json!({ "ref": "LBL3", "value": bad })
+            )
+            .is_err(),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn split_supply_example_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "split_supply" }),
+    )
+    .unwrap();
+    let op = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    let v = |n: &str| op["node_voltages"][n].as_f64().unwrap();
+    let i = |n: &str| op["branch_currents"][n].as_f64().unwrap();
+    // Guide section 8, "Güç sembolleri ve net etiketleri": the table of
+    // expected values.
+    assert!((v("+12v") - 12.0).abs() < 1e-9);
+    assert!((v("-12v") + 12.0).abs() < 1e-9);
+    assert!((v("out") - 2.4).abs() < 1e-6, "{op}");
+    assert!((i("rl") - 0.24e-3).abs() < 1e-9, "{op}");
+    assert!((i("r1") - 0.96e-3).abs() < 1e-9, "{op}");
+    assert!((i("r2") - 0.72e-3).abs() < 1e-9, "{op}");
+    assert!((i("v1") + 0.96e-3).abs() < 1e-9, "{op}");
+    assert!((i("v2") + 0.72e-3).abs() < 1e-9, "{op}");
+    // Two +12V ports, two -12V ports and two OUT labels: three named nets
+    // plus ground, and no wire between the rails' two places.
+    let nets = s.doc.schematic.nets();
+    let names: Vec<&str> = nets.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(names.len(), 4, "{names:?}");
+    for n in ["+12V", "-12V", "OUT", "0"] {
+        assert!(names.contains(&n), "{names:?}");
+    }
 }

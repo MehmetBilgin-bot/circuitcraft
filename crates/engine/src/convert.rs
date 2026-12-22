@@ -342,14 +342,19 @@ pub fn check_value(v: &str) -> Result<f64> {
     })
 }
 
-/// The symbol a component is drawn with: its kind's built-in symbol, or
-/// for a subcircuit block a box with its definition's pins.
+/// The symbol a component is drawn with: its kind's built-in symbol, for
+/// a subcircuit block a box with its definition's pins, for a power port
+/// or net label one that shows its name.
 pub fn component_symbol(sch: &Schematic, c: &Component) -> Option<Symbol> {
-    if c.kind == ComponentKind::Subcircuit {
-        let pins = sch.pins_of(c);
-        (!pins.is_empty()).then(|| symbol::block(&pins))
-    } else {
-        symbol::builtin(c.kind.as_str())
+    let name = c.value.as_deref().unwrap_or_default();
+    match c.kind {
+        ComponentKind::Subcircuit => {
+            let pins = sch.pins_of(c);
+            (!pins.is_empty()).then(|| symbol::block(&pins))
+        }
+        ComponentKind::PowerPort => Some(symbol::power_port(name)),
+        ComponentKind::NetLabel => Some(symbol::net_label(name)),
+        _ => symbol::builtin(c.kind.as_str()),
     }
 }
 
@@ -403,7 +408,24 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
     let mut blocks = Vec::new();
     let sch = &doc.schematic;
     let mut pin_net: BTreeMap<String, String> = BTreeMap::new();
+    // Pins whose net reaches no other part's pin (only power ports or
+    // labels): as good as unconnected, with the net's name.
+    let mut lonely: BTreeMap<String, String> = BTreeMap::new();
     for n in sch.nets() {
+        let real: Vec<&cc_doc::PinRef> = n
+            .pins
+            .iter()
+            .filter(|p| {
+                sch.components
+                    .get(&p.component)
+                    .is_some_and(|c| !c.kind.is_net_symbol())
+            })
+            .collect();
+        if let [only] = real.as_slice()
+            && n.name != "0"
+        {
+            lonely.insert(only.to_string(), n.name.clone());
+        }
         for p in &n.pins {
             pin_net.insert(p.to_string(), n.name.to_ascii_lowercase());
         }
@@ -413,22 +435,21 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
         subject: subject.to_owned(),
         message,
     };
-    if sch
-        .components
-        .values()
-        .all(|c| c.kind == ComponentKind::Ground)
-    {
+    if sch.components.values().all(|c| c.kind.is_net_symbol()) {
         return Err(diagnosed(
             Diagnosis::EmptyCircuit,
             "",
             "the schematic has no parts to simulate".into(),
         ));
     }
-    if !sch
-        .components
-        .values()
-        .any(|c| c.kind == ComponentKind::Ground)
-    {
+    let grounds = |c: &&Component| {
+        c.kind == ComponentKind::Ground
+            || (c.kind.names_net()
+                && c.value
+                    .as_deref()
+                    .is_some_and(cc_doc::schematic::is_ground_name))
+    };
+    if !sch.components.values().any(|c| grounds(&c)) {
         return Err(diagnosed(
             Diagnosis::NoGround,
             "",
@@ -439,10 +460,20 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
     // Model libraries of the subcircuit definitions, parsed once.
     let mut libraries: BTreeMap<&str, cc_spice_core::netlist::Library> = BTreeMap::new();
     for comp in sch.components.values() {
-        if comp.kind == ComponentKind::Ground {
+        if comp.kind.is_net_symbol() {
             continue;
         }
         let net = |pin: &str| {
+            let p = format!("{}.{pin}", comp.reference);
+            if let Some(name) = lonely.get(&p)
+                && comp.kind != ComponentKind::Subcircuit
+            {
+                return Err(diagnosed(
+                    Diagnosis::UnconnectedPin,
+                    &p,
+                    format!("pin {p} reaches no other part (only the net name {name})"),
+                ));
+            }
             pin_net
                 .get(&format!("{}.{pin}", comp.reference))
                 .cloned()
@@ -657,7 +688,9 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             | ComponentKind::Pmos
             | ComponentKind::Nmos4
             | ComponentKind::Pmos4
-            | ComponentKind::Ground => continue,
+            | ComponentKind::Ground
+            | ComponentKind::PowerPort
+            | ComponentKind::NetLabel => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;
         if let Some(mag) = comp.params.get("ac_mag") {

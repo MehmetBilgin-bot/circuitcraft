@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 19] = [
+pub const NAMES: [&str; 20] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -31,6 +31,7 @@ pub const NAMES: [&str; 19] = [
     "soft_limiter",
     "mos_body_effect",
     "mos_short_channel",
+    "split_supply",
 ];
 
 /// The single-pole op-amp macro model of the `opamp_bandwidth` example:
@@ -176,6 +177,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Short channel: the same NMOS at level 1 (M1) and level 3 (M2), output curves at VG = 3 V (DC sweep)",
             "sim.run_dc",
             json!({ "source": "V2", "start": 0.0, "stop": 5.0, "step": 0.05 }),
+        ),
+        "split_supply" => (
+            "Split +/-12 V supply drawn with power ports and net labels",
+            "sim.run_op",
+            json!({}),
         ),
         _ => return None,
     };
@@ -729,6 +735,37 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("M2.S", "GND3.1", None)?
                 .wire("V1.2", "GND1.1", None)?
                 .wire("V2.2", "GND4.1", None)?;
+        }
+        "split_supply" => {
+            // Two 12 V sources in series make the +12V and -12V rails
+            // around ground. The divider R1/R2 hangs between the rails
+            // (its own power ports, no wire back to the sources) and the
+            // label OUT carries its middle to the load RL: Thevenin 4 V
+            // behind 6.67 kOhm, so v(out) = 2.4 V.
+            let dc = |v: f64| Some(SourceWave::Dc { value: v });
+            b.part(K::VoltageSource, "V1", None, dc(12.0), (0.0, -6.0), 0)?
+                .part(K::VoltageSource, "V2", None, dc(12.0), (0.0, 6.0), 0)?
+                .part(K::PowerPort, "PWR1", Some("+12V"), None, (0.0, -11.0), 0)?
+                .part(K::PowerPort, "PWR2", Some("-12V"), None, (0.0, 11.0), 0)?
+                .part(K::Ground, "GND1", None, None, (4.0, 1.0), 0)?
+                .part(K::PowerPort, "PWR3", Some("+12V"), None, (12.0, -9.0), 0)?
+                .part(K::Resistor, "R1", Some("10k"), None, (12.0, -4.0), 0)?
+                .part(K::Resistor, "R2", Some("20k"), None, (12.0, 4.0), 0)?
+                .part(K::PowerPort, "PWR4", Some("-12V"), None, (12.0, 9.0), 0)?
+                .part(K::NetLabel, "LBL1", Some("OUT"), None, (21.0, -1.0), 0)?
+                .part(K::NetLabel, "LBL2", Some("OUT"), None, (33.0, -1.0), 180)?
+                .part(K::Resistor, "RL", Some("10k"), None, (36.0, 2.0), 0)?
+                .part(K::Ground, "GND2", None, None, (36.0, 7.0), 0)?
+                .wire("V1.1", "PWR1.1", None)?
+                .wire("V1.2", "GND1.1", None)?
+                .wire("V2.1", "GND1.1", None)?
+                .wire("V2.2", "PWR2.1", None)?
+                .wire("PWR3.1", "R1.1", None)?
+                .wire("R1.2", "R2.1", None)?
+                .wire("R1.2", "LBL1.1", None)?
+                .wire("R2.2", "PWR4.1", None)?
+                .wire("LBL2.1", "RL.1", None)?
+                .wire("RL.2", "GND2.1", None)?;
         }
         "soft_limiter" => {
             // R1/C1 low-pass the 1 kHz sine (0.847 V, -32.1°); the
