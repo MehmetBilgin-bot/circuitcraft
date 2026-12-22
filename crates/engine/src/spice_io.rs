@@ -304,18 +304,33 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
             },
             ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(number(*gain)), None),
             ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(number(*gm)), None),
-            ElementKind::Cccs { .. } | ElementKind::Ccvs { .. } => {
-                return Err(EngineError::Unsupported(format!(
-                    "current-controlled sources (F/H) in the schematic ({})",
-                    e.name
-                )));
-            }
-            ElementKind::Behavioural { .. } => {
-                return Err(EngineError::Unsupported(format!(
-                    "behavioural (B) or POLY sources in the schematic ({}); \
-                     place them inside a subcircuit block's model text",
-                    e.name
-                )));
+            // F/H sources and B/POLY sources become behavioural parts whose
+            // expression reads the controlling current by name.
+            ElementKind::Cccs { gain, ctrl } => (
+                ComponentKind::BehaviouralCurrent,
+                Some(format!("{}*i({ctrl})", number(*gain))),
+                None,
+            ),
+            ElementKind::Ccvs { r, ctrl } => (
+                ComponentKind::BehaviouralVoltage,
+                Some(format!("{}*i({ctrl})", number(*r))),
+                None,
+            ),
+            ElementKind::Behavioural { current, .. } => {
+                let text = cc_spice_core::netlist::behavioural_text(c, &e.kind).unwrap_or_default();
+                if text.len() > cc_doc::schematic::MAX_EXPRESSION_LEN {
+                    return Err(EngineError::Unsupported(format!(
+                        "a behavioural expression longer than {} characters in the schematic ({})",
+                        cc_doc::schematic::MAX_EXPRESSION_LEN,
+                        e.name
+                    )));
+                }
+                let kind = if *current {
+                    ComponentKind::BehaviouralCurrent
+                } else {
+                    ComponentKind::BehaviouralVoltage
+                };
+                (kind, Some(text), None)
             }
         };
         let r = unique_ref(&mut taken, &e.name);

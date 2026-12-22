@@ -155,7 +155,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "kind": { "type": "string", "enum": kinds },
                     "ref": { "type": "string", "maxLength": 32, "description": "Reference designator; auto-assigned if omitted." },
-                    "value": { "type": "string", "maxLength": 64, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name." },
+                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a behavioural source takes an expression such as \"2*v(in)\" (at most 64 characters for other parts)." },
                     "source": source_schema(),
                     "params": params_schema(),
                     "x": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Grid position; automatic if omitted." },
@@ -180,7 +180,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "required": ["ref"],
                 "properties": {
                     "ref": { "type": "string", "maxLength": 32 },
-                    "value": { "type": "string", "maxLength": 64 },
+                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN },
                     "source": source_schema(),
                     "params": set_params_schema()
                 },
@@ -355,10 +355,17 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
         )));
     }
     let value = p.get("value").and_then(Value::as_str).map(str::to_owned);
-    if let Some(v) = &value
-        && kind != ComponentKind::Subcircuit
-    {
-        crate::convert::check_value(v)?;
+    if let Some(v) = &value {
+        cc_doc::schematic::check_value_text(kind, Some(v))?;
+        if kind.has_expression() {
+            cc_spice_core::netlist::check_behavioural(v).map_err(|e| EngineError::Diagnosed {
+                kind: crate::Diagnosis::BadValue,
+                subject: v.chars().take(64).collect(),
+                message: e,
+            })?;
+        } else if kind != ComponentKind::Subcircuit {
+            crate::convert::check_value(v)?;
+        }
     }
     let r =
         s.doc
@@ -585,8 +592,16 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
         if kind == ComponentKind::Ground {
             return Err(EngineError::InvalidParams("ground has no value".into()));
         }
+        cc_doc::schematic::check_value_text(kind, Some(v))?;
         let v = if kind == ComponentKind::Subcircuit {
             same_pin_definition(s, &r, v)?
+        } else if kind.has_expression() {
+            cc_spice_core::netlist::check_behavioural(v).map_err(|e| EngineError::Diagnosed {
+                kind: crate::Diagnosis::BadValue,
+                subject: r.clone(),
+                message: format!("{r}: {e}"),
+            })?;
+            v.to_owned()
         } else {
             crate::convert::check_value(v)?;
             v.to_owned()

@@ -313,6 +313,35 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
                 },
             ],
         ),
+        // A diamond (a dependent source) marked "B", with polarity
+        // marks or the current arrow (pin 1 through the source to pin 2).
+        "behavioural_voltage" | "behavioural_current" => {
+            let mut s = vec![
+                Polyline(vec![
+                    p(0.0, -1.5),
+                    p(1.2, 0.0),
+                    p(0.0, 1.5),
+                    p(-1.2, 0.0),
+                    p(0.0, -1.5),
+                ]),
+                Polyline(vec![p(0.0, -3.0), p(0.0, -1.5)]),
+                Polyline(vec![p(0.0, 1.5), p(0.0, 3.0)]),
+                Text {
+                    at: p(-1.6, 0.0),
+                    text: "B".into(),
+                    align: 1,
+                },
+            ];
+            if kind == "behavioural_voltage" {
+                s.push(Polyline(vec![p(-0.35, -0.6), p(0.35, -0.6)]));
+                s.push(Polyline(vec![p(0.0, -0.95), p(0.0, -0.25)]));
+                s.push(Polyline(vec![p(-0.35, 0.6), p(0.35, 0.6)]));
+            } else {
+                s.push(Polyline(vec![p(0.0, -0.8), p(0.0, 0.8)]));
+                s.push(Polyline(vec![p(-0.35, 0.4), p(0.0, 0.8), p(0.35, 0.4)]));
+            }
+            (s, pins2())
+        }
         "vcvs" | "vccs" => {
             let mut s = vec![
                 Polyline(vec![

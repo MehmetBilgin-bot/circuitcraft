@@ -853,7 +853,9 @@ impl CircuitCraftApp {
                     "nmos" => Icon::Nmos,
                     "pmos" => Icon::Pmos,
                     "opamp" => Icon::OpAmp,
-                    "vcvs" | "vccs" => Icon::Controlled,
+                    "vcvs" | "vccs" | "behavioural_voltage" | "behavioural_current" => {
+                        Icon::Controlled
+                    }
                     "subcircuit" => Icon::Subcircuit,
                     _ => Icon::Source,
                 };

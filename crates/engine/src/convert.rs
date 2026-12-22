@@ -607,6 +607,21 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                     ElementKind::Vccs { gm: value()?, ctrl }
                 }
             }
+            ComponentKind::BehaviouralVoltage | ComponentKind::BehaviouralCurrent => {
+                let text = comp.value.as_deref().unwrap_or("");
+                cc_spice_core::netlist::behavioural_element(
+                    &mut c,
+                    comp.kind == ComponentKind::BehaviouralCurrent,
+                    text,
+                )
+                .map_err(|e| {
+                    diagnosed(
+                        Diagnosis::BadValue,
+                        &comp.reference,
+                        format!("{}: {e}", comp.reference),
+                    )
+                })?
+            }
             ComponentKind::OpAmp
             | ComponentKind::Npn
             | ComponentKind::Pnp

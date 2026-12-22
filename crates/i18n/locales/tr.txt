@@ -192,6 +192,8 @@ kind.pmos = PMOS transistör
 kind.opamp = Op-amp
 kind.vcvs = Gerilim kontrollü gerilim kaynağı (E)
 kind.vccs = Gerilim kontrollü akım kaynağı (G)
+kind.behavioural_voltage = Davranışsal gerilim kaynağı (B)
+kind.behavioural_current = Davranışsal akım kaynağı (B)
 file.new = Yeni
 file.open = Aç…
 file.save = Kaydet…
@@ -278,6 +280,8 @@ part.pmos = PMOS transistör (MOSFET)
 part.opamp = Op-amp (açık çevrim kazancı 1e5)
 part.vcvs = Gerilim kontrollü gerilim kaynağı (E)
 part.vccs = Gerilim kontrollü akım kaynağı (G)
+part.behavioural_voltage = Davranışsal gerilim kaynağı (B, ifade)
+part.behavioural_current = Davranışsal akım kaynağı (B, ifade)
 part.ground = Toprak (0 V)
 
 # Window chrome: menus, status bar, drawing sheet (round 14)

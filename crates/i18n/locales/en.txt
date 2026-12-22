@@ -191,6 +191,8 @@ kind.pmos = PMOS transistor
 kind.opamp = Op-amp
 kind.vcvs = VCVS (E)
 kind.vccs = VCCS (G)
+kind.behavioural_voltage = Behavioural voltage source (B)
+kind.behavioural_current = Behavioural current source (B)
 file.new = New
 file.open = Open…
 file.save = Save…
@@ -277,6 +279,8 @@ part.pmos = PMOS transistor (MOSFET)
 part.opamp = Op-amp (open-loop gain 1e5)
 part.vcvs = Voltage-controlled voltage source (E)
 part.vccs = Voltage-controlled current source (G)
+part.behavioural_voltage = Behavioural voltage source (B, expression)
+part.behavioural_current = Behavioural current source (B, expression)
 part.ground = Ground (0 V)
 
 # Window chrome: menus, status bar, drawing sheet (round 14)

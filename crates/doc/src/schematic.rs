@@ -47,10 +47,18 @@ pub enum ComponentKind {
     /// schematic ([`Schematic::subcircuits`]); value = the definition's
     /// name, pins = its ports (see [`Schematic::pins_of`]).
     Subcircuit,
+    /// Behavioural voltage source (SPICE `B ... V=`): value = an
+    /// expression of `v(net)`, `v(net1,net2)`, `i(source)`, `time` and
+    /// `temper`; `v(1) - v(2)` equals it.
+    BehaviouralVoltage,
+    /// Behavioural current source (SPICE `B ... I=`): value as for
+    /// [`ComponentKind::BehaviouralVoltage`]; the current flows from pin 1
+    /// through the source to pin 2.
+    BehaviouralCurrent,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 17] = [
+    pub const ALL: [ComponentKind; 19] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -68,6 +76,8 @@ impl ComponentKind {
         Self::Vcvs,
         Self::Vccs,
         Self::Subcircuit,
+        Self::BehaviouralVoltage,
+        Self::BehaviouralCurrent,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -89,6 +99,8 @@ impl ComponentKind {
             Self::Vcvs => "vcvs",
             Self::Vccs => "vccs",
             Self::Subcircuit => "subcircuit",
+            Self::BehaviouralVoltage => "behavioural_voltage",
+            Self::BehaviouralCurrent => "behavioural_current",
         }
     }
 
@@ -114,6 +126,7 @@ impl ComponentKind {
             Self::Vcvs => "E",
             Self::Vccs => "G",
             Self::Subcircuit => "X",
+            Self::BehaviouralVoltage | Self::BehaviouralCurrent => "B",
         }
     }
 
@@ -141,7 +154,23 @@ impl ComponentKind {
                 | Self::Vcvs
                 | Self::Vccs
                 | Self::Subcircuit
+                | Self::BehaviouralVoltage
+                | Self::BehaviouralCurrent
         )
+    }
+
+    /// Whether the value is an expression (behavioural sources).
+    pub fn has_expression(self) -> bool {
+        matches!(self, Self::BehaviouralVoltage | Self::BehaviouralCurrent)
+    }
+
+    /// Longest value text this kind accepts.
+    pub fn max_value_len(self) -> usize {
+        if self.has_expression() {
+            MAX_EXPRESSION_LEN
+        } else {
+            MAX_VALUE_LEN
+        }
     }
 
     pub fn is_source(self) -> bool {
@@ -181,6 +210,28 @@ impl ComponentKind {
             _ => &[],
         }
     }
+}
+
+/// Longest value of most parts (bytes).
+pub const MAX_VALUE_LEN: usize = 64;
+/// Longest expression of a behavioural source (bytes).
+pub const MAX_EXPRESSION_LEN: usize = 1024;
+
+/// Checks the length and characters of a component value.
+pub fn check_value_text(kind: ComponentKind, value: Option<&str>) -> Result<()> {
+    let Some(v) = value else { return Ok(()) };
+    let max = kind.max_value_len();
+    if v.len() > max {
+        return Err(DocError::Invalid(format!(
+            "value longer than {max} characters"
+        )));
+    }
+    if v.chars().any(char::is_control) {
+        return Err(DocError::Invalid(
+            "value contains control characters".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Source waveform as stored in the document (independent of the simulator).
@@ -476,9 +527,7 @@ impl Schematic {
                 kind.as_str()
             )));
         }
-        if value.as_ref().is_some_and(|v| v.len() > 64) {
-            return Err(DocError::Invalid("value longer than 64 characters".into()));
-        }
+        check_value_text(kind, value.as_deref())?;
         let value = match (kind, value) {
             (ComponentKind::Subcircuit, Some(v)) => Some(self.definition_name(&v)?),
             (_, v) => v,
@@ -763,6 +812,8 @@ impl Schematic {
                 )));
             }
             check_coord(c.position)?;
+            check_value_text(c.kind, c.value.as_deref())
+                .map_err(|e| DocError::Invalid(format!("{k}: {e}")))?;
             if !ROTATIONS.contains(&c.rotation) {
                 return Err(DocError::Invalid(format!(
                     "{k}: rotation {} must be 0, 90, 180 or 270",

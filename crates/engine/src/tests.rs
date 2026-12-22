@@ -1647,16 +1647,7 @@ fn spice_import_reproduces_every_golden_netlist() {
         let text = std::fs::read_to_string(&path).unwrap();
         let mut s = Session::new();
         let out = reg.call(&mut s, "document.import_spice", &json!({ "netlist": text }));
-        if matches!(
-            stem.as_str(),
-            "controlled_op"
-                | "mos_transfer_dc"
-                | "behav_ac"
-                | "behav_op"
-                | "behav_tran"
-                | "poly_dc"
-        ) {
-            // F/H and top-level B/POLY sources have no schematic part yet;
+        if stem == "mos_transfer_dc" {
             // MOSFET parts tie the bulk to the source.
             let err = out.unwrap_err();
             assert_eq!(err.code(), "unsupported", "{stem}");
