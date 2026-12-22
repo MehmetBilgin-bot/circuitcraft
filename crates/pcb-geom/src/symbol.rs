@@ -227,6 +227,59 @@ pub fn block(pins: &[&str]) -> Symbol {
     }
 }
 
+/// Power port named `name`: a bar on a short lead with the name beyond
+/// it. Positive rails point up (pin at the bottom); a name starting with
+/// `-` points down, as negative rails are usually drawn.
+pub fn power_port(name: &str) -> Symbol {
+    use SymShape::*;
+    let s = if name.starts_with('-') { -1.0 } else { 1.0 };
+    Symbol {
+        name: "power_port".into(),
+        shapes: vec![
+            Polyline(vec![p(0.0, s), p(0.0, 0.0)]),
+            Polyline(vec![p(-1.0, 0.0), p(1.0, 0.0)]),
+            Text {
+                at: p(0.0, -0.8 * s),
+                text: name.to_owned(),
+                align: 0,
+            },
+        ],
+        pins: vec![SymbolPin {
+            name: "1".into(),
+            at: p(0.0, s),
+        }],
+    }
+}
+
+/// Net label named `name`: a flag whose point is its pin, with the name
+/// inside. The flag grows with the name.
+pub fn net_label(name: &str) -> Symbol {
+    use SymShape::*;
+    let end = 1.0 + name.chars().count() as f32 * LABEL_CHAR_WIDTH + 0.4;
+    Symbol {
+        name: "net_label".into(),
+        shapes: vec![
+            Polyline(vec![
+                p(0.0, 0.0),
+                p(0.7, -0.6),
+                p(end, -0.6),
+                p(end, 0.6),
+                p(0.7, 0.6),
+                p(0.0, 0.0),
+            ]),
+            Text {
+                at: p(0.9, 0.0),
+                text: name.to_owned(),
+                align: -1,
+            },
+        ],
+        pins: vec![SymbolPin {
+            name: "1".into(),
+            at: p(0.0, 0.0),
+        }],
+    }
+}
+
 /// Built-in symbol by component kind name; `None` for unknown kinds.
 pub fn builtin(kind: &str) -> Option<Symbol> {
     use SymShape::*;
@@ -465,6 +518,25 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
 #[cfg(test)]
 mod block_tests {
     use super::*;
+
+    #[test]
+    fn power_ports_point_by_polarity_and_labels_fit_their_name() {
+        let up = power_port("+5V");
+        assert_eq!(up.pins[0].at, p(0.0, 1.0));
+        let down = power_port("-12V");
+        assert_eq!(down.pins[0].at, p(0.0, -1.0));
+        assert!(
+            matches!(&down.shapes[2], SymShape::Text { at, text, .. } if at.y > 0.0 && text == "-12V")
+        );
+        let short = net_label("A");
+        let long = net_label("CLOCK_IN");
+        let right = |s: &Symbol| match &s.shapes[0] {
+            SymShape::Polyline(pts) => pts.iter().map(|q| q.x).fold(0.0, f32::max),
+            _ => 0.0,
+        };
+        assert!(right(&long) > right(&short) + 3.0);
+        assert_eq!(long.pins[0].at, p(0.0, 0.0));
+    }
 
     #[test]
     fn blocks_put_pins_on_the_grid_left_then_right() {

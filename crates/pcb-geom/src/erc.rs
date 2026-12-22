@@ -10,6 +10,9 @@ pub enum PinKind {
     Ground,
     Input,
     Output,
+    /// The pin of a power port or net label: it names the net and is no
+    /// connection of its own.
+    Label,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,11 +46,18 @@ pub fn run_erc(nets: &[ErcNet], unconnected_pins: &[String]) -> Vec<ErcFinding> 
         });
     }
     for n in nets {
-        if n.pins.len() == 1 {
+        let real = n.pins.iter().filter(|p| p.kind != PinKind::Label).count();
+        if real == 1 {
             out.push(ErcFinding {
                 severity: "warning".into(),
                 rule: "single_pin_net".into(),
                 message: format!("net {} connects only one pin", n.name),
+            });
+        } else if real == 0 {
+            out.push(ErcFinding {
+                severity: "warning".into(),
+                rule: "unused_label".into(),
+                message: format!("label {} is connected to no pin", n.name),
             });
         }
         let drivers = n
