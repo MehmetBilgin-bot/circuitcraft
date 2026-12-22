@@ -7,15 +7,22 @@
 //! instance sees its own parameters (instance values replace the
 //! definition's defaults, and defaults may use them), then its local
 //! `.param` cards, then whatever the level that placed it sees, up to the
-//! deck's `.param` cards.
+//! deck's `.param` cards. `.func name(args) {body}` user functions are
+//! scoped the same way and expanded where they are called; their bodies
+//! may call functions defined before them and read parameters of the
+//! level that calls them.
 
 use crate::error::{Result, SpiceError};
-use crate::expr::Expr;
+use crate::expr::{Expr, UserFunc};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// Most parameters defined in one scope.
 pub const MAX_PARAMS: usize = 4096;
+/// Most `.func` definitions in one scope.
+pub const MAX_FUNCS: usize = 1024;
+/// Most arguments of one `.func`.
+pub const MAX_FUNC_ARGS: usize = 32;
 /// Bytes of expression text a whole deck may evaluate (bounds the work of
 /// a small deck that places a heavily parametrised subcircuit many times).
 pub const MAX_PARAM_WORK: usize = 64 * 1024 * 1024;
@@ -36,10 +43,21 @@ pub struct ParamDef {
     pub expr: String,
 }
 
-/// Parameter values visible at one level.
+/// One `.func name(args) body` definition and the line it is on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FuncDef {
+    pub line: usize,
+    pub name: String,
+    pub args: Vec<String>,
+    /// Body text without braces or quotes.
+    pub body: String,
+}
+
+/// Parameter values and user functions visible at one level.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Params<'p> {
     values: BTreeMap<String, f64>,
+    funcs: BTreeMap<String, UserFunc>,
     parent: Option<&'p Params<'p>>,
 }
 
@@ -54,6 +72,27 @@ impl Params<'_> {
         }
         None
     }
+
+    /// The user function `name` visible here.
+    pub fn func(&self, name: &str) -> Option<UserFunc> {
+        let mut at = Some(self);
+        while let Some(p) = at {
+            if let Some(f) = p.funcs.get(name) {
+                return Some(f.clone());
+            }
+            at = p.parent;
+        }
+        None
+    }
+
+    /// Parses `text` with the user functions visible here, charging its
+    /// expanded size to `budget`.
+    pub fn parse(&self, line: usize, text: &str, budget: &mut Budget) -> Result<Expr> {
+        budget.spend(text)?;
+        let e = Expr::parse_with(text, &|n| self.func(n)).map_err(|e| perr(line, e))?;
+        budget.spend_terms(e.size())?;
+        Ok(e)
+    }
 }
 
 /// Evaluation budget shared by one parse.
@@ -67,8 +106,17 @@ impl Default for Budget {
 }
 
 impl Budget {
-    fn spend(&mut self, expr: &str) -> Result<()> {
-        self.0 = self.0.checked_sub(expr.len() + 1).ok_or_else(|| {
+    pub fn spend(&mut self, expr: &str) -> Result<()> {
+        self.take(expr.len() + 1)
+    }
+
+    /// Charges an expression of `terms` terms (user functions expanded).
+    pub fn spend_terms(&mut self, terms: usize) -> Result<()> {
+        self.take(terms.saturating_mul(16))
+    }
+
+    fn take(&mut self, n: usize) -> Result<()> {
+        self.0 = self.0.checked_sub(n).ok_or_else(|| {
             SpiceError::Limit(format!(
                 "parameter expressions need more than {MAX_PARAM_WORK} bytes of evaluation"
             ))
@@ -79,10 +127,74 @@ impl Budget {
 
 /// Evaluates one expression with the values of `params`.
 pub fn eval(line: usize, expr: &str, params: &Params<'_>, budget: &mut Budget) -> Result<f64> {
-    budget.spend(expr)?;
-    Expr::parse(expr)
-        .and_then(|e| e.eval(&|n| params.get(n)))
+    params
+        .parse(line, expr, budget)?
+        .eval(&|n| params.get(n))
         .map_err(|e| perr(line, e))
+}
+
+/// Reads the text after `.func`: `name(a, b) {body}`, with an optional
+/// `=` before the body, which may also be quoted or bare.
+pub fn func_def(line: usize, text: &str) -> Result<FuncDef> {
+    let text = text.trim();
+    let bad = || perr(line, ".func needs `name(args) {body}`");
+    let open = text.find('(').ok_or_else(bad)?;
+    let close = text.find(')').ok_or_else(bad)?;
+    let name = text.get(..open).ok_or_else(bad)?.trim();
+    let inside = text.get(open + 1..close).ok_or_else(bad)?;
+    let mut body = text.get(close + 1..).ok_or_else(bad)?.trim();
+    if let Some(b) = body.strip_prefix('=') {
+        body = b.trim();
+    }
+    let body = if let Some(b) = body.strip_prefix('{') {
+        b.strip_suffix('}')
+    } else if let Some(b) = body.strip_prefix('\'') {
+        b.strip_suffix('\'')
+    } else {
+        Some(body)
+    }
+    .ok_or_else(|| perr(line, ".func body is not closed"))?;
+    let ident = |s: &str| {
+        s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    if !ident(name) {
+        return Err(perr(line, format!(".func name {name:?} is not a name")));
+    }
+    if Expr::is_builtin(name) {
+        return Err(perr(
+            line,
+            format!("not yet supported: redefining the built-in function {name}"),
+        ));
+    }
+    let args: Vec<String> = if inside.trim().is_empty() {
+        Vec::new()
+    } else {
+        inside.split(',').map(|a| a.trim().to_owned()).collect()
+    };
+    if args.len() > MAX_FUNC_ARGS {
+        return Err(perr(
+            line,
+            format!("{name}() has more than {MAX_FUNC_ARGS} arguments"),
+        ));
+    }
+    for (k, a) in args.iter().enumerate() {
+        if !ident(a) {
+            return Err(perr(line, format!("{name}(): {a:?} is not a name")));
+        }
+        if args.get(..k).is_some_and(|before| before.contains(a)) {
+            return Err(perr(line, format!("{name}(): argument {a} is given twice")));
+        }
+    }
+    if body.trim().is_empty() {
+        return Err(perr(line, format!("{name}() has an empty body")));
+    }
+    Ok(FuncDef {
+        line,
+        name: name.to_owned(),
+        args,
+        body: body.to_owned(),
+    })
 }
 
 /// Splits `a=1 b = {x*2} c='y'` into definitions. A value is a braced or
@@ -163,9 +275,11 @@ fn closing_brace(s: &str) -> Option<usize> {
 
 /// Evaluates the definitions of one scope (any order; the last
 /// definition of a name wins) on top of `fixed` values, which win over
-/// definitions of the same name, and the scope `parent`.
+/// definitions of the same name, and the scope `parent`. The scope's
+/// user functions `funcs` (in card order) are visible to them.
 pub fn resolve<'p>(
     defs: &[ParamDef],
+    funcs: &[FuncDef],
     fixed: BTreeMap<String, f64>,
     parent: Option<&'p Params<'p>>,
     budget: &mut Budget,
@@ -175,19 +289,38 @@ pub fn resolve<'p>(
             "more than {MAX_PARAMS} parameters in one scope"
         )));
     }
-    let mut parsed: BTreeMap<&str, (usize, Expr)> = BTreeMap::new();
-    for d in defs {
-        if fixed.contains_key(&d.name) {
-            continue;
-        }
-        let e =
-            Expr::parse(&d.expr).map_err(|e| perr(d.line, format!("parameter {}: {e}", d.name)))?;
-        parsed.insert(d.name.as_str(), (d.line, e));
+    if funcs.len() > MAX_FUNCS {
+        return Err(SpiceError::Limit(format!(
+            "more than {MAX_FUNCS} .func definitions in one scope"
+        )));
     }
     let mut scope = Params {
         values: fixed,
+        funcs: BTreeMap::new(),
         parent,
     };
+    for f in funcs {
+        budget.spend(&f.body)?;
+        let parsed = UserFunc::parse(f.args.clone(), &f.body, &|n| scope.func(n))
+            .map_err(|e| perr(f.line, format!("{}(): {e}", f.name)))?;
+        budget.spend_terms(parsed.size())?;
+        scope.funcs.insert(f.name.clone(), parsed);
+    }
+    let mut parsed: BTreeMap<&str, (usize, Expr)> = BTreeMap::new();
+    for d in defs {
+        if scope.values.contains_key(&d.name) {
+            continue;
+        }
+        let e = scope
+            .parse(d.line, &d.expr, budget)
+            .map_err(|e| match e {
+                SpiceError::Parse { line, message } => {
+                    perr(line, format!("parameter {}: {message}", d.name))
+                }
+                other => other,
+            })?;
+        parsed.insert(d.name.as_str(), (d.line, e));
+    }
     // Depth-first over the dependencies, with an explicit stack so a long
     // chain `a1={a2} a2={a3} ...` cannot exhaust the call stack.
     let mut visiting: Vec<(&str, Vec<String>, usize)> = Vec::new();
@@ -320,7 +453,7 @@ mod tests {
     fn resolution_allows_forward_references_and_last_wins() {
         let mut b = Budget::default();
         let p = resolve(
-            &defs("b={a*2} a=1k a=2k c={b+a}"),
+            &defs("b={a*2} a=1k a=2k c={b+a}"), &[],
             BTreeMap::new(),
             None,
             &mut b,
@@ -332,7 +465,7 @@ mod tests {
         // A child scope: fixed values win over defaults, defaults see them,
         // and unknown names fall through to the parent.
         let fixed = BTreeMap::from([("r".to_owned(), 3e3)]);
-        let child = resolve(&defs("r=1k r2={r*2} s={c}"), fixed, Some(&p), &mut b).unwrap();
+        let child = resolve(&defs("r=1k r2={r*2} s={c}"), &[], fixed, Some(&p), &mut b).unwrap();
         assert_eq!(child.get("r2"), Some(6e3));
         assert_eq!(child.get("s"), Some(6e3));
         assert_eq!(child.get("a"), Some(2e3));
@@ -342,15 +475,15 @@ mod tests {
     #[test]
     fn cycles_unknown_names_and_budget_are_errors() {
         let mut b = Budget::default();
-        let e = resolve(&defs("a={b} b={c} c={a}"), BTreeMap::new(), None, &mut b)
+        let e = resolve(&defs("a={b} b={c} c={a}"), &[], BTreeMap::new(), None, &mut b)
             .unwrap_err()
             .to_string();
         assert!(e.contains("depend on each other"), "{e}");
-        let e = resolve(&defs("a={a+1}"), BTreeMap::new(), None, &mut b)
+        let e = resolve(&defs("a={a+1}"), &[], BTreeMap::new(), None, &mut b)
             .unwrap_err()
             .to_string();
         assert!(e.contains("depend on each other"), "{e}");
-        let e = resolve(&defs("a={nope}"), BTreeMap::new(), None, &mut b)
+        let e = resolve(&defs("a={nope}"), &[], BTreeMap::new(), None, &mut b)
             .unwrap_err()
             .to_string();
         assert!(e.contains("unknown parameter nope"), "{e}");
@@ -360,6 +493,7 @@ mod tests {
             .collect();
         let p = resolve(
             &defs(&format!("{chain} p2000=0")),
+            &[],
             BTreeMap::new(),
             None,
             &mut b,
@@ -369,7 +503,7 @@ mod tests {
         let mut tiny = Budget(10);
         assert!(matches!(
             resolve(
-                &defs("a=1 b=2 c=3 d=4 e=5 f=6"),
+                &defs("a=1 b=2 c=3 d=4 e=5 f=6"), &[],
                 BTreeMap::new(),
                 None,
                 &mut tiny
@@ -381,7 +515,7 @@ mod tests {
     #[test]
     fn substitution_replaces_braces_and_quotes_exactly() {
         let mut b = Budget::default();
-        let p = resolve(&defs("r=1k c=1u"), BTreeMap::new(), None, &mut b).unwrap();
+        let p = resolve(&defs("r=1k c=1u"), &[], BTreeMap::new(), None, &mut b).unwrap();
         let s = substitute(1, "r1 a b {r*2} tc1='1/3'", &p, &mut b).unwrap();
         assert_eq!(s, "r1 a b 2e3 tc1=3.333333333333333e-1");
         assert_eq!(substitute(1, "c1 a 0 1u", &p, &mut b).unwrap(), "c1 a 0 1u");

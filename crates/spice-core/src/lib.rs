@@ -32,8 +32,8 @@ pub use analysis::{
 };
 pub use bjt::{BjtModel, Polarity};
 pub use circuit::{
-    AcExcitation, Circuit, DEFAULT_TEMP_C, DiodeModel, Element, ElementKind, NodeId, TEMP_RANGE_C,
-    TempCoeffs, thermal_voltage,
+    AcExcitation, Circuit, DEFAULT_TEMP_C, DiodeModel, Element, ElementKind, NodeId, Quantity,
+    TEMP_RANGE_C, TempCoeffs, thermal_voltage,
 };
 pub use error::SpiceError;
 pub use mosfet::{Channel, MosGeometry, MosModel};

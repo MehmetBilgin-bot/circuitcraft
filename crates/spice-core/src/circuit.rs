@@ -113,6 +113,25 @@ pub enum ElementKind {
         r: f64,
         ctrl: String,
     },
+    /// `B` source, or an `E`/`G`/`F`/`H` source with `POLY(n)`: `expr`
+    /// of the circuit quantities `inputs` (its probes, in order). With
+    /// `current`, the value flows from terminal 1 through the source to
+    /// terminal 2; otherwise it is `v(1) - v(2)`.
+    Behavioural {
+        current: bool,
+        expr: crate::expr::Expr,
+        inputs: Vec<Quantity>,
+    },
+}
+
+/// A circuit quantity a behavioural source reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Quantity {
+    /// `v(a) - v(b)`.
+    Voltage(NodeId, NodeId),
+    /// The branch current of the named element (a voltage source,
+    /// inductor or voltage-output controlled source).
+    Current(String),
 }
 
 /// Junction diode parameters with the classic SPICE defaults: Shockley
@@ -271,7 +290,7 @@ impl ElementKind {
     pub fn is_nonlinear(&self) -> bool {
         matches!(
             self,
-            Self::Diode { .. } | Self::Bjt { .. } | Self::Mosfet { .. }
+            Self::Diode { .. } | Self::Bjt { .. } | Self::Mosfet { .. } | Self::Behavioural { .. }
         )
     }
 
@@ -281,6 +300,13 @@ impl ElementKind {
             Self::Vcvs { ctrl, .. } | Self::Vccs { ctrl, .. } => vec![ctrl.0, ctrl.1],
             Self::Bjt { base, .. } => vec![*base],
             Self::Mosfet { gate, bulk, .. } => vec![*gate, *bulk],
+            Self::Behavioural { inputs, .. } => inputs
+                .iter()
+                .flat_map(|q| match q {
+                    Quantity::Voltage(a, b) => vec![*a, *b],
+                    Quantity::Current(_) => Vec::new(),
+                })
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -292,6 +318,7 @@ impl ElementKind {
                 | Self::Inductor { .. }
                 | Self::Vcvs { .. }
                 | Self::Ccvs { .. }
+                | Self::Behavioural { current: false, .. }
         )
     }
 
@@ -353,6 +380,22 @@ impl ElementKind {
             } => {
                 model.validate()?;
                 geometry.validate(model)
+            }
+            Self::Behavioural { expr, inputs, .. } => {
+                if inputs.len() > crate::expr::MAX_PROBES {
+                    return Err(format!(
+                        "a behavioural source reads at most {} quantities",
+                        crate::expr::MAX_PROBES
+                    ));
+                }
+                match expr
+                    .names()
+                    .into_iter()
+                    .find(|n| !matches!(n.as_str(), "time" | "temper" | "pi"))
+                {
+                    Some(n) => Err(format!("unknown parameter {n} in a behavioural source")),
+                    None => Ok(()),
+                }
             }
             Self::Vcvs { gain: k, .. }
             | Self::Vccs { gm: k, .. }
@@ -934,6 +977,18 @@ impl Circuit {
     /// sources), which may be declared after their users.
     pub fn check_references(&self) -> Result<()> {
         for e in &self.elements {
+            if let ElementKind::Behavioural { inputs, .. } = &e.kind {
+                for q in inputs {
+                    if let Quantity::Current(name) = q
+                        && !self.element(name).is_some_and(|c| c.kind.has_branch())
+                    {
+                        return Err(SpiceError::InvalidCircuit(format!(
+                            "{}: i({name}) needs a voltage source, inductor or voltage-output source called {name}",
+                            e.name
+                        )));
+                    }
+                }
+            }
             if let Some(ctrl) = e.kind.ctrl_element() {
                 let ok = self.element(ctrl).is_some_and(|c| c.kind.has_branch());
                 if !ok {
