@@ -309,6 +309,7 @@ cmd.schematic.remove_subcircuit = Delete a stored subcircuit model that no block
 cmd.schematic.list_subcircuits = List the stored subcircuit models, their pins and the blocks using them.
 kind.subcircuit = Subcircuit block
 example.opamp_bandwidth = Op-amp bandwidth (subcircuit macro model, AC)
+example.param_lowpass = Parametrised RC low-pass blocks (subcircuit PARAMS, AC)
 lib.cat.subcircuits = Subcircuits (SPICE models)
 lib.subckt.add = Add SPICE model…
 lib.subckt.entry = {name} ({pins} pins)

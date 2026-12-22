@@ -43,11 +43,15 @@ pub fn export(doc: &Document, analyses: &[Directive]) -> Result<String> {
     let mut cards = String::new();
     for b in &blocks {
         cards.push_str(&format!(
-            "{} {} {}\n",
+            "{} {} {}",
             b.name,
             b.nodes.join(" "),
             b.subcircuit
         ));
+        for (k, v) in &b.params {
+            cards.push_str(&format!(" {k}={v:e}"));
+        }
+        cards.push('\n');
     }
     let mut texts: Vec<&str> = Vec::new();
     let mut defined: BTreeMap<String, usize> = BTreeMap::new();
@@ -218,19 +222,8 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
     }
     for inst in &deck.instances {
         if !sch.subcircuits.contains_key(&inst.subcircuit) {
-            let pins = deck
-                .subcircuits
-                .get(&inst.subcircuit)
-                .map(|d| d.ports.clone())
-                .unwrap_or_default();
-            crate::convert::check_subcircuit(&inst.subcircuit, &pins, &deck.library)?;
-            sch.define_subcircuit(
-                &inst.subcircuit,
-                cc_doc::SubcircuitDef {
-                    pins,
-                    text: deck.library.clone(),
-                },
-            )?;
+            let def = crate::convert::subcircuit_definition(&inst.subcircuit, &deck.library)?;
+            sch.define_subcircuit(&inst.subcircuit, def)?;
         }
     }
     let inside = |name: &str| {
@@ -254,6 +247,9 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
             Some(inst.subcircuit.clone()),
             None,
         )?;
+        for (k, v) in &inst.params {
+            sch.set_param(&r, k, Some(*v))?;
+        }
         let k = placed.len() + i;
         sch.move_component(&r, ((k % 8) as f32 * 10.0, (k / 8) as f32 * 12.0))?;
         let pins = sch
