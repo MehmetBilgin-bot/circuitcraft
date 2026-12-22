@@ -74,14 +74,24 @@ else here.
   goldens (output/transfer curves, PMOS bias, CMOS inverter DC and
   switching, CS amplifier AC, gate capacitance, 100 °C bias).
 
+## Done (round 21)
+* Subcircuits (D27): `.subckt`/`.ends` and `X` instances, flattened with
+  ngspice-style names, local models, hostile-input limits; schematic
+  blocks whose pins come from a user-supplied model text stored in the
+  document (model window, library section, inspector model switch),
+  hierarchical SPICE export/import, an op-amp bandwidth example with its
+  own macro model; five ngspice goldens.
+
 ## Next, in priority order
-1. **Semiconductor models.**
+1. **Model parameters.**
+   * `.param`, `PARAMS:` on `.subckt`/`X` and `{expressions}`, then POLY
+     and B sources, so typical vendor op-amp and regulator models load.
+   * `.include`/`.lib` limited to the sandboxed project folder.
+2. **Semiconductor models.**
    * MOSFET level 3, a 4-terminal MOSFET part, then BSIM-class models.
    * Each needs ngspice goldens.
-2. **Hierarchy.**
-   * `.subckt` / `X` cards, with subcircuits as schematic blocks.
-   * Vendor model libraries: parameters stay in the user's files, since we do not redistribute vendor data.
-3. **Op-amp realism.**
+3. **Hierarchy and op-amp realism.**
+   * Blocks that open as their own schematic sheet.
    * Single-pole GBW macro model, output swing limits and slew rate.
 4. **Schematic productivity.**
    * Wire corners and buses.

@@ -451,3 +451,53 @@ are reversible; anything that changes the product's goal goes to the owner.
   parameters, `JS`, `RSH`, levels 2/3/BSIM, a 4-terminal part.
 * Reversal / next: `.subckt` (vendor models), then a 4-terminal MOSFET
   part and level 3.
+
+## D27. Subcircuits: flattened hierarchy and schematic blocks (round 21)
+* The netlist reader splits `.subckt name ports … .ends [name]` blocks out
+  of the deck and expands every `X` instance in place (flattening): the
+  solver only ever sees a flat `Circuit`. Names follow the ngspice
+  convention so goldens compare by name: nodes inside `x1` are `x1.mid`,
+  devices `x1.r1` (ngspice prints `r.x1.r1`; the golden script maps it),
+  nested instances `x1.x2.r1`. Ports bind to the caller's nodes; ground
+  (`0`/`gnd`) is global and may not be a port. Hidden internal nodes keep
+  their `:` names and stay out of results.
+* Scoping: a `.model` inside a definition is local to it and shadows a
+  deck-level model of the same name; other definitions are global (a
+  definition may use one written later in the file).
+* Limits for hostile input: depth 32, 256 ports, a duplicate definition
+  or port, a definition that contains itself (directly or through
+  others) and a total element budget (`MAX_ELEMENTS`, which stops
+  exponential fan-out early) are errors. `PARAMS:`/`name=value` headers,
+  a `.subckt` nested inside a definition, `.param`, `{expr}`, POLY/B
+  sources and `.include`/`.lib` are "not yet supported".
+* `Circuit` keeps a name → index map (rebuilt by `push`, skipped by serde,
+  with a linear-scan fallback) so flattened decks with thousands of
+  elements stay linear.
+* Schematic: a `subcircuit` part (designator `X`) whose value names a
+  definition stored in the document (`Schematic.subcircuits`: name →
+  pins + full model text, ≤ 256 definitions, ≤ 1 MiB each). The model
+  text is the user's; we ship no vendor models (licence boundary). Pins
+  are the `.subckt` ports in order, drawn as a box with the first half
+  on the left and the rest on the right (`symbol::block`, pin names
+  inside, two grid units apart).
+* `schematic.define_subcircuit` parses the text as a model library (only
+  `.subckt`/`.model` cards), picks the one root definition (not used by
+  another) unless `name` is given, checks the ports and test-expands it
+  before storing. Redefining a used model must keep its pins (so wires
+  stay valid); `set_value` may only switch a block to a model with the
+  same pins; removing a used model is an error.
+* Conversion expands each block through the stored text (parsed once per
+  model). An unwired block pin becomes its own node `x1.<pin>` (an open
+  end, like an unconnected pin of a real package) instead of an error.
+* SPICE export is hierarchical: `X` cards plus each model text once
+  (two different texts defining the same `.subckt` name are "not yet
+  supported"); import turns top-level `X` instances into blocks that
+  carry the deck's `.subckt`/`.model` text, so a round trip keeps the
+  hierarchy.
+* Example `opamp_bandwidth`: our own single-pole macro model (100 dB,
+  10 Hz pole, GBW 1 MHz, Rin 1 MΩ, Rout 75 Ω) in a gain-11 non-inverting
+  amplifier; guide exercise 13 and an engine test pin its Bode numbers,
+  and a golden checks the same deck against ngspice.
+* Reversal / next: `.param` and `PARAMS:` with expressions (most vendor
+  models need them), POLY/B sources, `.include` within the sandbox,
+  blocks that open as their own schematic sheet.

@@ -54,7 +54,21 @@
   −0.8 V, KP 40 µA/V², W 25 µm. The drain current `id(m1)` is positive
   *into* the drain (negative for a conducting PMOS). Example:
   `cmos_inverter`. SPICE decks may use 4-terminal `M d g s b` cards; the
-  schematic import only accepts a bulk tied to the source. Current sources push their current from pin 1 through the source
+  schematic import only accepts a bulk tied to the source.
+* Subcircuits (vendor macro models): `schematic.define_subcircuit
+  {"text": ".subckt opamp1 inp inn out ... .ends"}` stores the model text
+  (with the `.model` and nested `.subckt` cards it uses) in the document
+  and returns its `name` and `pins` (the `.subckt` ports, in order); give
+  `"name"` when the text has several top-level definitions. Place it with
+  `schematic.add_component {"kind": "subcircuit", "value": "opamp1"}`; its
+  pins are `"X1.inp"` etc. `schematic.list_subcircuits` lists the models,
+  `schematic.remove_subcircuit` deletes an unused one, and redefining a
+  used model must keep its pins. The hierarchy is flattened for
+  simulation: nodes inside block X1 are `v(x1.n1)`, devices `i(x1.r1)`;
+  an unwired block pin is its own node `x1.<pin>`. Not yet supported in
+  model text: `PARAMS:`, `.param`, `{expressions}`, POLY and B sources,
+  `.subckt` nested inside a definition, `.include`/`.lib`. Example:
+  `opamp_bandwidth` (gain 11, -3 dB near 89.5 kHz). Current sources push their current from pin 1 through the source
   into the net on pin 2 (SPICE `I n+ n-`). Nonlinear circuits are solved with Newton-Raphson; if an analysis
   reports "no convergence", say so instead of guessing.
 * Signals are named `v(<net>)` and `i(<ref>)`, lower case. Label nets with the
@@ -65,7 +79,7 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+* Not yet supported: subcircuit parameters and expressions, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 
