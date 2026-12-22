@@ -338,7 +338,7 @@ impl ElementKind {
         }
     }
 
-    fn validate(&self) -> std::result::Result<(), String> {
+    pub(crate) fn validate(&self) -> std::result::Result<(), String> {
         let positive = |v: f64, what: &str| {
             if v.is_finite() && v > 0.0 {
                 Ok(())
@@ -976,8 +976,34 @@ impl Circuit {
     /// Checks cross-element references (controlling elements of `F`/`H`
     /// sources), which may be declared after their users.
     pub fn check_references(&self) -> Result<()> {
+        // Nodes a terminal connects to (sensing inputs do not connect).
+        let mut connected = vec![false; self.node_names().len()];
+        for e in &self.elements {
+            let mut mark = |n: NodeId| {
+                if let Some(c) = connected.get_mut(n.0) {
+                    *c = true;
+                }
+            };
+            mark(e.nodes.0);
+            mark(e.nodes.1);
+            if matches!(e.kind, ElementKind::Bjt { .. } | ElementKind::Mosfet { .. }) {
+                e.kind.extra_nodes().into_iter().for_each(mark);
+            }
+        }
         for e in &self.elements {
             if let ElementKind::Behavioural { inputs, .. } = &e.kind {
+                for q in inputs {
+                    let Quantity::Voltage(a, b) = q else { continue };
+                    for n in [*a, *b] {
+                        if n.0 != 0 && !connected.get(n.0).copied().unwrap_or(false) {
+                            return Err(SpiceError::InvalidCircuit(format!(
+                                "{}: v({}) reads a net that no part is connected to",
+                                e.name,
+                                self.node_name(n).unwrap_or("?")
+                            )));
+                        }
+                    }
+                }
                 for q in inputs {
                     if let Quantity::Current(name) = q
                         && !self.element(name).is_some_and(|c| c.kind.has_branch())

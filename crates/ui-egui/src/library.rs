@@ -31,7 +31,7 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 19] = [
+pub const PARTS: [Part; 21] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -159,6 +159,20 @@ pub const PARTS: [Part; 19] = [
         keywords: "g vccs voltage controlled current source transconductance gm",
     },
     Part {
+        id: "behavioural_voltage",
+        category: "controlled",
+        kind: "behavioural_voltage",
+        icon: Icon::Controlled,
+        keywords: "b behavioural behavioral arbitrary expression formula voltage source multiplier",
+    },
+    Part {
+        id: "behavioural_current",
+        category: "controlled",
+        kind: "behavioural_current",
+        icon: Icon::Controlled,
+        keywords: "b behavioural behavioral arbitrary expression formula current source",
+    },
+    Part {
         id: "ground",
         category: "reference",
         kind: "ground",
@@ -195,6 +209,8 @@ impl Part {
             "isource_dc" => json!({ "source": { "type": "dc", "value": 1e-3 } }),
             "vcvs" => json!({ "value": "10" }),
             "vccs" => json!({ "value": "1m" }),
+            "behavioural_voltage" => json!({ "value": "1" }),
+            "behavioural_current" => json!({ "value": "1m" }),
             _ => json!({}),
         };
         if let (Some(p), Some(extra)) = (p.as_object_mut(), extra.as_object()) {

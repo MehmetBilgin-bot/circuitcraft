@@ -47,10 +47,18 @@ pub enum ComponentKind {
     /// schematic ([`Schematic::subcircuits`]); value = the definition's
     /// name, pins = its ports (see [`Schematic::pins_of`]).
     Subcircuit,
+    /// Behavioural voltage source (SPICE `B ... V=`): value = an
+    /// expression of `v(net)`, `v(net1,net2)`, `i(source)`, `time` and
+    /// `temper`; `v(1) - v(2)` equals it.
+    BehaviouralVoltage,
+    /// Behavioural current source (SPICE `B ... I=`): value as for
+    /// [`ComponentKind::BehaviouralVoltage`]; the current flows from pin 1
+    /// through the source to pin 2.
+    BehaviouralCurrent,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 17] = [
+    pub const ALL: [ComponentKind; 19] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -68,6 +76,8 @@ impl ComponentKind {
         Self::Vcvs,
         Self::Vccs,
         Self::Subcircuit,
+        Self::BehaviouralVoltage,
+        Self::BehaviouralCurrent,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -89,6 +99,8 @@ impl ComponentKind {
             Self::Vcvs => "vcvs",
             Self::Vccs => "vccs",
             Self::Subcircuit => "subcircuit",
+            Self::BehaviouralVoltage => "behavioural_voltage",
+            Self::BehaviouralCurrent => "behavioural_current",
         }
     }
 
@@ -114,6 +126,7 @@ impl ComponentKind {
             Self::Vcvs => "E",
             Self::Vccs => "G",
             Self::Subcircuit => "X",
+            Self::BehaviouralVoltage | Self::BehaviouralCurrent => "B",
         }
     }
 
@@ -141,7 +154,23 @@ impl ComponentKind {
                 | Self::Vcvs
                 | Self::Vccs
                 | Self::Subcircuit
+                | Self::BehaviouralVoltage
+                | Self::BehaviouralCurrent
         )
+    }
+
+    /// Whether the value is an expression (behavioural sources).
+    pub fn has_expression(self) -> bool {
+        matches!(self, Self::BehaviouralVoltage | Self::BehaviouralCurrent)
+    }
+
+    /// Longest value text this kind accepts.
+    pub fn max_value_len(self) -> usize {
+        if self.has_expression() {
+            MAX_EXPRESSION_LEN
+        } else {
+            MAX_VALUE_LEN
+        }
     }
 
     pub fn is_source(self) -> bool {
@@ -181,6 +210,28 @@ impl ComponentKind {
             _ => &[],
         }
     }
+}
+
+/// Longest value of most parts (bytes).
+pub const MAX_VALUE_LEN: usize = 64;
+/// Longest expression of a behavioural source (bytes).
+pub const MAX_EXPRESSION_LEN: usize = 1024;
+
+/// Checks the length and characters of a component value.
+pub fn check_value_text(kind: ComponentKind, value: Option<&str>) -> Result<()> {
+    let Some(v) = value else { return Ok(()) };
+    let max = kind.max_value_len();
+    if v.len() > max {
+        return Err(DocError::Invalid(format!(
+            "value longer than {max} characters"
+        )));
+    }
+    if v.chars().any(char::is_control) {
+        return Err(DocError::Invalid(
+            "value contains control characters".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Source waveform as stored in the document (independent of the simulator).
@@ -476,9 +527,7 @@ impl Schematic {
                 kind.as_str()
             )));
         }
-        if value.as_ref().is_some_and(|v| v.len() > 64) {
-            return Err(DocError::Invalid("value longer than 64 characters".into()));
-        }
+        check_value_text(kind, value.as_deref())?;
         let value = match (kind, value) {
             (ComponentKind::Subcircuit, Some(v)) => Some(self.definition_name(&v)?),
             (_, v) => v,
@@ -602,6 +651,63 @@ impl Schematic {
             return Err(DocError::NotFound(format!("connection {a} - {b}")));
         }
         Ok(removed)
+    }
+
+    /// Names the net of the wire between `a` and `b` (`None` gives it back
+    /// an automatic name). The net's other wires lose their labels, so the
+    /// net is called exactly this. Returns the net's name.
+    pub fn label_wire(&mut self, a: &PinRef, b: &PinRef, net: Option<String>) -> Result<String> {
+        if let Some(n) = &net
+            && (!valid_ident(n) || n == "0" || n.eq_ignore_ascii_case("gnd"))
+        {
+            return Err(DocError::Invalid(format!(
+                "net label {n:?} must be 1-32 ASCII letters/digits/_ (and not 0 or gnd)"
+            )));
+        }
+        let wire = |k: &Connection| (k.a == *a && k.b == *b) || (k.a == *b && k.b == *a);
+        if !self.connections.iter().any(wire) {
+            return Err(DocError::NotFound(format!("connection {a} - {b}")));
+        }
+        let nets = self.nets();
+        let members: Vec<PinRef> = nets
+            .iter()
+            .find(|n| n.pins.contains(a))
+            .map(|n| {
+                if n.name == "0" {
+                    Err(DocError::Invalid(
+                        "the ground net is always called 0".into(),
+                    ))
+                } else {
+                    Ok(n.pins.clone())
+                }
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(n) = &net
+            && nets
+                .iter()
+                .any(|o| o.name.eq_ignore_ascii_case(n) && !o.pins.contains(a))
+        {
+            return Err(DocError::Invalid(format!(
+                "net name {n} is already used by another net"
+            )));
+        }
+        let mut named = false;
+        for k in &mut self.connections {
+            if members.contains(&k.a) {
+                k.net = None;
+            }
+            if !named && ((k.a == *a && k.b == *b) || (k.a == *b && k.b == *a)) {
+                k.net.clone_from(&net);
+                named = true;
+            }
+        }
+        Ok(self
+            .nets()
+            .into_iter()
+            .find(|n| n.pins.contains(a))
+            .map(|n| n.name)
+            .unwrap_or_default())
     }
 
     fn check_pin(&self, p: &PinRef) -> Result<()> {
@@ -763,6 +869,8 @@ impl Schematic {
                 )));
             }
             check_coord(c.position)?;
+            check_value_text(c.kind, c.value.as_deref())
+                .map_err(|e| DocError::Invalid(format!("{k}: {e}")))?;
             if !ROTATIONS.contains(&c.rotation) {
                 return Err(DocError::Invalid(format!(
                     "{k}: rotation {} must be 0, 90, 180 or 270",

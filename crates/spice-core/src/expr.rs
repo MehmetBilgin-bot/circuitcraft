@@ -498,6 +498,17 @@ impl Parser<'_> {
         }
     }
 
+    /// The `,` between call arguments (a missing `)` is the usual slip).
+    fn expect_separator(&mut self) -> Result<(), String> {
+        if self.eat(",") {
+            Ok(())
+        } else if self.pos >= self.toks.len() {
+            Err("a `(` is not closed".into())
+        } else {
+            Err("expected `,` or `)`".into())
+        }
+    }
+
     fn enter(&mut self) -> Result<(), String> {
         self.depth += 1;
         if self.depth > MAX_EXPR_DEPTH {
@@ -622,7 +633,7 @@ impl Parser<'_> {
                             if self.eat(")") {
                                 break;
                             }
-                            self.expect(",")?;
+                            self.expect_separator()?;
                         }
                     }
                     self.depth -= 1;
@@ -672,7 +683,7 @@ impl Parser<'_> {
                         if self.eat(")") {
                             break;
                         }
-                        self.expect(",")?;
+                        self.expect_separator()?;
                     }
                 }
                 self.depth -= 1;

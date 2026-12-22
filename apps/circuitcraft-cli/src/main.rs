@@ -53,6 +53,7 @@ enum Example {
     OpampBandwidth,
     ParamLowpass,
     AmModulator,
+    SoftLimiter,
 }
 
 impl Example {
@@ -75,6 +76,7 @@ impl Example {
             Self::OpampBandwidth => "opamp_bandwidth",
             Self::ParamLowpass => "param_lowpass",
             Self::AmModulator => "am_modulator",
+            Self::SoftLimiter => "soft_limiter",
         }
     }
 }

@@ -2,6 +2,7 @@ Behavioural sources linearised at the operating point (AC)
 * golden-tol: 1e-6
 V1 in 0 DC 0.5 AC 1
 V2 ctl 0 DC 2
+RC ctl 0 10k
 B1 o1 0 V=v(in)*v(ctl)
 RL1 o1 0 1k
 B2 o2 0 V=4*v(in)^2

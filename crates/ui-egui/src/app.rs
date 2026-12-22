@@ -10,6 +10,9 @@ use cc_pcb_geom::symbol::{self, SymShape, Symbol};
 use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
+/// Longest value label drawn on the sheet, in characters.
+const MAX_LABEL_CHARS: usize = 16;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Schematic,
@@ -853,7 +856,9 @@ impl CircuitCraftApp {
                     "nmos" => Icon::Nmos,
                     "pmos" => Icon::Pmos,
                     "opamp" => Icon::OpAmp,
-                    "vcvs" | "vccs" => Icon::Controlled,
+                    "vcvs" | "vccs" | "behavioural_voltage" | "behavioural_current" => {
+                        Icon::Controlled
+                    }
                     "subcircuit" => Icon::Subcircuit,
                     _ => Icon::Source,
                 };
@@ -1191,7 +1196,21 @@ impl CircuitCraftApp {
                 if selected { pal.select } else { pal.ink },
             );
             if let Some(v) = c.value.as_deref() {
-                p.text(at + vec2(0.0, gap), Align2::LEFT_CENTER, v, font, pal.value);
+                // Long formulas are shortened on the sheet (the inspector
+                // shows them whole).
+                let shown: std::borrow::Cow<'_, str> = if v.chars().count() > MAX_LABEL_CHARS {
+                    let head: String = v.chars().take(MAX_LABEL_CHARS - 1).collect();
+                    format!("{head}…").into()
+                } else {
+                    v.into()
+                };
+                p.text(
+                    at + vec2(0.0, gap),
+                    Align2::LEFT_CENTER,
+                    shown,
+                    font,
+                    pal.value,
+                );
             }
         }
         // Operating-point voltages next to each net (cleared on any edit).
@@ -1748,6 +1767,58 @@ impl CircuitCraftApp {
                     "inspector.wire",
                     &[("a", &a.to_string()), ("b", &b.to_string())],
                 ));
+                // The net's name, editable (behavioural sources read nets
+                // by name).
+                let key = format!("{a} {b}");
+                if self.edit.for_ref != key || self.edit.revision != self.session.revision {
+                    let name = self
+                        .session
+                        .doc
+                        .schematic
+                        .nets()
+                        .into_iter()
+                        .find(|n| n.pins.contains(&a))
+                        .map(|n| n.name)
+                        .unwrap_or_default();
+                    self.edit = EditBuffer {
+                        for_ref: key,
+                        revision: self.session.revision,
+                        value: name,
+                        params: Default::default(),
+                    };
+                }
+                let label = self.t("inspector.net_name");
+                let help = self.t("inspector.net_name_help");
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    let resp = ui
+                        .add(egui::TextEdit::singleline(&mut self.edit.value).desired_width(110.0))
+                        .on_hover_text(help);
+                    if resp.lost_focus() {
+                        let text = self.edit.value.trim().to_owned();
+                        let current = self
+                            .session
+                            .doc
+                            .schematic
+                            .nets()
+                            .into_iter()
+                            .find(|n| n.pins.contains(&a))
+                            .map(|n| n.name)
+                            .unwrap_or_default();
+                        if text != current {
+                            let net = if text.is_empty() {
+                                Value::Null
+                            } else {
+                                json!(text)
+                            };
+                            self.exec(
+                                "schematic.label_wire",
+                                json!({ "a": a.to_string(), "b": b.to_string(), "net": net }),
+                            );
+                            self.edit.revision = u64::MAX;
+                        }
+                    }
+                });
                 if ui.button(self.t("inspector.delete_wire")).clicked() {
                     self.delete_selection();
                 }
@@ -1858,6 +1929,26 @@ impl CircuitCraftApp {
                             self.exec("schematic.set_value", json!({ "ref": r, "value": pick }));
                         }
                         edit_model = Some(current);
+                    } else if c.kind.has_expression() {
+                        // A behavioural source: its value is a formula.
+                        ui.label(self.t("field.expression"));
+                        let (hint, help) = (
+                            self.t("inspector.expression_hint"),
+                            self.t("inspector.expression_help"),
+                        );
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.edit.value)
+                                .desired_width(170.0)
+                                .hint_text(hint),
+                        );
+                        let resp = resp.on_hover_text(help);
+                        if resp.lost_focus()
+                            && self.edit.value != c.value.clone().unwrap_or_default()
+                        {
+                            let v = self.edit.value.clone();
+                            self.exec("schematic.set_value", json!({ "ref": r, "value": v }));
+                        }
+                        ui.end_row();
                     } else if c.kind.needs_value() || (c.kind.is_source() && c.source.is_none()) {
                         ui.label(self.t("field.value"));
                         let resp = ui.add(

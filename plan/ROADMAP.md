@@ -96,10 +96,14 @@ else here.
   exact slopes for Newton and AC; ngspice power rules; AM modulator
   example with a multiplier block; six ngspice goldens.
 
+## Done (round 24)
+* Behavioural source parts (D30): voltage and current parts whose value
+  is an expression, expression field in the inspector, net names editable
+  on wires (`schematic.label_wire`); decks with top-level B, POLY and F/H
+  sources import; soft limiter example.
+
 ## Next, in priority order
 1. **Vendor model coverage.**
-   * A schematic part for B sources (expression in the inspector), so
-     decks with top-level B/POLY sources import.
    * `.include`/`.lib` limited to the sandboxed project folder.
    * `.step` parameter sweeps and parameters as DC sweep variables.
 2. **Semiconductor models.**

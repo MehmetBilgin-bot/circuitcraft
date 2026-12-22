@@ -9,6 +9,7 @@ Behavioural sources: products, built-in and user functions, branch currents, par
 .func lin(x, y) = {k*x + y}
 V1 a 0 DC 2
 V2 b 0 DC 3
+RB b 0 10k
 RA a 0 4k
 B1 o1 0 V=v(a)*v(b)+pi
 RL1 o1 0 1k

@@ -590,3 +590,30 @@ are reversible; anything that changes the product's goal goes to the owner.
   example).
 * Reversal / next: a schematic part for B sources (expression in the
   inspector), `.include`/`.lib` in the sandbox, `.step`.
+
+## D30. Behavioural source parts in the schematic (round 24)
+* Two part kinds, `behavioural_voltage` and `behavioural_current`
+  (prefix `B`, pins 1/2, diamond symbol marked "B"), whose value is the
+  expression. Expressions may be 1024 bytes (other values stay at 64);
+  they are read case-insensitively, without parameters or `.func`, with
+  `v()` naming nets and `i()` naming parts. `schematic.add_component` and
+  `schematic.set_value` check the syntax (a `bad_value` diagnosis on the
+  part); the simulation checks the names.
+* A behavioural input on a net no part terminal connects to is an error
+  naming the net (in netlists too), instead of a singular matrix.
+  Sensing does not connect: a source that only feeds a `v()` needs a load
+  in the schematic (three goldens gained a 10 kΩ load for this; values
+  unchanged).
+* Import: top-level `B`, `VALUE=` and `POLY` sources become these parts
+  with their expression printed by name, and `F`/`H` sources become
+  `gain*i(vname)` parts, so every golden deck but the 4-terminal MOSFET
+  one imports and reproduces ngspice.
+* `schematic.label_wire {a, b, net}` names (or with null un-names) the net
+  of a wire; the net's other wire labels are cleared so the name is
+  exact; `0`/`gnd` and a name another net uses are refused. The wire
+  inspector edits it; the part inspector has an expression field; sheet
+  labels longer than 16 characters are shortened.
+* Example `soft_limiter`: RC filter then `2*tanh(3*v(f))`; guide section
+  in exercise 15 and an engine test pin its numbers.
+* Reversal / next: single-pin net labels and power ports (would remove the
+  load workaround), `.include`/`.lib` in the sandbox, `.step`.

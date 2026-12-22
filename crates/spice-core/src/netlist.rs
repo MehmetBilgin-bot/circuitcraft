@@ -845,6 +845,56 @@ fn behavioural(
         _ => return Ok(false),
     };
     let text = text.unwrap_or("");
+    let kind = behavioural_kind(
+        current,
+        text,
+        &|n| scope.params.func(n),
+        &|n| scope.params.get(n),
+        &mut |n| circuit.node(&scope.node(n)).map_err(|e| e.to_string()),
+        &|c| scope.element(own_name(c)),
+        budget,
+    )
+    .map_err(|e| match e {
+        Failure::Limit(e) => e,
+        Failure::Message(m) => perr(ln, m),
+    })?;
+    circuit
+        .add_between(
+            &scope.element(own_name(name)),
+            kind,
+            &scope.node(pos),
+            &scope.node(neg),
+        )
+        .map_err(|e| perr(ln, e.to_string()))?;
+    Ok(true)
+}
+
+/// Why [`behavioural_kind`] failed: a budget limit, or a message.
+enum Failure {
+    Limit(SpiceError),
+    Message(String),
+}
+
+impl From<String> for Failure {
+    fn from(m: String) -> Self {
+        Self::Message(m)
+    }
+}
+
+/// The element of a behavioural expression `text` (what follows `V=` or
+/// `I=`): braces and quotes group like parentheses, user functions
+/// `funcs` are expanded, parameters `params` become numbers, `node`
+/// names circuit nodes and `element` the elements `i()` reads.
+#[allow(clippy::too_many_arguments)]
+fn behavioural_kind(
+    current: bool,
+    text: &str,
+    funcs: &dyn Fn(&str) -> Option<crate::expr::UserFunc>,
+    params: &dyn Fn(&str) -> Option<f64>,
+    node: &mut dyn FnMut(&str) -> std::result::Result<crate::NodeId, String>,
+    element: &dyn Fn(&str) -> String,
+    budget: &mut Budget,
+) -> std::result::Result<ElementKind, Failure> {
     // `{a}` and `'a'` group like `(a)`.
     let mut grouped = String::with_capacity(text.len());
     let mut quoted = false;
@@ -860,47 +910,80 @@ fn behavioural(
         });
     }
     if quoted {
-        return Err(perr(ln, "an expression is not closed (odd `'`)"));
+        return Err("an expression is not closed (odd `'`)".to_owned().into());
     }
-    budget.spend(&grouped)?;
-    let (expr, probes) =
-        Expr::parse_behavioural(&grouped, &|n| scope.params.func(n)).map_err(|e| perr(ln, e))?;
-    budget.spend_terms(expr.size())?;
+    budget.spend(&grouped).map_err(Failure::Limit)?;
+    let (expr, probes) = Expr::parse_behavioural(&grouped, funcs)?;
+    budget.spend_terms(expr.size()).map_err(Failure::Limit)?;
     let expr = expr.bind(&|n| match n {
         "time" | "temper" => None,
-        _ => scope.params.get(n),
+        _ => params(n),
     });
-    let node = |circuit: &mut Circuit, n: &str| {
-        circuit
-            .node(&scope.node(n))
-            .map_err(|e| perr(ln, e.to_string()))
-    };
     let mut inputs = Vec::with_capacity(probes.len());
     for p in probes {
         inputs.push(match p {
             Probe::Voltage(a, b) => Quantity::Voltage(
-                node(circuit, &a)?,
+                node(&a)?,
                 match b {
-                    Some(b) => node(circuit, &b)?,
+                    Some(b) => node(&b)?,
                     None => crate::NodeId::GROUND,
                 },
             ),
-            Probe::Current(c) => Quantity::Current(scope.element(own_name(&c))),
+            Probe::Current(c) => Quantity::Current(element(&c)),
         });
     }
-    circuit
-        .add_between(
-            &scope.element(own_name(name)),
-            ElementKind::Behavioural {
-                current,
-                expr,
-                inputs,
-            },
-            &scope.node(pos),
-            &scope.node(neg),
-        )
-        .map_err(|e| perr(ln, e.to_string()))?;
-    Ok(true)
+    let kind = ElementKind::Behavioural {
+        current,
+        expr,
+        inputs,
+    };
+    kind.validate()?;
+    Ok(kind)
+}
+
+/// A schematic behavioural source: the element for expression `text`
+/// (no parameters or user functions; `v()` names nets of `circuit`,
+/// `i()` its elements).
+pub fn behavioural_element(
+    circuit: &mut Circuit,
+    current: bool,
+    text: &str,
+) -> std::result::Result<ElementKind, String> {
+    behavioural_kind(
+        current,
+        &text.to_ascii_lowercase(),
+        &|_| None,
+        &|_| None,
+        &mut |n| circuit.node(n).map_err(|e| e.to_string()),
+        &|c| c.trim().to_ascii_lowercase(),
+        &mut Budget::default(),
+    )
+    .map_err(|e| match e {
+        Failure::Limit(e) => e.to_string(),
+        Failure::Message(m) => m,
+    })
+}
+
+/// Checks a schematic behavioural expression without a circuit.
+pub fn check_behavioural(text: &str) -> std::result::Result<(), String> {
+    behavioural_element(&mut Circuit::new(), false, text).map(|_| ())
+}
+
+/// The expression of a behavioural element as text, with `v(net)`,
+/// `v(a,b)` and `i(name)` written by name (as a `B` card or a schematic
+/// part holds it).
+pub fn behavioural_text(circuit: &Circuit, kind: &ElementKind) -> Option<String> {
+    let ElementKind::Behavioural { expr, inputs, .. } = kind else {
+        return None;
+    };
+    let node = |id: crate::NodeId| circuit.node_name(id).unwrap_or("0").to_owned();
+    let probe = |k: usize| match inputs.get(k) {
+        Some(Quantity::Voltage(a, b)) if b.0 == 0 => format!("v({})", node(*a)),
+        Some(Quantity::Voltage(a, b)) => format!("v({},{})", node(*a), node(*b)),
+        Some(Quantity::Current(c)) => format!("i({c})"),
+        None => "0".to_owned(),
+    };
+    Some(expr.to_text(&probe))
 }
 
 /// `POLY(n)` controls and coefficients of an `E`/`G` (`n` node pairs) or

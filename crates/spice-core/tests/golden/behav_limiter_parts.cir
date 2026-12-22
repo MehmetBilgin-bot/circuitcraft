@@ -1,0 +1,10 @@
+Soft limiter: a behavioural source after an RC filter, as in the soft_limiter example
+* golden-tol: 3e-3
+* golden-ref-tmax: 0.5u
+V1 in 0 SIN(0 1 1k)
+R1 in f 1k
+C1 f 0 100n
+B1 out 0 V=2*tanh(3*v(f))
+RL out 0 10k
+.tran 2u 3m
+.end

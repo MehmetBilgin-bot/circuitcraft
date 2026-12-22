@@ -4,6 +4,7 @@ Behavioural sources in time: amplitude modulation, a soft limiter and a nonlinea
 * golden-currents: b1 rl3
 * golden-itol: 3e-6
 V1 m 0 SIN(0 1 1k)
+RM m 0 10k
 B1 am 0 V={(1 + 0.5*sin(2*pi*100*time)) * v(m)}
 R1 am f 1k
 C1 f 0 100n

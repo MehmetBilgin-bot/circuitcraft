@@ -89,9 +89,15 @@
   `time`, `temper`, parameters, `u(x)`, `uramp(x)` and `.func name(args)
   {body}` user functions. Powers follow ngspice: `x^y` is `|x|^y`; in B
   sources `pow` is `|x|^y` and `pwr` keeps the sign (in parameters the
-  other way round). AC linearises them at the operating point. A deck
-  with a top-level B/POLY source cannot be imported into the schematic
-  yet. Example: `am_modulator` (envelope 0.5 V to 1.5 V).
+  other way round). AC linearises them at the operating point. Example:
+  `am_modulator` (envelope 0.5 V to 1.5 V).
+* Behavioural parts in the schematic: `{"kind": "behavioural_voltage",
+  "value": "2*tanh(3*v(f))"}` or `behavioural_current` (pins 1/2; current
+  from pin 1 through the part to pin 2). `v()` names nets, so name the
+  nets you use: `schematic.label_wire {"a": "R1.2", "b": "C1.1", "net":
+  "f"}` (null for an automatic name). A net that only a `v()` reads is
+  not connected: give the source driving it a load. Imported decks turn
+  B, POLY and F/H sources into these parts. Example: `soft_limiter`.
 * Current sources push their current from pin 1 through the source
   into the net on pin 2 (SPICE `I n+ n-`). Nonlinear circuits are solved with Newton-Raphson; if an analysis
   reports "no convergence", say so instead of guessing.
@@ -103,7 +109,7 @@
 * Values accept engineering suffixes: `4.7k`, `100n`, `2meg`, `10u`.
 * Results are deterministic: the same design and parameters always give the
   same numbers.
-* Not yet supported: a schematic part for B sources, `.step`, `.include`, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+* Not yet supported: single-pin net labels, `.step`, `.include`, MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 
