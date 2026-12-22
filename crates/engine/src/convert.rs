@@ -193,9 +193,7 @@ pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
             // Infinite (no default value to show) stays `None`.
             bjt_param(bjt_model(kind), name).filter(|v| *v != 0.0 || !is_infinite_param(name))
         }
-        (ComponentKind::Nmos | ComponentKind::Pmos, _) => {
-            mos_param(mos_model(kind), mos_geometry(kind), name)
-        }
+        (k, _) if k.is_mosfet() => mos_param(mos_model(kind), mos_geometry(kind), name),
         (ComponentKind::OpAmp, "gain") => Some(OPAMP_GAIN),
         _ => None,
     }
@@ -232,11 +230,7 @@ pub const PMOS_MODEL: MosModel = MosModel {
 /// 25 µm (PMOS, so a CMOS inverter switches near half the supply).
 pub fn mos_geometry(kind: ComponentKind) -> MosGeometry {
     MosGeometry {
-        w: if kind == ComponentKind::Pmos {
-            25e-6
-        } else {
-            10e-6
-        },
+        w: if kind.is_p_channel() { 25e-6 } else { 10e-6 },
         l: 1e-6,
         ..MosGeometry::DEFAULT
     }
@@ -244,7 +238,7 @@ pub fn mos_geometry(kind: ComponentKind) -> MosGeometry {
 
 /// Default model behind a MOSFET part.
 pub fn mos_model(kind: ComponentKind) -> MosModel {
-    if kind == ComponentKind::Pmos {
+    if kind.is_p_channel() {
         PMOS_MODEL
     } else {
         NMOS_MODEL
@@ -491,7 +485,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             )?;
             continue;
         }
-        if matches!(comp.kind, ComponentKind::Nmos | ComponentKind::Pmos) {
+        if comp.kind.is_mosfet() {
             let (mut model, mut geometry) = (mos_model(comp.kind), mos_geometry(comp.kind));
             for (k, v) in &comp.params {
                 match mos_field(&mut model, &mut geometry, k) {
@@ -500,16 +494,22 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                     None => {}
                 }
             }
-            // Discrete-style part: the bulk is tied to the source.
+            // Discrete-style part: the bulk is tied to the source; the
+            // four-pin parts bring it out.
             let source = c.node(&net("S")?)?;
             let gate = c.node(&net("G")?)?;
+            let bulk = if comp.kind.pins().contains(&"B") {
+                c.node(&net("B")?)?
+            } else {
+                source
+            };
             c.add_between(
                 &comp.reference,
                 ElementKind::Mosfet {
                     model,
                     geometry,
                     gate,
-                    bulk: source,
+                    bulk,
                 },
                 &net("D")?,
                 &net("S")?,
@@ -627,6 +627,8 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             | ComponentKind::Pnp
             | ComponentKind::Nmos
             | ComponentKind::Pmos
+            | ComponentKind::Nmos4
+            | ComponentKind::Pmos4
             | ComponentKind::Ground => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;

@@ -54,6 +54,7 @@ enum Example {
     ParamLowpass,
     AmModulator,
     SoftLimiter,
+    MosBodyEffect,
 }
 
 impl Example {
@@ -77,6 +78,7 @@ impl Example {
             Self::ParamLowpass => "param_lowpass",
             Self::AmModulator => "am_modulator",
             Self::SoftLimiter => "soft_limiter",
+            Self::MosBodyEffect => "mos_body_effect",
         }
     }
 }

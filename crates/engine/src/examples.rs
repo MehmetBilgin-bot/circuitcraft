@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 17] = [
+pub const NAMES: [&str; 18] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -29,6 +29,7 @@ pub const NAMES: [&str; 17] = [
     "param_lowpass",
     "am_modulator",
     "soft_limiter",
+    "mos_body_effect",
 ];
 
 /// The single-pole op-amp macro model of the `opamp_bandwidth` example:
@@ -164,6 +165,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Soft limiter: a behavioural source 2*tanh(3*v(f)) after an RC filter",
             "sim.run_tran",
             json!({ "tstop": 0.003, "tstep": 2e-6 }),
+        ),
+        "mos_body_effect" => (
+            "Body effect: NMOS source followers, bulk on the source (M1) and on ground (M2) (DC sweep)",
+            "sim.run_dc",
+            json!({ "source": "V1", "start": 0.0, "stop": 5.0, "step": 0.05 }),
         ),
         _ => return None,
     };
@@ -654,6 +660,38 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("RL.2", "GND3.1", None)?
             .wire("V1.2", "GND1.1", None)?
             .wire("V2.2", "GND2.1", None)?;
+        }
+        "mos_body_effect" => {
+            // Two source followers from one gate: M1's bulk is its source
+            // (three-pin part), M2's is ground (four-pin part), so M2's
+            // threshold rises with its source voltage and s2 stays lower
+            // (`mos_body_parts.cir`).
+            let dc = |v: f64| Some(SourceWave::Dc { value: v });
+            b.part(K::VoltageSource, "V1", None, dc(0.0), (0.0, 9.0), 0)?
+                .part(K::Nmos, "M1", None, None, (8.0, 0.0), 0)?
+                .part(K::Resistor, "R1", Some("10k"), None, (9.0, 7.0), 0)?
+                .part(K::VoltageSource, "V2", None, dc(5.0), (19.0, 0.0), 0)?
+                .part(K::Nmos4, "M2", None, None, (8.0, 17.0), 0)?
+                .part(K::Resistor, "R2", Some("10k"), None, (9.0, 24.0), 0)?
+                .part(K::VoltageSource, "V3", None, dc(5.0), (19.0, 17.0), 0)?
+                .part(K::Ground, "GND1", None, None, (0.0, 14.0), 0)?
+                .part(K::Ground, "GND2", None, None, (9.0, 12.0), 0)?
+                .part(K::Ground, "GND3", None, None, (19.0, 5.0), 0)?
+                .part(K::Ground, "GND4", None, None, (13.0, 20.0), 0)?
+                .part(K::Ground, "GND5", None, None, (9.0, 29.0), 0)?
+                .part(K::Ground, "GND6", None, None, (19.0, 22.0), 0)?
+                .wire("V1.1", "M1.G", Some("g"))?
+                .wire("M1.G", "M2.G", None)?
+                .wire("M1.D", "V2.1", Some("dd1"))?
+                .wire("M2.D", "V3.1", Some("dd2"))?
+                .wire("M1.S", "R1.1", Some("s1"))?
+                .wire("M2.S", "R2.1", Some("s2"))?
+                .wire("M2.B", "GND4.1", None)?
+                .wire("V1.2", "GND1.1", None)?
+                .wire("R1.2", "GND2.1", None)?
+                .wire("V2.2", "GND3.1", None)?
+                .wire("R2.2", "GND5.1", None)?
+                .wire("V3.2", "GND6.1", None)?;
         }
         "soft_limiter" => {
             // R1/C1 low-pass the 1 kHz sine (0.847 V, -32.1°); the

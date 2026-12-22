@@ -53,8 +53,11 @@
   defaults: NMOS VTO 0.8 V, KP 100 µA/V², W 10 µm, L 1 µm; PMOS VTO
   −0.8 V, KP 40 µA/V², W 25 µm. The drain current `id(m1)` is positive
   *into* the drain (negative for a conducting PMOS). Example:
-  `cmos_inverter`. SPICE decks may use 4-terminal `M d g s b` cards; the
-  schematic import only accepts a bulk tied to the source.
+  `cmos_inverter`. `{"kind": "nmos4"}` / `{"kind": "pmos4"}` add the
+  bulk as pin `B` (wire it: an open bulk is an error); `M d g s b` cards
+  whose bulk is not the source import as these parts. Example:
+  `mos_body_effect` (VG = 3 V: v(s1) 1.645 V bulk on source, v(s2)
+  1.433 V bulk on ground).
 * Subcircuits (vendor macro models): `schematic.define_subcircuit
   {"text": ".subckt opamp1 inp inn out ... .ends"}` stores the model text
   (with the `.model` and nested `.subckt` cards it uses) in the document
@@ -125,7 +128,7 @@
   come back against the values like a DC sweep. `sim.run_dc` and `.dc`
   also sweep a resistor: `{"source": "R2", "start": 1e3, ...}`.
 * Not yet supported: single-pin net labels, `.step` cards (use
-  `sim.step`), MOSFET levels 2/3/BSIM and a separate bulk pin in the schematic, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+  `sim.step`), MOSFET levels 2/3/BSIM, BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 
