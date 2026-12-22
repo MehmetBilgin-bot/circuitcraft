@@ -44,10 +44,19 @@ pub const MAX_PROBES: usize = 64;
 pub const MAX_TREE_DEPTH: usize = MAX_EXPR_TOKENS;
 
 /// A parsed expression.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Expr {
     text: String,
     node: Node,
+}
+
+/// Two expressions are equal when they print the same (the text they
+/// were read from may differ in spacing, braces and parameter names).
+impl PartialEq for Expr {
+    fn eq(&self, other: &Self) -> bool {
+        let probe = |k: usize| format!("#{k}");
+        self.to_text(&probe) == other.to_text(&probe)
+    }
 }
 
 /// A circuit quantity read by a behavioural expression, by name as
@@ -133,9 +142,10 @@ impl Node {
             Node::Not(a) => Node::Not(sub(a)),
             Node::Bin(op, a, b) => Node::Bin(*op, sub(a), sub(b)),
             Node::Cond(c, a, b) => Node::Cond(sub(c), sub(a), sub(b)),
-            Node::Call(f, args) => {
-                Node::Call(f.behavioural(), args.iter().map(Node::behavioural).collect())
-            }
+            Node::Call(f, args) => Node::Call(
+                f.behavioural(),
+                args.iter().map(Node::behavioural).collect(),
+            ),
         }
     }
 
@@ -419,7 +429,11 @@ fn lex(text: &str, mut probes: Option<&mut Vec<Probe>>) -> Result<Vec<Tok>, Stri
                     _ => {
                         return Err(format!(
                             "{name}(...) takes {} name",
-                            if name == "v" { "one or two node" } else { "one element" }
+                            if name == "v" {
+                                "one or two node"
+                            } else {
+                                "one element"
+                            }
                         ));
                     }
                 };
@@ -594,13 +608,9 @@ impl Parser<'_> {
                 if !self.eat("(") {
                     return Ok(Node::Var(name));
                 }
-                let Some(func) = Func::by_name(&name).map(|f| {
-                    if self.behavioural {
-                        f.behavioural()
-                    } else {
-                        f
-                    }
-                }) else {
+                let Some(func) = Func::by_name(&name)
+                    .map(|f| if self.behavioural { f.behavioural() } else { f })
+                else {
                     let Some(user) = (self.funcs)(&name) else {
                         return Err(format!("not yet supported: function {name}()"));
                     };
@@ -625,22 +635,22 @@ impl Parser<'_> {
                     }
                     // Expanded size: the body, with each use of a
                     // parameter replaced by its argument.
-                    let size = user.params.iter().zip(&args).fold(
-                        user.body.size(),
-                        |acc, (p, a)| {
-                            acc.saturating_add(
-                                user.body.uses(p).saturating_mul(a.size().saturating_sub(1)),
-                            )
-                        },
-                    );
+                    let size =
+                        user.params
+                            .iter()
+                            .zip(&args)
+                            .fold(user.body.size(), |acc, (p, a)| {
+                                acc.saturating_add(
+                                    user.body.uses(p).saturating_mul(a.size().saturating_sub(1)),
+                                )
+                            });
                     self.inlined = self.inlined.saturating_add(size);
                     if size > MAX_EXPR_NODES || self.inlined > MAX_EXPR_NODES {
                         return Err(format!(
                             "{name}() expands to more than {MAX_EXPR_NODES} terms"
                         ));
                     }
-                    let bind: Vec<(String, Node)> =
-                        user.params.iter().cloned().zip(args).collect();
+                    let bind: Vec<(String, Node)> = user.params.iter().cloned().zip(args).collect();
                     let body = if self.behavioural {
                         user.body.behavioural()
                     } else {
@@ -696,7 +706,10 @@ impl Expr {
     }
 
     /// Parses `text`, expanding calls of the user functions `funcs`.
-    pub fn parse_with(text: &str, funcs: &dyn Fn(&str) -> Option<UserFunc>) -> Result<Self, String> {
+    pub fn parse_with(
+        text: &str,
+        funcs: &dyn Fn(&str) -> Option<UserFunc>,
+    ) -> Result<Self, String> {
         Self::parse_inner(text, funcs, None)
     }
 
@@ -784,6 +797,16 @@ impl Expr {
                 .join(" ")
         );
         Self { text, node }
+    }
+
+    /// `(n, coefficients)` of an expression made by [`Expr::polynomial`].
+    pub fn polynomial_terms(&self) -> Option<(usize, Vec<f64>)> {
+        let (n, coefficients) = self.text.strip_prefix("poly(")?.split_once(')')?;
+        let c: Option<Vec<f64>> = coefficients
+            .split_whitespace()
+            .map(|t| t.parse().ok())
+            .collect();
+        Some((n.parse().ok()?, c?))
     }
 
     /// The expression with the variables `lookup` knows (parameters)
@@ -909,6 +932,8 @@ fn exponents(dims: usize, d: usize, prefix: &mut Vec<usize>, out: &mut Vec<Vec<u
 
 fn write_node(n: &Node, probe: &dyn Fn(usize) -> String, out: &mut String) {
     match n {
+        // A negative number prints as a negation, which reads back the same.
+        Node::Num(v) if v.is_sign_negative() => out.push_str(&format!("(-{:e})", -v)),
         Node::Num(v) => out.push_str(&format!("{v:e}")),
         Node::Var(v) => out.push_str(v),
         Node::Probe(k) => out.push_str(&probe(*k)),
@@ -1174,9 +1199,7 @@ fn call(f: Func, x: Dual, y: Dual) -> Result<Dual, String> {
         }
         Func::Ln | Func::Log10 => {
             if a <= 0.0 {
-                return Err(format!(
-                    "logarithm of a number that is not positive ({a})"
-                ));
+                return Err(format!("logarithm of a number that is not positive ({a})"));
             }
             if f == Func::Ln {
                 x.chain(a.ln(), 1.0 / a)
@@ -1197,7 +1220,11 @@ fn call(f: Func, x: Dual, y: Dual) -> Result<Dual, String> {
             // atan2(y = a, x = b).
             let b = y.v;
             let r2 = a * a + b * b;
-            let (ka, kb) = if r2 == 0.0 { (0.0, 0.0) } else { (b / r2, -a / r2) };
+            let (ka, kb) = if r2 == 0.0 {
+                (0.0, 0.0)
+            } else {
+                (b / r2, -a / r2)
+            };
             Dual {
                 v: a.atan2(b),
                 d: Dual::combine(x.d, ka, y.d, kb),
@@ -1371,11 +1398,31 @@ mod tests {
         assert_eq!(g, [3.0 + 4.0, 2.0, 2.0]);
         // Slopes of every function match a central difference.
         for f in [
-            "abs(v(a))", "sqrt(v(a))", "exp(v(a))", "ln(v(a))", "log10(v(a))", "sin(v(a))",
-            "cos(v(a))", "tan(v(a))", "asin(v(a)/3)", "acos(v(a)/3)", "atan(v(a))",
-            "atan2(v(a), 2)", "sinh(v(a))", "cosh(v(a))", "tanh(v(a))", "pow(v(a), 3)",
-            "pwr(-v(a), 2.5)", "2^v(a)", "v(a)^v(a)", "min(v(a), 1)", "max(v(a), 1)",
-            "uramp(v(a) - 1)", "u(v(a)) * v(a)", "v(a) > 1 ? v(a)*v(a) : 0", "1/v(a)",
+            "abs(v(a))",
+            "sqrt(v(a))",
+            "exp(v(a))",
+            "ln(v(a))",
+            "log10(v(a))",
+            "sin(v(a))",
+            "cos(v(a))",
+            "tan(v(a))",
+            "asin(v(a)/3)",
+            "acos(v(a)/3)",
+            "atan(v(a))",
+            "atan2(v(a), 2)",
+            "sinh(v(a))",
+            "cosh(v(a))",
+            "tanh(v(a))",
+            "pow(v(a), 3)",
+            "pwr(-v(a), 2.5)",
+            "2^v(a)",
+            "v(a)^v(a)",
+            "min(v(a), 1)",
+            "max(v(a), 1)",
+            "uramp(v(a) - 1)",
+            "u(v(a)) * v(a)",
+            "v(a) > 1 ? v(a)*v(a) : 0",
+            "1/v(a)",
             "-v(a)",
         ] {
             let (e, _) = Expr::parse_behavioural(f, &|_| None).unwrap();
@@ -1383,13 +1430,20 @@ mod tests {
             let (_, g) = at(1.3);
             let h = 1e-6;
             let num = (at(1.3 + h).0 - at(1.3 - h).0) / (2.0 * h);
-            assert!((g[0] - num).abs() < 1e-6 * num.abs().max(1.0), "{f}: {} vs {num}", g[0]);
+            assert!(
+                (g[0] - num).abs() < 1e-6 * num.abs().max(1.0),
+                "{f}: {} vs {num}",
+                g[0]
+            );
         }
         // Parameters may be bound before simulation; unknown names stay.
         let (e, _) = Expr::parse_behavioural("k*v(a) + time", &|_| None).unwrap();
         let bound = e.bind(&|n| (n == "k").then_some(4.0));
         assert_eq!(bound.names().into_iter().collect::<Vec<_>>(), ["time"]);
-        assert_eq!(bound.eval_gradient(&|_| Some(1.0), &[2.0]).unwrap(), (9.0, vec![4.0]));
+        assert_eq!(
+            bound.eval_gradient(&|_| Some(1.0), &[2.0]).unwrap(),
+            (9.0, vec![4.0])
+        );
         let err = Expr::parse_behavioural("sqrt(v(a))", &|_| None)
             .unwrap()
             .0
@@ -1409,7 +1463,9 @@ mod tests {
     fn polynomials_follow_the_spice_poly_order() {
         // Checked against ngspice: x1 = 2, x2 = 3.
         let p = |dims: usize, c: &[f64], x: &[f64]| {
-            Expr::polynomial(dims, c).eval_gradient(&|_| None, x).unwrap()
+            Expr::polynomial(dims, c)
+                .eval_gradient(&|_| None, x)
+                .unwrap()
         };
         assert_eq!(p(1, &[1.0, 2.0, 3.0, 4.0], &[2.0]).0, 49.0);
         assert_eq!(p(1, &[5.0], &[2.0]).0, 5.0);
@@ -1439,16 +1495,33 @@ mod tests {
             "hyp" => Some(hyp.clone()),
             _ => None,
         };
-        assert_eq!(Expr::parse_with("hyp(3, 4) + sq(2)", &funcs).unwrap().eval(&|_| None).unwrap(), 9.0);
+        assert_eq!(
+            Expr::parse_with("hyp(3, 4) + sq(2)", &funcs)
+                .unwrap()
+                .eval(&|_| None)
+                .unwrap(),
+            9.0
+        );
         let (e, p) = Expr::parse_behavioural("sq(v(a))", &funcs).unwrap();
         assert_eq!(p.len(), 1);
-        assert_eq!(e.eval_gradient(&|_| None, &[3.0]).unwrap(), (9.0, vec![6.0]));
-        assert!(Expr::parse_with("sq(1, 2)", &funcs).unwrap_err().contains("arguments"));
+        assert_eq!(
+            e.eval_gradient(&|_| None, &[3.0]).unwrap(),
+            (9.0, vec![6.0])
+        );
+        assert!(
+            Expr::parse_with("sq(1, 2)", &funcs)
+                .unwrap_err()
+                .contains("arguments")
+        );
         // Doubling at each level would explode; the size is checked first.
         let mut table: Vec<(String, UserFunc)> = Vec::new();
         let mut err = String::new();
         for k in 0..40 {
-            let body = if k == 0 { "x+x".to_owned() } else { format!("f{}(x)+f{}(x)", k - 1, k - 1) };
+            let body = if k == 0 {
+                "x+x".to_owned()
+            } else {
+                format!("f{}(x)+f{}(x)", k - 1, k - 1)
+            };
             let lookup = |n: &str| table.iter().find(|(m, _)| m == n).map(|(_, f)| f.clone());
             match UserFunc::parse(vec!["x".into()], &body, &lookup) {
                 Ok(f) => table.push((format!("f{k}"), f)),
@@ -1464,14 +1537,22 @@ mod tests {
     #[test]
     fn expressions_print_back_to_the_same_value() {
         for text in [
-            "-2^2 + 5", "2^3^2", "1 < 2 && !(3 > 4) ? max(1, 2) : 0", "pwr(-8, 1/3)*1k",
-            "u(1) + uramp(-2) + atan2(1, 2)", "(1 - 2) - 3",
+            "-2^2 + 5",
+            "2^3^2",
+            "1 < 2 && !(3 > 4) ? max(1, 2) : 0",
+            "pwr(-8, 1/3)*1k",
+            "u(1) + uramp(-2) + atan2(1, 2)",
+            "(1 - 2) - 3",
         ] {
             // Printed text is read as a behavioural source reads it.
             let (e, _) = Expr::parse_behavioural(text, &|_| None).unwrap();
             let (back, _) =
                 Expr::parse_behavioural(&e.to_text(&|_| String::new()), &|_| None).unwrap();
-            assert_eq!(back.eval(&|_| None).unwrap(), e.eval(&|_| None).unwrap(), "{text}");
+            assert_eq!(
+                back.eval(&|_| None).unwrap(),
+                e.eval(&|_| None).unwrap(),
+                "{text}"
+            );
         }
         let (e, _) = Expr::parse_behavioural("v(a)*i(v1)", &|_| None).unwrap();
         assert_eq!(e.to_text(&|k| format!("p{k}")), "(p0*p1)");

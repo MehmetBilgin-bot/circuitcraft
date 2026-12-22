@@ -155,7 +155,9 @@ pub fn func_def(line: usize, text: &str) -> Result<FuncDef> {
     }
     .ok_or_else(|| perr(line, ".func body is not closed"))?;
     let ident = |s: &str| {
-        s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        s.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
             && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     };
     if !ident(name) {
@@ -311,14 +313,12 @@ pub fn resolve<'p>(
         if scope.values.contains_key(&d.name) {
             continue;
         }
-        let e = scope
-            .parse(d.line, &d.expr, budget)
-            .map_err(|e| match e {
-                SpiceError::Parse { line, message } => {
-                    perr(line, format!("parameter {}: {message}", d.name))
-                }
-                other => other,
-            })?;
+        let e = scope.parse(d.line, &d.expr, budget).map_err(|e| match e {
+            SpiceError::Parse { line, message } => {
+                perr(line, format!("parameter {}: {message}", d.name))
+            }
+            other => other,
+        })?;
         parsed.insert(d.name.as_str(), (d.line, e));
     }
     // Depth-first over the dependencies, with an explicit stack so a long
@@ -453,7 +453,8 @@ mod tests {
     fn resolution_allows_forward_references_and_last_wins() {
         let mut b = Budget::default();
         let p = resolve(
-            &defs("b={a*2} a=1k a=2k c={b+a}"), &[],
+            &defs("b={a*2} a=1k a=2k c={b+a}"),
+            &[],
             BTreeMap::new(),
             None,
             &mut b,
@@ -475,9 +476,15 @@ mod tests {
     #[test]
     fn cycles_unknown_names_and_budget_are_errors() {
         let mut b = Budget::default();
-        let e = resolve(&defs("a={b} b={c} c={a}"), &[], BTreeMap::new(), None, &mut b)
-            .unwrap_err()
-            .to_string();
+        let e = resolve(
+            &defs("a={b} b={c} c={a}"),
+            &[],
+            BTreeMap::new(),
+            None,
+            &mut b,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("depend on each other"), "{e}");
         let e = resolve(&defs("a={a+1}"), &[], BTreeMap::new(), None, &mut b)
             .unwrap_err()
@@ -503,7 +510,8 @@ mod tests {
         let mut tiny = Budget(10);
         assert!(matches!(
             resolve(
-                &defs("a=1 b=2 c=3 d=4 e=5 f=6"), &[],
+                &defs("a=1 b=2 c=3 d=4 e=5 f=6"),
+                &[],
                 BTreeMap::new(),
                 None,
                 &mut tiny

@@ -22,8 +22,8 @@ use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec}
 use crate::bjt::{BjtModel, Polarity};
 use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, Quantity, TempCoeffs};
 use crate::error::{Result, SpiceError};
-use crate::mosfet::{Channel, MosGeometry, MosModel};
 use crate::expr::{Expr, Probe};
+use crate::mosfet::{Channel, MosGeometry, MosModel};
 use crate::params::{
     self, Budget, FuncDef, ParamDef, Params, assignments, func_def, resolve, substitute,
 };
@@ -863,8 +863,8 @@ fn behavioural(
         return Err(perr(ln, "an expression is not closed (odd `'`)"));
     }
     budget.spend(&grouped)?;
-    let (expr, probes) = Expr::parse_behavioural(&grouped, &|n| scope.params.func(n))
-        .map_err(|e| perr(ln, e))?;
+    let (expr, probes) =
+        Expr::parse_behavioural(&grouped, &|n| scope.params.func(n)).map_err(|e| perr(ln, e))?;
     budget.spend_terms(expr.size())?;
     let expr = expr.bind(&|n| match n {
         "time" | "temper" => None,
@@ -1026,16 +1026,14 @@ fn parse_element(
                 ElementKind::CurrentSource { wave }
             }
         }
-        Some(c @ ('e' | 'g' | 'f' | 'h')) if rest.first().is_some_and(|t| t == "poly") => {
-            poly(
-                ln,
-                matches!(c, 'g' | 'f'),
-                matches!(c, 'f' | 'h'),
-                rest,
-                scope,
-                circuit,
-            )?
-        }
+        Some(c @ ('e' | 'g' | 'f' | 'h')) if rest.first().is_some_and(|t| t == "poly") => poly(
+            ln,
+            matches!(c, 'g' | 'f'),
+            matches!(c, 'f' | 'h'),
+            rest,
+            scope,
+            circuit,
+        )?,
         Some('e') | Some('g') => {
             let (cp, cn, k) = match rest {
                 [cp, cn, k] => (cp, cn, value(ln, k)?),
@@ -2198,6 +2196,72 @@ mod tests {
     }
 
     #[test]
+    fn behavioural_cards_parse_and_reject_what_is_wrong() {
+        // Spacing around `=`, braces and quotes; inside a subcircuit,
+        // probes name the instance's nodes and parameters bind there.
+        let n = parse(
+            "t\nv1 a 0 1\nb1 o 0 v = {2*v(a)}\nr1 o 0 1k\n\
+             .subckt s p q params: k=1m\nb1 q 0 I='v(p)*k'\n.ends\n\
+             x1 a y s k=2m\nr2 y 0 1k\n.end\n",
+        )
+        .unwrap();
+        let op = crate::run_op(&n.circuit).unwrap();
+        assert!((op.node_voltages["o"] - 2.0).abs() < 1e-6);
+        // 2 mA from q through the source to ground.
+        assert!((op.node_voltages["y"] + 2.0).abs() < 1e-6, "{op:?}");
+        assert!((op.branch_currents["x1.b1"] - 2e-3).abs() < 1e-12);
+        // POLY with one coefficient is a constant.
+        let n = parse("t\ne1 o 0 poly(1) a 0 3\nr1 o 0 1k\nv1 a 0 1\n.end\n").unwrap();
+        assert!((crate::run_op(&n.circuit).unwrap().node_voltages["o"] - 3.0).abs() < 1e-9);
+
+        let err = |deck: &str| parse(deck).unwrap_err().to_string();
+        for (card, want) in [
+            ("b1 o 0 2", "V=expr` or `I=expr"),
+            ("b1 o", "B name n+ n-"),
+            ("b1 o 0 v=v(a", "without `)`"),
+            ("b1 o 0 v=2*", "expression ends"),
+            ("b1 o 0 v='v(a)", "odd `'`"),
+            ("b1 o 0 v=v(a)*kk", "unknown parameter kk"),
+            ("b1 o 0 v=nope(v(a))", "function nope"),
+            ("e1 o 0 poly(0) a 0 1", "whole number"),
+            ("e1 o 0 poly(2) a 0 1 2", "node pairs"),
+            ("g1 o 0 poly(1) a 0", "at least one coefficient"),
+            ("f1 o 0 poly(1) v1 1 ic=0", "initial conditions"),
+            (".func sin(x) {x}", "built-in function sin"),
+            (".func f(x, x) {x}", "given twice"),
+            (".func f(x) {x+", "not closed"),
+            (".func f(x) {x+}", "expression ends"),
+            (".func f {x}", "name(args)"),
+            (".func f(x) {f(x)}\nb1 o 0 v=f(1)", "function f"),
+        ] {
+            let e = err(&format!("t\nv1 a 0 1\n{card}\nr1 o 0 1k\n.end\n"));
+            assert!(e.contains(want), "{card}: {e}");
+        }
+        // i() of an element without a branch current fails when simulated.
+        let n = parse("t\nv1 a 0 1\nr1 a 0 1k\nb1 o 0 v=i(r1)\nr2 o 0 1k\n.end\n").unwrap();
+        let e = crate::run_op(&n.circuit).unwrap_err().to_string();
+        assert!(e.contains("i(r1) needs a voltage source"), "{e}");
+        // Functions that double at every level, or nest without end, stop
+        // with an error instead of exhausting memory or the stack.
+        let mut deck = String::from("t\n.func f0(x) {x}\n");
+        for k in 1..40 {
+            deck.push_str(&format!(".func f{k}(x) {{f{0}(x)+f{0}(x)}}\n", k - 1));
+        }
+        deck.push_str("b1 o 0 v=f39(v(a))\nv1 a 0 1\nr1 o 0 1\n.end\n");
+        assert!(
+            err(&deck).contains("expands to more than"),
+            "{}",
+            err(&deck)
+        );
+        let mut deck = String::from("t\n.func f0(x) {x}\n");
+        for k in 1..1000 {
+            deck.push_str(&format!(".func f{k}(x) {{-(-f{}(x))}}\n", k - 1));
+        }
+        deck.push_str(".param p={f999(1)}\nr1 a 0 1\n.end\n");
+        assert!(err(&deck).contains("deeper than"), "{}", err(&deck));
+    }
+
+    #[test]
     fn rejects_hostile_netlists() {
         for bad in [
             "t\nR1 a\n",
@@ -2374,8 +2438,32 @@ fn mos_model_card(m: &MosModel) -> String {
     format!("{kind}({params})")
 }
 
-/// SPICE type letter for an element kind.
-fn type_letter(kind: &ElementKind) -> char {
+/// SPICE type letter for element `name` of `kind`. A behavioural source
+/// keeps an `E`/`G` name (written with `VALUE=`), and an `F`/`H` name when
+/// it is a `POLY` of currents; any other is a `B` source.
+fn type_letter(name: &str, kind: &ElementKind) -> char {
+    if let ElementKind::Behavioural {
+        current,
+        expr,
+        inputs,
+    } = kind
+    {
+        let poly = expr.polynomial_terms().is_some();
+        let by_current = !inputs.is_empty()
+            && inputs
+                .iter()
+                .all(|q| matches!(q, crate::Quantity::Current(_)));
+        let by_voltage = inputs
+            .iter()
+            .all(|q| matches!(q, crate::Quantity::Voltage(..)));
+        return match (name.chars().next(), current) {
+            (Some('e'), false) if !poly || by_voltage => 'e',
+            (Some('g'), true) if !poly || by_voltage => 'g',
+            (Some('f'), true) if poly && by_current => 'f',
+            (Some('h'), false) if poly && by_current => 'h',
+            _ => 'b',
+        };
+    }
     match kind {
         ElementKind::Resistor { .. } => 'r',
         ElementKind::Capacitor { .. } => 'c',
@@ -2399,7 +2487,7 @@ fn type_letter(kind: &ElementKind) -> char {
 /// (`x1.r1` → `r.x1.r1`, as SPICE lists such devices), which [`parse`]
 /// reads back as `x1.r1`.
 pub fn card_name(name: &str, kind: &ElementKind) -> String {
-    let letter = type_letter(kind);
+    let letter = type_letter(name, kind);
     if name.starts_with(letter) {
         name.to_owned()
     } else if name.starts_with('x') && name.contains('.') {
@@ -2541,6 +2629,24 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
             ElementKind::Cccs { gain, ctrl } | ElementKind::Ccvs { r: gain, ctrl } => {
                 format!("{} {gain:e}", ctrl_name(ctrl))
             }
+            ElementKind::Behavioural { expr, inputs, .. }
+                if name.starts_with(['e', 'f', 'g', 'h']) && expr.polynomial_terms().is_some() =>
+            {
+                let (dims, coefficients) = expr.polynomial_terms().unwrap_or_default();
+                let mut b = format!("POLY({dims})");
+                for q in inputs {
+                    let _ = match q {
+                        crate::Quantity::Voltage(a, c) => {
+                            write!(b, " {} {}", node(*a), node(*c))
+                        }
+                        crate::Quantity::Current(c) => write!(b, " {}", ctrl_name(c)),
+                    };
+                }
+                for c in coefficients {
+                    let _ = write!(b, " {c:e}");
+                }
+                b
+            }
             ElementKind::Behavioural {
                 current,
                 expr,
@@ -2556,11 +2662,12 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                     Some(crate::Quantity::Current(c)) => format!("i({})", ctrl_name(c)),
                     None => "0".to_owned(),
                 };
-                format!(
-                    "{}={}",
-                    if *current { "I" } else { "V" },
-                    expr.to_text(&probe)
-                )
+                let key = match (name.chars().next(), current) {
+                    (Some('e' | 'g'), _) => "VALUE",
+                    (_, true) => "I",
+                    (_, false) => "V",
+                };
+                format!("{key}={}", expr.to_text(&probe))
             }
         };
         let terminals = match &e.kind {

@@ -310,6 +310,13 @@ pub fn import(text: &str) -> Result<(Document, Option<Value>)> {
                     e.name
                 )));
             }
+            ElementKind::Behavioural { .. } => {
+                return Err(EngineError::Unsupported(format!(
+                    "not yet supported: behavioural (B) or POLY sources in the schematic ({}); \
+                     place them inside a subcircuit block's model text",
+                    e.name
+                )));
+            }
         };
         let r = unique_ref(&mut taken, &e.name);
         sch.add_component(kind, Some(&r), value, source)?;
