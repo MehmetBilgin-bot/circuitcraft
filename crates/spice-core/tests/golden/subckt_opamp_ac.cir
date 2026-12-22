@@ -1,0 +1,23 @@
+Single-pole op-amp macro model as a subcircuit: inverting amplifier and follower (AC)
+* golden-tol: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-nodes: in inv out1 out2 x1.n1 x2.n1
+* Our own textbook model: Rin, a transconductance into R1 || C1 (DC gain
+* 1e5, pole 10 Hz, so 1 MHz gain-bandwidth), a unity buffer, Rout.
+* tol is 1e-7 of the 10 V (gain 10) output.
+V1 in 0 DC 0 AC 1
+R1 in inv 10k
+R2 inv out1 100k
+X1 0 inv out1 opamp
+X2 in out2 out2 opamp
+RL out2 0 2k
+.subckt opamp inp inn out
+Rin inp inn 1meg
+G1 0 n1 inp inn 1m
+R1 n1 0 100meg
+C1 n1 0 159.155p
+E1 n2 0 n1 0 1
+Rout n2 out 75
+.ends opamp
+.ac dec 10 1 100meg
+.end

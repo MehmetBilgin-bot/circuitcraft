@@ -415,6 +415,11 @@ pub struct Circuit {
     node_names: Vec<String>,
     lookup: BTreeMap<String, NodeId>,
     elements: Vec<Element>,
+    /// Element name → position in `elements` (elements are only appended,
+    /// never removed or renamed). Rebuilt lazily when missing, e.g. after
+    /// deserialisation; see [`Circuit::element_index`].
+    #[serde(skip)]
+    names: BTreeMap<String, usize>,
     #[serde(default = "default_temp")]
     temp_c: f64,
     #[serde(default = "default_temp")]
@@ -457,6 +462,7 @@ impl Circuit {
             node_names: vec!["0".to_owned()],
             lookup,
             elements: Vec::new(),
+            names: BTreeMap::new(),
             temp_c: DEFAULT_TEMP_C,
             tnom_c: DEFAULT_TEMP_C,
         }
@@ -491,7 +497,7 @@ impl Circuit {
                 "more than {MAX_ELEMENTS} elements"
             )));
         }
-        if self.elements.iter().any(|e| e.name == name) {
+        if self.element_index(&name).is_some() {
             return Err(SpiceError::InvalidCircuit(format!(
                 "duplicate element name {name}"
             )));
@@ -506,7 +512,7 @@ impl Circuit {
         }
         kind.validate()
             .map_err(|m| SpiceError::InvalidCircuit(format!("{name}: {m}")))?;
-        self.elements.push(Element {
+        self.push(Element {
             name,
             kind,
             nodes: (pos, neg),
@@ -686,7 +692,7 @@ impl Circuit {
                 "internal device elements exceed the circuit size limits".into(),
             ));
         }
-        self.elements.push(Element {
+        self.push(Element {
             name: format!("{device}:{tag}"),
             kind,
             nodes,
@@ -778,7 +784,7 @@ impl Circuit {
         let node_name = format!("{device}:{tag}");
         self.node_names.push(node_name.clone());
         self.lookup.insert(node_name, internal);
-        self.elements.push(Element {
+        self.push(Element {
             name: format!("{device}:r{tag}"),
             kind: ElementKind::Resistor { ohms },
             nodes: (outer, internal),
@@ -965,13 +971,31 @@ impl Circuit {
     }
 
     pub fn element(&self, name: &str) -> Option<&Element> {
-        let n = name.trim().to_ascii_lowercase();
-        self.elements.iter().find(|e| e.name == n)
+        let i = self.element_index(&name.trim().to_ascii_lowercase())?;
+        self.elements.get(i)
     }
 
     pub fn element_mut(&mut self, name: &str) -> Option<&mut Element> {
-        let n = name.trim().to_ascii_lowercase();
-        self.elements.iter_mut().find(|e| e.name == n)
+        let i = self.element_index(&name.trim().to_ascii_lowercase())?;
+        self.elements.get_mut(i)
+    }
+
+    /// Position of the element called `name` (already lower case), in
+    /// O(log n) when the name index is complete, otherwise by a scan.
+    pub fn element_index(&self, name: &str) -> Option<usize> {
+        if self.names.len() == self.elements.len() {
+            self.names.get(name).copied()
+        } else {
+            self.elements.iter().position(|e| e.name == name)
+        }
+    }
+
+    /// Appends an element and indexes its name.
+    fn push(&mut self, e: Element) {
+        if self.names.len() == self.elements.len() {
+            self.names.insert(e.name.clone(), self.elements.len());
+        }
+        self.elements.push(e);
     }
 
     /// Number of nodes including ground.

@@ -1,0 +1,23 @@
+Nested subcircuits: an RC ladder of four sections built as two pairs of two
+* golden-tol: 1e-3
+* golden-ref-tmax: 0.1u
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-15
+* golden-nodes: in a b x1.m x2.m x1.x1.mid x2.x2.mid
+* The same definition `sec` appears four times at two depths; nodes are
+* named by their instance path (x2.x2.mid). tol = 0.1 % of the 1 V step,
+* as for rc_ladder_120 (our samples are interpolated across the edges).
+V1 in 0 PULSE(0 1 0 1u 1u 50u 100u)
+X1 in a pair
+X2 a b pair
+RL b 0 100k
+.subckt pair p q
+X1 p m sec
+X2 m q sec
+.ends pair
+.subckt sec i o
+R1 i mid 500
+R2 mid o 500
+C1 o 0 10n
+.ends sec
+.tran 0.5u 200u
+.end
