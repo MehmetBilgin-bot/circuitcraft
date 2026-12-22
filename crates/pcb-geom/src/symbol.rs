@@ -45,6 +45,63 @@ fn pins2() -> Vec<SymbolPin> {
     ]
 }
 
+/// Closed arrowhead with its tip at `tip`, pointing away from `tail`.
+fn arrowhead(tail: SymPoint, tip: SymPoint) -> SymShape {
+    let (dx, dy) = (tip.x - tail.x, tip.y - tail.y);
+    let len = dx.hypot(dy).max(1e-6);
+    // Unit vector back along the shaft, and its normal.
+    let (bx, by) = (-dx / len, -dy / len);
+    let (back, half) = (0.6, 0.3);
+    let base = p(tip.x + back * bx, tip.y + back * by);
+    SymShape::Polyline(vec![
+        tip,
+        p(base.x - half * by, base.y + half * bx),
+        p(base.x + half * by, base.y - half * bx),
+        tip,
+    ])
+}
+
+/// Bipolar transistor: base bar facing left, the emitter lead carries the
+/// arrow (out of the bar for NPN, into it for PNP). The NPN emitter is at
+/// the bottom; the PNP is drawn the usual way up, emitter at the top.
+fn bjt(npn: bool) -> (Vec<SymShape>, Vec<SymbolPin>) {
+    use SymShape::*;
+    // Slanted leads leave the bar at y = ±0.6 and turn down/up at x = 1.
+    let (top, bottom) = ((p(-1.0, -0.6), p(1.0, -1.8)), (p(-1.0, 0.6), p(1.0, 1.8)));
+    let (emitter, collector) = if npn { (bottom, top) } else { (top, bottom) };
+    let along =
+        |(a, b): (SymPoint, SymPoint), t: f32| p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    let arrow = if npn {
+        arrowhead(emitter.0, along(emitter, 0.8))
+    } else {
+        arrowhead(emitter.1, along(emitter, 0.3))
+    };
+    let lead = |(a, b): (SymPoint, SymPoint)| Polyline(vec![a, b, p(b.x, 3.0 * b.y.signum())]);
+    let pin = |name: &str, at: SymPoint| SymbolPin {
+        name: name.into(),
+        at,
+    };
+    let (e_at, c_at) = if npn {
+        (p(1.0, 3.0), p(1.0, -3.0))
+    } else {
+        (p(1.0, -3.0), p(1.0, 3.0))
+    };
+    (
+        vec![
+            Circle {
+                center: p(0.2, 0.0),
+                radius: 2.2,
+            },
+            Polyline(vec![p(-3.0, 0.0), p(-1.0, 0.0)]),
+            Polyline(vec![p(-1.0, -1.4), p(-1.0, 1.4)]),
+            lead(collector),
+            lead(emitter),
+            arrow,
+        ],
+        vec![pin("C", c_at), pin("B", p(-3.0, 0.0)), pin("E", e_at)],
+    )
+}
+
 /// Built-in symbol by component kind name; `None` for unknown kinds.
 pub fn builtin(kind: &str) -> Option<Symbol> {
     use SymShape::*;
@@ -236,6 +293,8 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
                 at: p(0.0, -1.0),
             }],
         ),
+        "npn" => bjt(true),
+        "pnp" => bjt(false),
         _ => return None,
     };
     Some(Symbol {
@@ -264,5 +323,32 @@ mod tests {
             })
             .unwrap();
         assert!(tip.y * pin2.y > 0.0, "tip {tip:?}, pin 2 {pin2:?}");
+    }
+
+    #[test]
+    fn transistor_arrows_point_out_of_npn_and_into_pnp() {
+        for (kind, outward) in [("npn", true), ("pnp", false)] {
+            let s = builtin(kind).unwrap();
+            let names: Vec<&str> = s.pins.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names, ["C", "B", "E"]);
+            let e = s.pins.iter().find(|p| p.name == "E").unwrap().at;
+            // The arrowhead is the closed four-point polyline; its first
+            // point is the tip. Pointing outwards, the tip is nearer the
+            // emitter pin than the arrowhead's base corners are.
+            let pts = s
+                .shapes
+                .iter()
+                .find_map(|sh| match sh {
+                    SymShape::Polyline(pts) if pts.len() == 4 => Some(pts.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            let d = |q: SymPoint| (q.x - e.x).hypot(q.y - e.y);
+            assert_eq!(d(pts[0]) < d(pts[1]), outward, "{kind}");
+            // Every pin sits on the unit grid.
+            for p in &s.pins {
+                assert_eq!((p.at.x.fract(), p.at.y.fract()), (0.0, 0.0), "{kind}");
+            }
+        }
     }
 }

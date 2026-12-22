@@ -23,32 +23,86 @@ pub fn source_schema() -> Value {
     })
 }
 
+/// Every numeric component parameter with its JSON-schema bounds:
+/// (name, minimum, maximum, minimum is exclusive).
+pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 42] = [
+    ("is", Some(0.0), None, true),
+    ("n", Some(0.1), Some(100.0), false),
+    ("xti", Some(-50.0), Some(50.0), false),
+    ("eg", Some(0.1), Some(10.0), false),
+    ("rs", Some(0.0), Some(1e9), false),
+    ("cjo", Some(0.0), Some(1.0), false),
+    ("vj", Some(0.01), Some(10.0), false),
+    ("m", Some(0.01), Some(0.99), false),
+    ("fc", Some(0.0), Some(0.95), false),
+    ("tt", Some(0.0), Some(1.0), false),
+    ("bv", Some(0.5), Some(1e5), false),
+    ("ibv", Some(1e-18), Some(100.0), false),
+    ("bf", Some(1e-3), Some(1e6), false),
+    ("nf", Some(0.1), Some(10.0), false),
+    ("vaf", Some(0.0), Some(1e6), false),
+    ("ikf", Some(0.0), Some(1e6), false),
+    ("ise", Some(0.0), Some(1.0), false),
+    ("ne", Some(0.1), Some(10.0), false),
+    ("br", Some(1e-6), Some(1e6), false),
+    ("nr", Some(0.1), Some(10.0), false),
+    ("var", Some(0.0), Some(1e6), false),
+    ("ikr", Some(0.0), Some(1e6), false),
+    ("isc", Some(0.0), Some(1.0), false),
+    ("nc", Some(0.1), Some(10.0), false),
+    ("rb", Some(0.0), Some(1e9), false),
+    ("rc", Some(0.0), Some(1e9), false),
+    ("re", Some(0.0), Some(1e9), false),
+    ("cje", Some(0.0), Some(1.0), false),
+    ("vje", Some(0.01), Some(10.0), false),
+    ("mje", Some(0.01), Some(0.99), false),
+    ("cjc", Some(0.0), Some(1.0), false),
+    ("vjc", Some(0.01), Some(10.0), false),
+    ("mjc", Some(0.01), Some(0.99), false),
+    ("tf", Some(0.0), Some(1.0), false),
+    ("tr", Some(0.0), Some(1.0), false),
+    ("xtb", Some(-50.0), Some(50.0), false),
+    ("tc1", Some(-1.0), Some(1.0), false),
+    ("tc2", Some(-1.0), Some(1.0), false),
+    ("gain", None, None, false),
+    ("ac_mag", None, None, false),
+    ("ac_phase", None, None, false),
+    ("ic", None, None, false),
+];
+
 pub fn params_schema() -> Value {
+    let mut props = serde_json::Map::new();
+    for (name, lo, hi, exclusive) in PARAM_BOUNDS {
+        let mut p = serde_json::Map::new();
+        p.insert("type".into(), json!("number"));
+        if let Some(lo) = lo {
+            let key = if exclusive {
+                "exclusiveMinimum"
+            } else {
+                "minimum"
+            };
+            p.insert(key.into(), json!(lo));
+        }
+        if let Some(hi) = hi {
+            p.insert("maximum".into(), json!(hi));
+        }
+        props.insert(name.into(), Value::Object(p));
+    }
     json!({
         "type": "object",
-        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic",
-        "properties": {
-            "is": { "type": "number", "exclusiveMinimum": 0 },
-            "n": { "type": "number", "minimum": 0.1, "maximum": 100 },
-            "xti": { "type": "number", "minimum": -50, "maximum": 50 },
-            "eg": { "type": "number", "minimum": 0.1, "maximum": 10 },
-            "rs": { "type": "number", "minimum": 0, "maximum": 1e9 },
-            "cjo": { "type": "number", "minimum": 0, "maximum": 1 },
-            "vj": { "type": "number", "minimum": 0.01, "maximum": 10 },
-            "m": { "type": "number", "minimum": 0.01, "maximum": 0.99 },
-            "fc": { "type": "number", "minimum": 0, "maximum": 0.95 },
-            "tt": { "type": "number", "minimum": 0, "maximum": 1 },
-            "bv": { "type": "number", "minimum": 0.5, "maximum": 1e5 },
-            "ibv": { "type": "number", "minimum": 1e-18, "maximum": 100 },
-            "tc1": { "type": "number", "minimum": -1, "maximum": 1 },
-            "tc2": { "type": "number", "minimum": -1, "maximum": 1 },
-            "gain": { "type": "number" },
-            "ac_mag": { "type": "number" },
-            "ac_phase": { "type": "number" },
-            "ic": { "type": "number" }
-        },
+        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic",
+        "properties": props,
         "additionalProperties": false
     })
+}
+
+/// `params` of `schematic.set_value`: every parameter, `null` removes it.
+fn set_params_schema() -> Value {
+    let props: serde_json::Map<String, Value> = PARAM_BOUNDS
+        .iter()
+        .map(|(name, ..)| ((*name).to_owned(), json!({ "type": ["number", "null"] })))
+        .collect();
+    json!({ "type": "object", "properties": props, "additionalProperties": false })
 }
 
 fn apply_params(s: &mut Session, r: &str, p: &Value) -> Result<()> {
@@ -66,7 +120,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.add_component",
             category: "schematic",
-            summary: "Place a component (passive, source, diode/LED, op-amp, controlled source, ground) on the schematic, optionally at a position and rotation.",
+            summary: "Place a component (passive, source, diode/LED/zener, NPN/PNP transistor, op-amp, controlled source, ground) on the schematic, optionally at a position and rotation.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -101,22 +155,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     "ref": { "type": "string", "maxLength": 32 },
                     "value": { "type": "string", "maxLength": 64 },
                     "source": source_schema(),
-                    "params": {
-                        "type": "object",
-                        "properties": {
-                            "is": { "type": ["number", "null"] }, "n": { "type": ["number", "null"] },
-                            "xti": { "type": ["number", "null"] }, "eg": { "type": ["number", "null"] },
-                            "rs": { "type": ["number", "null"] }, "cjo": { "type": ["number", "null"] },
-                            "vj": { "type": ["number", "null"] }, "m": { "type": ["number", "null"] },
-                            "fc": { "type": ["number", "null"] }, "tt": { "type": ["number", "null"] },
-                            "bv": { "type": ["number", "null"] }, "ibv": { "type": ["number", "null"] },
-                            "tc1": { "type": ["number", "null"] }, "tc2": { "type": ["number", "null"] },
-                            "gain": { "type": ["number", "null"] },
-                            "ac_mag": { "type": ["number", "null"] }, "ac_phase": { "type": ["number", "null"] },
-                            "ic": { "type": ["number", "null"] }
-                        },
-                        "additionalProperties": false
-                    }
+                    "params": set_params_schema()
                 },
                 "additionalProperties": false
             }),

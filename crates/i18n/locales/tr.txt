@@ -91,6 +91,7 @@ inspector.wire = Kablo {a} – {b}
 inspector.delete = Parçayı sil
 inspector.delete_wire = Kabloyu sil
 inspector.wave = Dalga biçimi
+inspector.all_params = Tüm model parametrelerini göster
 wave.dc = DC
 wave.pulse = Darbe
 wave.sine = Sinüs
@@ -126,6 +127,30 @@ field.tt = Geçiş süresi TT (s)
 field.bv = Kırılma gerilimi BV (V, 0 = yok)
 field.bv_zener = Zener gerilimi BV (V)
 field.ibv = Kırılma akımı IBV (A)
+field.bf = İleri yön akım kazancı BF
+field.nf = İleri yön emisyon katsayısı NF
+field.vaf = İleri Early gerilimi VAF (V, 0 = sonsuz)
+field.ikf = İleri diz akımı IKF (A, 0 = sonsuz)
+field.ise = B-E kaçak akımı ISE (A)
+field.ne = B-E kaçak emisyon katsayısı NE
+field.br = Ters yön akım kazancı BR
+field.nr = Ters yön emisyon katsayısı NR
+field.var = Ters Early gerilimi VAR (V, 0 = sonsuz)
+field.ikr = Ters diz akımı IKR (A, 0 = sonsuz)
+field.isc = B-C kaçak akımı ISC (A)
+field.nc = B-C kaçak emisyon katsayısı NC
+field.rb = Baz direnci RB (Ω)
+field.rc = Kolektör direnci RC (Ω)
+field.re = Emetör direnci RE (Ω)
+field.cje = B-E jonksiyon kapasitesi CJE (F)
+field.vje = B-E jonksiyon potansiyeli VJE (V)
+field.mje = B-E derecelenme katsayısı MJE
+field.cjc = B-C jonksiyon kapasitesi CJC (F)
+field.vjc = B-C jonksiyon potansiyeli VJC (V)
+field.mjc = B-C derecelenme katsayısı MJC
+field.tf = İleri geçiş süresi TF (s)
+field.tr = Ters geçiş süresi TR (s)
+field.xtb = Kazanç sıcaklık üsteli XTB
 field.position = Konum
 kind.resistor = Direnç
 kind.capacitor = Kondansatör
@@ -136,6 +161,8 @@ kind.ground = Toprak
 kind.diode = Diyot
 kind.led = LED
 kind.zener = Zener diyot
+kind.npn = NPN transistör
+kind.pnp = PNP transistör
 kind.opamp = Op-amp
 kind.vcvs = Gerilim kontrollü gerilim kaynağı (E)
 kind.vccs = Gerilim kontrollü akım kaynağı (G)
@@ -180,6 +207,7 @@ example.diode_iv = Diyot akım-gerilim eğrisi (DC tarama)
 example.diode_thermometer = Diyot termometre (sıcaklık taraması)
 example.diode_recovery = Diyodun ters toparlanması (depolanan yük)
 example.zener_regulator = Zener regülatör (DC tarama)
+example.ce_amplifier = Ortak emetörlü yükselteç (transistör)
 example.opamp_inverting = Eviren op-amp yükselteç (kazanç −4,7)
 cmd.document.list_examples = Hazır öğretim örneklerini listeler.
 
@@ -216,6 +244,8 @@ part.isource_dc = DC akım kaynağı (1 mA)
 part.diode = Diyot
 part.led = LED (kırmızı, ≈1,9 V)
 part.zener = Zener diyot (5,1 V)
+part.npn = NPN transistör
+part.pnp = PNP transistör
 part.opamp = Op-amp (açık çevrim kazancı 1e5)
 part.vcvs = Gerilim kontrollü gerilim kaynağı (E)
 part.vccs = Gerilim kontrollü akım kaynağı (G)

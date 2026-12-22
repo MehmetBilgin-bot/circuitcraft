@@ -1,0 +1,16 @@
+Common-emitter amplifier: divider bias, emitter resistor, gain about -4.6 (transient)
+* golden-tol: 2e-3
+* golden-itol: 1e-6
+* golden-nodes: in b e c
+* golden-currents: q1
+V1 in 0 SIN(0 0.2 1k)
+V2 vcc 0 DC 12
+C1 in b 10u
+R1 vcc b 47k
+R2 b 0 10k
+RC vcc c 4.7k
+RE e 0 1k
+Q1 c b e qn
+.model qn NPN(IS=1e-14 BF=200 VAF=100 IKF=0.1 ISE=1e-14 NE=1.5 BR=3 RB=10 RC=1 RE=0.5 CJE=8p CJC=4p TF=0.4n TR=50n)
+.tran 10u 3m
+.end

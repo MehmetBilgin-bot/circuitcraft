@@ -3,7 +3,7 @@
 use crate::{Diagnosis, EngineError, Result};
 use cc_doc::{ComponentKind, Document, SourceWave};
 use cc_math::units::parse_si;
-use cc_spice_core::{Circuit, DiodeModel, ElementKind, Waveform};
+use cc_spice_core::{BjtModel, Circuit, DiodeModel, ElementKind, Polarity, Waveform};
 use std::collections::BTreeMap;
 
 fn wave(w: &SourceWave) -> Waveform {
@@ -68,6 +68,102 @@ pub fn diode_model(kind: ComponentKind) -> DiodeModel {
     }
 }
 
+/// Default model of the NPN part: a generic small-signal switching
+/// transistor (beta 200, Early voltage 100 V, a few pF of junction
+/// capacitance). Teaching values, not a specific part.
+pub const NPN_MODEL: BjtModel = BjtModel {
+    polarity: Polarity::Npn,
+    is: 1e-14,
+    bf: 200.0,
+    vaf: Some(100.0),
+    ikf: Some(0.1),
+    ise: 1e-14,
+    br: 3.0,
+    rb: 10.0,
+    rc: 1.0,
+    re: 0.5,
+    cje: 8e-12,
+    cjc: 4e-12,
+    tf: 0.4e-9,
+    tr: 50e-9,
+    ..BjtModel::DEFAULT
+};
+
+/// Default model of the PNP part: the complement of [`NPN_MODEL`] with a
+/// lower beta, as is usual for PNP devices.
+pub const PNP_MODEL: BjtModel = BjtModel {
+    polarity: Polarity::Pnp,
+    bf: 150.0,
+    vaf: Some(80.0),
+    cje: 10e-12,
+    cjc: 5e-12,
+    tf: 0.5e-9,
+    tr: 60e-9,
+    ..NPN_MODEL
+};
+
+/// Default model behind a transistor part.
+pub fn bjt_model(kind: ComponentKind) -> BjtModel {
+    if kind == ComponentKind::Pnp {
+        PNP_MODEL
+    } else {
+        NPN_MODEL
+    }
+}
+
+/// One Gummel-Poon parameter of a [`BjtModel`], by its document name.
+pub(crate) enum BjtField<'a> {
+    Value(&'a mut f64),
+    /// Early voltage or knee current: `None` (document value `0`) is
+    /// infinite, as in SPICE.
+    Infinite(&'a mut Option<f64>),
+}
+
+/// The field behind document parameter `name` of a transistor part.
+pub(crate) fn bjt_field<'a>(m: &'a mut BjtModel, name: &str) -> Option<BjtField<'a>> {
+    use BjtField::{Infinite, Value};
+    Some(match name {
+        "is" => Value(&mut m.is),
+        "bf" => Value(&mut m.bf),
+        "nf" => Value(&mut m.nf),
+        "vaf" => Infinite(&mut m.vaf),
+        "ikf" => Infinite(&mut m.ikf),
+        "ise" => Value(&mut m.ise),
+        "ne" => Value(&mut m.ne),
+        "br" => Value(&mut m.br),
+        "nr" => Value(&mut m.nr),
+        "var" => Infinite(&mut m.var),
+        "ikr" => Infinite(&mut m.ikr),
+        "isc" => Value(&mut m.isc),
+        "nc" => Value(&mut m.nc),
+        "rb" => Value(&mut m.rb),
+        "rc" => Value(&mut m.rc),
+        "re" => Value(&mut m.re),
+        "cje" => Value(&mut m.cje),
+        "vje" => Value(&mut m.vje),
+        "mje" => Value(&mut m.mje),
+        "cjc" => Value(&mut m.cjc),
+        "vjc" => Value(&mut m.vjc),
+        "mjc" => Value(&mut m.mjc),
+        "fc" => Value(&mut m.fc),
+        "tf" => Value(&mut m.tf),
+        "tr" => Value(&mut m.tr),
+        "xtb" => Value(&mut m.xtb),
+        "eg" => Value(&mut m.eg),
+        "xti" => Value(&mut m.xti),
+        _ => return None,
+    })
+}
+
+/// Document value of transistor parameter `name` in `m` (`0` for an
+/// infinite Early voltage or knee current).
+pub(crate) fn bjt_param(mut m: BjtModel, name: &str) -> Option<f64> {
+    match bjt_field(&mut m, name)? {
+        BjtField::Value(v) => Some(*v),
+        BjtField::Infinite(v) => Some(v.unwrap_or(0.0)),
+    }
+}
+
 /// Value a part uses for parameter `name` when the document does not set
 /// it (what an inspector should show), or `None` when it has no default.
 pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
@@ -88,9 +184,18 @@ pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
             "ibv" => Some(d.ibv),
             _ => None,
         },
+        (ComponentKind::Npn | ComponentKind::Pnp, _) => {
+            // Infinite (no default value to show) stays `None`.
+            bjt_param(bjt_model(kind), name).filter(|v| *v != 0.0 || !is_infinite_param(name))
+        }
         (ComponentKind::OpAmp, "gain") => Some(OPAMP_GAIN),
         _ => None,
     }
+}
+
+/// Transistor parameters where `0` stands for infinite.
+fn is_infinite_param(name: &str) -> bool {
+    matches!(name, "vaf" | "ikf" | "var" | "ikr")
 }
 
 /// Default open-loop gain of the op-amp part (V/V).
@@ -171,6 +276,25 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
             )?;
             continue;
         }
+        if matches!(comp.kind, ComponentKind::Npn | ComponentKind::Pnp) {
+            let mut model = bjt_model(comp.kind);
+            for (k, v) in &comp.params {
+                match bjt_field(&mut model, k) {
+                    Some(BjtField::Value(f)) => *f = *v,
+                    Some(BjtField::Infinite(f)) => *f = (*v != 0.0).then_some(*v),
+                    // The document only stores names it accepts.
+                    None => {}
+                }
+            }
+            let base = c.node(&net("B")?)?;
+            c.add_between(
+                &comp.reference,
+                ElementKind::Bjt { model, base },
+                &net("C")?,
+                &net("E")?,
+            )?;
+            continue;
+        }
         let (pos, neg) = (net("1")?, net("2")?);
         let value = || -> Result<f64> {
             let v = comp.value.as_deref().ok_or_else(|| {
@@ -241,7 +365,10 @@ pub fn to_circuit(doc: &Document) -> Result<Circuit> {
                     ElementKind::Vccs { gm: value()?, ctrl }
                 }
             }
-            ComponentKind::OpAmp | ComponentKind::Ground => continue,
+            ComponentKind::OpAmp
+            | ComponentKind::Npn
+            | ComponentKind::Pnp
+            | ComponentKind::Ground => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;
         if let Some(mag) = comp.params.get("ac_mag") {

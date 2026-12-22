@@ -7,7 +7,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../crates/spice-core/tests/golden"
 version="$(ngspice --version 2>/dev/null | grep -o 'ngspice-[0-9]*' | head -1)"
-for cir in *.cir; do
+# Optional arguments name the netlists to regenerate, without `.cir`
+# (default: every netlist).
+if [ "$#" -gt 0 ]; then set -- "${@/%/.cir}"; else set -- *.cir; fi
+for cir in "$@"; do
   name="${cir%.cir}"
   out="$name.ngspice.txt"
   # All non-ground nodes of the netlist become output vectors.

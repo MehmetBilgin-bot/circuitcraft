@@ -230,6 +230,10 @@ fn preview_symbol(p: &egui::Painter, pal: &Palette, rect: Rect, kind: &str) {
     paint_symbol(p, kind, &to, scale, Stroke::new(1.6, pal.ink));
 }
 
+/// Model parameters the inspector always shows for parts with long
+/// parameter lists (transistors); the rest sit behind a checkbox.
+const ESSENTIAL_PARAMS: [&str; 9] = ["is", "bf", "vaf", "ikf", "br", "rb", "cje", "cjc", "tf"];
+
 /// Where a component's label goes: right of a vertical symbol, below a
 /// horizontal one.
 fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16, kind: cc_doc::ComponentKind) -> Pos2 {
@@ -237,6 +241,14 @@ fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16, kind: cc_doc::Compo
         // Below the triangle, clear of the inputs, the output and feedback parts above.
         let (dx, dy) = cc_doc::rotate_local((-0.5, 3.4), rotation);
         return view.to_screen(cx + dx, cy + dy);
+    }
+    if matches!(
+        kind,
+        cc_doc::ComponentKind::Npn | cc_doc::ComponentKind::Pnp
+    ) {
+        // Right of the envelope circle; turned, above the base lead.
+        let dy = if rotation == 0 { 0.0 } else { -2.4 };
+        return view.to_screen(cx + 2.6, cy + dy);
     }
     if rotation.is_multiple_of(180) {
         view.to_screen(cx + 2.0, cy)
@@ -456,6 +468,9 @@ pub struct CircuitCraftApp {
     log: Vec<LogLine>,
     tr: Catalog,
     selection: Option<Selection>,
+    /// Inspector shows every transistor model parameter, not only the
+    /// common ones.
+    all_params: bool,
     drag: Drag,
     /// View transform kept fixed while a drag is in progress.
     frozen_view: Option<View>,
@@ -613,6 +628,7 @@ impl CircuitCraftApp {
             log: Vec::new(),
             tr: Catalog::new(lang),
             selection: None,
+            all_params: false,
             drag: Drag::None,
             frozen_view: None,
             user_view: None,
@@ -764,6 +780,8 @@ impl CircuitCraftApp {
                     "diode" => Icon::Diode,
                     "led" => Icon::Led,
                     "zener" => Icon::Zener,
+                    "npn" => Icon::Npn,
+                    "pnp" => Icon::Pnp,
                     "opamp" => Icon::OpAmp,
                     "vcvs" | "vccs" => Icon::Controlled,
                     _ => Icon::Source,
@@ -1661,7 +1679,11 @@ impl CircuitCraftApp {
                             }
                         }
                     }
+                    let long = c.kind.param_names().len() > ESSENTIAL_PARAMS.len();
                     for name in c.kind.param_names() {
+                        if long && !self.all_params && !ESSENTIAL_PARAMS.contains(name) {
+                            continue;
+                        }
                         let current = c.params.get(*name).copied();
                         // Shown default: what the simulation uses when unset.
                         let mut v = current
@@ -1692,6 +1714,12 @@ impl CircuitCraftApp {
                                 json!({ "ref": r, "params": { *name: value } }),
                             );
                         }
+                        ui.end_row();
+                    }
+                    if long {
+                        ui.label("");
+                        let text = self.t("inspector.all_params");
+                        ui.checkbox(&mut self.all_params, text);
                         ui.end_row();
                     }
                     ui.label(self.t("field.position"));

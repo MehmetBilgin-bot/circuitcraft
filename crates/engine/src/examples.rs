@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 11] = [
+pub const NAMES: [&str; 12] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -22,6 +22,7 @@ pub const NAMES: [&str; 11] = [
     "diode_thermometer",
     "diode_recovery",
     "zener_regulator",
+    "ce_amplifier",
     "opamp_inverting",
 ];
 
@@ -85,6 +86,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Zener shunt regulator (DC sweep)",
             "sim.run_dc",
             json!({ "source": "V1", "start": 0.0, "stop": 20.0, "step": 0.2 }),
+        ),
+        "ce_amplifier" => (
+            "Common-emitter transistor amplifier (gain about -4.6)",
+            "sim.run_tran",
+            json!({ "tstop": 0.003, "tstep": 1e-5 }),
         ),
         "opamp_inverting" => (
             "Inverting op-amp amplifier (gain -4.7)",
@@ -338,6 +344,49 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("D1.1", "GND1.1", None)?
             .wire("R2.2", "GND1.1", None)?
             .wire("V1.2", "GND1.1", None)?;
+        }
+        "ce_amplifier" => {
+            // NPN (part defaults) biased by the R1/R2 divider with RE in
+            // the emitter: about 1.4 mA, v(c) near 5.5 V. The 0.2 V sine
+            // reaches the base through C1 and comes out of the collector
+            // about 4.6 times larger, inverted (`bjt_ce_amplifier.cir`).
+            let sine = SourceWave::Sine {
+                offset: 0.0,
+                amplitude: 0.2,
+                freq: 1e3,
+                delay: 0.0,
+                damping: 0.0,
+            };
+            b.part(K::VoltageSource, "V1", None, Some(sine), (0.0, 3.0), 0)?
+                .part(K::Capacitor, "C1", Some("10u"), None, (7.0, 0.0), 270)?
+                .part(K::Resistor, "R1", Some("47k"), None, (11.0, -7.0), 0)?
+                .part(K::Resistor, "R2", Some("10k"), None, (11.0, 7.0), 0)?
+                .part(K::Npn, "Q1", None, None, (14.0, 0.0), 0)?
+                .part(K::Resistor, "RC", Some("4.7k"), None, (15.0, -7.0), 0)?
+                .part(K::Resistor, "RE", Some("1k"), None, (15.0, 7.0), 0)?
+                .part(
+                    K::VoltageSource,
+                    "V2",
+                    None,
+                    Some(SourceWave::Dc { value: 12.0 }),
+                    (22.0, -7.0),
+                    0,
+                )?
+                .part(K::Ground, "GND1", None, None, (0.0, 8.0), 0)?
+                .part(K::Ground, "GND2", None, None, (13.0, 12.0), 0)?
+                .part(K::Ground, "GND3", None, None, (22.0, -2.0), 0)?
+                .wire("V1.1", "C1.1", Some("in"))?
+                .wire("C1.2", "Q1.B", Some("b"))?
+                .wire("R1.2", "Q1.B", None)?
+                .wire("R2.1", "Q1.B", None)?
+                .wire("V2.1", "RC.1", Some("vcc"))?
+                .wire("RC.1", "R1.1", None)?
+                .wire("RC.2", "Q1.C", Some("c"))?
+                .wire("Q1.E", "RE.1", Some("e"))?
+                .wire("R2.2", "GND2.1", None)?
+                .wire("RE.2", "GND2.1", None)?
+                .wire("V1.2", "GND1.1", None)?
+                .wire("V2.2", "GND3.1", None)?;
         }
         "diode_thermometer" => {
             // 1 mA into a diode: its forward voltage falls by about 2 mV/°C.

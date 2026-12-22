@@ -584,14 +584,15 @@ fn bjt_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<BjtModel> {
             "is" => m.is = v,
             "bf" => m.bf = v,
             "nf" => m.nf = v,
-            "vaf" | "va" => m.vaf = Some(v),
-            "ikf" | "ik" => m.ikf = Some(v),
+            // As in SPICE, 0 means "infinite" for the Early voltages and knees.
+            "vaf" | "va" => m.vaf = (v != 0.0).then_some(v),
+            "ikf" | "ik" => m.ikf = (v != 0.0).then_some(v),
             "ise" => m.ise = v,
             "ne" => m.ne = v,
             "br" => m.br = v,
             "nr" => m.nr = v,
-            "var" | "vb" => m.var = Some(v),
-            "ikr" => m.ikr = Some(v),
+            "var" | "vb" => m.var = (v != 0.0).then_some(v),
+            "ikr" => m.ikr = (v != 0.0).then_some(v),
             "isc" => m.isc = v,
             "nc" => m.nc = v,
             "rb" => m.rb = v,
@@ -775,7 +776,7 @@ mod tests {
              .model qn NPN(IS=2e-14 BF=150 VAF=75 IKF=0.1 ISE=5e-14 NE=1.5 BR=5 VAR=20 IKR=0.05\n\
              + ISC=1e-13 NC=2 RB=10 RC=1 RE=0.5 CJE=20p VJE=0.7 MJE=0.35 CJC=8p VJC=0.6 MJC=0.4\n\
              + FC=0.6 TF=0.4n TR=50n XTB=1.5 EG=1.12 XTI=3.5 XCJC=1 CJS=0)\n\
-             .model qp PNP(BF=80)\n.op\n.end",
+             .model qp PNP(BF=80 VAF=0 IKF=0)\n.op\n.end",
         )
         .unwrap();
         let q1 = n.circuit.element("q1").unwrap();
@@ -789,7 +790,11 @@ mod tests {
         let ElementKind::Bjt { model: qp, .. } = n.circuit.element("q2").unwrap().kind else {
             panic!("q2")
         };
-        assert_eq!((qp.polarity, qp.bf), (Polarity::Pnp, 80.0));
+        // Zero Early voltage / knee current means infinite, as in SPICE.
+        assert_eq!(
+            (qp.polarity, qp.bf, qp.vaf, qp.ikf),
+            (Polarity::Pnp, 80.0, None, None)
+        );
         let text = write("t", &n.circuit, &n.analyses);
         assert!(text.contains("q1 c b 0 qm_q1"), "{text}");
         let again = parse(&text).unwrap();

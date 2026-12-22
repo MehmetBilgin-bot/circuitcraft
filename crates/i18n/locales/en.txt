@@ -90,6 +90,7 @@ inspector.wire = Wire {a} – {b}
 inspector.delete = Delete part
 inspector.delete_wire = Delete wire
 inspector.wave = Waveform
+inspector.all_params = Show all model parameters
 wave.dc = DC
 wave.pulse = Pulse
 wave.sine = Sine
@@ -125,6 +126,30 @@ field.tt = Transit time TT (s)
 field.bv = Breakdown voltage BV (V, 0 = none)
 field.bv_zener = Zener voltage BV (V)
 field.ibv = Breakdown current IBV (A)
+field.bf = Forward beta BF
+field.nf = Forward emission coefficient NF
+field.vaf = Forward Early voltage VAF (V, 0 = infinite)
+field.ikf = Forward knee current IKF (A, 0 = infinite)
+field.ise = B-E leakage current ISE (A)
+field.ne = B-E leakage emission coefficient NE
+field.br = Reverse beta BR
+field.nr = Reverse emission coefficient NR
+field.var = Reverse Early voltage VAR (V, 0 = infinite)
+field.ikr = Reverse knee current IKR (A, 0 = infinite)
+field.isc = B-C leakage current ISC (A)
+field.nc = B-C leakage emission coefficient NC
+field.rb = Base resistance RB (Ω)
+field.rc = Collector resistance RC (Ω)
+field.re = Emitter resistance RE (Ω)
+field.cje = B-E junction capacitance CJE (F)
+field.vje = B-E junction potential VJE (V)
+field.mje = B-E grading coefficient MJE
+field.cjc = B-C junction capacitance CJC (F)
+field.vjc = B-C junction potential VJC (V)
+field.mjc = B-C grading coefficient MJC
+field.tf = Forward transit time TF (s)
+field.tr = Reverse transit time TR (s)
+field.xtb = Beta temperature exponent XTB
 field.position = Position
 kind.resistor = Resistor
 kind.capacitor = Capacitor
@@ -135,6 +160,8 @@ kind.ground = Ground
 kind.diode = Diode
 kind.led = LED
 kind.zener = Zener diode
+kind.npn = NPN transistor
+kind.pnp = PNP transistor
 kind.opamp = Op-amp
 kind.vcvs = VCVS (E)
 kind.vccs = VCCS (G)
@@ -179,6 +206,7 @@ example.diode_iv = Diode I-V curve (DC sweep)
 example.diode_thermometer = Diode thermometer (temperature sweep)
 example.diode_recovery = Diode reverse recovery (stored charge)
 example.zener_regulator = Zener regulator (DC sweep)
+example.ce_amplifier = Common-emitter amplifier (transistor)
 example.opamp_inverting = Inverting op-amp amplifier (gain −4.7)
 cmd.document.list_examples = List the built-in teaching examples.
 
@@ -215,6 +243,8 @@ part.isource_dc = DC current source (1 mA)
 part.diode = Diode
 part.led = LED (red, ≈1.9 V)
 part.zener = Zener diode (5.1 V)
+part.npn = NPN transistor
+part.pnp = PNP transistor
 part.opamp = Op-amp (open-loop gain 1e5)
 part.vcvs = Voltage-controlled voltage source (E)
 part.vccs = Voltage-controlled current source (G)
