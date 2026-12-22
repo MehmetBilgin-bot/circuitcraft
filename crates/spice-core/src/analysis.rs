@@ -847,8 +847,15 @@ fn advance_state(
                 model, geometry, ..
             } => {
                 let j = junction_voltages(e, |n| mna::node_voltage(x, n));
-                let [(i, _), (i2, _), (i3, _)] =
-                    mna::mos_charge_currents(&model, &geometry, j, h, method, *s);
+                let [(i, _), (i2, _), (i3, _)] = mna::mos_charge_currents(
+                    &model,
+                    &geometry,
+                    j,
+                    c.thermal_voltage(),
+                    h,
+                    method,
+                    *s,
+                );
                 let [vgs, vds, vbs] = j;
                 *s = ReactiveState {
                     v: vgs,
@@ -1269,7 +1276,7 @@ fn drain_current(c: &Circuit, e: &crate::Element, x: &[f64], junction: Option<us
     };
     let [vgs, vds, vbs] = junction_voltages(e, |n| mna::node_voltage(x, n));
     let p = model.channel.sign();
-    let channel = p * crate::mosfet::dc(vgs, vds, vbs, model, geometry.beta(model)).ids;
+    let channel = p * crate::mosfet::dc(vgs, vds, vbs, model, geometry, c.thermal_voltage()).ids;
     let diode = junction
         .and_then(|j| c.elements().get(j))
         .and_then(|d| match &d.kind {

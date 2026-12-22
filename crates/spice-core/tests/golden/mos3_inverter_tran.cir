@@ -1,0 +1,13 @@
+Level-3 CMOS inverter switching a 50 fF load (Meyer capacitances from von and vdsat, default TOX on the PMOS)
+* golden-tol: 1e-2
+* golden-ref-tmax: 0.005n
+* golden-options: reltol=1e-6
+VDD dd 0 DC 5
+VIN in 0 PULSE(0 5 1n 0.5n 0.5n 5n 12n)
+MP out in dd dd pm L=1.2u W=12u AD=24p AS=24p
+MN out in 0 0 nm L=1.2u W=4u AD=8p AS=8p
+CL out 0 50f
+.model nm NMOS(LEVEL=3 VTO=0.75 KP=110u GAMMA=0.55 PHI=0.7 TOX=20n NSUB=1.5e16 XJ=0.2u LD=0.1u THETA=0.08 ETA=0.05 KAPPA=0.4 DELTA=0.6 NFS=5e11 VMAX=1.5e5 U0=550 CGSO=0.3n CGDO=0.3n CJ=0.3m MJ=0.5 PB=0.8)
+.model pm PMOS(LEVEL=3 VTO=-0.85 KP=40u GAMMA=0.45 PHI=0.7 NSUB=8e15 XJ=0.2u LD=0.1u THETA=0.1 ETA=0.05 KAPPA=0.6 DELTA=0.4 NFS=3e11 VMAX=1e5 U0=220 CGSO=0.3n CGDO=0.3n CJ=0.5m MJ=0.5 PB=0.8)
+.tran 0.02n 12n
+.end

@@ -538,10 +538,12 @@ pub fn mos_cox_total(model: &crate::mosfet::MosModel, g: &crate::mosfet::MosGeom
 /// gate-drain and gate-bulk capacitances (channel frame). Each capacitance
 /// is the average of its values at both ends of the step, as in the
 /// classic SPICE treatment of the (not charge-based) Meyer model.
+#[allow(clippy::too_many_arguments)]
 pub fn mos_charge_currents(
     model: &crate::mosfet::MosModel,
     geometry: &crate::mosfet::MosGeometry,
     [vgs, vds, vbs]: Junction,
+    vt: f64,
     h: f64,
     method: IntegrationMethod,
     s: ReactiveState,
@@ -550,8 +552,9 @@ pub fn mos_charge_currents(
     if cox <= 0.0 {
         return [(0.0, 0.0); 3];
     }
-    let now = crate::mosfet::meyer(vgs, vgs - vds, vbs, model, cox);
-    let before = crate::mosfet::meyer(s.v, s.v2, s.v - s.v3, model, cox);
+    let meyer = |v| crate::mosfet::meyer(v, model, geometry, vt, cox);
+    let now = meyer([vgs, vgs - vds, vbs]);
+    let before = meyer([s.v, s.v2, s.v - s.v3]);
     let v = [vgs, vgs - vds, vgs - vbs];
     let (v0, i0) = ([s.v, s.v2, s.v3], [s.i, s.i2, s.i3]);
     let k = charge_factor(h, method);
@@ -814,7 +817,7 @@ pub fn assemble(
                     *slot = v;
                 }
                 let [vgs, vds, vbs] = v;
-                let d = crate::mosfet::dc(vgs, vds, vbs, model, geometry.beta(model));
+                let d = crate::mosfet::dc(vgs, vds, vbs, model, geometry, vt);
                 let (g, bk) = (idx(*gate), idx(*bulk));
                 stamp_mos_channel(&mut m, (a, g, b, bk), &d)?;
                 let i0 = p * (d.ids - d.gm * vgs - d.gds * vds - d.gmbs * vbs);
@@ -825,7 +828,7 @@ pub fn assemble(
                 } = mode
                 {
                     let s = state.get(ei).copied().unwrap_or_default();
-                    let gate_caps = mos_charge_currents(model, geometry, v, *h, *method, s);
+                    let gate_caps = mos_charge_currents(model, geometry, v, vt, *h, *method, s);
                     let vgx = [vgs, vgs - vds, vgs - vbs];
                     for ((other, (i, gq)), vk) in [b, a, bk].into_iter().zip(gate_caps).zip(vgx) {
                         if gq == 0.0 && i == 0.0 {
@@ -957,14 +960,15 @@ pub fn assemble_ac(
                 bulk,
             } => {
                 let [vgs, vds, vbs] = junction.get(ei).copied().unwrap_or_default();
-                let d = crate::mosfet::dc(vgs, vds, vbs, model, geometry.beta(model));
+                let vt = c.thermal_voltage();
+                let d = crate::mosfet::dc(vgs, vds, vbs, model, geometry, vt);
                 let (g, bk) = (idx(*gate), idx(*bulk));
                 stamp_mos_channel(&mut m, (a, g, b, bk), &d)?;
                 let caps = crate::mosfet::meyer(
-                    vgs,
-                    vgs - vds,
-                    vbs,
+                    [vgs, vgs - vds, vbs],
                     model,
+                    geometry,
+                    vt,
                     mos_cox_total(model, geometry),
                 );
                 for (other, cap) in [b, a, bk].into_iter().zip(caps) {

@@ -1,0 +1,14 @@
+Level-3 CMOS stage at 75 C: temperature laws, sheet resistance and GAMMA from NSUB
+* golden-tol: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+.temp 75
+VDD dd 0 DC 5
+VBP bp 0 DC 3.6
+VIN in 0 DC 1.2
+MP out bp dd dd pm L=2u W=20u NRD=3 NRS=3
+MN out in 0 0 nm L=1.2u W=6u
+RL out 0 200k
+.model nm NMOS(LEVEL=3 VTO=0.75 KP=110u PHI=0.7 TOX=20n NSUB=1.5e16 XJ=0.2u LD=0.1u THETA=0.08 ETA=0.05 KAPPA=0.4 DELTA=0.6 NFS=5e11 VMAX=1.5e5 U0=550 RSH=25)
+.model pm PMOS(LEVEL=3 VTO=-0.85 KP=40u GAMMA=0.45 PHI=0.7 TOX=20n NSUB=8e15 XJ=0.2u LD=0.1u THETA=0.1 ETA=0.05 KAPPA=0.6 DELTA=0.4 NFS=3e11 VMAX=1e5 U0=220 RSH=40)
+.op
+.end

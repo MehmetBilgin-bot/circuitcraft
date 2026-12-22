@@ -1,6 +1,6 @@
 Common-source amplifier: gain and the Miller pole of the gate-oxide and overlap capacitances (AC)
 * golden-tol: 1e-5
-* (We use the CODATA vacuum permittivity for Cox; ngspice's value differs by ~3e-6 relative.)
+* (Cox uses the vacuum permittivity SPICE simulators use, 8.854214871e-12 F/m.)
 * golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
 VDD dd 0 DC 5
 VG g 0 DC 1.5 AC 1

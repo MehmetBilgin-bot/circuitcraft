@@ -22,6 +22,7 @@ pub mod examples;
 pub mod expr;
 pub mod include;
 mod mna;
+pub mod mos3;
 pub mod mosfet;
 pub mod netlist;
 pub mod params;

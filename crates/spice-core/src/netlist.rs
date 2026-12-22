@@ -1599,8 +1599,8 @@ enum Model {
     Mos(MosModel),
 }
 
-/// Instance parameters of an `M` card: `L`, `W`, `AD`, `AS` (`PD`/`PS`
-/// only as 0, `M`/`NRD`/`NRS` only as their defaults).
+/// Instance parameters of an `M` card: `L`, `W`, `AD`, `AS`, `NRD`, `NRS`
+/// (`PD`/`PS` only as 0, `M` only as 1).
 fn mos_geometry(ln: usize, params: &[String]) -> Result<MosGeometry> {
     let joined = params.join(" ").replace(" =", "=").replace("= ", "=");
     let mut g = MosGeometry::DEFAULT;
@@ -1619,7 +1619,8 @@ fn mos_geometry(ln: usize, params: &[String]) -> Result<MosGeometry> {
             "as" => g.as_ = v,
             "pd" | "ps" if v == 0.0 => {}
             "m" if v == 1.0 => {}
-            "nrd" | "nrs" if v == 0.0 => {}
+            "nrd" => g.nrd = v,
+            "nrs" => g.nrs = v,
             other => {
                 return Err(perr(
                     ln,
@@ -1631,7 +1632,12 @@ fn mos_geometry(ln: usize, params: &[String]) -> Result<MosGeometry> {
     Ok(g)
 }
 
-/// Level-1 parameters of a `.model NAME NMOS(...)` / `PMOS(...)` card.
+/// Parameters of a `.model NAME NMOS(...)` / `PMOS(...)` card, level 1 or
+/// 3. A level-3 card with `NSUB` takes `GAMMA` from it when not given;
+/// `VTO` and `PHI` must then be given (they are not derived). `CJSW`/`MJSW`
+/// are accepted but have no effect: the sidewall needs the perimeters
+/// `PD`/`PS`, which instances only take as 0. `NSS`/`TPG` only enter a
+/// threshold derived from `NSUB`, so they have no effect either.
 fn mos_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<MosModel> {
     let mut m = MosModel {
         channel: if kind == "pmos" {
@@ -1641,22 +1647,38 @@ fn mos_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<MosModel> {
         },
         ..MosModel::DEFAULT
     };
+    let level = pairs
+        .iter()
+        .rev()
+        .find(|(k, _)| *k == "level")
+        .map_or(1.0, |&(_, v)| v);
+    if level == 3.0 {
+        m.level = 3;
+    } else if level != 1.0 {
+        return Err(perr(
+            ln,
+            format!("not yet supported: MOSFET level {level} (only levels 1 and 3)"),
+        ));
+    }
+    let three = m.level == 3;
+    let given = |names: &[&str]| pairs.iter().any(|(k, _)| names.contains(k));
     for &(k, v) in pairs {
         match k {
-            "level" if v == 1.0 => {}
-            "level" => {
-                return Err(perr(
-                    ln,
-                    format!("not yet supported: MOSFET level {v} (only level 1)"),
-                ));
-            }
+            "level" => {}
             "vto" | "vt0" => m.vto = v,
             "kp" => m.kp = Some(v),
             "gamma" => m.gamma = v,
             "phi" => m.phi = v,
+            "lambda" if three => {
+                return Err(perr(
+                    ln,
+                    "MOSFET level 3 has no LAMBDA: its channel-length modulation comes from KAPPA and NSUB",
+                ));
+            }
             "lambda" => m.lambda = v,
             "rd" => m.rd = v,
             "rs" => m.rs = v,
+            "rsh" => m.rsh = v,
             "cbd" => m.cbd = v,
             "cbs" => m.cbs = v,
             "is" => m.is = v,
@@ -1670,15 +1692,43 @@ fn mos_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<MosModel> {
             "tox" => m.tox = Some(v),
             "u0" | "uo" => m.u0 = v,
             "ld" => m.ld = v,
+            "theta" if three => m.theta = v,
+            "eta" if three => m.eta = v,
+            "kappa" if three => m.kappa = v,
+            "vmax" if three => m.vmax = v,
+            "delta" if three => m.delta = v,
+            "nfs" if three => m.nfs = v,
+            "xj" if three => m.xj = v,
+            "nsub" if three => m.nsub = v,
+            "cjsw" | "mjsw" | "nss" | "tpg" if v.is_finite() => {}
             // Defaults that change nothing are accepted.
-            "cjsw" | "js" | "rsh" | "kf" | "nss" if v == 0.0 => {}
-            "mjsw" | "af" | "tpg" if v == 0.5 || v == 1.0 => {}
+            "js" | "kf" if v == 0.0 => {}
+            "af" if v == 1.0 => {}
+            "theta" | "eta" | "kappa" | "vmax" | "delta" | "nfs" | "xj" | "nsub" => {
+                return Err(perr(
+                    ln,
+                    format!(
+                        "not yet supported: MOSFET parameter {k} at level 1 (it is a level-3 parameter)"
+                    ),
+                ));
+            }
             other => {
                 return Err(perr(
                     ln,
                     format!("not yet supported: MOSFET parameter {other}"),
                 ));
             }
+        }
+    }
+    if three && m.nsub > 0.0 {
+        if !given(&["vto", "vt0"]) || !given(&["phi"]) {
+            return Err(perr(
+                ln,
+                "not yet supported: a level-3 model with NSUB but without VTO or PHI (deriving them from NSUB, NSS and TPG); give VTO and PHI",
+            ));
+        }
+        if !given(&["gamma"]) {
+            m.gamma = crate::mos3::gamma_from_nsub(m.nsub, m.cox());
         }
     }
     Ok(m)
@@ -1926,7 +1976,13 @@ mod tests {
             "t\nM1 d g s b nomodel\n.end",
             "t\nM1 d g s b dm\n.model dm D()\n.end",
             "t\nM1 d g s b nm W\n.model nm NMOS()\n.end",
-            "t\nM1 d g s b nm NRD=2\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm PD=10u\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm NRD=-1\n.model nm NMOS()\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(LEVEL=3 LAMBDA=0.02)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(THETA=0.1)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(LEVEL=3 NSUB=1e16 PHI=0.7)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(LEVEL=3 NSUB=1e16 VTO=1)\n.end",
+            "t\nM1 d g s b nm\n.model nm NMOS(LEVEL=3 NSUB=1)\n.end",
             "t\nM1 d g s b nm L=0\n.model nm NMOS()\n.end",
             "t\nM1 d g s b nm L=1u\n.model nm NMOS(LD=0.6u)\n.end",
             "t\nM1 d g s b nm\n.model nm NMOS(LEVEL=2)\n.end",
@@ -2579,12 +2635,30 @@ fn bjt_model_card(m: &BjtModel) -> String {
 fn mos_model_card(m: &MosModel) -> String {
     use std::fmt::Write as _;
     let d = MosModel::DEFAULT;
-    let mut params = String::from("LEVEL=1");
+    let mut params = format!("LEVEL={}", m.level);
+    let lambda = if m.level == 3 { d.lambda } else { m.lambda };
+    // A level-3 card with NSUB must state VTO, PHI and GAMMA (else they
+    // would be derived from NSUB).
+    if m.level == 3 && m.nsub > 0.0 {
+        let _ = write!(
+            params,
+            " VTO={:e} PHI={:e} GAMMA={:e}",
+            m.vto, m.phi, m.gamma
+        );
+    }
+    // (Written above: compared with themselves, the loop skips them.)
+    let stated = |v: f64, default: f64| {
+        if m.level == 3 && m.nsub > 0.0 {
+            v
+        } else {
+            default
+        }
+    };
     for (key, v, default) in [
-        ("VTO", m.vto, d.vto),
-        ("GAMMA", m.gamma, d.gamma),
-        ("PHI", m.phi, d.phi),
-        ("LAMBDA", m.lambda, d.lambda),
+        ("VTO", m.vto, stated(m.vto, d.vto)),
+        ("GAMMA", m.gamma, stated(m.gamma, d.gamma)),
+        ("PHI", m.phi, stated(m.phi, d.phi)),
+        ("LAMBDA", lambda, d.lambda),
         ("RD", m.rd, d.rd),
         ("RS", m.rs, d.rs),
         ("CBD", m.cbd, d.cbd),
@@ -2599,6 +2673,15 @@ fn mos_model_card(m: &MosModel) -> String {
         ("FC", m.fc, d.fc),
         ("U0", m.u0, d.u0),
         ("LD", m.ld, d.ld),
+        ("RSH", m.rsh, d.rsh),
+        ("THETA", m.theta, d.theta),
+        ("ETA", m.eta, d.eta),
+        ("KAPPA", m.kappa, d.kappa),
+        ("VMAX", m.vmax, d.vmax),
+        ("DELTA", m.delta, d.delta),
+        ("NFS", m.nfs, d.nfs),
+        ("XJ", m.xj, d.xj),
+        ("NSUB", m.nsub, d.nsub),
     ] {
         if v != default {
             let _ = write!(params, " {key}={v:e}");
@@ -2794,8 +2877,13 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                 let _ = writeln!(models, ".model {m} {}", mos_model_card(model));
                 let g = geometry;
                 let mut card = format!("{m} L={:e} W={:e}", g.l, g.w);
-                for (key, v) in [("AD", g.ad), ("AS", g.as_)] {
-                    if v != 0.0 {
+                for (key, v, default) in [
+                    ("AD", g.ad, 0.0),
+                    ("AS", g.as_, 0.0),
+                    ("NRD", g.nrd, 1.0),
+                    ("NRS", g.nrs, 1.0),
+                ] {
+                    if v != default {
                         let _ = write!(card, " {key}={v:e}");
                     }
                 }

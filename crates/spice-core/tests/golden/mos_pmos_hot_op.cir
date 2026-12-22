@@ -1,0 +1,11 @@
+PMOS level 1 at 75 C: the threshold's band-gap term keeps its sign for p-channel devices
+* golden-tol: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+.temp 75
+VDD dd 0 DC 5
+VBP bp 0 DC 3.6
+MP out bp dd dd pm L=2u W=20u
+RL out 0 20k
+.model pm PMOS(LEVEL=1 VTO=-0.85 KP=40u GAMMA=0.45 PHI=0.7 LAMBDA=0.02)
+.op
+.end

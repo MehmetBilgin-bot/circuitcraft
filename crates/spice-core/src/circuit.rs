@@ -19,7 +19,7 @@ pub const TEMP_RANGE_C: std::ops::RangeInclusive<f64> = -200.0..=600.0;
 pub(crate) const ZERO_CELSIUS_K: f64 = 273.15;
 /// Boltzmann constant (J/K) and elementary charge (C), exact SI 2019 values.
 const BOLTZMANN: f64 = 1.380_649e-23;
-const CHARGE: f64 = 1.602_176_634e-19;
+pub(crate) const CHARGE: f64 = 1.602_176_634e-19;
 
 /// Whether a node or element name was made by the simulator (internal
 /// diode nodes and series resistors); user names cannot contain `:`.
@@ -769,12 +769,13 @@ impl Circuit {
             }
             c.split_off(&name, outer, ohms, tag)
         };
-        let d = split(self, drain, model.rd, "d")?;
-        let s = split(self, source, model.rs, "s")?;
+        let (rd, rs) = geometry.series_resistances(model);
+        let d = split(self, drain, rd, "d")?;
+        let s = split(self, source, rs, "s")?;
         if let Some(m) = self.elements.get_mut(i) {
             m.nodes = (d, s);
             if let ElementKind::Mosfet { model, .. } = &mut m.kind {
-                (model.rd, model.rs) = (0.0, 0.0);
+                (model.rd, model.rs, model.rsh) = (0.0, 0.0, 0.0);
             }
         }
         // Bulk junctions: anode on the p side (the bulk of an n-channel

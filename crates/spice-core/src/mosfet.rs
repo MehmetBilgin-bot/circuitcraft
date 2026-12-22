@@ -1,8 +1,9 @@
-//! MOSFET level 1: the Shichman-Hodges model of SPICE2/3 (H. Shichman,
+//! MOSFET models: level 1, the Shichman-Hodges model of SPICE2/3 (H. Shichman,
 //! D. A. Hodges, IEEE J. Solid-State Circuits SC-3, 1968; J. E. Meyer, RCA
 //! Review 32, 1971, for the gate capacitances; P. Antognetti, G. Massobrio,
 //! "Semiconductor Device Modeling with SPICE", ch. 3; A. Vladimirescu,
-//! "The SPICE Book", ch. 5).
+//! "The SPICE Book", ch. 5), and level 3, the semi-empirical short-channel
+//! model ([`crate::mos3`]).
 //!
 //! The channel is evaluated for an n-channel device in terms of `vgs`,
 //! `vds` and `vbs`; a p-channel device negates every voltage and current
@@ -33,14 +34,31 @@ impl Channel {
     }
 }
 
-/// Permittivity of silicon dioxide (F/m): 3.9 · ε0.
-pub const EPS_OX: f64 = 3.9 * 8.854_187_812_8e-12;
+/// Vacuum permittivity (F/m) as SPICE simulators have long used it
+/// (8.854214871e-12, 3·10⁻⁶ above the SI value). Oxide capacitances and
+/// the level-3 coefficients follow it, so model cards extracted with
+/// those simulators reproduce exactly (checked against ngspice, run as a
+/// black box).
+pub const EPS0: f64 = 8.854_214_871e-12;
 
-/// Level-1 model parameters with their SPICE names and defaults.
+/// Permittivity of silicon dioxide (F/m): 3.9 · ε0.
+pub const EPS_OX: f64 = 3.9 * EPS0;
+
+/// Permittivity of silicon (F/m): 11.7 · ε0.
+pub const EPS_SI: f64 = 11.7 * EPS0;
+
+/// Oxide thickness a level-3 model assumes without `TOX` (m).
+pub const LEVEL3_TOX: f64 = 1e-7;
+
+/// MOSFET model parameters with their SPICE names and defaults. `level`
+/// 1 uses the parameters up to `ld`; level 3 has no `lambda` and adds
+/// `theta` … `nsub`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MosModel {
     pub channel: Channel,
+    /// Model level (`LEVEL`): 1 or 3.
+    pub level: u8,
     /// Zero-bias threshold voltage (V, `VTO`; negative for an enhancement
     /// p-channel device).
     pub vto: f64,
@@ -83,6 +101,29 @@ pub struct MosModel {
     pub u0: f64,
     /// Lateral diffusion (m, `LD`): the effective length is `L − 2·LD`.
     pub ld: f64,
+    /// Drain and source diffusion sheet resistance (Ω/□, `RSH`), times the
+    /// instance's `NRD`/`NRS` squares where `RD`/`RS` are 0.
+    pub rsh: f64,
+    /// Level 3: mobility modulation (1/V, `THETA`).
+    pub theta: f64,
+    /// Level 3: static feedback, i.e. drain-induced barrier lowering
+    /// (`ETA`).
+    pub eta: f64,
+    /// Level 3: saturation field factor of the channel-length modulation
+    /// (`KAPPA`).
+    pub kappa: f64,
+    /// Level 3: carrier saturation velocity (m/s, `VMAX`); 0: none.
+    pub vmax: f64,
+    /// Level 3: narrow-width effect on the threshold (`DELTA`).
+    pub delta: f64,
+    /// Level 3: fast surface state density (cm⁻², `NFS`); 0: no weak
+    /// inversion.
+    pub nfs: f64,
+    /// Level 3: metallurgical junction depth (m, `XJ`).
+    pub xj: f64,
+    /// Level 3: substrate doping (cm⁻³, `NSUB`); 0: none (no short-channel
+    /// or channel-length modulation terms).
+    pub nsub: f64,
 }
 
 impl MosModel {
@@ -108,16 +149,32 @@ impl MosModel {
         tox: None,
         u0: 600.0,
         ld: 0.0,
+        level: 1,
+        rsh: 0.0,
+        theta: 0.0,
+        eta: 0.0,
+        kappa: 0.2,
+        vmax: 0.0,
+        delta: 0.0,
+        nfs: 0.0,
+        xj: 0.0,
+        nsub: 0.0,
     };
 
-    /// Gate-oxide capacitance per area (F/m²), 0 without `TOX`.
+    /// The oxide thickness in use (m): `TOX`, or for level 3 its default.
+    fn tox_in_use(&self) -> Option<f64> {
+        self.tox.or((self.level == 3).then_some(LEVEL3_TOX))
+    }
+
+    /// Gate-oxide capacitance per area (F/m²), 0 without `TOX` (level 1;
+    /// level 3 assumes [`LEVEL3_TOX`]).
     pub fn cox(&self) -> f64 {
-        self.tox.map_or(0.0, |t| EPS_OX / t)
+        self.tox_in_use().map_or(0.0, |t| EPS_OX / t)
     }
 
     /// The transconductance parameter actually used (A/V²).
     pub fn kp(&self) -> f64 {
-        self.kp.unwrap_or_else(|| match self.tox {
+        self.kp.unwrap_or_else(|| match self.tox_in_use() {
             // U0 is in cm²/V·s.
             Some(_) => self.u0 * 1e-4 * self.cox(),
             None => 2e-5,
@@ -132,6 +189,9 @@ impl MosModel {
                 Err(format!("{what} must be in {lo}..={hi}, got {v}"))
             }
         };
+        if !matches!(self.level, 1 | 3) {
+            return Err(format!("MOSFET level must be 1 or 3, got {}", self.level));
+        }
         within(self.vto, -1e3, 1e3, "threshold voltage VTO (V)")?;
         if let Some(kp) = self.kp {
             within(kp, 1e-15, 1e3, "transconductance KP (A/V²)")?;
@@ -166,6 +226,17 @@ impl MosModel {
         }
         within(self.u0, 1e-3, 1e6, "mobility U0 (cm²/V·s)")?;
         within(self.ld, 0.0, 1.0, "lateral diffusion LD (m)")?;
+        within(self.rsh, 0.0, 1e9, "sheet resistance RSH (Ω)")?;
+        within(self.theta, 0.0, 100.0, "mobility modulation THETA (1/V)")?;
+        within(self.eta, 0.0, 100.0, "static feedback ETA")?;
+        within(self.kappa, 0.0, 100.0, "saturation field factor KAPPA")?;
+        within(self.vmax, 0.0, 1e9, "saturation velocity VMAX (m/s)")?;
+        within(self.delta, 0.0, 100.0, "width effect DELTA")?;
+        within(self.nfs, 0.0, 1e15, "fast surface states NFS (cm⁻²)")?;
+        within(self.xj, 0.0, 1e-3, "junction depth XJ (m)")?;
+        if self.nsub != 0.0 {
+            within(self.nsub, 1e10, 1e22, "substrate doping NSUB (cm⁻³)")?;
+        }
         within(self.kp(), 1e-15, 1e3, "transconductance KP (A/V²)")
     }
 
@@ -173,10 +244,12 @@ impl MosModel {
     /// `(T/Tnom)^−1.5` (mobility), `PHI` follows the band gap
     /// `PHI(T) = PHI·T/Tnom − 3·Vt·ln(T/Tnom) − Eg(Tnom)·T/Tnom + Eg(T)`,
     /// the threshold moves with the built-in potential
-    /// `Vbi(T) = Vbi + (PHI(T) − PHI)/2 + (Eg(Tnom) − Eg(T))/2` (with
-    /// `VTO = Vbi + GAMMA·√PHI` for an n-channel device), `IS` follows
+    /// `Vbi(T) = Vbi + (PHI(T) − PHI)/2 + s·(Eg(Tnom) − Eg(T))/2` in the
+    /// n-channel frame (`s·VTO = Vbi + GAMMA·√PHI`, `s` = +1 for n-channel
+    /// and −1 for p-channel), `IS` follows
     /// `exp(Eg(Tnom)/Vt(Tnom) − Eg(T)/Vt(T))` and the bulk junctions use the
-    /// diode junction law.
+    /// diode junction law. `U0` (used by the level-3 velocity saturation)
+    /// scales like `KP`.
     pub fn at_temperature(&self, temp_c: f64, tnom_c: f64) -> MosModel {
         if temp_c == tnom_c {
             return *self;
@@ -187,7 +260,10 @@ impl MosModel {
         let phi = self.phi * ratio - 3.0 * thermal_voltage(temp_c) * ratio.ln() - eg0 * ratio + eg;
         let p = self.channel.sign();
         let vbi = p * self.vto - self.gamma * self.phi.sqrt();
-        let vbi_t = vbi + (phi - self.phi) / 2.0 + (eg0 - eg) / 2.0;
+        // The band-gap term moves the built-in potential the same way in
+        // both channel types (in the n-channel frame it changes sign for
+        // p-channel), as ngspice, run as a black box, shows.
+        let vbi_t = vbi + (phi - self.phi) / 2.0 + p * (eg0 - eg) / 2.0;
         let vto = p * (vbi_t + self.gamma * phi.max(0.0).sqrt());
         let is = self.is * (eg0 / thermal_voltage(tnom_c) - eg / thermal_voltage(temp_c)).exp();
         let junction = |cj: f64| junction_at(self.pb, cj, self.mj, temp_c, tnom_c);
@@ -195,6 +271,7 @@ impl MosModel {
         MosModel {
             vto,
             kp: Some(self.kp() * ratio.powf(-1.5)),
+            u0: self.u0 * ratio.powf(-1.5),
             phi,
             is,
             pb,
@@ -214,6 +291,8 @@ impl Default for MosModel {
 
 /// Instance geometry: channel width and drawn length (m) and the drain /
 /// source diffusion areas (m², for `CJ`). SPICE defaults: 100 µm, 0 m².
+/// `nrd`/`nrs`: drain and source diffusion length in squares of `RSH`
+/// (default 1).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MosGeometry {
@@ -222,6 +301,8 @@ pub struct MosGeometry {
     pub ad: f64,
     #[serde(rename = "as")]
     pub as_: f64,
+    pub nrd: f64,
+    pub nrs: f64,
 }
 
 impl MosGeometry {
@@ -230,6 +311,8 @@ impl MosGeometry {
         l: 100e-6,
         ad: 0.0,
         as_: 0.0,
+        nrd: 1.0,
+        nrs: 1.0,
     };
 
     pub(crate) fn validate(&self, m: &MosModel) -> Result<(), String> {
@@ -244,6 +327,12 @@ impl MosGeometry {
             return Err(format!(
                 "diffusion areas AD/AS must be in 0..=1 m², got AD={} AS={}",
                 self.ad, self.as_
+            ));
+        }
+        if !ok(self.nrd, 0.0, 1e6) || !ok(self.nrs, 0.0, 1e6) {
+            return Err(format!(
+                "diffusion squares NRD/NRS must be in 0..=1e6, got NRD={} NRS={}",
+                self.nrd, self.nrs
             ));
         }
         if self.leff(m) < 1e-9 {
@@ -263,6 +352,13 @@ impl MosGeometry {
     /// `KP·W/Leff` (A/V²).
     pub fn beta(&self, m: &MosModel) -> f64 {
         m.kp() * self.w / self.leff(m)
+    }
+
+    /// Drain and source series resistances (Ω): `RD`/`RS`, or where those
+    /// are 0, `RSH` times `NRD`/`NRS`.
+    pub fn series_resistances(&self, m: &MosModel) -> (f64, f64) {
+        let pick = |r: f64, squares: f64| if r > 0.0 { r } else { m.rsh * squares };
+        (pick(m.rd, self.nrd), pick(m.rs, self.nrs))
     }
 }
 
@@ -285,7 +381,7 @@ pub struct MosDc {
 /// `√(PHI − vbs)` and its derivative; for a forward-biased bulk
 /// (`vbs > 0`) the smooth continuation `√PHI / (1 + vbs/(2·PHI))`, which
 /// matches value and slope at 0 and stays positive.
-fn body_root(vbs: f64, phi: f64) -> (f64, f64) {
+pub(crate) fn body_root(vbs: f64, phi: f64) -> (f64, f64) {
     if vbs <= 0.0 {
         let s = (phi - vbs).sqrt();
         (s, -0.5 / s)
@@ -304,7 +400,7 @@ pub fn threshold(vbs: f64, m: &MosModel) -> (f64, f64) {
 }
 
 /// Forward-mode (`vds ≥ 0`) Shichman-Hodges current.
-fn forward(vgs: f64, vds: f64, vbs: f64, m: &MosModel, beta: f64) -> MosDc {
+fn level1(vgs: f64, vds: f64, vbs: f64, m: &MosModel, beta: f64) -> MosDc {
     let (vth, dvth) = threshold(vbs, m);
     let vgst = vgs - vth;
     if vgst <= 0.0 {
@@ -332,14 +428,37 @@ fn forward(vgs: f64, vds: f64, vbs: f64, m: &MosModel, beta: f64) -> MosDc {
     }
 }
 
-/// Channel current at `vgs`, `vds`, `vbs` (n-channel frame). With
-/// `vds < 0` the device is evaluated with drain and source swapped.
-pub fn dc(vgs: f64, vds: f64, vbs: f64, m: &MosModel, beta: f64) -> MosDc {
+/// Forward-mode (`vds ≥ 0`) evaluation of either level: the channel
+/// current, and the `von` and saturation voltage the Meyer capacitances
+/// use.
+fn forward(
+    vgs: f64,
+    vds: f64,
+    vbs: f64,
+    m: &MosModel,
+    g: &MosGeometry,
+    vt: f64,
+) -> crate::mos3::Forward {
+    if m.level == 3 {
+        return crate::mos3::forward(vgs, vds, vbs, m, g, vt);
+    }
+    let von = threshold(vbs, m).0;
+    crate::mos3::Forward {
+        dc: level1(vgs, vds, vbs, m, g.beta(m)),
+        von,
+        vdsat: (vgs - von).max(0.0),
+    }
+}
+
+/// Channel current at `vgs`, `vds`, `vbs` (n-channel frame) for thermal
+/// voltage `vt`. With `vds < 0` the device is evaluated with drain and
+/// source swapped.
+pub fn dc(vgs: f64, vds: f64, vbs: f64, m: &MosModel, g: &MosGeometry, vt: f64) -> MosDc {
     if vds >= 0.0 {
-        return forward(vgs, vds, vbs, m, beta);
+        return forward(vgs, vds, vbs, m, g, vt).dc;
     }
     // Reverse: f(vgd, vsd, vbd) flows from source to drain.
-    let f = forward(vgs - vds, -vds, vbs - vds, m, beta);
+    let f = forward(vgs - vds, -vds, vbs - vds, m, g, vt).dc;
     MosDc {
         ids: -f.ids,
         gm: -f.gm,
@@ -370,10 +489,18 @@ fn meyer_on(vdsat: f64, vds: f64) -> [f64; 2] {
 /// Meyer gate capacitances `[cgs, cgd, cgb]` (F) at gate-source and
 /// gate-drain voltages `vgs`, `vgd` and bulk-source voltage `vbs`
 /// (n-channel frame), for a total oxide capacitance `cox_total`
-/// (`Cox·W·Leff`). Below threshold the gate couples to the bulk; over the
-/// last `PHI/2` before threshold the channel capacitances ramp up linearly
-/// to their value at threshold, so they are continuous.
-pub fn meyer(vgs: f64, vgd: f64, vbs: f64, m: &MosModel, cox_total: f64) -> [f64; 3] {
+/// (`Cox·W·Leff`). Below `von` (the threshold, for level 3 with weak
+/// inversion above it) the gate couples to the bulk; over the last `PHI/2`
+/// before it the channel capacitances ramp up linearly to their value
+/// there, so they are continuous. The split between source and drain
+/// uses the model's saturation voltage.
+pub fn meyer(
+    [vgs, vgd, vbs]: [f64; 3],
+    m: &MosModel,
+    g: &MosGeometry,
+    vt: f64,
+    cox_total: f64,
+) -> [f64; 3] {
     if cox_total <= 0.0 {
         return [0.0; 3];
     }
@@ -384,11 +511,11 @@ pub fn meyer(vgs: f64, vgd: f64, vbs: f64, m: &MosModel, cox_total: f64) -> [f64
     } else {
         (vgd, -vds, vbs - vds, true)
     };
-    let (vth, _) = threshold(vbx, m);
-    let vgst = vgx - vth;
+    let on = forward(vgx, vds_f, vbx, m, g, vt);
+    let vgst = vgx - on.von;
     let phi = m.phi;
     let two_thirds = 2.0 / 3.0 * cox_total;
-    let [on_s, on_d] = meyer_on(vgst.max(MEYER_VDSAT_MIN), vds_f);
+    let [on_s, on_d] = meyer_on(on.vdsat.max(MEYER_VDSAT_MIN), vds_f);
     let [cs, cd, cb] = if vgst <= -phi {
         [0.0, 0.0, cox_total]
     } else if vgst <= -phi / 2.0 {
@@ -422,6 +549,17 @@ pub fn limit(new: [f64; 3], old: [f64; 3]) -> ([f64; 3], bool) {
 mod tests {
     use super::*;
 
+    const VT: f64 = 0.025_852;
+
+    /// A geometry with `beta(m) == beta` (L = 1 µm).
+    fn geo(m: &MosModel, beta: f64) -> MosGeometry {
+        MosGeometry {
+            w: beta * 1e-6 / m.kp(),
+            l: 1e-6,
+            ..MosGeometry::DEFAULT
+        }
+    }
+
     fn model() -> MosModel {
         MosModel {
             vto: 0.8,
@@ -437,15 +575,15 @@ mod tests {
     #[test]
     fn derivatives_match_finite_differences_in_every_region() {
         let m = model();
-        let beta = 1e-3;
+        let g = geo(&m, 1e-3);
         let h = 1e-6;
         for vgs in [-1.0, 0.5, 0.9, 1.5, 3.0, 5.0] {
             for vds in [-4.0, -1.0, -0.05, 0.0, 0.05, 0.4, 1.0, 4.0] {
                 for vbs in [-3.0, -0.5, 0.0, 0.3] {
-                    let d = dc(vgs, vds, vbs, &m, beta);
+                    let d = dc(vgs, vds, vbs, &m, &g, VT);
                     let fd = |dg: f64, dd: f64, db: f64| {
-                        (dc(vgs + dg, vds + dd, vbs + db, &m, beta).ids
-                            - dc(vgs - dg, vds - dd, vbs - db, &m, beta).ids)
+                        (dc(vgs + dg, vds + dd, vbs + db, &m, &g, VT).ids
+                            - dc(vgs - dg, vds - dd, vbs - db, &m, &g, VT).ids)
                             / (2.0 * h)
                     };
                     let tol = |g: f64| 1e-5 * g.abs() + 1e-9;
@@ -484,15 +622,16 @@ mod tests {
             ..MosModel::DEFAULT
         };
         let beta = m.kp() * 10.0;
+        let g = geo(&m, beta);
         // Saturation: beta/2 · (vgs − vto)².
-        let d = dc(3.0, 5.0, 0.0, &m, beta);
+        let d = dc(3.0, 5.0, 0.0, &m, &g, VT);
         assert!((d.ids - 0.5 * beta * 4.0).abs() < 1e-15);
         // Off below threshold.
-        assert_eq!(dc(0.9, 5.0, 0.0, &m, beta).ids, 0.0);
+        assert_eq!(dc(0.9, 5.0, 0.0, &m, &g, VT).ids, 0.0);
         // Swapping drain and source reverses the current exactly.
         let (vg, vd, vs) = (3.0, 0.3, 1.0);
-        let fwd = dc(vg - vd, vs - vd, 0.0 - vd, &m, beta).ids;
-        let rev = dc(vg - vs, vd - vs, 0.0 - vs, &m, beta).ids;
+        let fwd = dc(vg - vd, vs - vd, 0.0 - vd, &m, &g, VT).ids;
+        let rev = dc(vg - vs, vd - vs, 0.0 - vs, &m, &g, VT).ids;
         assert!((fwd + rev).abs() < 1e-18, "{fwd} {rev}");
         // A p-channel device in its own frame is the n-channel device.
         let p = MosModel {
@@ -500,13 +639,17 @@ mod tests {
             vto: -1.0,
             ..m
         };
-        assert_eq!(dc(3.0, 5.0, 0.0, &p, beta), d);
+        assert_eq!(dc(3.0, 5.0, 0.0, &p, &g, VT), d);
     }
 
     #[test]
     fn meyer_capacitances_are_continuous_and_bounded() {
         let m = model();
         let cox = 1e-12;
+        let g = geo(&m, 1e-3);
+        let meyer = |vgs: f64, vgd: f64, vbs: f64, m: &MosModel, cox: f64| {
+            meyer([vgs, vgd, vbs], m, &g, VT, cox)
+        };
         let mut last = meyer(-5.0, -5.0, 0.0, &m, cox);
         assert_eq!(last, [0.0, 0.0, cox]);
         // Sweep vgs at a fixed vds: no jumps larger than the step allows.
