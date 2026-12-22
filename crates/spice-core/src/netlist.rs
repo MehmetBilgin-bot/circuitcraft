@@ -16,13 +16,16 @@
 //! port... / .ends [name]` definitions (with local `.model` cards, any
 //! order, no parameters) and `X name node... subcircuit` instances,
 //! nested up to [`MAX_SUBCKT_DEPTH`] levels and flattened into the
-//! circuit with SPICE's `<instance>.<name>` naming.
+//! circuit with SPICE's `<instance>.<name>` naming; `.include path` and
+//! `.lib path section` when the caller reads files (see
+//! [`crate::include`]).
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
 use crate::bjt::{BjtModel, Polarity};
 use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, Quantity, TempCoeffs};
 use crate::error::{Result, SpiceError};
 use crate::expr::{Expr, Probe};
+use crate::include::{self, NoFiles, Source};
 use crate::mosfet::{Channel, MosGeometry, MosModel};
 use crate::params::{
     self, Budget, FuncDef, ParamDef, Params, assignments, func_def, resolve, substitute,
@@ -92,12 +95,25 @@ fn perr(line: usize, message: impl Into<String>) -> SpiceError {
     }
 }
 
+/// Parses a deck; `.include` and `.lib` cards are refused (see
+/// [`parse_with`]).
 pub fn parse(text: &str) -> Result<Netlist> {
+    parse_with(text, &mut NoFiles)
+}
+
+/// Parses a deck whose `.include` and `.lib` files `files` reads (see
+/// [`crate::include`]).
+pub fn parse_with(text: &str, files: &mut dyn Source) -> Result<Netlist> {
     if text.len() > MAX_NETLIST_BYTES {
         return Err(SpiceError::Limit(format!(
             "netlist larger than {MAX_NETLIST_BYTES} bytes"
         )));
     }
+    let expanded = include::expand(text, true, files)?;
+    parse_expanded(&expanded.text).map_err(|e| expanded.locate(e))
+}
+
+fn parse_expanded(text: &str) -> Result<Netlist> {
     let mut lines = text.lines().enumerate();
     let title = lines
         .next()
@@ -219,13 +235,19 @@ pub struct Library {
     params: Params<'static>,
 }
 
-/// Parses a model library (see [`Library`]).
+/// Parses a model library (see [`Library`]); `.include` and `.lib` cards
+/// are refused.
 pub fn parse_library(text: &str) -> Result<Library> {
     if text.len() > MAX_NETLIST_BYTES {
         return Err(SpiceError::Limit(format!(
             "model library larger than {MAX_NETLIST_BYTES} bytes"
         )));
     }
+    let expanded = include::expand(text, false, &mut NoFiles)?;
+    library_cards(&expanded.text).map_err(|e| expanded.locate(e))
+}
+
+fn library_cards(text: &str) -> Result<Library> {
     let cards = join_cards(text.lines().enumerate())?;
     let (top, subcircuits) = split_subcircuits(cards)?;
     if let Some((ln, _)) = top
@@ -251,6 +273,54 @@ pub fn parse_library(text: &str) -> Result<Library> {
         models,
         params,
     })
+}
+
+/// The part of model library `text` that subcircuit `name` can use: its
+/// definition and the definitions it instantiates, the `.model` cards
+/// their cards mention, and every `.param` and `.func` card. Mentions are
+/// found by word, so this keeps too much rather than too little; a vendor
+/// library of many parts shrinks to the one a block uses.
+pub fn library_for(text: &str, name: &str) -> Result<String> {
+    let cards = join_cards(text.lines().enumerate())?;
+    let (top, subcircuits) = split_subcircuits(cards)?;
+    let mut words: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut used: Vec<&str> = Vec::new();
+    let mut queue = vec![name.to_ascii_lowercase()];
+    while let Some(next) = queue.pop() {
+        let Some((key, def)) = subcircuits.get_key_value(&next) else {
+            continue;
+        };
+        if used.contains(&key.as_str()) {
+            continue;
+        }
+        used.push(key);
+        for w in tokenize(&def.text.to_ascii_lowercase()) {
+            if subcircuits.contains_key(&w) && !used.contains(&w.as_str()) {
+                queue.push(w.clone());
+            }
+            words.insert(w);
+        }
+    }
+    let mut out = String::new();
+    for (_, card) in &top {
+        let lower = card.to_ascii_lowercase();
+        let keep = match head_word(&lower).as_str() {
+            ".param" | ".func" => true,
+            ".model" => tokenize(&lower).get(1).is_some_and(|m| words.contains(m)),
+            _ => false,
+        };
+        if keep {
+            out.push_str(card.trim());
+            out.push('\n');
+        }
+    }
+    for (key, def) in &subcircuits {
+        if used.contains(&key.as_str()) {
+            out.push_str(&def.text);
+            out.push('\n');
+        }
+    }
+    Ok(out)
 }
 
 /// Lower-case first word of a card.

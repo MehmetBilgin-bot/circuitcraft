@@ -57,7 +57,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "document.open",
             category: "document",
-            summary: "Open a CircuitCraft JSON document, or a SPICE netlist (.cir/.sp/.spi/.spice/.net/.ckt), from a file path (undoable).",
+            summary: "Open a CircuitCraft JSON document, or a SPICE netlist (.cir/.sp/.spi/.spice/.net/.ckt), from a file path (undoable). A netlist's .include/.lib files must be in its folder or a subfolder; what they define is copied into the document.",
             mutates: true,
             input_schema: path,
             output_schema: json!({ "type": "object" }),
@@ -224,7 +224,9 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let text =
         std::fs::read_to_string(path).map_err(|e| EngineError::Io(format!("{path}: {e}")))?;
     if is_spice_path(path) {
-        let (doc, suggested) = crate::spice_io::import(&text)?;
+        // `.include`/`.lib` files must be in the deck's folder.
+        let mut files = crate::spice_io::FolderFiles::for_deck(path)?;
+        let (doc, suggested) = crate::spice_io::import_with(&text, &mut files)?;
         s.doc = doc;
         return Ok(json!({
             "title": s.doc.title,

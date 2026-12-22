@@ -1,0 +1,12 @@
+* Corner library for the golden deck include_lib_op.cir
+.lib fast
+.param rtop=1k
+.lib 'corners.lib' common
+.endl fast
+.lib slow
+.param rtop=2.2k
+.lib 'corners.lib' common
+.endl slow
+.lib common
+.param rload=10k
+.endl common

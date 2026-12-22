@@ -1778,7 +1778,18 @@ fn spice_import_reproduces_every_golden_netlist() {
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&path).unwrap();
         let mut s = Session::new();
-        let out = reg.call(&mut s, "document.import_spice", &json!({ "netlist": text }));
+        let out = if text.contains("\n.include") || text.contains("\n.lib") {
+            // Pasted text cannot reach files; opened from its folder it can.
+            let err = reg
+                .call(&mut s, "document.import_spice", &json!({ "netlist": text }))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("not opened from a file"), "{stem}: {err}");
+            let path = path.to_string_lossy();
+            reg.call(&mut s, "document.open", &json!({ "path": path }))
+        } else {
+            reg.call(&mut s, "document.import_spice", &json!({ "netlist": text }))
+        };
         if stem == "mos_transfer_dc" {
             // MOSFET parts tie the bulk to the source.
             let err = out.unwrap_err();
@@ -1916,6 +1927,77 @@ fn save_and_open_pick_spice_by_extension() {
         cc_doc::ComponentKind::Vcvs
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn opening_a_deck_reads_includes_only_from_its_folder() {
+    let reg = Registry::builtin();
+    let top = std::env::temp_dir().join(format!("cc-include-{}", std::process::id()));
+    let dir = top.join("project");
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::write(top.join("outside.inc"), "R9 b 0 1k\n").unwrap();
+    // A vendor-style library: two parts, the deck uses one.
+    std::fs::write(
+        dir.join("models/parts.lib"),
+        ".lib typ\n.param rt=1k\n.endl\n\
+         .subckt half a b\nR1 a b {rt}\nR2 b 0 {rt}\n.ends\n\
+         .subckt unused a\nD1 a 0 dunused\n.model dunused D\n.ends\n\
+         .model dmain D(IS=1e-14)\n.model dother D(IS=2e-14)\n",
+    )
+    .unwrap();
+    let deck = |dir: &std::path::Path, body: &str| {
+        let path = dir.join("deck.cir");
+        std::fs::write(&path, format!("include test\nV1 a 0 4\n{body}.op\n.end\n")).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let mut s = Session::new();
+    let path = deck(
+        &dir,
+        ".lib models/parts.lib typ\n.include \"models/parts.lib\"\nX1 a b half\nR3 b 0 1k\n",
+    );
+    reg.call(&mut s, "document.open", &json!({ "path": path }))
+        .unwrap();
+    // The block keeps only what it uses, so the document needs no file.
+    let text = &s.doc.schematic.subcircuits["half"].text;
+    assert!(
+        text.contains(".subckt half") && text.contains("rt=1k"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("unused") && !text.contains("dother"),
+        "{text}"
+    );
+    std::fs::remove_dir_all(dir.join("models")).unwrap();
+    let res = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    // 4 V over 1k into 1k || 1k.
+    let vb = res["node_voltages"]["b"].as_f64().unwrap();
+    assert!((vb - 4.0 / 3.0).abs() < 1e-9, "{vb}");
+    // Nothing outside the deck's folder, by `..`, absolute path or link.
+    let outside = top.join("outside.inc");
+    let mut refused = vec![
+        ".include ../outside.inc\n".to_owned(),
+        format!(".include \"{}\"\n", outside.display()),
+        ".include models\n".to_owned(),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, dir.join("link.inc")).unwrap();
+        refused.push(".include link.inc\n".to_owned());
+    }
+    for body in refused {
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        let path = deck(&dir, &format!("R1 a b 1k\n{body}"));
+        let err = reg
+            .call(&mut s, "document.open", &json!({ "path": path }))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("outside the deck's folder") || err.contains("is not a file"),
+            "{body}: {err}"
+        );
+        assert!(err.contains("netlist line 4"), "{err}");
+    }
+    std::fs::remove_dir_all(&top).unwrap();
 }
 
 #[test]
