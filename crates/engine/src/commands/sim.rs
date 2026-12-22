@@ -94,13 +94,13 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "sim.run_dc",
             category: "simulation",
-            summary: "DC sweep (.dc) of one independent source, or of the temperature with source \"temp\"; returns the sweep values and v(net)/i(element) per point.",
+            summary: "DC sweep (.dc) of one independent source, of a resistor's resistance, or of the temperature with source \"temp\"; returns the sweep values and v(net)/i(element) per point.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
                 "required": ["source", "start", "stop", "step"],
                 "properties": {
-                    "source": { "type": "string", "maxLength": 32, "description": "Reference of a voltage or current source, or \"temp\" to sweep the circuit temperature in °C (as SPICE .dc temp)" },
+                    "source": { "type": "string", "maxLength": 32, "description": "Reference of a voltage or current source, of a resistor (its resistance in Ω is swept, as ngspice .dc R1), or \"temp\" to sweep the circuit temperature in °C (as SPICE .dc temp)" },
                     "start": { "type": "number" },
                     "stop": { "type": "number" },
                     "step": { "type": "number" },

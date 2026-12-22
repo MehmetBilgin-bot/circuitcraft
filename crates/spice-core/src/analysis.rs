@@ -397,27 +397,37 @@ pub fn run_op(c: &Circuit) -> Result<OpResult> {
 /// instead of a source, as in SPICE `.dc temp -40 125 5`.
 pub const TEMP_SWEEP: &str = "temp";
 
-/// `.dc` — sweep one independent source, or the circuit temperature when the
+/// `.dc` — sweep one independent source, the resistance of a resistor (as
+/// ngspice's `.dc R1 1k 10k 1k`), or the circuit temperature when the
 /// source is [`TEMP_SWEEP`], and record the operating point.
 pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
     check_nonempty(c)?;
     let src = spec.source.trim().to_ascii_lowercase();
     let temp_sweep = src == TEMP_SWEEP;
+    let mut resistor = false;
     let ei = if temp_sweep {
         0
     } else {
-        c.elements()
+        let i = c
+            .elements()
             .iter()
             .position(|e| {
                 e.name == src
                     && matches!(
                         e.kind,
-                        ElementKind::VoltageSource { .. } | ElementKind::CurrentSource { .. }
+                        ElementKind::VoltageSource { .. }
+                            | ElementKind::CurrentSource { .. }
+                            | ElementKind::Resistor { .. }
                     )
             })
             .ok_or_else(|| {
-                SpiceError::InvalidCircuit(format!("no independent source named {src}"))
-            })?
+                SpiceError::InvalidCircuit(format!("no independent source or resistor named {src}"))
+            })?;
+        resistor = matches!(
+            c.elements().get(i).map(|e| &e.kind),
+            Some(ElementKind::Resistor { .. })
+        );
+        i
     };
     if ![spec.start, spec.stop, spec.step]
         .iter()
@@ -453,6 +463,19 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
             let hot = hot.for_analysis()?;
             let x = dc_solve(&hot, &layout, &[], &[], &guess)?;
             let op = collect_op(&hot, &layout, &x);
+            (x, op)
+        } else if resistor {
+            // A new value, never a new structure: the layout still serves.
+            let mut changed = c.clone();
+            if let Some(e) = changed.element_mut(&src) {
+                e.kind = ElementKind::Resistor { ohms: v };
+                e.kind
+                    .validate()
+                    .map_err(|m| SpiceError::InvalidCircuit(format!("{src} swept to {v}: {m}")))?;
+            }
+            let changed = changed.for_analysis()?;
+            let x = dc_solve(&changed, &layout, &[], &[], &guess)?;
+            let op = collect_op(&changed, &layout, &x);
             (x, op)
         } else {
             let x = dc_solve(&base, &layout, &[(ei, v)], &[], &guess)?;

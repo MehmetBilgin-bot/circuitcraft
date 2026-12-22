@@ -3,6 +3,7 @@ mod design;
 mod document;
 mod schematic;
 mod sim;
+mod step;
 
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result};
@@ -12,6 +13,7 @@ pub fn all() -> Vec<CommandSpec> {
     let mut v = Vec::new();
     v.extend(schematic::specs());
     v.extend(sim::specs());
+    v.extend(step::specs());
     v.extend(design::specs());
     v.extend(document::specs());
     v.extend(capture::specs());
