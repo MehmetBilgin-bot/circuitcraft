@@ -424,7 +424,7 @@ fn wrap_card(card: &str) -> String {
     for word in card.split_whitespace() {
         if width == 0 {
             width = word.len();
-        } else if width + word.len() > 78 {
+        } else if width + word.len() > 71 {
             out.push_str("\n+ ");
             width = word.len() + 2;
         } else {
@@ -2415,7 +2415,7 @@ mod tests {
         // Each text stands alone and lists the same model again.
         for m in &models {
             assert!(m.text.starts_with(".param vt = 0.5\n"), "{}", m.text);
-            assert!(m.text.lines().all(|l| l.len() <= 80), "{}", m.text);
+            assert!(m.text.lines().all(|l| l.len() <= 72), "{}", m.text);
             assert_eq!(mos_models(&m.text).unwrap(), std::slice::from_ref(m));
         }
         let lib = parse_library(&models[0].text).unwrap();

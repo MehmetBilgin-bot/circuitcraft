@@ -226,7 +226,8 @@ fn wave_fields(w: &mut SourceWave) -> Vec<(&'static str, &mut f64)> {
     }
 }
 
-/// One toggle per signal; hidden signals are not plotted.
+/// One toggle per signal, in the colour of its curve; hidden signals are
+/// not plotted and take no colour.
 fn signal_toggles(
     ui: &mut egui::Ui,
     pal: &Palette,
@@ -234,13 +235,15 @@ fn signal_toggles(
     hidden: &mut std::collections::BTreeSet<String>,
 ) {
     ui.horizontal_wrapped(|ui| {
-        for (i, n) in names.iter().enumerate() {
+        let mut drawn = 0;
+        for n in names {
             let shown = !hidden.contains(n);
             let text = egui::RichText::new(n).monospace().color(if shown {
-                pal.trace(i)
+                pal.trace(drawn)
             } else {
                 pal.text_dim
             });
+            drawn += usize::from(shown);
             if ui.selectable_label(shown, text).clicked() {
                 if shown {
                     hidden.insert(n.clone());
@@ -571,7 +574,10 @@ impl LiveView {
 /// Model parameters the inspector always shows for parts with long
 /// parameter lists (transistors); the rest sit behind a checkbox. `None`:
 /// show every parameter.
-fn essential_params(kind: cc_doc::ComponentKind) -> Option<&'static [&'static str]> {
+fn essential_params(
+    kind: cc_doc::ComponentKind,
+    with_model: bool,
+) -> Option<&'static [&'static str]> {
     match kind {
         cc_doc::ComponentKind::Npn | cc_doc::ComponentKind::Pnp => {
             Some(&["is", "bf", "vaf", "ikf", "br", "rb", "cje", "cjc", "tf"])
@@ -579,9 +585,40 @@ fn essential_params(kind: cc_doc::ComponentKind) -> Option<&'static [&'static st
         cc_doc::ComponentKind::OpAmpReal => {
             Some(&["gbw", "sr", "gain", "vos", "ib", "voh", "vol", "isc", "en"])
         }
+        k if k.is_mosfet() && with_model => Some(&["w", "l", "m"]),
         k if k.is_mosfet() => Some(&["level", "vto", "kp", "lambda", "gamma", "tox", "w", "l"]),
         _ => None,
     }
+}
+
+/// The command that stores the model text `text`.
+fn model_command(text: &str) -> &'static str {
+    let block = text.lines().any(|l| {
+        let word = l.split_whitespace().next().unwrap_or_default();
+        word.eq_ignore_ascii_case(".subckt")
+    });
+    if block {
+        "schematic.define_subcircuit"
+    } else {
+        "schematic.define_mosfet_model"
+    }
+}
+
+/// The first model a definition command newly stored, and the library part
+/// that places it.
+fn new_model(v: &Value) -> Option<(&'static str, String)> {
+    let new = |m: &Value| {
+        let name = m.get("name").and_then(Value::as_str)?;
+        let replaced = m.get("replaced").and_then(Value::as_bool).unwrap_or(false);
+        (!replaced).then(|| name.to_owned())
+    };
+    let Some(models) = v.get("models").and_then(Value::as_array) else {
+        return new(v).map(|n| ("subcircuit", n));
+    };
+    models.iter().find_map(|m| {
+        let p_channel = m.get("channel").and_then(Value::as_str) == Some("pmos");
+        Some((if p_channel { "pmos4" } else { "nmos4" }, new(m)?))
+    })
 }
 
 /// Where a component's label goes: right of a vertical symbol, below a
@@ -894,8 +931,9 @@ pub struct CircuitCraftApp {
 #[derive(Debug, Clone, PartialEq)]
 struct Placing {
     part: &'static str,
-    /// Name of the subcircuit definition a block is placed from.
-    subcircuit: Option<String>,
+    /// Stored model the part is placed with: the definition of a
+    /// subcircuit block or the model of a MOSFET.
+    model: Option<String>,
     rotation: u16,
 }
 
@@ -904,7 +942,8 @@ struct Placing {
 struct SubcktForm {
     open: bool,
     text: String,
-    /// Which `.subckt` to offer when the text has several (may be empty).
+    /// Which `.subckt` or MOSFET model to store when the text has several
+    /// (may be empty).
     name: String,
     error: Option<String>,
 }
@@ -1971,7 +2010,7 @@ impl CircuitCraftApp {
             );
         }
         // Status bar line (drawn next frame, so it lags by one frame).
-        let placing_name = placing.as_ref().and_then(|pl| match &pl.subcircuit {
+        let placing_name = placing.as_ref().and_then(|pl| match &pl.model {
             Some(name) => Some(name.clone()),
             None => crate::library::Part::find(pl.part)
                 .map(|part| self.tr.t(&format!("part.{}", part.id)).to_owned()),
@@ -2580,7 +2619,7 @@ impl CircuitCraftApp {
         };
         self.placing = Some(Placing {
             part: part.id,
-            subcircuit: None,
+            model: None,
             rotation: 0,
         });
         self.lib_selected = Some(part.id);
@@ -2598,11 +2637,11 @@ impl CircuitCraftApp {
         self.pcb.view = None;
     }
 
-    /// Arms the placement tool with a block of stored subcircuit `name`.
-    fn start_placing_subcircuit(&mut self, name: &str) {
+    /// Arms `part` (a subcircuit block or a MOSFET) with a stored model.
+    fn start_placing_model(&mut self, part: &'static str, name: &str) {
         self.placing = Some(Placing {
-            part: "subcircuit",
-            subcircuit: Some(name.to_owned()),
+            part,
+            model: Some(name.to_owned()),
             rotation: 0,
         });
         self.selection = None;
@@ -2612,20 +2651,20 @@ impl CircuitCraftApp {
 
     /// The symbol the placement tool shows on the cursor.
     fn placing_symbol(&self, pl: &Placing) -> Option<Symbol> {
-        match &pl.subcircuit {
-            Some(name) => {
+        match &pl.model {
+            Some(name) if pl.part == "subcircuit" => {
                 let def = self.session.doc.schematic.subcircuits.get(name)?;
                 let pins: Vec<&str> = def.pins.iter().map(String::as_str).collect();
                 Some(symbol::block(&pins))
             }
-            None => crate::library::Part::find(pl.part)?.symbol(),
+            _ => crate::library::Part::find(pl.part)?.symbol(),
         }
     }
 
     /// Places the armed preset at grid position `at` (one undoable command).
     fn place_at(&mut self, placing: Placing, (x, y): (f32, f32)) {
-        let mut params = match &placing.subcircuit {
-            Some(name) => json!({ "kind": "subcircuit", "value": name }),
+        let mut params = match &placing.model {
+            Some(name) => json!({ "kind": placing.part, "value": name }),
             None => match crate::library::Part::find(placing.part) {
                 Some(part) => part.params(),
                 None => return,
@@ -2705,7 +2744,7 @@ impl CircuitCraftApp {
                     ui.label(egui::RichText::new(self.t("lib.no_match")).color(pal.text_dim));
                 }
                 let mut place = None;
-                let mut place_sub: Option<String> = None;
+                let mut place_model: Option<(&'static str, String)> = None;
                 let mut open_model = false;
                 let query = self.lib_query.to_lowercase();
                 let subcircuits: Vec<(String, usize)> = self
@@ -2720,6 +2759,19 @@ impl CircuitCraftApp {
                             .all(|w| n.contains(w) || "subckt subcircuit spice model".contains(w))
                     })
                     .map(|(n, d)| (n.clone(), d.pins.len()))
+                    .collect();
+                let mosfets: Vec<(String, bool)> = self
+                    .session
+                    .doc
+                    .schematic
+                    .mos_models
+                    .iter()
+                    .filter(|(n, _)| {
+                        query.split_whitespace().all(|w| {
+                            n.contains(w) || "mosfet nmos pmos spice model bsim".contains(w)
+                        })
+                    })
+                    .map(|(n, d)| (n.clone(), d.p_channel))
                     .collect();
                 let reveal = std::mem::take(&mut self.lib_reveal);
                 egui::ScrollArea::vertical()
@@ -2749,7 +2801,7 @@ impl CircuitCraftApp {
                                     let armed = self
                                         .placing
                                         .as_ref()
-                                        .is_some_and(|x| x.part == p.id && x.subcircuit.is_none());
+                                        .is_some_and(|x| x.part == p.id && x.model.is_none());
                                     let resp = ui.selectable_label(
                                         current == Some(p.id) || armed,
                                         name.as_str(),
@@ -2766,8 +2818,8 @@ impl CircuitCraftApp {
                                 });
                             }
                         }
-                        // The document's own subcircuit models, and a way
-                        // to add one.
+                        // The document's own subcircuit and MOSFET models,
+                        // and a way to add one.
                         ui.label(
                             egui::RichText::new(self.t("lib.cat.subcircuits"))
                                 .small()
@@ -2779,10 +2831,9 @@ impl CircuitCraftApp {
                                 let (r, _) =
                                     ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
                                 icons::paint(ui.painter(), r, Icon::Subcircuit, pal.text);
-                                let armed = self
-                                    .placing
-                                    .as_ref()
-                                    .is_some_and(|x| x.subcircuit.as_ref() == Some(name));
+                                let armed = self.placing.as_ref().is_some_and(|x| {
+                                    x.part == "subcircuit" && x.model.as_ref() == Some(name)
+                                });
                                 let text = self.tr.tf(
                                     "lib.subckt.entry",
                                     &[("name", name), ("pins", &pins.to_string())],
@@ -2792,7 +2843,29 @@ impl CircuitCraftApp {
                                     .on_hover_text(self.t("lib.place_hint"))
                                     .clicked()
                                 {
-                                    place_sub = Some(name.clone());
+                                    place_model = Some(("subcircuit", name.clone()));
+                                }
+                            });
+                        }
+                        for (name, p_channel) in &mosfets {
+                            let (part, icon, channel) = if *p_channel {
+                                ("pmos4", Icon::Pmos, "PMOS")
+                            } else {
+                                ("nmos4", Icon::Nmos, "NMOS")
+                            };
+                            ui.horizontal(|ui| {
+                                let (r, _) =
+                                    ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+                                icons::paint(ui.painter(), r, icon, pal.text);
+                                let armed = self.placing.as_ref().is_some_and(|x| {
+                                    x.part == part && x.model.as_ref() == Some(name)
+                                });
+                                if ui
+                                    .selectable_label(armed, format!("{name} ({channel})"))
+                                    .on_hover_text(self.t("lib.place_hint"))
+                                    .clicked()
+                                {
+                                    place_model = Some((part, name.clone()));
                                 }
                             });
                         }
@@ -2800,11 +2873,11 @@ impl CircuitCraftApp {
                             open_model = true;
                         }
                     });
-                if let Some(name) = place_sub {
-                    self.start_placing_subcircuit(&name);
+                if let Some((part, name)) = place_model {
+                    self.start_placing_model(part, &name);
                 }
                 if open_model {
-                    self.open_subckt_form(None);
+                    self.open_subckt_form(None, false);
                 }
                 if let Some(id) = current
                     && let Some(part) = crate::library::Part::find(id)
@@ -3053,6 +3126,53 @@ impl CircuitCraftApp {
                             self.exec("schematic.set_value", json!({ "ref": r, "value": pick }));
                         }
                         edit_model = Some(current);
+                    } else if c.kind.is_mosfet() {
+                        // The part's own parameters or a stored model of
+                        // its channel.
+                        let sch = &self.session.doc.schematic;
+                        let models: Vec<String> = sch
+                            .mos_models
+                            .iter()
+                            .filter(|(_, d)| d.p_channel == c.kind.is_p_channel())
+                            .map(|(n, _)| n.clone())
+                            .collect();
+                        if c.value.is_some() || !models.is_empty() {
+                            let own = self.t("inspector.own_params");
+                            let mut pick = c.value.clone();
+                            ui.label(self.t("inspector.subckt_model"));
+                            egui::ComboBox::from_id_salt("mosfet_model")
+                                .selected_text(c.value.clone().unwrap_or_else(|| own.clone()))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut pick, None, own);
+                                    for n in models {
+                                        ui.selectable_value(&mut pick, Some(n.clone()), n);
+                                    }
+                                });
+                            ui.end_row();
+                            if pick != c.value {
+                                // Parameters the choice does not take go.
+                                let takes: &[&str] = if pick.is_some() {
+                                    &cc_doc::schematic::MOS_SIZE_PARAMS
+                                } else {
+                                    c.kind.param_names()
+                                };
+                                let gone: serde_json::Map<String, Value> = c
+                                    .params
+                                    .keys()
+                                    .filter(|k| !takes.contains(&k.as_str()))
+                                    .map(|k| (k.clone(), Value::Null))
+                                    .collect();
+                                self.exec(
+                                    "schematic.set_value",
+                                    json!({
+                                        "ref": r,
+                                        "value": pick.unwrap_or_default(),
+                                        "params": gone,
+                                    }),
+                                );
+                            }
+                        }
+                        edit_model = c.value.clone();
                     } else if c.kind.names_net() {
                         // A power port or net label: its value is a net name.
                         ui.label(self.t("field.net_name"));
@@ -3187,9 +3307,15 @@ impl CircuitCraftApp {
                             }
                         }
                     }
-                    let essential = essential_params(c.kind);
+                    let with_model = self.session.doc.schematic.mos_model_of(&c).is_some();
+                    let accepted: &[&str] = if with_model {
+                        &cc_doc::schematic::MOS_SIZE_PARAMS
+                    } else {
+                        c.kind.param_names()
+                    };
+                    let essential = essential_params(c.kind, with_model);
                     let long = essential.is_some();
-                    for name in c.kind.param_names() {
+                    for name in accepted {
                         if !self.all_params && essential.is_some_and(|e| !e.contains(name)) {
                             continue;
                         }
@@ -3208,8 +3334,9 @@ impl CircuitCraftApp {
                             }
                             // A zener always breaks down: no "0 = none".
                             (cc_doc::ComponentKind::Zener, "bv") => "field.bv_zener".to_owned(),
-                            // MOSFET: source resistance, bulk junctions.
-                            (k, "rs" | "is" | "fc") if k.is_mosfet() => {
+                            // MOSFET: source resistance, bulk junctions,
+                            // transistors in parallel.
+                            (k, "rs" | "is" | "fc" | "m") if k.is_mosfet() => {
                                 format!("field.{name}_mos")
                             }
                             _ => format!("field.{name}"),
@@ -3283,7 +3410,7 @@ impl CircuitCraftApp {
                 if let Some(name) = edit_model
                     && ui.button(self.t("inspector.subckt_edit")).clicked()
                 {
-                    self.open_subckt_form(Some(&name));
+                    self.open_subckt_form(Some(&name), c.kind.is_mosfet());
                 }
                 if c.kind == cc_doc::ComponentKind::ArduinoUno {
                     self.uno_inspector(ui, &r);
@@ -4783,7 +4910,7 @@ impl CircuitCraftApp {
                 }
                 ui.separator();
                 if ui.button(self.t("lib.subckt.add")).clicked() {
-                    self.open_subckt_form(None);
+                    self.open_subckt_form(None, false);
                     ui.close();
                 }
                 if let Some(id) = pick {
@@ -4904,7 +5031,7 @@ impl CircuitCraftApp {
                 let armed = self
                     .placing
                     .as_ref()
-                    .is_some_and(|p| p.part == id && p.subcircuit.is_none());
+                    .is_some_and(|p| p.part == id && p.model.is_none());
                 if icons::tool_button(ui, part.icon, &hint, armed).clicked() {
                     self.start_placing(id);
                 }
@@ -5210,20 +5337,26 @@ impl CircuitCraftApp {
         );
     }
 
-    /// Opens the subcircuit model window, empty or with stored definition
-    /// `name` to edit.
-    fn open_subckt_form(&mut self, name: Option<&str>) {
-        let def = name.and_then(|n| self.session.doc.schematic.subcircuits.get(n));
+    /// Opens the model window, empty or with stored definition or MOSFET
+    /// model `name` to edit.
+    fn open_subckt_form(&mut self, name: Option<&str>, mosfet: bool) {
+        let sch = &self.session.doc.schematic;
+        let text = name.and_then(|n| {
+            let block = sch.subcircuits.get(n).map(|d| d.text.clone());
+            let model = sch.mos_models.get(n).map(|d| d.text.clone());
+            if mosfet { model } else { block }
+        });
         self.subckt_form = SubcktForm {
             open: true,
-            text: def.map(|d| d.text.clone()).unwrap_or_default(),
+            text: text.unwrap_or_default(),
             name: name.unwrap_or_default().to_owned(),
             error: None,
         };
     }
 
-    /// SPICE model text in, a stored subcircuit definition out; a new
-    /// definition is armed for placement.
+    /// SPICE model text in, stored models out: a subcircuit definition, or
+    /// the MOSFET models of a text without one. A new model is armed for
+    /// placement.
     fn subckt_window(&mut self, ctx: &egui::Context) {
         if !self.subckt_form.open {
             return;
@@ -5248,7 +5381,9 @@ impl CircuitCraftApp {
                                 .code_editor()
                                 .desired_rows(14)
                                 .desired_width(f32::INFINITY)
-                                .hint_text(".subckt name port1 port2 ...\n...\n.ends"),
+                                .hint_text(
+                                    ".subckt name port1 port2 ...\n...\n.ends\n\n.model name NMOS LEVEL=49 ...",
+                                ),
                         );
                     });
                 ui.horizontal(|ui| {
@@ -5273,15 +5408,12 @@ impl CircuitCraftApp {
             {
                 o.insert("name".into(), json!(name));
             }
-            match self.exec("schematic.define_subcircuit", params) {
+            let command = model_command(&self.subckt_form.text);
+            match self.exec(command, params) {
                 Some(v) => {
-                    let defined = v.get("name").and_then(Value::as_str).map(str::to_owned);
-                    let replaced = v.get("replaced").and_then(Value::as_bool).unwrap_or(false);
                     self.subckt_form = SubcktForm::default();
-                    if let Some(n) = defined
-                        && !replaced
-                    {
-                        self.start_placing_subcircuit(&n);
+                    if let Some((part, name)) = new_model(&v) {
+                        self.start_placing_model(part, &name);
                     }
                     return;
                 }
@@ -5596,8 +5728,10 @@ fn plot_xy(
 #[cfg(test)]
 mod tests {
     use super::{
-        default_wave, nearest_index, nice_step, nice_ticks, shows_signal, si_unit, wave_fields,
+        default_wave, model_command, nearest_index, new_model, nice_step, nice_ticks, shows_signal,
+        si_unit, wave_fields,
     };
+    use serde_json::json;
 
     #[test]
     fn device_currents_sit_with_the_branch_currents() {
@@ -5608,6 +5742,26 @@ mod tests {
             );
         }
         assert!(shows_signal("v(out)", false) && !shows_signal("v(out)", true));
+    }
+
+    #[test]
+    fn model_texts_go_to_the_command_that_stores_them() {
+        assert_eq!(
+            model_command("* op-amp\n .SUBCKT u1 a b\n.ends"),
+            "schematic.define_subcircuit"
+        );
+        assert_eq!(
+            model_command(".model n1 NMOS LEVEL=49\n* no .subckt here"),
+            "schematic.define_mosfet_model"
+        );
+        let block = json!({ "name": "u1", "pins": ["a"], "replaced": false });
+        assert_eq!(new_model(&block), Some(("subcircuit", "u1".into())));
+        let models = json!({ "models": [
+            { "name": "n1", "channel": "nmos", "replaced": true },
+            { "name": "p1", "channel": "pmos", "replaced": false }
+        ] });
+        assert_eq!(new_model(&models), Some(("pmos4", "p1".into())));
+        assert_eq!(new_model(&json!({ "models": [] })), None);
     }
 
     #[test]
@@ -5688,6 +5842,12 @@ mod tests {
             }
             dynamic.push("field.ic_current".to_owned());
             dynamic.push("field.isc_opamp".to_owned());
+            dynamic.push("field.m_mos".to_owned());
+            dynamic.extend(
+                cc_doc::schematic::MOS_SIZE_PARAMS
+                    .iter()
+                    .map(|p| format!("field.{p}")),
+            );
             for w in [
                 "value",
                 "final",
