@@ -4578,27 +4578,6 @@ fn a_saved_pour_is_filled_again_on_load() {
     assert_eq!(doc.board.pours[0].clearance.to_mm(), 0.5);
 }
 
-/// The blink program of the guide's microcontroller exercise.
-pub(crate) const BLINK_ASM: &str = "; Arduino Uno: the LED on pin 13 (PB5) blinks
-        sbi DDRB, DDB5      ; PB5 is an output
-loop:
-        sbi PINB, PINB5     ; toggle the LED
-        rcall wait          ; wait about a quarter of a second
-        rjmp loop
-
-wait:                       ; three nested loops
-        ldi r18, 21
-w3:     ldi r17, 255
-w2:     ldi r16, 255
-w1:     dec r16             ; 1 cycle
-        brne w1             ; 2 cycles (1 the last time)
-        dec r17
-        brne w2
-        dec r18
-        brne w3
-        ret
-";
-
 /// Cycles between two toggles of the blink program's LED.
 const BLINK_PERIOD: u64 = 4_112_714;
 
@@ -4607,7 +4586,11 @@ fn mcu_commands_assemble_run_and_step() {
     let reg = Registry::builtin();
     let mut s = Session::new();
     let out = reg
-        .call(&mut s, "mcu.assemble", &json!({ "source": BLINK_ASM }))
+        .call(
+            &mut s,
+            "mcu.assemble",
+            &json!({ "source": crate::BLINK_ASM }),
+        )
         .unwrap();
     assert_eq!(out["ok"], true);
     assert_eq!(out["words"], 14);
@@ -4696,7 +4679,7 @@ fn mcu_commands_assemble_run_and_step() {
 
     // The session microcontroller: load, step, inputs, reset.
     let load = reg
-        .call(&mut s, "mcu.load", &json!({ "source": BLINK_ASM }))
+        .call(&mut s, "mcu.load", &json!({ "source": crate::BLINK_ASM }))
         .unwrap();
     assert_eq!(load["ok"], true);
     assert_eq!(load["line"], 2);
@@ -4709,6 +4692,11 @@ fn mcu_commands_assemble_run_and_step() {
     let st = reg
         .call(&mut s, "mcu.step", &json!({ "cycles": 3 }))
         .unwrap();
+    // The guide: three steps take 7 cycles and push the return address.
+    assert_eq!(st["cycles"], 7);
+    assert_eq!(st["instructions"], 3);
+    assert_eq!(st["pc_bytes"], 8);
+    assert_eq!(st["sp"], 0x08FD);
     assert_eq!(st["pins"]["PB5"], "high");
     assert_eq!(st["changes"].as_array().unwrap().len(), 1);
     reg.call(

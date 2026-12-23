@@ -755,6 +755,21 @@ mod tests {
                 assert_eq!(out["ok"], true, "{src}\n{}", out["errors"]);
             }
         }
+        // The first example is the engine's tested blink program.
+        let tr = cc_i18n::Catalog::new(cc_i18n::Lang::ALL[0]);
+        let hex = |src: String| {
+            reg.call(
+                &mut cc_engine::Session::new(),
+                "mcu.assemble",
+                &json!({ "source": src }),
+            )
+            .unwrap()["hex"]
+                .clone()
+        };
+        assert_eq!(
+            hex(example_source(&tr, 0)),
+            hex(cc_engine::BLINK_ASM.to_owned())
+        );
         assert_eq!(arduino_name("PB5"), "D13");
         assert_eq!(arduino_name("PD2"), "D2");
         assert_eq!(arduino_name("PC0"), "A0");

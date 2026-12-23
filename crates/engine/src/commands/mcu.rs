@@ -20,6 +20,29 @@ const DEFAULT_RUN_CYCLES: u64 = 1_000_000;
 const MAX_CHANGES: usize = 100_000;
 const MAX_INPUTS: usize = 10_000;
 
+/// The blink program of the guide's microcontroller exercise (exercise 25;
+/// the UI's first example has the same code with translated comments):
+/// the LED toggles every 4 112 714 cycles, 257.04 ms at 16 MHz.
+pub const BLINK_ASM: &str = "; Arduino Uno: the LED on pin 13 (PB5) blinks
+        sbi DDRB, DDB5      ; PB5 is an output
+loop:
+        sbi PINB, PINB5     ; toggle the LED
+        rcall wait          ; wait about a quarter of a second
+        rjmp loop
+
+wait:                       ; three nested loops
+        ldi r18, 21
+w3:     ldi r17, 255
+w2:     ldi r16, 255
+w1:     dec r16             ; 1 cycle
+        brne w1             ; 2 cycles (1 the last time)
+        dec r17
+        brne w2
+        dec r18
+        brne w3
+        ret
+";
+
 /// A microcontroller kept in the session.
 #[derive(Debug, Clone)]
 pub struct McuRun {
