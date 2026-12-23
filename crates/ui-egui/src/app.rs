@@ -973,6 +973,14 @@ fn step_values(text: &str) -> Result<Vec<f64>, String> {
         .collect()
 }
 
+/// `rc.zip` → `rc-gerber.zip`: the fabrication package's file name.
+fn gerber_name(zip: String) -> String {
+    match zip.strip_suffix(".zip") {
+        Some(stem) if !stem.ends_with("-gerber") => format!("{stem}-gerber.zip"),
+        _ => zip,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileMode {
     Open,
@@ -983,6 +991,9 @@ enum FileMode {
     /// Path prompt for the parts list's Save as CSV… (desktop).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     SaveCsv,
+    /// Path prompt for File → Fabrication files (Gerber)… (desktop).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    ExportFab,
 }
 
 /// The bill of materials window: rows from `design.bom`, refreshed when
@@ -1959,8 +1970,12 @@ impl CircuitCraftApp {
             FileMode::Save => self.t("file.save_as"),
             FileMode::ExportPdf => self.t("file.export_pdf"),
             FileMode::SaveCsv => self.t("bom.save_csv"),
+            FileMode::ExportFab => self.t("file.export_fab"),
         };
-        let export = matches!(mode, FileMode::ExportPdf | FileMode::SaveCsv);
+        let export = matches!(
+            mode,
+            FileMode::ExportPdf | FileMode::SaveCsv | FileMode::ExportFab
+        );
         let mut open = true;
         let mut go = false;
         let mut cancel = false;
@@ -2018,6 +2033,7 @@ impl CircuitCraftApp {
                 FileMode::Save => self.save_path(&path),
                 FileMode::ExportPdf => self.pdf_to(&path),
                 FileMode::SaveCsv => self.csv_to(&path),
+                FileMode::ExportFab => self.fab_to(&path),
             };
             if done {
                 self.file_dialog = None;
@@ -3895,7 +3911,7 @@ impl CircuitCraftApp {
             FileMode::Open => nf::open(&names, start.as_deref()),
             FileMode::Save => nf::save(&names, start.as_deref(), &nf::file_name(&self.file_path)),
             // Exports open their own windows (see `export_pdf`).
-            FileMode::ExportPdf | FileMode::SaveCsv => None,
+            FileMode::ExportPdf | FileMode::SaveCsv | FileMode::ExportFab => None,
         };
         Some(picked.map(|p| p.to_string_lossy().into_owned()))
     }
@@ -3996,6 +4012,107 @@ impl CircuitCraftApp {
             Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
         };
         self.log_line(line.0, line.1);
+    }
+
+    /// Fabrication files (Gerber)…: the board's Gerber and drill files in
+    /// a ZIP, through the platform's Save window, the path prompt, or a
+    /// download on the web.
+    fn export_fab(&mut self) {
+        if cfg!(target_arch = "wasm32") {
+            self.download_fab();
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::native_file as nf;
+            let name = gerber_name(nf::export_name(&self.file_path, "zip"));
+            if nf::available() {
+                let start = nf::start_dir(&self.file_path);
+                let picked = nf::save_export(
+                    &self.t("file.export_fab"),
+                    &self.t("file.filter_zip"),
+                    "zip",
+                    start.as_deref(),
+                    &name,
+                );
+                if let Some(path) = picked {
+                    self.fab_to(&path.to_string_lossy());
+                }
+            } else {
+                self.export_path = name;
+                self.file_dialog = Some(FileMode::ExportFab);
+            }
+        }
+    }
+
+    /// `pcb.export_fab` to a file; returns whether it was written.
+    fn fab_to(&mut self, path: &str) -> bool {
+        let Some(out) = self.exec("pcb.export_fab", json!({ "path": path })) else {
+            return false;
+        };
+        let files = field(&out, "files").as_array().map_or(0, Vec::len);
+        let text = self.tr.tf(
+            "file.fab_saved",
+            &[("path", path), ("files", &files.to_string())],
+        );
+        self.log_line(true, text);
+        self.fab_warnings(&out);
+        true
+    }
+
+    /// The fabrication ZIP as a browser download.
+    fn download_fab(&mut self) {
+        let Some(out) = self.exec("pcb.export_fab", json!({})) else {
+            return;
+        };
+        let files = field(&out, "files").as_array().map_or(0, Vec::len);
+        let result = {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(field(&out, "data_base64").as_str().unwrap_or_default())
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| {
+                    let name =
+                        gerber_name(crate::web_file::download_name_with(&self.file_path, "zip"));
+                    #[cfg(target_arch = "wasm32")]
+                    let r = crate::web_file::download_bytes(&name, &bytes, "application/zip");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let r: Result<(), String> = {
+                        let _ = (name, bytes);
+                        Ok(())
+                    };
+                    r
+                })
+        };
+        let line = match result {
+            Ok(()) => (
+                true,
+                self.tr
+                    .tf("file.fab_downloaded", &[("files", &files.to_string())]),
+            ),
+            Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
+        };
+        self.log_line(line.0, line.1);
+        self.fab_warnings(&out);
+    }
+
+    /// Unrouted connections and rule violations at export time.
+    fn fab_warnings(&mut self, out: &Value) {
+        let n = |k: &str| field(out, k).as_u64().unwrap_or(0);
+        if n("unrouted") > 0 {
+            let text = self.tr.tf(
+                "file.fab_unrouted",
+                &[("count", &n("unrouted").to_string())],
+            );
+            self.log_line(false, text);
+        }
+        if n("violations") > 0 {
+            let text = self.tr.tf(
+                "file.fab_violations",
+                &[("count", &n("violations").to_string())],
+            );
+            self.log_line(false, text);
+        }
     }
 
     /// Print…: the PDF opens in the system viewer, which prints (on the
@@ -4425,6 +4542,9 @@ impl CircuitCraftApp {
                 ui.separator();
                 if menu_item(ui, self.t("file.export_pdf"), "") {
                     self.export_pdf();
+                }
+                if menu_item(ui, self.t("file.export_fab"), "") {
+                    self.export_fab();
                 }
                 if menu_item(ui, self.t("file.print"), "Ctrl+P") {
                     self.print();

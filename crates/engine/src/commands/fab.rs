@@ -233,6 +233,8 @@ fn export_fab(s: &mut Session, p: &Value) -> Result<Value> {
     out.insert("files".into(), Value::Array(listed));
     out.insert("warnings".into(), to_json(&warnings)?);
     out.insert("bytes".into(), json!(archive.len()));
+    out.insert("unrouted".into(), json!(unrouted));
+    out.insert("violations".into(), json!(violations));
     out.insert(
         "layers".into(),
         json!(

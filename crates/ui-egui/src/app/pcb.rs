@@ -213,6 +213,56 @@ fn paint_track(p: &egui::Painter, view: &View, pts: &[Pos2], width: f32, colour:
     }
 }
 
+/// Copper pours as one span per screen row, the inactive layer's dimmer.
+/// Display only: the exact pieces live in the board's pours.
+fn paint_pours(p: &egui::Painter, pcb: &PcbPalette, view: &View, board: &Board, active: Layer) {
+    let clip = p.clip_rect();
+    let mut xs: Vec<f32> = Vec::new();
+    for on_top in [false, true] {
+        for pour in board.pours.iter().filter(|q| (q.layer == active) == on_top) {
+            let colour =
+                layer_colour(pcb, pour.layer).gamma_multiply(if on_top { 0.45 } else { 0.2 });
+            let mut mesh = egui::Mesh::default();
+            for piece in &pour.fill {
+                let rings: Vec<Vec<Pos2>> = std::iter::once(&piece.outline)
+                    .chain(&piece.holes)
+                    .map(|r| r.iter().map(|q| screen(view, *q)).collect())
+                    .collect();
+                let ys = rings.first().into_iter().flatten().map(|q| q.y);
+                let top = ys.clone().fold(f32::INFINITY, f32::min).max(clip.top());
+                let bottom = ys.fold(f32::NEG_INFINITY, f32::max).min(clip.bottom());
+                let mut y = top.floor() + 0.5;
+                while y < bottom {
+                    xs.clear();
+                    for ring in &rings {
+                        let next = ring.iter().cycle().skip(1);
+                        for (a, b) in ring.iter().zip(next) {
+                            if (a.y <= y) != (b.y <= y) {
+                                xs.push(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
+                            }
+                        }
+                    }
+                    xs.sort_by(f32::total_cmp);
+                    for pair in xs.chunks_exact(2) {
+                        if let [l, r] = pair {
+                            let (l, r) = (l.max(clip.left()), r.min(clip.right()));
+                            if r > l {
+                                let span = Rect::from_min_max(
+                                    Pos2::new(l, y - 0.5),
+                                    Pos2::new(r, y + 0.5),
+                                );
+                                mesh.add_colored_rect(span, colour);
+                            }
+                        }
+                    }
+                    y += 1.0;
+                }
+            }
+            p.add(mesh);
+        }
+    }
+}
+
 /// Traces of the inactive layer dimmed, then the active layer's.
 fn paint_traces(
     p: &egui::Painter,
@@ -603,7 +653,83 @@ impl CircuitCraftApp {
                 self.pcb.pick = None;
                 self.exec("pcb.unroute", json!({}));
             }
+            ui.separator();
+            self.pour_menu(ui, empty);
         });
+    }
+
+    /// Copper pour: add one for a net on the current layer, or remove
+    /// them all. Ground comes first.
+    fn pour_menu(&mut self, ui: &mut egui::Ui, empty: bool) {
+        let board = &self.session.doc.board;
+        let mut nets: Vec<String> = board
+            .placements
+            .iter()
+            .flat_map(|q| q.nets.values().cloned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        nets.sort_by_key(|n| n != "0");
+        let pours = board.pours.len();
+        let layer = if self.pcb.top {
+            "pcb.layer.top"
+        } else {
+            "pcb.layer.bottom"
+        };
+        let mut add = None;
+        let mut remove = false;
+        ui.add_enabled_ui(!empty && board.outline.len() >= 3, |ui| {
+            ui.menu_button(self.t("pcb.pour"), |ui| {
+                let head = self.tr.tf("pcb.pour_on", &[("layer", &self.t(layer))]);
+                ui.label(egui::RichText::new(head).small());
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for net in &nets {
+                            let label = if net == "0" {
+                                self.t("pcb.pour_ground")
+                            } else {
+                                net.clone()
+                            };
+                            if ui.button(label).clicked() {
+                                add = Some(net.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                ui.separator();
+                let b = egui::Button::new(self.t("pcb.pour_remove"));
+                if ui.add_enabled(pours > 0, b).clicked() {
+                    remove = true;
+                    ui.close();
+                }
+            })
+            .response
+            .on_hover_text(self.t("pcb.pour_hint"));
+        });
+        if let Some(net) = add {
+            let layer = if self.pcb.top { "top" } else { "bottom" };
+            let params = json!({ "net": net, "layer": layer });
+            if let Some(out) = self.exec("pcb.add_pour", params) {
+                let shown = if net == "0" {
+                    self.t("pcb.pour_ground")
+                } else {
+                    net
+                };
+                let text = self.tr.tf(
+                    "pcb.pour_done",
+                    &[
+                        ("net", &shown),
+                        ("area", &format!("{}", field(&out, "area_mm2"))),
+                        ("pieces", &format!("{}", field(&out, "pieces"))),
+                    ],
+                );
+                self.log_line(true, text);
+            }
+        }
+        if remove {
+            self.exec("pcb.remove_pour", json!({}));
+        }
     }
 
     fn set_pcb_tool(&mut self, tool: PcbTool) {
@@ -868,6 +994,7 @@ impl CircuitCraftApp {
             p.add(egui::Shape::line(closed, Stroke::new(2.0, pcb.edge)));
         }
         self.paint_pcb_grid(&p, &pcb, &view, rect, grid);
+        paint_pours(&p, &pcb, &view, &board, active);
         paint_traces(&p, &pcb, &view, &board, active, self.pcb.pick);
         let checks = placement_checks(&board);
         let flagged: BTreeSet<&str> = checks
