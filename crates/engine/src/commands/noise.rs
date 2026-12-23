@@ -78,7 +78,11 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         reference: p.get("reference").and_then(Value::as_str).map(node),
         input: str_param(p, "input")?.to_owned(),
         sweep: sim::sweep_spec(p)?,
-        by_part: true,
+        parts: sch
+            .components
+            .keys()
+            .map(|k| k.to_ascii_lowercase())
+            .collect(),
     };
     let circuit = sim::circuit_at_temp(s, p)?;
     let mut r = run_noise(&circuit, &spec)?;

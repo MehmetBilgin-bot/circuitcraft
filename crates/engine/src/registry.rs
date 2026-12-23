@@ -47,7 +47,6 @@ const ON_SHEET: [&str; 20] = [
     "design.inspect",
     "mcu.flash",
     "mcu.read_program",
-    "pcb.set_footprint",
     "schematic.add_component",
     "schematic.connect",
     "schematic.copy",
@@ -61,6 +60,7 @@ const ON_SHEET: [&str; 20] = [
     "schematic.remove_components",
     "schematic.rotate_component",
     "schematic.rotate_components",
+    "schematic.set_footprint",
     "schematic.set_value",
     "schematic.set_wire_corners",
 ];

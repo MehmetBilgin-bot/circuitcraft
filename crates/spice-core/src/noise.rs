@@ -32,6 +32,7 @@ use crate::mna::{self, Junction, Layout, idx};
 use cc_math::complex::Complex;
 use cc_math::linalg::SparseBuilder;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Devices whose noise density is kept point by point: the loudest ones.
 pub const MAX_CONTRIBUTION_CURVES: usize = 12;
@@ -47,10 +48,12 @@ pub struct NoiseSpec {
     /// Independent source the input-referred noise is given at.
     pub input: String,
     pub sweep: AcSpec,
-    /// Report everything inside a composite (`x1.r1`, `u1.gm`) as one
-    /// device under its name (`x1`, `u1`).
+    /// Lower-case names of parts made of several devices: what is inside
+    /// one (`u1.gm`, `x1.r1`) counts as that part. The innermost name
+    /// wins, so `sh1.u1.gm` belongs to `sh1.u1`. Empty: every device
+    /// under its own name.
     #[serde(default)]
-    pub by_part: bool,
+    pub parts: BTreeSet<String>,
 }
 
 /// Noise of one device at the output.
@@ -99,9 +102,27 @@ fn four_kt(temp_c: f64) -> f64 {
     4.0 * BOLTZMANN * (temp_c + ZERO_CELSIUS_K)
 }
 
+/// The innermost of `parts` around device `name`, or the device itself.
+fn part_of<'a>(name: &'a str, parts: &BTreeSet<String>) -> &'a str {
+    let mut part = name;
+    loop {
+        if parts.contains(part) {
+            return part;
+        }
+        match part.rfind('.').and_then(|i| part.get(..i)) {
+            Some(outer) => part = outer,
+            None => return name,
+        }
+    }
+}
+
 /// Every noise generator of `c` (from [`Circuit::for_analysis`]) at the
 /// operating point, and the names of the devices they belong to.
-fn generators(c: &Circuit, junction: &[Junction], by_part: bool) -> (Vec<Generator>, Vec<String>) {
+fn generators(
+    c: &Circuit,
+    junction: &[Junction],
+    parts: &BTreeSet<String>,
+) -> (Vec<Generator>, Vec<String>) {
     let kt4 = four_kt(c.temperature());
     let vt = c.thermal_voltage();
     let mut devices: Vec<String> = Vec::new();
@@ -164,8 +185,8 @@ fn generators(c: &Circuit, junction: &[Junction], by_part: bool) -> (Vec<Generat
             continue;
         }
         // `q1:rb` and `m1:dbd` belong to the device `q1` / `m1`.
-        let end = |ch: char| ch == ':' || (by_part && ch == '.');
-        let name = e.name.split(end).next().unwrap_or(&e.name);
+        let own = e.name.split(':').next().unwrap_or(&e.name);
+        let name = part_of(own, parts);
         let device = *slots.entry(name.to_owned()).or_insert_with(|| {
             devices.push(name.to_owned());
             devices.len() - 1
@@ -243,7 +264,7 @@ pub fn run_noise(c: &Circuit, spec: &NoiseSpec) -> Result<NoiseResult> {
         }
     };
     let (op, junction) = small_signal_point(c, &layout)?;
-    let (sources, devices) = generators(c, &junction, spec.by_part);
+    let (sources, devices) = generators(c, &junction, &spec.parts);
     if sources.len().saturating_mul(freqs.len()) > MAX_EVALUATIONS {
         return Err(SpiceError::Limit(format!(
             "{} noise sources at {} frequencies; use fewer points",
@@ -369,7 +390,7 @@ mod tests {
             output: output.into(),
             reference: None,
             input: input.into(),
-            by_part: false,
+            parts: Default::default(),
             sweep: AcSpec {
                 sweep: AcSweep::Dec,
                 points,

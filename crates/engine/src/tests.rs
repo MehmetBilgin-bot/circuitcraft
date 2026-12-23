@@ -2177,6 +2177,7 @@ fn spice_export_round_trips_through_import() {
                 "opamp_slew",
                 "noise_preamp",
                 "tolerance_filter",
+                "sheet_filter",
             ]
             .contains(&name)
             {
@@ -3052,11 +3053,13 @@ fn every_example_prints_to_a_deterministic_pdf() {
         );
         assert_eq!(a["bytes"].as_u64(), Some(pdf.len() as u64));
         assert_eq!(a["sheet"], "A4", "{name}");
-        // A sheet page, then the parts list when there are parts to list.
+        // A page for the drawing and each sheet of it, then the parts list
+        // when there are parts to list.
+        let sheets = s.doc.schematic.sheets.len() as u64;
         let lines = a["bom_lines"].as_u64().unwrap();
         assert_eq!(
             a["pages"].as_u64(),
-            Some(1 + u64::from(lines > 0)),
+            Some(1 + sheets + u64::from(lines > 0)),
             "{name}"
         );
         let b = reg
@@ -3747,7 +3750,7 @@ fn every_example_goes_onto_a_board_without_overlaps() {
             board["violations"]
         );
         // Every part with a footprint is there, each pad on its pin's net.
-        let sch = &s.doc.schematic;
+        let sch = s.doc.schematic.flat().unwrap();
         let parts: Vec<&str> = sch
             .components
             .values()
@@ -3767,7 +3770,7 @@ fn every_example_goes_onto_a_board_without_overlaps() {
         for p in &s.doc.board.placements {
             let c = &sch.components[&p.reference];
             let fp = cc_pcb_geom::footprint::by_name(&p.footprint.name).unwrap();
-            let map = crate::pcb::pad_map(sch, c, &fp).unwrap();
+            let map = crate::pcb::pad_map(&sch, c, &fp).unwrap();
             for (pin, pad) in &map {
                 let net = nets
                     .iter()

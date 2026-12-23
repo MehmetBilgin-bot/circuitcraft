@@ -2253,7 +2253,7 @@ fn parse_noise(ln: usize, card: &str) -> Result<NoiseSpec> {
         reference,
         input,
         sweep: parse_ac(ln, sweep)?,
-        by_part: false,
+        parts: Default::default(),
     })
 }
 
