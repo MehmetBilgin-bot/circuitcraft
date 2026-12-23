@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 cc-math.workspace = true
 cc-spice-core.workspace = true
+cc-mcu-vsm.workspace = true
 cc-pcb-geom.workspace = true
 cc-doc.workspace = true
 cc-i18n.workspace = true

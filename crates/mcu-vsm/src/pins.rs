@@ -61,6 +61,15 @@ impl DigitalPins {
         }
     }
 
+    /// Forgets what the device drives and the recorded changes (after a
+    /// reset of the device); levels applied from outside stay.
+    pub fn reset_drives(&mut self) {
+        self.drives.clear();
+        self.pending.clear();
+        self.changes.clear();
+        self.dropped = 0;
+    }
+
     pub fn changes(&self) -> &[PinChange] {
         &self.changes
     }

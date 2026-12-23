@@ -4577,3 +4577,174 @@ fn a_saved_pour_is_filled_again_on_load() {
     assert_eq!(doc.board.pours[0].fill, fill);
     assert_eq!(doc.board.pours[0].clearance.to_mm(), 0.5);
 }
+
+/// The blink program of the guide's microcontroller exercise.
+pub(crate) const BLINK_ASM: &str = "; Arduino Uno: the LED on pin 13 (PB5) blinks
+        sbi DDRB, DDB5      ; PB5 is an output
+loop:
+        sbi PINB, PINB5     ; toggle the LED
+        rcall wait          ; wait about a quarter of a second
+        rjmp loop
+
+wait:                       ; three nested loops
+        ldi r18, 21
+w3:     ldi r17, 255
+w2:     ldi r16, 255
+w1:     dec r16             ; 1 cycle
+        brne w1             ; 2 cycles (1 the last time)
+        dec r17
+        brne w2
+        dec r18
+        brne w3
+        ret
+";
+
+/// Cycles between two toggles of the blink program's LED.
+const BLINK_PERIOD: u64 = 4_112_714;
+
+#[test]
+fn mcu_commands_assemble_run_and_step() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let out = reg
+        .call(&mut s, "mcu.assemble", &json!({ "source": BLINK_ASM }))
+        .unwrap();
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["words"], 14);
+    assert_eq!(out["labels"]["wait"], 4);
+    let hex = out["hex"].as_str().unwrap().to_owned();
+    assert!(hex.starts_with(":10000000"), "{hex}");
+    // The same program from its Intel HEX.
+    let dis = reg
+        .call(&mut s, "mcu.disassemble", &json!({ "hex": hex }))
+        .unwrap();
+    assert_eq!(dis["lines"][0]["text"], "sbi 0x04, 5");
+    assert_eq!(dis["lines"][2]["text"], "rcall PC+2");
+
+    // Run 0.52 s: the LED toggles every 4 112 714 cycles (257 ms).
+    let run = reg
+        .call(
+            &mut s,
+            "mcu.run",
+            &json!({ "hex": hex, "max_cycles": 8_300_000 }),
+        )
+        .unwrap();
+    assert_eq!(run["stop"], "limit");
+    let times: Vec<u64> = run["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["cycle"].as_u64().unwrap())
+        .collect();
+    assert_eq!(times, [2, 4, 4 + BLINK_PERIOD, 4 + 2 * BLINK_PERIOD]);
+    assert_eq!(run["changes"][0]["pin"], "PB5");
+    assert_eq!(run["changes"][1]["drive"], "high");
+    let t = run["changes"][2]["t_us"].as_f64().unwrap();
+    assert!((t - 257_044.875).abs() < 1e-6, "{t}");
+
+    // Errors come with their lines.
+    let bad = reg
+        .call(&mut s, "mcu.assemble", &json!({ "source": "ldi r1, 5\n" }))
+        .unwrap();
+    assert_eq!(bad["ok"], false);
+    assert_eq!(bad["errors"][0]["line"], 1);
+    assert!(
+        reg.call(&mut s, "mcu.run", &json!({ "source": "ldi r1, 5\n" }))
+            .is_err()
+    );
+
+    // A button on INT0 counted by an interrupt; the CPU sleeps between.
+    let counter = "
+        jmp main
+        .org INT0addr
+        jmp pressed
+        .org 0x40
+    main:
+        sbi PORTD, PD2
+        ldi r16, 1 << ISC01
+        sts EICRA, r16
+        sbi EIMSK, INT0
+        ldi r16, 1 << SE
+        out SMCR, r16
+        sei
+    idle:
+        sleep
+        rjmp idle
+    pressed:
+        inc r20
+        out PORTB, r20
+        reti
+    ";
+    let inputs = json!([
+        { "pin": "PD2", "at_us": 10, "level": "low" },
+        { "pin": "PD2", "at_us": 20, "level": "high" },
+        { "pin": "PD2", "at_us": 30, "level": "low" },
+        { "pin": "PD2", "at_us": 40, "level": "float" },
+        { "pin": "PD2", "at_us": 50, "level": "low" }
+    ]);
+    let out = reg
+        .call(
+            &mut s,
+            "mcu.run",
+            &json!({ "source": counter, "inputs": inputs, "max_cycles": 100_000 }),
+        )
+        .unwrap();
+    assert_eq!(out["stop"], "sleep");
+    assert_eq!(out["registers"][20], 3);
+    assert_eq!(out["sleeping"], true);
+    assert_eq!(out["flags"], "I-------");
+
+    // The session microcontroller: load, step, inputs, reset.
+    let load = reg
+        .call(&mut s, "mcu.load", &json!({ "source": BLINK_ASM }))
+        .unwrap();
+    assert_eq!(load["ok"], true);
+    assert_eq!(load["line"], 2);
+    assert_eq!(load["next"], "sbi 0x04, 5");
+    let st = reg.call(&mut s, "mcu.step", &json!({})).unwrap();
+    assert_eq!(st["pc"], 1);
+    assert_eq!(st["line"], 4);
+    assert_eq!(st["pins"]["PB5"], "low");
+    assert_eq!(st["cycles"], 2);
+    let st = reg
+        .call(&mut s, "mcu.step", &json!({ "cycles": 3 }))
+        .unwrap();
+    assert_eq!(st["pins"]["PB5"], "high");
+    assert_eq!(st["changes"].as_array().unwrap().len(), 1);
+    reg.call(
+        &mut s,
+        "mcu.set_input",
+        &json!({ "pin": "PD7", "level": "low" }),
+    )
+    .unwrap();
+    let st = reg
+        .call(
+            &mut s,
+            "mcu.state",
+            &json!({ "memory": { "from": 0x8FE, "count": 2 } }),
+        )
+        .unwrap();
+    assert_eq!(st["levels"]["PD7"], "low");
+    assert_eq!(st["memory"]["bytes"].as_array().unwrap().len(), 2);
+    let st = reg.call(&mut s, "mcu.reset", &json!({})).unwrap();
+    assert_eq!(st["pc"], 0);
+    assert_eq!(st["cycles"], 0);
+    assert_eq!(st["pins"]["PB5"], "input");
+    assert_eq!(st["levels"]["PD7"], "low");
+    // A fault stops the session program until a reset.
+    reg.call(
+        &mut s,
+        "mcu.load",
+        &json!({ "source": "ldi r16, 1\nout TCCR0B, r16\n" }),
+    )
+    .unwrap();
+    let st = reg
+        .call(&mut s, "mcu.step", &json!({ "instructions": 5 }))
+        .unwrap();
+    assert_eq!(st["stop"], "fault");
+    assert!(st["fault"].as_str().unwrap().contains("TCCR0B"));
+    assert!(
+        reg.call(&mut Session::new(), "mcu.step", &json!({}))
+            .is_err()
+    );
+}

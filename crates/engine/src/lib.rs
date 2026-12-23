@@ -29,6 +29,7 @@ pub mod examples;
 /// Open-loop gain of an op-amp without a `gain` parameter.
 pub use cc_spice_core::{DEFAULT_TEMP_C, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
 pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
+pub use commands::mcu::{CLOCK_HZ, McuRun};
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
 };
@@ -168,6 +169,8 @@ pub struct Session {
     /// The live simulation, while one runs (`sim.live_start`). Document
     /// changes do not stop it: the next segment uses the new values.
     pub live: Option<LiveRun>,
+    /// The microcontroller of the MCU tab (`mcu.load`, `mcu.step`).
+    pub mcu: Option<Box<McuRun>>,
 }
 
 /// A running live simulation: where it stopped (none before the first
@@ -203,6 +206,7 @@ impl Session {
             last_ac: None,
             revision: 0,
             live: None,
+            mcu: None,
         }
     }
 }

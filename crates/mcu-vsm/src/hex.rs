@@ -91,6 +91,39 @@ pub fn parse_intel_hex(text: &str) -> Result<Vec<u8>> {
     Ok(image)
 }
 
+/// Writes a flash image as Intel HEX: 16-byte data records, an extended
+/// linear address record above 64 KiB, and the end-of-file record.
+/// Trailing erased bytes (0xFF) are left out.
+pub fn write_intel_hex(image: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let used = image.iter().rposition(|b| *b != 0xFF).map_or(0, |k| k + 1);
+    let mut out = String::new();
+    let mut upper = 0u32;
+    let record = |out: &mut String, kind: u8, address: u16, data: &[u8]| {
+        let [hi, lo] = address.to_be_bytes();
+        let mut sum = (data.len() as u8)
+            .wrapping_add(hi)
+            .wrapping_add(lo)
+            .wrapping_add(kind);
+        let _ = write!(out, ":{:02X}{address:04X}{kind:02X}", data.len());
+        for b in data {
+            sum = sum.wrapping_add(*b);
+            let _ = write!(out, "{b:02X}");
+        }
+        let _ = writeln!(out, "{:02X}", sum.wrapping_neg());
+    };
+    for (k, chunk) in image.get(..used).unwrap_or(&[]).chunks(16).enumerate() {
+        let address = (k * 16) as u32;
+        if address >> 16 != upper {
+            upper = address >> 16;
+            record(&mut out, 4, 0, &(upper as u16).to_be_bytes());
+        }
+        record(&mut out, 0, (address & 0xFFFF) as u16, chunk);
+    }
+    record(&mut out, 1, 0, &[]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +149,18 @@ mod tests {
         ] {
             assert!(parse_intel_hex(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn written_hex_reads_back() {
+        let image: Vec<u8> = (0..70_000u32).map(|k| (k * 7 % 251) as u8).collect();
+        let text = write_intel_hex(&image);
+        assert!(text.ends_with(":00000001FF\n"));
+        assert!(text.contains(":020000040001F9\n"));
+        assert_eq!(parse_intel_hex(&text).unwrap(), image);
+        assert_eq!(
+            write_intel_hex(&[0x0C, 0x94, 0xFF, 0xFF]),
+            ":020000000C945E\n:00000001FF\n"
+        );
     }
 }

@@ -85,6 +85,7 @@ pub fn pin_by_name(name: &str) -> Option<PinId> {
     (bit < 8 && mask & (1 << bit) != 0).then_some(PinId(u16::from(port) * 8 + u16::from(bit)))
 }
 
+#[derive(Debug, Clone)]
 pub struct Atmega328p {
     flash: Vec<u16>,
     data: Vec<u8>,
@@ -240,6 +241,14 @@ impl Atmega328p {
 
     pub fn is_sleeping(&self) -> bool {
         self.sleeping
+    }
+
+    /// Lets a sleeping CPU sleep on for `cycles` (nothing can wake it
+    /// before then: no interrupt is pending and no input changes).
+    pub fn idle(&mut self, cycles: u64) {
+        if self.sleeping {
+            self.cycles = self.cycles.saturating_add(cycles);
+        }
     }
 
     /// What the program drives a pin with.
