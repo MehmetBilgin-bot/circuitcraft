@@ -22,6 +22,18 @@ pub enum Icon {
     Pmos,
     OpAmp,
     Controlled,
+    /// An open switch blade.
+    Switch,
+    /// A push button: a bridge on a plunger.
+    PushButton,
+    /// A relay: a coil box linked to a contact.
+    Relay,
+    /// A fuse: a box on a wire.
+    Fuse,
+    /// A lamp: a circle with a cross.
+    Lamp,
+    /// A motor: a circle marked M.
+    Motor,
     /// A subcircuit block: a box with pins.
     Subcircuit,
     Bode,
@@ -328,6 +340,62 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             ]);
             line(&[(0.3, 0.12), (0.3, 0.36), (0.64, 0.36), (0.64, 0.12)]);
             line(&[(0.3, 0.88), (0.3, 0.6), (0.72, 0.6), (0.72, 0.88)]);
+        }
+        Icon::Switch => {
+            line(&[(0.0, 0.62), (0.28, 0.62)]);
+            line(&[(0.3, 0.62), (0.72, 0.3)]);
+            line(&[(0.74, 0.62), (1.0, 0.62)]);
+            p.circle_stroke(at(0.3, 0.62), rect.width() * 0.05, s);
+            p.circle_stroke(at(0.74, 0.62), rect.width() * 0.05, s);
+        }
+        Icon::PushButton => {
+            line(&[(0.0, 0.72), (0.3, 0.72)]);
+            line(&[(0.7, 0.72), (1.0, 0.72)]);
+            line(&[(0.22, 0.52), (0.78, 0.52)]);
+            line(&[(0.5, 0.52), (0.5, 0.16)]);
+            line(&[(0.34, 0.16), (0.66, 0.16)]);
+        }
+        Icon::Relay => {
+            line(&[
+                (0.04, 0.28),
+                (0.38, 0.28),
+                (0.38, 0.72),
+                (0.04, 0.72),
+                (0.04, 0.28),
+            ]);
+            line(&[(0.62, 0.9), (0.62, 0.72), (0.92, 0.36)]);
+            line(&[(0.96, 0.9), (0.96, 0.62)]);
+            line(&[(0.38, 0.5), (0.48, 0.52)]);
+            line(&[(0.58, 0.54), (0.68, 0.56)]);
+        }
+        Icon::Fuse => {
+            line(&[(0.0, 0.5), (1.0, 0.5)]);
+            line(&[
+                (0.24, 0.32),
+                (0.76, 0.32),
+                (0.76, 0.68),
+                (0.24, 0.68),
+                (0.24, 0.32),
+            ]);
+        }
+        Icon::Lamp => {
+            let r = rect.width().min(rect.height()) * 0.32;
+            p.circle_stroke(rect.center(), r, s);
+            line(&[(0.0, 0.5), (0.18, 0.5)]);
+            line(&[(0.82, 0.5), (1.0, 0.5)]);
+            line(&[(0.27, 0.27), (0.73, 0.73)]);
+            line(&[(0.27, 0.73), (0.73, 0.27)]);
+        }
+        Icon::Motor => {
+            let r = rect.width().min(rect.height()) * 0.36;
+            p.circle_stroke(rect.center(), r, s);
+            line(&[
+                (0.36, 0.66),
+                (0.36, 0.34),
+                (0.5, 0.52),
+                (0.64, 0.34),
+                (0.64, 0.66),
+            ]);
         }
         Icon::Print => {
             // Paper in, printer body, printed sheet out.

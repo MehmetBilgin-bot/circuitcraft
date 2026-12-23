@@ -433,3 +433,47 @@ file.pdf_saved = PDF kaydedildi: {path} ({pages} sayfa)
 file.pdf_downloaded = PDF indirildi ({pages} sayfa). Açıp görüntüleyiciden yazdırın.
 file.print_opened = PDF görüntüleyicide açıldı: {path}. Oradan yazdırın (sayfa boyutu {sheet}).
 file.print_no_viewer = PDF görüntüleyici başlatılamadı ({message}). PDF şurada: {path}
+
+# Round 32: switches, relays, fuses, lamps, motors
+lib.cat.electromech = Anahtarlar, röleler ve elektromekanik
+kind.switch = Anahtar (tek yollu)
+kind.switch_spdt = Komütatör anahtar (iki yollu)
+kind.push_button = Buton
+kind.vswitch = Gerilim kontrollü anahtar (S)
+kind.relay = Röle
+kind.fuse = Sigorta
+kind.lamp = Lamba
+kind.dc_motor = DC motor
+part.switch = Anahtar (tek yollu, açık)
+part.push_button = Buton (normalde açık)
+part.switch_spdt = Komütatör anahtar (iki yollu)
+part.relay_5v = Röle, 5 V bobin (komütatör kontak)
+part.relay_12v = Röle, 12 V bobin (komütatör kontak)
+part.fuse = Sigorta (1 A)
+part.lamp = Lamba (12 V, 5 W)
+part.lamp_small = Sinyal lambası (6 V, 0,3 W)
+part.dc_motor = DC motor (küçük, fırçalı)
+part.vswitch = Gerilim kontrollü anahtar (2,5 V ± 0,5 V)
+field.closed = Kapalı (1 = iletimde, 0 = açık)
+field.pressed = Basılı (1 = evet, 0 = hayır)
+field.ron = İletim direnci RON (Ω)
+field.roff = Kesim direnci ROFF (Ω)
+field.vt = Eşik gerilimi VT (V)
+field.vh = Histerezis VH (V, ±)
+field.on = Başlangıçta iletimde (1 = evet, 0 = hayır)
+field.rcoil = Bobin direnci (Ω)
+field.lcoil = Bobin endüktansı (H)
+field.von = Çekme gerilimi (V)
+field.voff = Bırakma gerilimi (V)
+field.r = Soğuk direnç (Ω)
+field.imin = En küçük erime akımı (A)
+field.i2t = Erime integrali I²t (A²s)
+field.blown = Atık (1 = evet, 0 = hayır)
+field.ratio = Sıcak/soğuk direnç oranı
+field.tau = Filaman zaman sabiti (s)
+field.ra = Endüvi direnci (Ω)
+field.la = Endüvi endüktansı (H)
+field.kt = Moment sabiti kt (N·m/A)
+field.j = Rotor eylemsizlik momenti J (kg·m²)
+field.b = Viskoz sürtünme b (N·m·s/rad)
+field.tl = Yük momenti (N·m)

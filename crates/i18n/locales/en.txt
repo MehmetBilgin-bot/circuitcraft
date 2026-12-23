@@ -432,3 +432,47 @@ file.pdf_saved = PDF saved: {path} ({pages} pages)
 file.pdf_downloaded = PDF downloaded ({pages} pages). Open it and print from the viewer.
 file.print_opened = Opened in the PDF viewer: {path}. Print from there (sheet size {sheet}).
 file.print_no_viewer = No PDF viewer could be started ({message}). The PDF is at {path}.
+
+# Round 32: switches, relays, fuses, lamps, motors
+lib.cat.electromech = Switches, relays and electromechanical
+kind.switch = Switch (SPST)
+kind.switch_spdt = Changeover switch (SPDT)
+kind.push_button = Push button
+kind.vswitch = Voltage-controlled switch (S)
+kind.relay = Relay
+kind.fuse = Fuse
+kind.lamp = Lamp
+kind.dc_motor = DC motor
+part.switch = Switch (SPST, open)
+part.push_button = Push button (normally open)
+part.switch_spdt = Changeover switch (SPDT)
+part.relay_5v = Relay, 5 V coil (changeover contact)
+part.relay_12v = Relay, 12 V coil (changeover contact)
+part.fuse = Fuse (1 A)
+part.lamp = Lamp (12 V, 5 W)
+part.lamp_small = Indicator lamp (6 V, 0.3 W)
+part.dc_motor = DC motor (small brushed)
+part.vswitch = Voltage-controlled switch (2.5 V ± 0.5 V)
+field.closed = Closed (1 = on, 0 = off)
+field.pressed = Pressed (1 = yes, 0 = no)
+field.ron = On resistance RON (Ω)
+field.roff = Off resistance ROFF (Ω)
+field.vt = Threshold voltage VT (V)
+field.vh = Hysteresis VH (V, ±)
+field.on = Starts on (1 = yes, 0 = no)
+field.rcoil = Coil resistance (Ω)
+field.lcoil = Coil inductance (H)
+field.von = Pick-up voltage (V)
+field.voff = Drop-out voltage (V)
+field.r = Cold resistance (Ω)
+field.imin = Minimum fusing current (A)
+field.i2t = Melting integral I²t (A²s)
+field.blown = Blown (1 = yes, 0 = no)
+field.ratio = Hot/cold resistance ratio
+field.tau = Filament time constant (s)
+field.ra = Armature resistance (Ω)
+field.la = Armature inductance (H)
+field.kt = Torque constant kt (N·m/A)
+field.j = Rotor inertia J (kg·m²)
+field.b = Viscous friction b (N·m·s/rad)
+field.tl = Load torque (N·m)

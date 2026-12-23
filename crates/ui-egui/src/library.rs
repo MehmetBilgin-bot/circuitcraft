@@ -21,17 +21,18 @@ pub struct Part {
 }
 
 /// Category order in the panel.
-pub const CATEGORIES: [&str; 6] = [
+pub const CATEGORIES: [&str; 7] = [
     "passive",
     "sources",
     "semiconductors",
     "analog",
+    "electromech",
     "controlled",
     "reference",
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 29] = [
+pub const PARTS: [Part; 39] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -159,6 +160,76 @@ pub const PARTS: [Part; 29] = [
         keywords: "u opamp op-amp operational amplifier",
     },
     Part {
+        id: "switch",
+        category: "electromech",
+        kind: "switch",
+        icon: Icon::Switch,
+        keywords: "s switch toggle spst on off hand",
+    },
+    Part {
+        id: "push_button",
+        category: "electromech",
+        kind: "push_button",
+        icon: Icon::PushButton,
+        keywords: "s push button pushbutton momentary key tactile",
+    },
+    Part {
+        id: "switch_spdt",
+        category: "electromech",
+        kind: "switch_spdt",
+        icon: Icon::Switch,
+        keywords: "s spdt changeover selector toggle two way switch",
+    },
+    Part {
+        id: "relay_5v",
+        category: "electromech",
+        kind: "relay",
+        icon: Icon::Relay,
+        keywords: "k relay coil contact 5v",
+    },
+    Part {
+        id: "relay_12v",
+        category: "electromech",
+        kind: "relay",
+        icon: Icon::Relay,
+        keywords: "k relay coil contact 12v",
+    },
+    Part {
+        id: "fuse",
+        category: "electromech",
+        kind: "fuse",
+        icon: Icon::Fuse,
+        keywords: "f fuse protection overcurrent",
+    },
+    Part {
+        id: "lamp",
+        category: "electromech",
+        kind: "lamp",
+        icon: Icon::Lamp,
+        keywords: "la lamp bulb incandescent light filament",
+    },
+    Part {
+        id: "lamp_small",
+        category: "electromech",
+        kind: "lamp",
+        icon: Icon::Lamp,
+        keywords: "la lamp bulb incandescent light filament indicator 6v",
+    },
+    Part {
+        id: "dc_motor",
+        category: "electromech",
+        kind: "dc_motor",
+        icon: Icon::Motor,
+        keywords: "m motor dc brushed rpm speed",
+    },
+    Part {
+        id: "vswitch",
+        category: "controlled",
+        kind: "vswitch",
+        icon: Icon::Switch,
+        keywords: "s vswitch voltage controlled switch hysteresis spice sw",
+    },
+    Part {
         id: "vcvs",
         category: "controlled",
         kind: "vcvs",
@@ -263,6 +334,12 @@ impl Part {
                 "params": { "ac_mag": 1.0, "ac_phase": 0.0 }
             }),
             "isource_dc" => json!({ "source": { "type": "dc", "value": 1e-3 } }),
+            "relay_5v" => json!({ "value": "5V" }),
+            "relay_12v" => json!({ "value": "12V" }),
+            "fuse" => json!({ "value": "1A" }),
+            "lamp" => json!({ "value": "12V 5W" }),
+            "lamp_small" => json!({ "value": "6V 0.3W" }),
+            "vswitch" => json!({ "params": { "vt": 2.5, "vh": 0.5 } }),
             "vcvs" => json!({ "value": "10" }),
             "vccs" => json!({ "value": "1m" }),
             "behavioural_voltage" => json!({ "value": "1" }),

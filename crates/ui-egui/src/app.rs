@@ -1053,6 +1053,12 @@ impl CircuitCraftApp {
                         Icon::Controlled
                     }
                     "subcircuit" => Icon::Subcircuit,
+                    "switch" | "switch_spdt" | "vswitch" => Icon::Switch,
+                    "push_button" => Icon::PushButton,
+                    "relay" => Icon::Relay,
+                    "fuse" => Icon::Fuse,
+                    "lamp" => Icon::Lamp,
+                    "dc_motor" => Icon::Motor,
                     _ => Icon::Source,
                 };
                 let selected = self
@@ -2722,7 +2728,7 @@ impl CircuitCraftApp {
                         let current = c.params.get(*name).copied();
                         // Shown default: what the simulation uses when unset.
                         let mut v = current
-                            .or_else(|| cc_engine::default_param(c.kind, name))
+                            .or_else(|| cc_engine::component_default(&c, name))
                             .unwrap_or(0.0);
                         let label = match (c.kind, *name) {
                             // An inductor's initial condition is a current.
