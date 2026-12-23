@@ -730,7 +730,8 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             | ComponentKind::Relay
             | ComponentKind::Fuse
             | ComponentKind::Lamp
-            | ComponentKind::DcMotor => continue,
+            | ComponentKind::DcMotor
+            | ComponentKind::ArduinoUno => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;
         if let Some(mag) = comp.params.get("ac_mag") {

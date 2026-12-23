@@ -4,7 +4,7 @@ use crate::{EngineError, Result, Session, convert};
 use cc_math::complex::Complex;
 use cc_spice_core::{
     AcSpec, AcSweep, Circuit, DcSweepSpec, IntegrationMethod, TEMP_RANGE_C, TranSpec, run_ac,
-    run_dc_sweep, run_op, run_tran,
+    run_dc_sweep, run_op, run_tran_with,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -57,7 +57,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "sim.run_tran",
             category: "simulation",
-            summary: "Transient analysis (.tran) from the operating point, or from initial conditions with uic; returns time and signals v(net)/i(element).",
+            summary: "Transient analysis (.tran) from the operating point, or from initial conditions with uic; returns time and signals v(net)/i(element). An Arduino Uno with a program (mcu.flash) runs it from power-on; i(u1.d13) is the current out of its pin D13.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
@@ -85,6 +85,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object",
                 "properties": {
                     "points": { "type": "integer" },
+                    "mcu": { "type": "object", "description": "Per Arduino Uno with a program: serial output, level (share of the time its LED was on), what drives each pin at the end, cycles" },
                     "time": { "type": "array", "items": { "type": "number" } },
                     "signals": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "number" } } }
                 }
@@ -151,7 +152,9 @@ pub fn specs() -> Vec<CommandSpec> {
 
 fn run_op_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let circuit = circuit_at_temp(s, p)?;
-    let op = run_op(&circuit)?;
+    let mut op = run_op(&circuit)?;
+    crate::uno::hide_inside(&s.doc.schematic, &mut op.branch_currents, true);
+    crate::uno::hide_nodes(&s.doc.schematic, &mut op.node_voltages);
     let out = to_json(&op)?;
     s.last_op = Some(op);
     Ok(out)
@@ -187,7 +190,9 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(|v| usize::try_from(v).ok())
         .unwrap_or(DEFAULT_MAX_POINTS);
     let circuit = circuit_at_temp(s, p)?;
-    let result = run_tran(
+    let mut boards = crate::uno::Boards::new(&s.doc.schematic)?;
+    boards.check_length(tstop)?;
+    let (mut result, _) = run_tran_with(
         &circuit,
         &TranSpec {
             tstep,
@@ -197,7 +202,10 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
             uic,
             ic,
         },
+        None,
+        boards.devices(),
     )?;
+    crate::uno::tidy(&s.doc.schematic, &mut result.signals);
     let wanted: Option<Vec<String>> = p.get("signals").and_then(Value::as_array).map(|a| {
         a.iter()
             .filter_map(Value::as_str)
@@ -212,7 +220,11 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
             "unknown signal {missing:?}; available: {known:?}"
         )));
     }
-    let out = decimated(&result, wanted.as_deref(), max_points);
+    let mut out = decimated(&result, wanted.as_deref(), max_points);
+    let report = boards.report();
+    if let (false, Value::Object(m)) = (report.is_empty(), &mut out) {
+        m.insert("mcu".into(), Value::Object(report));
+    }
     s.last_tran = Some(result);
     Ok(out)
 }
@@ -332,7 +344,8 @@ fn run_dc_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         step: f64_param(p, "step")?,
     };
     let circuit = circuit_at_temp(s, p)?;
-    let r = run_dc_sweep(&circuit, &spec)?;
+    let mut r = run_dc_sweep(&circuit, &spec)?;
+    crate::uno::hide_inside(&s.doc.schematic, &mut r.signals, false);
     let wanted = wanted_signals(p);
     check_known(wanted.as_deref(), r.signals.keys())?;
     let mut signals = serde_json::Map::new();
@@ -364,7 +377,8 @@ fn run_ac_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         fstop: f64_param(p, "fstop")?,
     };
     let circuit = circuit_at_temp(s, p)?;
-    let r = run_ac(&circuit, &spec)?;
+    let mut r = run_ac(&circuit, &spec)?;
+    crate::uno::hide_inside(&s.doc.schematic, &mut r.signals, false);
     let wanted = wanted_signals(p);
     check_known(wanted.as_deref(), r.signals.keys())?;
     let mut signals = serde_json::Map::new();

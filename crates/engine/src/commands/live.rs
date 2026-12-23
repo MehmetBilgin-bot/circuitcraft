@@ -12,7 +12,7 @@ use super::f64_param;
 use crate::registry::CommandSpec;
 use crate::{EngineError, LiveRun, Result, Session};
 use cc_doc::{Component, ComponentKind};
-use cc_spice_core::{TranSpec, run_op, run_tran_segment};
+use cc_spice_core::{TranSpec, run_op, run_tran_with};
 use serde_json::{Value, json};
 
 /// Longest segment one `sim.live_advance` may simulate (seconds).
@@ -27,7 +27,7 @@ const DEFAULT_TRACE_POINTS: usize = 32;
 pub fn specs() -> Vec<CommandSpec> {
     let indicators = json!({
         "type": "array",
-        "description": "What each part shows: led {current, level 0..1 (1 = 20 mA)}, lamp {current, level 0..1 = filament temperature, 1 at the rated power}, dc_motor {rpm}, fuse {blown}, relay {energised}, switch/push_button {closed}, switch_spdt {position}, vswitch {closed}",
+        "description": "What each part shows: led {current, level 0..1 (1 = 20 mA, averaged over the segment: PWM dims it)}, lamp {current, level 0..1 = filament temperature, 1 at the rated power}, dc_motor {rpm}, fuse {blown}, arduino_uno {level 0..1 = share of the segment its LED (D13) was on, serial (text sent since the last report), pins (what drives each: high, low, pullup, input), cycles, sleeping}, relay {energised}, switch/push_button {closed}, switch_spdt {position}, vswitch {closed}",
         "items": { "type": "object" }
     });
     vec![
@@ -141,7 +141,10 @@ fn circuit(s: &Session, temp: Option<f64>) -> Result<cc_spice_core::Circuit> {
 fn live_start(s: &mut Session, p: &Value) -> Result<Value> {
     let temp = temp_of(p)?;
     let c = circuit(s, temp)?;
-    let op = run_op(&c)?;
+    let mut op = run_op(&c)?;
+    crate::uno::hide_inside(&s.doc.schematic, &mut op.branch_currents, true);
+    crate::uno::hide_nodes(&s.doc.schematic, &mut op.node_voltages);
+    let mut boards = crate::uno::Boards::new(&s.doc.schematic)?;
     let value = |name: &str| -> Option<f64> {
         let (kind, inner) = name.split_once('(')?;
         let inner = inner.strip_suffix(')')?;
@@ -150,7 +153,8 @@ fn live_start(s: &mut Session, p: &Value) -> Result<Value> {
             _ => op.branch_currents.get(inner).copied(),
         }
     };
-    let indicators = indicators(s, &value, &|_| None);
+    let mut indicators = indicators(s, &value, &value, &|_| None);
+    indicators.extend(board_indicators(&mut boards));
     let mut values = serde_json::Map::new();
     for (k, v) in &op.node_voltages {
         values.insert(format!("v({k})"), json!(v));
@@ -161,6 +165,7 @@ fn live_start(s: &mut Session, p: &Value) -> Result<Value> {
     s.live = Some(LiveRun {
         checkpoint: None,
         temp,
+        boards,
     });
     Ok(json!({ "time": 0.0, "indicators": indicators, "values": values }))
 }
@@ -184,8 +189,18 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let temp = run.temp;
     let c = circuit(s, temp)?;
-    // A changed structure cannot continue the old state.
-    let from = run.checkpoint.as_ref().filter(|k| k.fits(&c));
+    // A changed structure or program cannot continue the old state.
+    let same_boards = run.boards.fits(&s.doc.schematic);
+    let from = run
+        .checkpoint
+        .as_ref()
+        .filter(|k| same_boards && k.fits(&c));
+    // The boards run on a copy: a failed segment leaves the run as it was.
+    let mut boards = if from.is_some() || (same_boards && run.checkpoint.is_none()) {
+        run.boards.clone()
+    } else {
+        crate::uno::Boards::new(&s.doc.schematic)?
+    };
     let restarted = run.checkpoint.is_some() && from.is_none();
     let t0 = from.map_or(0.0, |k| k.time());
     let spec = TranSpec {
@@ -193,10 +208,13 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
         tstop: t0 + dt,
         ..TranSpec::default()
     };
-    let (result, checkpoint) = run_tran_segment(&c, &spec, from)?;
+    let (mut result, checkpoint) = run_tran_with(&c, &spec, from, boards.devices())?;
+    crate::uno::tidy(&s.doc.schematic, &mut result.signals);
     let value = |name: &str| result.signals.get(name).and_then(|v| v.last().copied());
     let flag = |name: &str| checkpoint.flag(name);
-    let indicators = indicators(s, &value, &flag);
+    let mean = |name: &str| mean(&result.time, result.signals.get(name)?);
+    let mut indicators = indicators(s, &value, &mean, &flag);
+    indicators.extend(board_indicators(&mut boards));
     let values: serde_json::Map<String, Value> = result
         .signals
         .iter()
@@ -207,6 +225,7 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
     s.live = Some(LiveRun {
         checkpoint: Some(checkpoint),
         temp,
+        boards,
     });
     Ok(json!({
         "time": time,
@@ -215,6 +234,39 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
         "values": values,
         "trace": trace
     }))
+}
+
+/// Mean of a sampled signal over time.
+fn mean(time: &[f64], values: &[f64]) -> Option<f64> {
+    let last = values.last().copied()?;
+    let span = time.last()? - time.first()?;
+    if span <= 0.0 {
+        return Some(last);
+    }
+    let area: f64 = time
+        .windows(2)
+        .zip(values.windows(2))
+        .filter_map(|(t, v)| match (t, v) {
+            ([t0, t1], [v0, v1]) => Some((t1 - t0) * (v0 + v1) / 2.0),
+            _ => None,
+        })
+        .sum();
+    Some(area / span)
+}
+
+/// The Arduino boards' reports in the form of [`indicators`].
+fn board_indicators(boards: &mut crate::uno::Boards) -> Vec<Value> {
+    boards
+        .report()
+        .into_iter()
+        .map(|(r, mut v)| {
+            if let Value::Object(m) = &mut v {
+                m.insert("ref".into(), json!(r));
+                m.insert("kind".into(), json!("arduino_uno"));
+            }
+            v
+        })
+        .collect()
 }
 
 fn live_stop(s: &mut Session, _: &Value) -> Result<Value> {
@@ -235,11 +287,13 @@ fn param(c: &Component, name: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// What each part shows, from a signal lookup (`v(n)`, `i(e)`) and the
+/// What each part shows, from a signal lookup (`v(n)`, `i(e)`), the same
+/// averaged over the segment (what the eye sees of an LED), and the
 /// discrete state of an element (switch energised, fuse melted).
 fn indicators(
     s: &Session,
     value: &dyn Fn(&str) -> Option<f64>,
+    mean: &dyn Fn(&str) -> Option<f64>,
     flag: &dyn Fn(&str) -> Option<bool>,
 ) -> Vec<Value> {
     let mut out = Vec::new();
@@ -247,8 +301,9 @@ fn indicators(
         let low = r.to_ascii_lowercase();
         let entry = match c.kind {
             ComponentKind::Led => value(&format!("i({low})")).map(|i| {
+                let seen = mean(&format!("i({low})")).unwrap_or(i);
                 json!({ "ref": r, "kind": "led", "current": i,
-                        "level": (i / LED_FULL_CURRENT).clamp(0.0, 1.0) })
+                        "level": (seen / LED_FULL_CURRENT).clamp(0.0, 1.0) })
             }),
             ComponentKind::Lamp => value(&format!("v({low}.th)")).map(|th| {
                 json!({ "ref": r, "kind": "lamp", "level": th.clamp(0.0, 1.0),

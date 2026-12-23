@@ -202,6 +202,7 @@ pub const CATALOGUE: &[&str] = &[
     "TERMINAL-3",
     "TACT-6X6",
     "RELAY-SPDT",
+    "ARDUINO-UNO",
 ];
 
 /// The parametric families and the names they accept.
@@ -237,6 +238,7 @@ pub fn by_name(name: &str) -> Result<Footprint> {
         "SOT-223" => Some(sot223(&key)),
         "TACT-6X6" => Some(tact(&key)),
         "RELAY-SPDT" => Some(relay(&key)),
+        "ARDUINO-UNO" => Some(arduino_uno(&key)),
         _ => family(&key),
     };
     fp.ok_or_else(|| {
@@ -921,6 +923,42 @@ fn relay(key: &str) -> Footprint {
     b.finish()
 }
 
+/// Arduino Uno R3 headers seen from above, for a board the Uno plugs into
+/// (a shield). Positions are the published header grid in thousandths of
+/// an inch from the board's corner; D8 … SCL sit 0.16 in after D7, not
+/// 0.1 in. SDA and SCL are joined to A4 and A5 on the board and the three
+/// GND pins to each other, so those pads share a name.
+fn arduino_uno(key: &str) -> Footprint {
+    let mut b = Builder::new(
+        key,
+        "Arduino Uno R3 headers (shield side): 32 pins on the Uno's own grid, 68.6 × 53.3 mm board"
+            .into(),
+    );
+    let mut row = |names: &[&str], x: i64, step: i64, y: i64| {
+        for (name, k) in names.iter().zip(0i64..) {
+            let first = *name == "NC";
+            b.tht(name, mil(x + step * k), mil(y), 1_700, 1_000, first);
+        }
+    };
+    let power = ["NC", "IOREF", "RESET", "3V3", "5V", "GND", "GND", "VIN"];
+    row(&power, 1_100, 100, 100);
+    row(&["A0", "A1", "A2", "A3", "A4", "A5"], 2_000, 100, 100);
+    let low = ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"];
+    row(&low, 2_500, -100, 2_000);
+    let high = [
+        "D8", "D9", "D10", "D11", "D12", "D13", "GND", "AREF", "A4", "A5",
+    ];
+    row(&high, 1_640, -100, 2_000);
+    b.rect(0, 0, mil(2_700), mil(2_100));
+    b.body(0, 0, mil(2_700), mil(2_100));
+    b.finish()
+}
+
+/// Thousandths of an inch in micrometres.
+fn mil(v: i64) -> i64 {
+    v * 254 / 10
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -975,6 +1013,13 @@ mod tests {
         assert_eq!(by_name("DIP-40-WIDE").unwrap().pads.len(), 40);
         let h = by_name("HEADER-2X5").unwrap();
         assert_eq!(h.pad_names().len(), 10);
+        let uno = by_name("arduino-uno").unwrap();
+        assert_eq!(uno.pads.len(), 32);
+        let at = |n: &str| uno.pads.iter().find(|p| p.name == n).unwrap().at;
+        // The gap between D7 and D8, and the rows 1.9 in apart.
+        assert_eq!(at("D7").x.0 - at("D8").x.0, 4_064_000);
+        assert_eq!(at("D0").y.0 - at("A5").y.0, 48_260_000);
+        assert_eq!(at("D0").x, at("A5").x);
         let axial = by_name("AXIAL-10.16").unwrap();
         let xs: Vec<i64> = axial.pads.iter().map(|p| p.at.x.0).collect();
         assert_eq!(xs, vec![-5_080_000, 5_080_000]);

@@ -59,6 +59,7 @@ enum Example {
     SplitSupply,
     RelayLamp,
     LivePanel,
+    UnoPanel,
 }
 
 impl Example {
@@ -87,6 +88,7 @@ impl Example {
             Self::SplitSupply => "split_supply",
             Self::RelayLamp => "relay_lamp",
             Self::LivePanel => "live_panel",
+            Self::UnoPanel => "uno_panel",
         }
     }
 }

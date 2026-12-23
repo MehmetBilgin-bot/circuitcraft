@@ -96,10 +96,14 @@ pub enum ComponentKind {
     /// Permanent-magnet DC motor: armature resistance and inductance,
     /// back-EMF and torque constant, rotor inertia, friction and load.
     DcMotor,
+    /// Arduino Uno board with an ATmega328P that runs
+    /// [`Component::program`]. Pins as printed on the board; the board is
+    /// powered over USB, so `5V` and `3V3` supply the circuit.
+    ArduinoUno,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 31] = [
+    pub const ALL: [ComponentKind; 32] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -131,6 +135,7 @@ impl ComponentKind {
         Self::Fuse,
         Self::Lamp,
         Self::DcMotor,
+        Self::ArduinoUno,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -166,6 +171,7 @@ impl ComponentKind {
             Self::Fuse => "fuse",
             Self::Lamp => "lamp",
             Self::DcMotor => "dc_motor",
+            Self::ArduinoUno => "arduino_uno",
         }
     }
 
@@ -187,7 +193,7 @@ impl ComponentKind {
             Self::Zener => "D",
             Self::Npn | Self::Pnp => "Q",
             Self::Nmos | Self::Pmos | Self::Nmos4 | Self::Pmos4 => "M",
-            Self::OpAmp => "U",
+            Self::OpAmp | Self::ArduinoUno => "U",
             Self::Vcvs => "E",
             Self::Vccs => "G",
             Self::Subcircuit => "X",
@@ -216,6 +222,7 @@ impl ComponentKind {
             Self::Vcvs | Self::Vccs | Self::Vswitch => &["1", "2", "3", "4"],
             Self::SwitchSpdt => &["COM", "1", "2"],
             Self::Relay => &["A1", "A2", "COM", "NO", "NC"],
+            Self::ArduinoUno => &UNO_PINS,
             _ => &["1", "2"],
         }
     }
@@ -240,11 +247,13 @@ impl ComponentKind {
     }
 
     /// Pins that may stay unconnected: an unused throw of a changeover
-    /// switch or relay contact (its contact is then left out).
+    /// switch or relay contact (its contact is then left out), every
+    /// pin of an Arduino Uno but its ground.
     pub fn optional_pins(self) -> &'static [&'static str] {
         match self {
             Self::SwitchSpdt => &["COM", "1", "2"],
             Self::Relay => &["COM", "NO", "NC"],
+            Self::ArduinoUno => UNO_PINS.split_first().map_or(&[], |(_, rest)| rest),
             _ => &[],
         }
     }
@@ -347,6 +356,42 @@ impl ComponentKind {
     }
 }
 
+/// Pins of the Arduino Uno part, `GND` first.
+pub const UNO_PINS: [&str; 23] = [
+    "GND", "5V", "3V3", "A0", "A1", "A2", "A3", "A4", "A5", "D0", "D1", "D2", "D3", "D4", "D5",
+    "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13",
+];
+
+/// Program of a microcontroller part, as its author gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "format", rename_all = "snake_case")]
+pub enum Program {
+    /// AVR assembly source.
+    Asm { text: String },
+    /// Intel HEX, e.g. exported from the Arduino IDE.
+    Hex { text: String },
+}
+
+/// Longest program text (bytes).
+pub const MAX_PROGRAM_TEXT: usize = 1 << 20;
+
+impl Program {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Asm { text } | Self::Hex { text } => text,
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.text().len() > MAX_PROGRAM_TEXT {
+            return Err(DocError::Limit(format!(
+                "program longer than {MAX_PROGRAM_TEXT} bytes"
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Longest value of most parts (bytes).
 pub const MAX_VALUE_LEN: usize = 64;
 /// Longest expression of a behavioural source (bytes).
@@ -441,6 +486,9 @@ pub struct Component {
     /// Symbol pin → footprint pad, where it differs from the default map.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pad_map: BTreeMap<String, String>,
+    /// Program of a microcontroller part ([`ComponentKind::ArduinoUno`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Program>,
 }
 
 /// Longest footprint name a component may carry.
@@ -733,9 +781,29 @@ impl Schematic {
                 rotation: 0,
                 footprint: None,
                 pad_map: BTreeMap::new(),
+                program: None,
             },
         );
         Ok(reference)
+    }
+
+    /// Sets (or with `None`, erases) the program of an Arduino Uno.
+    pub fn set_program(&mut self, reference: &str, program: Option<Program>) -> Result<()> {
+        let c = self
+            .components
+            .get_mut(reference)
+            .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
+        if c.kind != ComponentKind::ArduinoUno {
+            return Err(DocError::Invalid(format!(
+                "{reference} is a {}: only an arduino_uno takes a program",
+                c.kind.as_str()
+            )));
+        }
+        if let Some(p) = &program {
+            p.check()?;
+        }
+        c.program = program;
+        Ok(())
     }
 
     /// Sets (or with `None`, removes) a numeric parameter of a component.
@@ -1088,6 +1156,14 @@ impl Schematic {
                 return Err(DocError::Invalid(format!(
                     "{k}: footprint name over {MAX_FOOTPRINT_NAME} characters or pad map too large"
                 )));
+            }
+            if let Some(p) = &c.program {
+                if c.kind != ComponentKind::ArduinoUno {
+                    return Err(DocError::Invalid(format!(
+                        "{k}: only an arduino_uno takes a program"
+                    )));
+                }
+                p.check()?;
             }
             let accepted = self.param_names_of(c);
             for (name, v) in &c.params {

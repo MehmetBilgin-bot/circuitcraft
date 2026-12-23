@@ -179,7 +179,7 @@ pub fn lamp_rating(text: &str) -> Option<(f64, f64)> {
 
 /// Element names of a part's insides: `k1.coil`. References never contain
 /// a dot, so these cannot clash with another part.
-fn inside(c: &Component, what: &str) -> String {
+pub(crate) fn inside(c: &Component, what: &str) -> String {
     format!("{}.{what}", c.reference.to_ascii_lowercase())
 }
 
@@ -266,6 +266,7 @@ pub(crate) fn add(
         }
         ComponentKind::Lamp => lamp(circuit, c, &net("1")?, &net("2")?)?,
         ComponentKind::DcMotor => motor(circuit, c, &net("1")?, &net("2")?)?,
+        ComponentKind::ArduinoUno => crate::uno::add(circuit, c, net, optional)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -508,6 +509,7 @@ mod tests {
             rotation: 0,
             footprint: None,
             pad_map: Default::default(),
+            program: None,
         }
     }
 

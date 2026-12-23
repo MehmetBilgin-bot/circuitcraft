@@ -17,6 +17,7 @@ pub mod print;
 pub mod registry;
 pub mod schema;
 pub mod spice_io;
+pub mod uno;
 pub mod zip;
 
 use cc_doc::Document;
@@ -29,7 +30,9 @@ pub mod examples;
 /// Open-loop gain of an op-amp without a `gain` parameter.
 pub use cc_spice_core::{DEFAULT_TEMP_C, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
 pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
-pub use commands::mcu::{ADC_SERIAL_ASM, BLINK_ASM, CLOCK_HZ, McuRun, TIMER_BLINK_ASM};
+pub use commands::mcu::{
+    ADC_SERIAL_ASM, BLINK_ASM, CLOCK_HZ, McuRun, TIMER_BLINK_ASM, UNO_PANEL_ASM,
+};
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
 };
@@ -175,10 +178,12 @@ pub struct Session {
 
 /// A running live simulation: where it stopped (none before the first
 /// segment) and its temperature.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct LiveRun {
     pub checkpoint: Option<cc_spice_core::TranCheckpoint>,
     pub temp: Option<f64>,
+    /// The Arduino boards on the schematic, running their programs.
+    pub boards: uno::Boards,
 }
 
 impl Default for Session {

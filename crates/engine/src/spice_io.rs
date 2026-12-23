@@ -36,6 +36,12 @@ fn unique_ref(taken: &mut BTreeSet<String>, name: &str) -> String {
 
 /// SPICE deck for `doc` (no analysis cards unless given).
 pub fn export(doc: &Document, analyses: &[Directive]) -> Result<String> {
+    if let Some(c) = crate::uno::parts(&doc.schematic).next() {
+        return Err(EngineError::Unsupported(format!(
+            "exporting {} (an Arduino Uno runs a program, which SPICE has no element for)",
+            c.reference
+        )));
+    }
     let (circuit, blocks) = crate::convert::to_circuit_and_blocks(doc)?;
     if blocks.is_empty() {
         return Ok(netlist::write(&doc.title, &circuit, analyses));

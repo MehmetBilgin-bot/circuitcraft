@@ -4861,3 +4861,436 @@ fn mcu_peripherals_over_commands() {
         .unwrap();
     assert_eq!(st["eeprom"]["bytes"], json!([255, 255, 255, 255]));
 }
+
+/// An Arduino Uno `U1` with `source`, then `parts` as (kind, ref, value)
+/// and `wires`; `GND1` grounds the board.
+fn uno_circuit(
+    reg: &Registry,
+    source: &str,
+    parts: &[(&str, &str, Option<&str>)],
+    wires: &[(&str, &str, Option<&str>)],
+) -> Session {
+    let mut s = Session::new();
+    let mut add = |kind: &str, r: &str, value: Option<&str>| {
+        let mut p = json!({ "kind": kind, "ref": r });
+        if let Some(v) = value {
+            p["value"] = json!(v);
+        }
+        reg.call(&mut s, "schematic.add_component", &p).unwrap();
+    };
+    add("arduino_uno", "U1", None);
+    add("ground", "GND1", None);
+    for (kind, r, value) in parts {
+        add(kind, r, *value);
+    }
+    let ground = [("U1.GND", "GND1.1", None)];
+    for (a, b, net) in ground.iter().chain(wires) {
+        let mut p = json!({ "a": a, "b": b });
+        if let Some(n) = net {
+            p["net"] = json!(n);
+        }
+        reg.call(&mut s, "schematic.connect", &p).unwrap();
+    }
+    if !source.is_empty() {
+        reg.call(
+            &mut s,
+            "mcu.flash",
+            &json!({ "ref": "U1", "source": source }),
+        )
+        .unwrap();
+    }
+    s
+}
+
+fn sample(s: &Session, signal: &str, t: f64) -> f64 {
+    s.last_tran.as_ref().unwrap().sample(signal, t).unwrap()
+}
+
+#[test]
+fn an_uno_blinks_an_led_in_a_transient() {
+    let reg = Registry::builtin();
+    let mut s = uno_circuit(
+        &reg,
+        crate::TIMER_BLINK_ASM,
+        &[("resistor", "R1", Some("330")), ("led", "LED1", None)],
+        &[
+            ("U1.D13", "R1.1", Some("pin")),
+            ("R1.2", "LED1.1", None),
+            ("LED1.2", "GND1.1", None),
+        ],
+    );
+    let out = reg
+        .call(&mut s, "sim.run_tran", &json!({ "tstop": 1.2 }))
+        .unwrap();
+    // The timer interrupts every 0.5 s: off, on, off.
+    assert!(sample(&s, "v(pin)", 0.45).abs() < 0.01);
+    let on = sample(&s, "v(pin)", 0.75);
+    let i = sample(&s, "i(u1.d13)", 0.75);
+    assert!((0.007..0.012).contains(&i), "{i}");
+    // The pin and the USB supply sag by their resistances.
+    assert!((on - (5.0 - i * (25.0 + 0.1))).abs() < 1e-3, "{on} {i}");
+    assert!((sample(&s, "i(led1)", 0.75) - i).abs() < 1e-6);
+    assert!(sample(&s, "v(pin)", 1.1).abs() < 0.01);
+    // The edge is where the interrupt handler's SBI ends, within 2 µs.
+    let tran = s.last_tran.as_ref().unwrap();
+    let edge = tran
+        .time
+        .iter()
+        .zip(&tran.signals["v(pin)"])
+        .find(|(_, v)| **v > 2.0)
+        .map(|(t, _)| *t)
+        .unwrap();
+    assert!((edge - 0.5).abs() < 5e-6, "{edge}");
+    // Only one current per wired pin is shown, nothing of the insides.
+    for name in tran.signals.keys() {
+        assert!(
+            !name.contains(".src") && !name.contains(".h") && !name.contains(".l"),
+            "{name}"
+        );
+    }
+    assert!(!tran.signals.contains_key("i(u1.d12)"));
+    let level = out["mcu"]["U1"]["level"].as_f64().unwrap();
+    assert!((level - 0.5 / 1.2).abs() < 1e-3, "{level}");
+    // Same circuit, same program: the same bits.
+    let first = tran.clone();
+    reg.call(&mut s, "sim.run_tran", &json!({ "tstop": 1.2 }))
+        .unwrap();
+    assert_eq!(Some(first), s.last_tran);
+    // At the operating point the chip is in reset: its pins float.
+    let op = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap();
+    assert!(op["branch_currents"]["led1"].as_f64().unwrap().abs() < 1e-6);
+    assert!(op["node_voltages"].get("u1.5v.src").is_none());
+}
+
+#[test]
+fn an_uno_reads_a_divider_prints_it_and_dims_by_pwm() {
+    let reg = Registry::builtin();
+    let mut s = uno_circuit(
+        &reg,
+        crate::ADC_SERIAL_ASM,
+        &[
+            ("resistor", "R1", Some("30k")),
+            ("resistor", "R2", Some("10k")),
+            ("resistor", "R3", Some("10k")),
+            ("capacitor", "C1", Some("1u")),
+        ],
+        &[
+            ("U1.5V", "R1.1", Some("vcc")),
+            ("R1.2", "R2.1", Some("a0")),
+            ("R2.1", "U1.A0", None),
+            ("R2.2", "GND1.1", None),
+            ("U1.D6", "R3.1", Some("pwm")),
+            ("R3.2", "C1.1", Some("smooth")),
+            ("C1.2", "GND1.1", None),
+        ],
+    );
+    let out = reg
+        .call(&mut s, "sim.run_tran", &json!({ "tstop": 0.15 }))
+        .unwrap();
+    // 1.25 V of 5 V: 1024 / 4 = 256, less the divider's tiny pin load.
+    let text = out["mcu"]["U1"]["serial"].as_str().unwrap();
+    assert!(
+        text == "255\r\n255\r\n" || text == "256\r\n256\r\n",
+        "{text:?}"
+    );
+    // OCR0A = 63 or 64 of 256: the filtered PWM is a quarter of 5 V.
+    let mean = sample(&s, "v(smooth)", 0.15);
+    assert!((mean - 1.25).abs() < 0.08, "{mean}");
+}
+
+#[test]
+fn an_uno_button_with_a_pull_up_works_live() {
+    // The LED on D13 is on while the button on D2 is held.
+    let source = "
+        sbi DDRB, DDB5
+        sbi PORTD, PORTD2
+loop:   sbis PIND, PIND2
+        sbi PORTB, PORTB5
+        sbic PIND, PIND2
+        cbi PORTB, PORTB5
+        rjmp loop";
+    let reg = Registry::builtin();
+    let mut s = uno_circuit(
+        &reg,
+        source,
+        &[
+            ("push_button", "S1", None),
+            ("resistor", "R1", Some("330")),
+            ("led", "LED1", None),
+        ],
+        &[
+            ("U1.D2", "S1.1", Some("button")),
+            ("S1.2", "GND1.1", None),
+            ("U1.D13", "R1.1", None),
+            ("R1.2", "LED1.1", None),
+            ("LED1.2", "GND1.1", None),
+        ],
+    );
+    reg.call(&mut s, "sim.live_start", &Value::Null).unwrap();
+    let advance = |s: &mut Session| {
+        let mut out = Value::Null;
+        for _ in 0..2 {
+            out = reg
+                .call(s, "sim.live_advance", &json!({ "dt": 0.02 }))
+                .unwrap();
+        }
+        let show = |r: &str| {
+            let all = out["indicators"].as_array().unwrap();
+            all.iter().find(|i| i["ref"] == r).unwrap()["level"]
+                .as_f64()
+                .unwrap()
+        };
+        let levels = (show("U1"), show("LED1"));
+        (out, levels)
+    };
+    let (out, (board, led)) = advance(&mut s);
+    assert!(board < 0.01 && led < 0.01);
+    // The pull-up holds the pin high.
+    assert!(out["values"]["v(button)"].as_f64().unwrap() > 4.9);
+    reg.call(&mut s, "schematic.toggle", &json!({ "ref": "S1" }))
+        .unwrap();
+    let (out, (board, led)) = advance(&mut s);
+    assert!(board > 0.99 && led > 0.3, "{board} {led}");
+    assert_eq!(out["restarted"], false);
+    let i = out["values"]["i(u1.d2)"].as_f64().unwrap();
+    assert!((i - 5.0 / 35e3).abs() < 1e-6, "{i}");
+    reg.call(&mut s, "schematic.toggle", &json!({ "ref": "S1" }))
+        .unwrap();
+    assert!(advance(&mut s).1.0 < 0.01);
+    // A new program starts the run again.
+    reg.call(
+        &mut s,
+        "mcu.flash",
+        &json!({ "ref": "U1", "source": "loop: rjmp loop" }),
+    )
+    .unwrap();
+    let out = reg
+        .call(&mut s, "sim.live_advance", &json!({ "dt": 0.01 }))
+        .unwrap();
+    assert_eq!(out["restarted"], true);
+    assert!((out["time"].as_f64().unwrap() - 0.01).abs() < 1e-12);
+}
+
+#[test]
+fn a_live_uno_answers_serial_text() {
+    // Echoes every byte plus one.
+    let source = "
+        ldi r16, 103
+        sts UBRR0L, r16
+        ldi r16, (1<<RXEN0)|(1<<TXEN0)
+        sts UCSR0B, r16
+loop:   lds r16, UCSR0A
+        sbrs r16, RXC0
+        rjmp loop
+        lds r17, UDR0
+        inc r17
+        sts UDR0, r17
+        rjmp loop";
+    let reg = Registry::builtin();
+    let mut s = uno_circuit(&reg, source, &[], &[]);
+    let send = json!({ "ref": "U1", "text": "HAL" });
+    assert!(reg.call(&mut s, "mcu.serial_send", &send).is_err());
+    reg.call(&mut s, "sim.live_start", &Value::Null).unwrap();
+    reg.call(&mut s, "sim.live_advance", &json!({ "dt": 1e-3 }))
+        .unwrap();
+    reg.call(&mut s, "mcu.serial_send", &send).unwrap();
+    assert!(
+        reg.call(
+            &mut s,
+            "mcu.serial_send",
+            &json!({ "ref": "U9", "text": "x" })
+        )
+        .is_err()
+    );
+    let mut text = String::new();
+    for _ in 0..5 {
+        let out = reg
+            .call(&mut s, "sim.live_advance", &json!({ "dt": 1e-3 }))
+            .unwrap();
+        text.push_str(out["indicators"][0]["serial"].as_str().unwrap());
+    }
+    assert_eq!(text, "IBM");
+}
+
+#[test]
+fn two_unos_wake_each_other() {
+    // U1 pulses D7 for 10 µs every 100 µs; U2 sleeps and counts the
+    // rising edges on INT0 (D2) in r20, showing bit 0 on D13.
+    let pulses = "
+        sbi DDRD, DDD7
+loop:   sbi PORTD, PORTD7
+        ldi r16, 52
+a:      dec r16
+        brne a
+        cbi PORTD, PORTD7
+        ldi r17, 2
+b:      ldi r16, 239
+c:      dec r16
+        brne c
+        dec r17
+        brne b
+        rjmp loop";
+    let counter = "
+        .org 0
+        rjmp main
+        .org INT0addr
+        sbi PINB, PINB5
+        reti
+        .org 0x34
+main:   sbi DDRB, DDB5
+        ldi r16, (1<<ISC01)|(1<<ISC00)
+        sts EICRA, r16
+        sbi EIMSK, INT0
+        ldi r16, 1<<SE
+        out SMCR, r16
+        sei
+loop:   sleep
+        rjmp loop";
+    let reg = Registry::builtin();
+    let mut s = uno_circuit(
+        &reg,
+        pulses,
+        &[
+            ("arduino_uno", "U2", None),
+            ("resistor", "R1", Some("1k")),
+            ("resistor", "R2", Some("10k")),
+        ],
+        &[
+            ("U2.GND", "GND1.1", None),
+            ("U1.D7", "R1.1", Some("tx")),
+            ("R1.2", "U2.D2", Some("rx")),
+            ("U2.D13", "R2.1", Some("out")),
+            ("R2.2", "GND1.1", None),
+        ],
+    );
+    reg.call(
+        &mut s,
+        "mcu.flash",
+        &json!({ "ref": "U2", "source": counter }),
+    )
+    .unwrap();
+    reg.call(&mut s, "sim.run_tran", &json!({ "tstop": 2e-3 }))
+        .unwrap();
+    let tran = s.last_tran.as_ref().unwrap();
+    let edges = |name: &str| -> Vec<f64> {
+        let v = &tran.signals[name];
+        tran.time
+            .windows(2)
+            .zip(v.windows(2))
+            .filter(|(_, v)| (v[0] > 2.5) != (v[1] > 2.5))
+            .map(|(t, _)| t[1])
+            .collect()
+    };
+    let rises: Vec<f64> = edges("v(tx)").into_iter().step_by(2).collect();
+    let toggles = edges("v(out)");
+    assert!(rises.len() >= 18, "{}", rises.len());
+    assert!(toggles.len() + 1 >= rises.len(), "{}", toggles.len());
+    for t in &toggles {
+        let r = rises.iter().rfind(|r| *r < t).unwrap();
+        // Interrupt response from idle sleep: about ten cycles.
+        assert!((0.3e-6..1.2e-6).contains(&(t - r)), "{r:e} {t:e}");
+    }
+}
+
+#[test]
+fn uno_programs_are_checked_stored_and_undone() {
+    let reg = Registry::builtin();
+    let mut s = uno_circuit(&reg, "", &[("resistor", "R1", Some("1k"))], &[]);
+    let read = |s: &mut Session| {
+        reg.call(s, "mcu.read_program", &json!({ "ref": "U1" }))
+            .unwrap()
+    };
+    assert_eq!(read(&mut s)["format"], "none");
+    // Errors name the line and store nothing.
+    let e = reg
+        .call(
+            &mut s,
+            "mcu.flash",
+            &json!({ "ref": "U1", "source": "nop\nfoo r1" }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains('2'), "{e}");
+    assert_eq!(read(&mut s)["format"], "none");
+    for bad in [
+        json!({ "ref": "R1", "source": "nop" }),
+        json!({ "ref": "U7", "source": "nop" }),
+        json!({ "ref": "U1" }),
+        json!({ "ref": "U1", "source": "nop", "hex": ":00000001FF" }),
+        json!({ "ref": "U1", "source": "nop", "erase": true }),
+        json!({ "ref": "U1", "hex": ":zz" }),
+    ] {
+        assert!(reg.call(&mut s, "mcu.flash", &bad).is_err(), "{bad}");
+    }
+    let hex = reg
+        .call(&mut s, "mcu.assemble", &json!({ "source": "l: rjmp l" }))
+        .unwrap()["hex"]
+        .clone();
+    reg.call(&mut s, "mcu.flash", &json!({ "ref": "U1", "hex": hex }))
+        .unwrap();
+    assert_eq!(read(&mut s)["text"], hex);
+    // The program is part of the document.
+    let text = s.doc.to_json().unwrap();
+    assert_eq!(cc_doc::Document::from_json(&text).unwrap(), s.doc);
+    let moved = text.replace("\"arduino_uno\"", "\"opamp\"");
+    assert!(cc_doc::Document::from_json(&moved).is_err());
+    reg.call(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(read(&mut s)["format"], "none");
+    reg.call(&mut s, "edit.redo", &Value::Null).unwrap();
+    reg.call(&mut s, "mcu.flash", &json!({ "ref": "U1", "erase": true }))
+        .unwrap();
+    assert_eq!(read(&mut s)["format"], "none");
+}
+
+#[test]
+fn uno_faults_and_limits_are_reported() {
+    let reg = Registry::builtin();
+    // Runs off the end of the program after 62.5 ns.
+    let mut s = uno_circuit(&reg, "nop", &[], &[]);
+    let e = reg
+        .call(&mut s, "sim.run_tran", &json!({ "tstop": 1e-3 }))
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("U1: ") && e.contains("empty flash"), "{e}");
+    reg.call(&mut s, "sim.live_start", &Value::Null).unwrap();
+    for _ in 0..2 {
+        assert!(
+            reg.call(&mut s, "sim.live_advance", &json!({ "dt": 1e-3 }))
+                .is_err()
+        );
+    }
+    let e = reg
+        .call(
+            &mut s,
+            "sim.run_tran",
+            &json!({ "tstop": 1e6, "tstep": 1e3 }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("not yet supported"), "{e}");
+    let path = json!({});
+    let e = reg
+        .call(&mut s, "document.export_spice", &path)
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("not yet supported"), "{e}");
+    // Without a ground wire the board cannot be simulated.
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "schematic.add_component",
+        &json!({ "kind": "arduino_uno", "ref": "U1" }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.add_component",
+        &json!({ "kind": "ground" }),
+    )
+    .unwrap();
+    let e = reg
+        .call(&mut s, "sim.run_op", &Value::Null)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("U1.GND"), "{e}");
+}

@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 22] = [
+pub const NAMES: [&str; 23] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -34,10 +34,18 @@ pub const NAMES: [&str; 22] = [
     "split_supply",
     "relay_lamp",
     "live_panel",
+    "uno_panel",
 ];
 
 /// Topics the examples are grouped by in menus, in order.
-pub const TOPICS: [&str; 5] = ["basics", "diodes", "transistors", "analog", "electromech"];
+pub const TOPICS: [&str; 6] = [
+    "basics",
+    "diodes",
+    "transistors",
+    "analog",
+    "electromech",
+    "mcu",
+];
 
 /// The topic of example `name` (one of [`TOPICS`]).
 pub fn topic(name: &str) -> &'static str {
@@ -51,6 +59,7 @@ pub fn topic(name: &str) -> &'static str {
         "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel" => "transistors",
         "opamp_inverting" | "opamp_bandwidth" | "am_modulator" | "soft_limiter" => "analog",
         "relay_lamp" | "live_panel" => "electromech",
+        "uno_panel" => "mcu",
         _ => "basics",
     }
 }
@@ -208,6 +217,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Live panel: a switch for an LED, a switch for a motor, a push button for a relay and its lamp (start the live simulation and click them)",
             "sim.run_op",
             json!({}),
+        ),
+        "uno_panel" => (
+            "Arduino Uno: blinking LED, button, and an LED dimmed by the voltage on A0 (start the live simulation)",
+            "sim.run_tran",
+            json!({ "tstop": 0.01, "tstep": 1e-5 }),
         ),
         "relay_lamp" => (
             "Relay: a 5 V pulse on the coil moves the changeover contact from lamp LA2 to lamp LA1 (inrush, fuse)",
@@ -819,6 +833,54 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("K1.A1", "GND5.1", None)?
                 .wire("D1.2", "K1.A2", None)?
                 .wire("D1.1", "K1.A1", None)?;
+        }
+        "uno_panel" => {
+            // Made for the live simulation. The program blinks LED1 (D13)
+            // at 1 Hz, lights LED2 (D8) while S1 pulls D2 to ground, and
+            // dims LED3 (D6, PWM) with the voltage on A0, which V1 sweeps
+            // over 0.1 .. 4.9 V every 4 s like a slow sensor.
+            let sensor = SourceWave::Sine {
+                offset: 2.5,
+                amplitude: 2.4,
+                freq: 0.25,
+                delay: 0.0,
+                damping: 0.0,
+            };
+            b.part(K::ArduinoUno, "U1", None, None, (0.0, 0.0), 0)?
+                .part(K::PowerPort, "PWR1", Some("+5V"), None, (-12.0, -14.0), 0)?
+                .part(K::Ground, "GND1", None, None, (-12.0, -8.0), 0)?
+                .part(K::VoltageSource, "V1", None, Some(sensor), (-14.0, 6.0), 0)?
+                .part(K::Ground, "GND2", None, None, (-14.0, 10.0), 0)?
+                .part(K::Resistor, "R1", Some("330"), None, (13.0, -13.0), 270)?
+                .part(K::Led, "LED1", None, None, (20.0, -10.0), 0)?
+                .part(K::Ground, "GND3", None, None, (20.0, -6.0), 0)?
+                .part(K::Resistor, "R2", Some("330"), None, (13.0, -3.0), 270)?
+                .part(K::Led, "LED2", None, None, (28.0, 0.0), 0)?
+                .part(K::Ground, "GND4", None, None, (28.0, 4.0), 0)?
+                .part(K::Resistor, "R3", Some("330"), None, (13.0, 1.0), 270)?
+                .part(K::Led, "LED3", None, None, (20.0, 4.0), 0)?
+                .part(K::Ground, "GND5", None, None, (20.0, 8.0), 0)?
+                .part(K::PushButton, "S1", None, None, (13.0, 12.0), 0)?
+                .part(K::Ground, "GND6", None, None, (13.0, 16.0), 0)?
+                .wire("U1.5V", "PWR1.1", None)?
+                .wire("U1.GND", "GND1.1", None)?
+                .wire("U1.A0", "V1.1", Some("sensor"))?
+                .wire("V1.2", "GND2.1", None)?
+                .wire("U1.D13", "R1.1", Some("blink"))?
+                .wire("R1.2", "LED1.1", None)?
+                .wire("LED1.2", "GND3.1", None)?
+                .wire("U1.D8", "R2.1", Some("lit"))?
+                .wire("R2.2", "LED2.1", None)?
+                .wire("LED2.2", "GND4.1", None)?
+                .wire("U1.D6", "R3.1", Some("pwm"))?
+                .wire("R3.2", "LED3.1", None)?
+                .wire("LED3.2", "GND5.1", None)?
+                .wire("U1.D2", "S1.1", Some("button"))?
+                .wire("S1.2", "GND6.1", None)?;
+            let program = cc_doc::Program::Asm {
+                text: crate::UNO_PANEL_ASM.to_owned(),
+            };
+            b.doc.schematic.set_program("U1", Some(program))?;
         }
         "relay_lamp" => {
             // V1 drives K1's 5 V coil for 100 ms from t = 10 ms. The coil

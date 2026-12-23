@@ -73,6 +73,69 @@ fn arrowhead(tail: SymPoint, tip: SymPoint) -> SymShape {
     ])
 }
 
+/// Where the Arduino Uno symbol shows the LED wired to D13.
+pub const UNO_LED: SymPoint = p(2.0, -13.0);
+pub const UNO_LED_RADIUS: f32 = 0.45;
+
+/// Arduino Uno: a box with the supply and analog pins on the left and
+/// the digital pins D13 … D0 on the right, in the board's order. The
+/// circle beside D13 ([`UNO_LED`]) is the board's own LED.
+fn arduino_uno() -> Symbol {
+    use SymShape::*;
+    const PIN_X: f32 = 8.0;
+    const BOX_X: f32 = 6.0;
+    const TOP: f32 = -14.0;
+    let mut shapes = vec![Polyline(vec![
+        p(-BOX_X, TOP),
+        p(BOX_X, TOP),
+        p(BOX_X, -TOP),
+        p(-BOX_X, -TOP),
+        p(-BOX_X, TOP),
+    ])];
+    let mut pins = Vec::new();
+    let left = [
+        ("5V", -13.0),
+        ("3V3", -11.0),
+        ("GND", -9.0),
+        ("A0", 3.0),
+        ("A1", 5.0),
+        ("A2", 7.0),
+        ("A3", 9.0),
+        ("A4", 11.0),
+        ("A5", 13.0),
+    ]
+    .map(|(name, y)| (name.to_owned(), -1.0, y));
+    let right = (0..14i8).map(|k| (format!("D{}", 13 - k), 1.0, f32::from(2 * k - 13)));
+    for (name, side, y) in left.into_iter().chain(right) {
+        shapes.push(Polyline(vec![p(side * BOX_X, y), p(side * PIN_X, y)]));
+        shapes.push(Text {
+            at: p(side * (BOX_X - 0.4), y),
+            text: name.clone(),
+            align: if side < 0.0 { -1 } else { 1 },
+        });
+        pins.push(SymbolPin {
+            name,
+            at: p(side * PIN_X, y),
+        });
+    }
+    for (text, y) in [("Arduino", -4.0), ("Uno", -2.4)] {
+        shapes.push(Text {
+            at: p(0.0, y),
+            text: text.into(),
+            align: 0,
+        });
+    }
+    shapes.push(Circle {
+        center: UNO_LED,
+        radius: UNO_LED_RADIUS,
+    });
+    Symbol {
+        name: "arduino_uno".into(),
+        shapes,
+        pins,
+    }
+}
+
 /// Bipolar transistor: base bar facing left, the emitter lead carries the
 /// arrow (out of the bar for NPN, into it for PNP). The NPN emitter is at
 /// the bottom; the PNP is drawn the usual way up, emitter at the top.
@@ -712,6 +775,7 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
             ],
             pins2(),
         ),
+        "arduino_uno" => return Some(arduino_uno()),
         "npn" => bjt(true),
         "pnp" => bjt(false),
         "nmos" => mosfet(true, false),
@@ -799,6 +863,7 @@ mod tests {
             "fuse",
             "lamp",
             "dc_motor",
+            "arduino_uno",
         ] {
             let s = builtin(kind).unwrap();
             for pin in &s.pins {

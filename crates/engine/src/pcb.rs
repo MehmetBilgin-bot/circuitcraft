@@ -70,6 +70,7 @@ pub fn default_footprint(c: &Component) -> Option<&'static str> {
         K::PushButton => "TACT-6X6",
         K::Relay => "RELAY-SPDT",
         K::Fuse => "AXIAL-15.24",
+        K::ArduinoUno => "ARDUINO-UNO",
         K::Ground
         | K::PowerPort
         | K::NetLabel

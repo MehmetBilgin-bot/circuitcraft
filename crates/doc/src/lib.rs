@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 pub use schematic::{
-    CLIP_FORMAT, Component, ComponentKind, Connection, Fragment, Net, PinRef, ROTATIONS, Schematic,
-    SourceWave, SubcircuitDef, SubcircuitParam, rotate_local,
+    CLIP_FORMAT, Component, ComponentKind, Connection, Fragment, Net, PinRef, Program, ROTATIONS,
+    Schematic, SourceWave, SubcircuitDef, SubcircuitParam, rotate_local,
 };
 
 /// Current on-disk format version.

@@ -168,6 +168,129 @@ pa1:    sbis TIFR0, TOV0
         ret
 ";
 
+/// The `uno_panel` example's program (exercise 27): Timer1 blinks the LED
+/// on D13 at 1 Hz, the button on D2 (INT0, internal pull-up) lights the
+/// LED on D8 while it is held, and the voltage on A0 sets the PWM duty of
+/// D6 and is printed five times a second.
+pub const UNO_PANEL_ASM: &str =
+    "; Arduino Uno: blink, button, analog input, PWM and serial port together
+        .org 0
+        rjmp main
+        .org INT0addr       ; the button on D2 changed
+        rjmp button
+        .org OC1Aaddr       ; Timer1 compare A interrupt, every 0.5 s
+        rjmp tick
+        .org 0x34
+main:
+        sbi DDRB, DDB5      ; D13 is an output (blinking LED)
+        sbi DDRB, DDB0      ; D8 is an output (button LED)
+        sbi DDRD, DDD6      ; D6 is an output (PWM)
+        sbi PORTD, PORTD2   ; pull-up on D2: high until the button is pressed
+        ldi r16, 1<<ISC00
+        sts EICRA, r16      ; INT0 on any change
+        sbi EIMSK, INT0
+        ldi r16, high(31249)
+        sts OCR1AH, r16
+        ldi r16, low(31249)
+        sts OCR1AL, r16     ; 31250 counts of 16 us = 0.5 s
+        ldi r16, (1<<WGM12)|(1<<CS12)
+        sts TCCR1B, r16     ; CTC mode, clock / 256
+        ldi r16, 1<<OCIE1A
+        sts TIMSK1, r16
+        ldi r16, (1<<COM0A1)|(1<<WGM01)|(1<<WGM00)
+        out TCCR0A, r16     ; fast PWM on D6 (OC0A)
+        ldi r16, (1<<CS01)|(1<<CS00)
+        out TCCR0B, r16     ; clock / 64: 976.6 Hz
+        ldi r16, 103
+        sts UBRR0L, r16     ; 9600 baud
+        ldi r16, 1<<TXEN0
+        sts UCSR0B, r16
+        ldi r16, 1<<REFS0
+        sts ADMUX, r16      ; A0 against 5 V
+        ldi r16, (1<<ADEN)|(1<<ADPS2)|(1<<ADPS1)|(1<<ADPS0)
+        sts ADCSRA, r16
+        sei
+loop:
+        lds r16, ADCSRA
+        ori r16, 1<<ADSC
+        sts ADCSRA, r16     ; measure A0
+wait:
+        lds r16, ADCSRA
+        sbrc r16, ADSC
+        rjmp wait
+        lds r24, ADCL       ; read ADCL first, then ADCH
+        lds r25, ADCH       ; r25:r24 = 0..1023
+        movw r22, r24
+        lsr r23
+        ror r22
+        lsr r23
+        ror r22
+        out OCR0A, r22      ; duty = value / 4
+        rcall print
+        rcall pause
+        rjmp loop
+
+tick:                       ; SBI changes no flag, so nothing to save
+        sbi PINB, PINB5     ; toggle D13
+        reti
+
+button:
+        sbis PIND, PIND2    ; low: pressed
+        sbi PORTB, PORTB0
+        sbic PIND, PIND2    ; high: released
+        cbi PORTB, PORTB0
+        reti
+
+print:                      ; r25:r24 in decimal, then CR LF
+        ldi r20, 0
+p1:     rcall div10
+        subi r18, -'0'
+        push r18
+        inc r20
+        mov r16, r24
+        or r16, r25
+        brne p1
+p2:     pop r17
+        rcall send
+        dec r20
+        brne p2
+        ldi r17, 13
+        rcall send
+        ldi r17, 10
+        rcall send
+        ret
+
+div10:                      ; r25:r24 / 10 -> r25:r24, remainder r18
+        clr r18
+        ldi r19, 16
+d1:     lsl r24
+        rol r25
+        rol r18
+        cpi r18, 10
+        brlo d2
+        subi r18, 10
+        inc r24
+d2:     dec r19
+        brne d1
+        ret
+
+send:                       ; send r17 when the transmitter is free
+        lds r16, UCSR0A
+        sbrs r16, UDRE0
+        rjmp send
+        sts UDR0, r17
+        ret
+
+pause:                      ; 195 Timer0 overflows of 1.024 ms = 0.2 s
+        ldi r19, 195
+pa1:    sbis TIFR0, TOV0
+        rjmp pa1
+        sbi TIFR0, TOV0
+        dec r19
+        brne pa1
+        ret
+";
+
 /// A microcontroller kept in the session.
 #[derive(Debug, Clone)]
 pub struct McuRun {
@@ -351,15 +474,49 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.serial_send",
             category: "mcu",
-            summary: "Send text to the session microcontroller's serial receiver (USART0, RXD = PD0), as a serial terminal would: the bytes arrive one frame after another at the baud rate the program set, once its receiver is enabled. What the program sends comes back in the `serial` field of mcu.step and mcu.state.",
+            summary: "Send text to the session microcontroller's serial receiver (USART0, RXD = PD0), as a serial terminal would: the bytes arrive one frame after another at the baud rate the program set, once its receiver is enabled. What the program sends comes back in the `serial` field of mcu.step and mcu.state. With `ref` the text goes to that Arduino Uno of the running live simulation instead; its output comes back in the indicators of sim.live_advance.",
             mutates: false,
             input_schema: json!({
                 "type": "object", "required": ["text"],
-                "properties": { "text": { "type": "string", "maxLength": MAX_SERIAL_TEXT } },
+                "properties": {
+                    "text": { "type": "string", "maxLength": MAX_SERIAL_TEXT },
+                    "ref": { "type": "string", "maxLength": 32 }
+                },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object", "properties": { "waiting": { "type": "integer" } } }),
             handler: serial_send,
+        },
+        CommandSpec {
+            id: "mcu.flash",
+            category: "mcu",
+            summary: "Store a program (assembly `source`, or Intel `hex` such as the Arduino IDE exports) in an Arduino Uno on the schematic (kind arduino_uno); `erase` removes it. sim.run_tran and sim.live_start then run it with the circuit around the board. A program with errors is refused with every error and its line.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["ref"],
+                "properties": {
+                    "ref": { "type": "string", "maxLength": 32 },
+                    "source": source_schema(),
+                    "hex": hex_schema(),
+                    "erase": { "type": "boolean" }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "ref": { "type": "string" }, "words": { "type": "integer" } } }),
+            handler: flash,
+        },
+        CommandSpec {
+            id: "mcu.read_program",
+            category: "mcu",
+            summary: "The program stored in an Arduino Uno on the schematic, as given to mcu.flash: `format` asm, hex or none, and `text`.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object", "required": ["ref"],
+                "properties": { "ref": { "type": "string", "maxLength": 32 } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "format": { "type": "string" }, "text": { "type": "string" } } }),
+            handler: read_program,
         },
     ]
 }
@@ -395,7 +552,7 @@ fn errors_json(errors: &[AsmError]) -> Value {
     )
 }
 
-fn errors_text(errors: &[AsmError]) -> String {
+pub(crate) fn errors_text(errors: &[AsmError]) -> String {
     errors
         .iter()
         .map(ToString::to_string)
@@ -408,25 +565,40 @@ fn words_to_bytes(words: &[u16]) -> Vec<u8> {
 }
 
 /// The program of `source` or `hex`: words and, for assembly, its line map.
-enum Loaded {
+pub(crate) enum Loaded {
     Program(Vec<u16>, Vec<(u16, usize)>),
     Errors(Vec<AsmError>),
 }
 
 fn program(p: &Value) -> Result<Loaded> {
-    let source = p.get("source").and_then(Value::as_str);
-    let hex = p.get("hex").and_then(Value::as_str);
-    match (source, hex) {
-        (Some(s), None) => Ok(match asm::assemble(s) {
+    load_program(&given_program(p)?)
+}
+
+/// The program given as `source` or `hex`.
+fn given_program(p: &Value) -> Result<cc_doc::Program> {
+    let text = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_owned);
+    match (text("source"), text("hex")) {
+        (Some(text), None) => Ok(cc_doc::Program::Asm { text }),
+        (None, Some(text)) => Ok(cc_doc::Program::Hex { text }),
+        _ => Err(EngineError::InvalidParams(
+            "give the program as `source` (assembly) or `hex` (Intel HEX), one of them".into(),
+        )),
+    }
+}
+
+/// Assembles or decodes a program.
+pub(crate) fn load_program(p: &cc_doc::Program) -> Result<Loaded> {
+    match p {
+        cc_doc::Program::Asm { text } => Ok(match asm::assemble(text) {
             Ok(Program { words, listing, .. }) => {
                 let lines = listing.iter().map(|l| (l.address, l.line)).collect();
                 Loaded::Program(words, lines)
             }
             Err(e) => Loaded::Errors(e),
         }),
-        (None, Some(h)) => {
+        cc_doc::Program::Hex { text } => {
             let image =
-                parse_intel_hex(h).map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+                parse_intel_hex(text).map_err(|e| EngineError::InvalidParams(e.to_string()))?;
             if image.len() > FLASH_WORDS * 2 {
                 return Err(EngineError::InvalidParams(format!(
                     "the image of {} bytes does not fit in the 32 KiB flash",
@@ -444,9 +616,6 @@ fn program(p: &Value) -> Result<Loaded> {
                 .collect();
             Ok(Loaded::Program(words, Vec::new()))
         }
-        _ => Err(EngineError::InvalidParams(
-            "give the program as `source` (assembly) or `hex` (Intel HEX), one of them".into(),
-        )),
     }
 }
 
@@ -947,11 +1116,53 @@ fn set_input(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn serial_send(s: &mut Session, p: &Value) -> Result<Value> {
     let text = super::str_param(p, "text")?;
+    if let Some(r) = p.get("ref").and_then(Value::as_str) {
+        let live = s.live.as_mut().ok_or_else(|| {
+            EngineError::InvalidParams(
+                "no live simulation is running: call sim.live_start first".into(),
+            )
+        })?;
+        return Ok(json!({ "waiting": live.boards.serial_send(r, text)? }));
+    }
     let run = session_mcu(s)?;
     run.cpu
         .serial_receive(text.as_bytes())
         .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
     Ok(json!({ "waiting": run.cpu.serial_waiting() }))
+}
+
+fn flash(s: &mut Session, p: &Value) -> Result<Value> {
+    let r = super::str_param(p, "ref")?;
+    let given = p.get("source").is_some() || p.get("hex").is_some();
+    if p.get("erase").and_then(Value::as_bool) == Some(true) {
+        if given {
+            return Err(EngineError::InvalidParams("erase takes no program".into()));
+        }
+        s.doc.schematic.set_program(r, None)?;
+        return Ok(json!({ "ref": r, "words": 0 }));
+    }
+    let program = given_program(p)?;
+    let words = match load_program(&program)? {
+        Loaded::Program(w, _) => w.len(),
+        Loaded::Errors(e) => return Err(EngineError::InvalidParams(errors_text(&e))),
+    };
+    s.doc.schematic.set_program(r, Some(program))?;
+    Ok(json!({ "ref": r, "words": words }))
+}
+
+fn read_program(s: &mut Session, p: &Value) -> Result<Value> {
+    let r = super::str_param(p, "ref")?;
+    let c = crate::uno::parts(&s.doc.schematic)
+        .find(|c| c.reference == r)
+        .ok_or_else(|| {
+            EngineError::InvalidParams(format!("no Arduino Uno {r:?} on the schematic"))
+        })?;
+    let (format, text) = match &c.program {
+        Some(cc_doc::Program::Asm { text }) => ("asm", text.as_str()),
+        Some(cc_doc::Program::Hex { text }) => ("hex", text.as_str()),
+        None => ("none", ""),
+    };
+    Ok(json!({ "ref": r, "format": format, "text": text }))
 }
 
 fn state(s: &mut Session, p: &Value) -> Result<Value> {
