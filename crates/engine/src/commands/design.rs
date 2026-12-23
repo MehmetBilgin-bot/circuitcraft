@@ -166,9 +166,15 @@ fn erc(s: &mut Session, _p: &Value) -> Result<Value> {
                 .collect(),
         })
         .collect();
+    // An unused throw of a changeover switch or relay is not a mistake.
     let unconnected: Vec<String> = sch
         .unconnected_pins()
         .iter()
+        .filter(|p| {
+            !sch.components
+                .get(&p.component)
+                .is_some_and(|c| c.kind.optional_pins().contains(&p.pin.as_str()))
+        })
         .map(ToString::to_string)
         .collect();
     let findings = run_erc(&nets, &unconnected);

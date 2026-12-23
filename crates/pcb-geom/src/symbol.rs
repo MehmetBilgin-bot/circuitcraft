@@ -280,6 +280,98 @@ pub fn net_label(name: &str) -> Symbol {
     }
 }
 
+fn pin(name: &str, x: f32, y: f32) -> SymbolPin {
+    SymbolPin {
+        name: name.into(),
+        at: p(x, y),
+    }
+}
+
+/// A small open circle marking a contact point.
+fn contact(at: SymPoint) -> SymShape {
+    SymShape::Circle {
+        center: at,
+        radius: 0.18,
+    }
+}
+
+/// A dashed line (mechanical link between an actuator and a contact).
+fn dashed(a: SymPoint, b: SymPoint) -> Vec<SymShape> {
+    let n = 5;
+    (0..n)
+        .map(|k| {
+            let t0 = k as f32 / n as f32;
+            let t1 = t0 + 0.55 / n as f32;
+            let at = |t: f32| p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            SymShape::Polyline(vec![at(t0), at(t1)])
+        })
+        .collect()
+}
+
+/// Hand-operated single-throw switch, pin 1 at the top: its blade rests
+/// on the upper contact when `closed`, swung out to the left when open.
+pub fn switch(closed: bool) -> Symbol {
+    use SymShape::*;
+    let (top, pivot) = (p(0.0, -1.2), p(0.0, 1.2));
+    let tip = if closed { p(0.0, -1.2) } else { p(-1.3, -1.0) };
+    Symbol {
+        name: "switch".into(),
+        shapes: vec![
+            Polyline(vec![p(0.0, -3.0), top]),
+            Polyline(vec![pivot, p(0.0, 3.0)]),
+            Polyline(vec![pivot, tip]),
+            contact(top),
+            contact(pivot),
+        ],
+        pins: pins2(),
+    }
+}
+
+/// Momentary push button, normally open: a bridge that closes the gap
+/// between the two contacts while `pressed`, pushed by a plunger.
+pub fn push_button(pressed: bool) -> Symbol {
+    use SymShape::*;
+    let x = if pressed { 0.0 } else { -0.7 };
+    Symbol {
+        name: "push_button".into(),
+        shapes: vec![
+            Polyline(vec![p(0.0, -3.0), p(0.0, -1.0)]),
+            Polyline(vec![p(0.0, 1.0), p(0.0, 3.0)]),
+            contact(p(0.0, -1.0)),
+            contact(p(0.0, 1.0)),
+            Polyline(vec![p(x, -1.3), p(x, 1.3)]),
+            Polyline(vec![p(x, 0.0), p(-2.2, 0.0)]),
+            Polyline(vec![p(-2.2, -0.7), p(-2.2, 0.7)]),
+        ],
+        pins: pins2(),
+    }
+}
+
+/// Changeover switch: `COM` at the bottom, throws `1` (left) and `2`
+/// (right) at the top; the blade shows `position` (1 or 2).
+pub fn switch_spdt(position: u8) -> Symbol {
+    use SymShape::*;
+    let (c1, c2, pivot) = (p(-1.0, -1.4), p(1.0, -1.4), p(0.0, 1.2));
+    let tip = if position == 2 { c2 } else { c1 };
+    Symbol {
+        name: "switch_spdt".into(),
+        shapes: vec![
+            Polyline(vec![p(0.0, 3.0), pivot]),
+            Polyline(vec![p(-2.0, -3.0), p(-2.0, -1.4), c1]),
+            Polyline(vec![p(2.0, -3.0), p(2.0, -1.4), c2]),
+            Polyline(vec![pivot, tip]),
+            contact(c1),
+            contact(c2),
+            contact(pivot),
+        ],
+        pins: vec![
+            pin("COM", 0.0, 3.0),
+            pin("1", -2.0, -3.0),
+            pin("2", 2.0, -3.0),
+        ],
+    }
+}
+
 /// Built-in symbol by component kind name; `None` for unknown kinds.
 pub fn builtin(kind: &str) -> Option<Symbol> {
     use SymShape::*;
@@ -500,6 +592,113 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
                 at: p(0.0, -1.0),
             }],
         ),
+        "switch" => return Some(switch(false)),
+        "push_button" => return Some(push_button(false)),
+        "switch_spdt" => return Some(switch_spdt(1)),
+        // An open switch with a control box at the left (pins 3 / 4,
+        // marked + / -) linked to its blade.
+        "vswitch" => {
+            let mut s = switch(false).shapes;
+            s.extend([
+                Polyline(vec![
+                    p(-3.6, -1.0),
+                    p(-2.4, -1.0),
+                    p(-2.4, 1.0),
+                    p(-3.6, 1.0),
+                    p(-3.6, -1.0),
+                ]),
+                Polyline(vec![p(-4.0, -2.0), p(-3.0, -2.0), p(-3.0, -1.0)]),
+                Polyline(vec![p(-4.0, 2.0), p(-3.0, 2.0), p(-3.0, 1.0)]),
+                Polyline(vec![p(-3.75, -2.5), p(-3.25, -2.5)]),
+                Polyline(vec![p(-3.5, -2.75), p(-3.5, -2.25)]),
+                Polyline(vec![p(-3.75, 2.5), p(-3.25, 2.5)]),
+            ]);
+            s.extend(dashed(p(-2.4, 0.0), p(-0.65, -0.1)));
+            let mut pins = pins2();
+            pins.extend([pin("3", -4.0, -2.0), pin("4", -4.0, 2.0)]);
+            (s, pins)
+        }
+        // Coil (a box between A1 and A2) linked to a changeover contact
+        // drawn at rest: COM on NC.
+        "relay" => {
+            let (nc, no, pivot) = (p(1.0, -1.4), p(3.0, -1.4), p(2.0, 1.2));
+            let mut s = vec![
+                Polyline(vec![
+                    p(-3.8, -1.2),
+                    p(-2.2, -1.2),
+                    p(-2.2, 1.2),
+                    p(-3.8, 1.2),
+                    p(-3.8, -1.2),
+                ]),
+                Polyline(vec![p(-3.0, -3.0), p(-3.0, -1.2)]),
+                Polyline(vec![p(-3.0, 1.2), p(-3.0, 3.0)]),
+                Polyline(vec![p(2.0, 3.0), pivot]),
+                Polyline(vec![p(1.0, -3.0), nc]),
+                Polyline(vec![p(3.0, -3.0), no]),
+                Polyline(vec![pivot, nc]),
+                contact(nc),
+                contact(no),
+                contact(pivot),
+            ];
+            s.extend(dashed(p(-2.2, 0.0), p(1.5, -0.1)));
+            (
+                s,
+                vec![
+                    pin("A1", -3.0, -3.0),
+                    pin("A2", -3.0, 3.0),
+                    pin("COM", 2.0, 3.0),
+                    pin("NO", 3.0, -3.0),
+                    pin("NC", 1.0, -3.0),
+                ],
+            )
+        }
+        // A box with the conductor running through it.
+        "fuse" => (
+            vec![
+                Polyline(vec![p(0.0, -3.0), p(0.0, 3.0)]),
+                Polyline(vec![
+                    p(-0.55, -1.5),
+                    p(0.55, -1.5),
+                    p(0.55, 1.5),
+                    p(-0.55, 1.5),
+                    p(-0.55, -1.5),
+                ]),
+            ],
+            pins2(),
+        ),
+        // A circle with a cross: a lamp.
+        "lamp" => (
+            vec![
+                Polyline(vec![p(0.0, -3.0), p(0.0, -1.3)]),
+                Polyline(vec![p(0.0, 1.3), p(0.0, 3.0)]),
+                Circle {
+                    center: p(0.0, 0.0),
+                    radius: 1.3,
+                },
+                Polyline(vec![p(-0.92, -0.92), p(0.92, 0.92)]),
+                Polyline(vec![p(-0.92, 0.92), p(0.92, -0.92)]),
+            ],
+            pins2(),
+        ),
+        // A circle marked M; pin 1 (top) is the + terminal.
+        "dc_motor" => (
+            vec![
+                Polyline(vec![p(0.0, -3.0), p(0.0, -1.5)]),
+                Polyline(vec![p(0.0, 1.5), p(0.0, 3.0)]),
+                Circle {
+                    center: p(0.0, 0.0),
+                    radius: 1.5,
+                },
+                Text {
+                    at: p(0.0, 0.0),
+                    text: "M".into(),
+                    align: 0,
+                },
+                Polyline(vec![p(0.5, -2.4), p(1.1, -2.4)]),
+                Polyline(vec![p(0.8, -2.7), p(0.8, -2.1)]),
+            ],
+            pins2(),
+        ),
         "npn" => bjt(true),
         "pnp" => bjt(false),
         "nmos" => mosfet(true, false),
@@ -572,6 +771,36 @@ mod block_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_symbols_show_their_state_and_keep_pins_on_the_grid() {
+        assert_ne!(switch(true), switch(false));
+        assert_ne!(push_button(true), push_button(false));
+        assert_ne!(switch_spdt(1), switch_spdt(2));
+        for kind in [
+            "switch",
+            "push_button",
+            "switch_spdt",
+            "vswitch",
+            "relay",
+            "fuse",
+            "lamp",
+            "dc_motor",
+        ] {
+            let s = builtin(kind).unwrap();
+            for pin in &s.pins {
+                assert_eq!(pin.at.x.fract(), 0.0, "{kind} {}", pin.name);
+                assert_eq!(pin.at.y.fract(), 0.0, "{kind} {}", pin.name);
+            }
+        }
+        let relay: Vec<String> = builtin("relay")
+            .unwrap()
+            .pins
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(relay, ["A1", "A2", "COM", "NO", "NC"]);
+    }
 
     #[test]
     fn current_source_arrow_points_at_pin_2() {

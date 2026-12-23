@@ -451,6 +451,23 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                 };
                 (kind, Some(text), None)
             }
+            // `S` cards become voltage-controlled switch parts.
+            ElementKind::Switch {
+                control: cc_spice_core::SwitchControl::Voltage(..),
+                ..
+            } => (ComponentKind::Vswitch, None, None),
+            ElementKind::Switch { .. } => {
+                return Err(EngineError::Unsupported(format!(
+                    "a current-controlled switch (W card {}) in the schematic",
+                    e.name
+                )));
+            }
+            ElementKind::Fuse { .. } => {
+                return Err(EngineError::Unsupported(format!(
+                    "a fuse element ({}) in a SPICE deck",
+                    e.name
+                )));
+            }
         };
         let r = unique_ref(&mut taken, &e.name);
         sch.add_component(kind, Some(&r), value, source)?;
@@ -517,6 +534,18 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                     sch.set_param(&r, "ac_mag", Some(ac.magnitude))?;
                     sch.set_param(&r, "ac_phase", Some(ac.phase_deg))?;
                 }
+            }
+            ElementKind::Switch { model, on, .. } => {
+                let d = cc_spice_core::SwitchModel::DEFAULT;
+                for (key, v, default) in [
+                    ("vt", model.vt, d.vt),
+                    ("vh", model.vh, d.vh),
+                    ("ron", model.ron, d.ron),
+                    ("roff", model.roff, d.roff),
+                ] {
+                    sch.set_param(&r, key, (v != default).then_some(v))?;
+                }
+                sch.set_param(&r, "on", on.then_some(1.0))?;
             }
             _ => {}
         }

@@ -813,6 +813,11 @@ fn golden(name: &str) -> (Vec<String>, Vec<Vec<f64>>) {
 }
 
 fn interp(xs: &[f64], ys: &[f64], x: f64) -> f64 {
+    if xs.len() > 1 && xs[0] > xs[xs.len() - 1] {
+        // A falling sweep: the same points, rising.
+        let (rx, ry): (Vec<f64>, Vec<f64>) = xs.iter().zip(ys).rev().unzip();
+        return interp(&rx, &ry, x);
+    }
     let i = xs.partition_point(|v| *v < x).clamp(1, xs.len() - 1);
     let (x0, x1, y0, y1) = (xs[i - 1], xs[i], ys[i - 1], ys[i]);
     if x1 == x0 {
@@ -2016,6 +2021,15 @@ fn spice_import_reproduces_every_golden_netlist() {
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&path).unwrap();
         let mut s = Session::new();
+        if text.contains("\nW") {
+            // A current-controlled switch has no part (yet).
+            let err = reg
+                .call(&mut s, "document.import_spice", &json!({ "netlist": text }))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("current-controlled switch"), "{stem}: {err}");
+            continue;
+        }
         let out = if text.contains("\n.include") || text.contains("\n.lib") {
             // Pasted text cannot reach files; opened from its folder it can.
             let err = reg
@@ -3028,4 +3042,195 @@ fn long_parts_lists_continue_on_more_pages() {
     // The parts spread over a larger sheet; 150 lines need several A4 pages.
     assert_ne!(pdf["sheet"], "A4");
     assert!(pdf["pages"].as_u64().unwrap() >= 4, "{pdf:?}");
+}
+
+/// Runs `steps` on a fresh session and returns it.
+fn session_with(steps: Value) -> (Registry, Session) {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.batch(&mut s, &steps).unwrap();
+    (reg, s)
+}
+
+#[test]
+fn hand_switches_set_their_contacts() {
+    let (reg, mut s) = session_with(json!([
+        { "command": "schematic.add_component", "params": { "kind": "voltage_source", "ref": "V1",
+            "source": { "type": "dc", "value": 10 } } },
+        { "command": "schematic.add_component", "params": { "kind": "ground" } },
+        { "command": "schematic.add_component", "params": { "kind": "switch", "ref": "S1",
+            "params": { "closed": 1 } } },
+        { "command": "schematic.add_component", "params": { "kind": "push_button", "ref": "S2" } },
+        { "command": "schematic.add_component", "params": { "kind": "switch_spdt", "ref": "S3",
+            "params": { "position": 2 } } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R1", "value": "1k" } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R2", "value": "1k" } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R3", "value": "1k" } },
+        { "command": "schematic.connect", "params": { "a": "V1.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "S1.1", "net": "supply" } },
+        { "command": "schematic.connect", "params": { "a": "S1.2", "b": "R1.1", "net": "a" } },
+        { "command": "schematic.connect", "params": { "a": "R1.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "S2.1" } },
+        { "command": "schematic.connect", "params": { "a": "S2.2", "b": "R2.1", "net": "b" } },
+        { "command": "schematic.connect", "params": { "a": "R2.2", "b": "GND1.1" } },
+        // S3's pin 1 stays unwired: an unused throw is allowed.
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "S3.COM" } },
+        { "command": "schematic.connect", "params": { "a": "S3.2", "b": "R3.1", "net": "c" } },
+        { "command": "schematic.connect", "params": { "a": "R3.2", "b": "GND1.1" } }
+    ]));
+    let erc = reg.call(&mut s, "verify.erc", &Value::Null).unwrap();
+    assert_eq!(erc["findings"].as_array().map(Vec::len), Some(0), "{erc}");
+    let op = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap();
+    let v = |n: &str| op["node_voltages"][n].as_f64().unwrap();
+    assert!((v("a") - 10.0 * 1000.0 / 1000.01).abs() < 1e-9, "{op}");
+    assert!(v("b") < 1e-4 && (v("c") - v("a")).abs() < 1e-9, "{op}");
+    // Pressing the button and moving the changeover switch.
+    for (r, key, value) in [("S2", "pressed", 1.0), ("S3", "position", 1.0)] {
+        reg.call(
+            &mut s,
+            "schematic.set_value",
+            &json!({ "ref": r, "params": { key: value } }),
+        )
+        .unwrap();
+    }
+    let op = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap();
+    let v = |n: &str| op["node_voltages"][n].as_f64().unwrap();
+    assert!(v("b") > 9.99 && v("c") < 1e-4, "{op}");
+    let bad = reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": "S3", "params": { "position": 1.5 } }),
+    );
+    if bad.is_ok() {
+        let err = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap_err();
+        assert!(err.to_string().contains("position must be 1 or 2"), "{err}");
+    }
+}
+
+#[test]
+fn a_relay_picks_up_after_its_coil_time_and_drives_both_contacts() {
+    let (reg, mut s) = session_with(json!([
+        { "command": "schematic.add_component", "params": { "kind": "voltage_source", "ref": "V1",
+            "source": { "type": "pulse", "v1": 0, "v2": 5, "delay": 2e-4, "rise": 1e-9, "fall": 1e-9,
+                        "width": 1, "period": 2 } } },
+        { "command": "schematic.add_component", "params": { "kind": "voltage_source", "ref": "V2",
+            "source": { "type": "dc", "value": 12 } } },
+        { "command": "schematic.add_component", "params": { "kind": "ground" } },
+        { "command": "schematic.add_component", "params": { "kind": "relay", "ref": "K1", "value": "5V" } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R1", "value": "1k" } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R2", "value": "1k" } },
+        { "command": "schematic.connect", "params": { "a": "V1.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V2.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "K1.A1", "net": "coil" } },
+        { "command": "schematic.connect", "params": { "a": "K1.A2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V2.1", "b": "K1.COM" } },
+        { "command": "schematic.connect", "params": { "a": "K1.NO", "b": "R1.1", "net": "no" } },
+        { "command": "schematic.connect", "params": { "a": "R1.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "K1.NC", "b": "R2.1", "net": "nc" } },
+        { "command": "schematic.connect", "params": { "a": "R2.2", "b": "GND1.1" } }
+    ]));
+    let tran = reg
+        .call(
+            &mut s,
+            "sim.run_tran",
+            &json!({ "tstop": 6e-3, "tstep": 1e-5, "max_points": 1_000_000 }),
+        )
+        .unwrap();
+    let t = floats(&tran["time"]);
+    let no = floats(&tran["signals"]["v(no)"]);
+    let nc = floats(&tran["signals"]["v(nc)"]);
+    // 69.4 Ω, 139 mH: the coil current reaches 75 % after τ·ln 4.
+    let expected = 2e-4 + 2e-3 * 4f64.ln();
+    let pick_up = t
+        .iter()
+        .zip(&no)
+        .find(|(_, v)| **v > 6.0)
+        .map(|(t, _)| *t)
+        .unwrap();
+    assert!((pick_up - expected).abs() < 1e-6, "{pick_up} vs {expected}");
+    let k = t.iter().position(|x| *x >= pick_up).unwrap();
+    assert!(
+        nc[k - 1] > 11.9 && nc[k] < 1e-3 && no[k - 1] < 1e-3,
+        "{}",
+        nc[k]
+    );
+    // The coil current and its sense voltage are signals too.
+    let coil = floats(&tran["signals"]["i(k1.lcoil)"]);
+    let settled = 5.0 / (25.0 / 0.36) * (1.0 - (-(6e-3 - 2e-4) / 2e-3_f64).exp());
+    assert!((coil.last().unwrap() - settled).abs() < 1e-5 * settled);
+}
+
+#[test]
+fn a_fuse_blows_a_lamp_starts_cold_and_a_motor_runs_up() {
+    let (reg, mut s) = session_with(json!([
+        { "command": "schematic.add_component", "params": { "kind": "voltage_source", "ref": "V1",
+            "source": { "type": "pulse", "v1": 0, "v2": 12, "delay": 0, "rise": 1e-6, "fall": 1e-6,
+                        "width": 10, "period": 20 } } },
+        { "command": "schematic.add_component", "params": { "kind": "ground" } },
+        { "command": "schematic.add_component", "params": { "kind": "lamp", "ref": "LA1", "value": "12V 5W" } },
+        { "command": "schematic.add_component", "params": { "kind": "fuse", "ref": "F1", "value": "1A" } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R1", "value": "2" } },
+        { "command": "schematic.add_component", "params": { "kind": "dc_motor", "ref": "M1" } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R2", "value": "1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "LA1.1", "net": "supply" } },
+        { "command": "schematic.connect", "params": { "a": "LA1.2", "b": "GND1.1" } },
+        // 12 V into 2.1 Ω: 5.7 A through a 1 A fuse.
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "F1.1" } },
+        { "command": "schematic.connect", "params": { "a": "F1.2", "b": "R1.1", "net": "fused" } },
+        { "command": "schematic.connect", "params": { "a": "R1.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "R2.1" } },
+        { "command": "schematic.connect", "params": { "a": "R2.2", "b": "M1.1", "net": "motor" } },
+        { "command": "schematic.connect", "params": { "a": "M1.2", "b": "GND1.1" } }
+    ]));
+    let tran = reg
+        .call(
+            &mut s,
+            "sim.run_tran",
+            &json!({ "tstop": 0.5, "tstep": 1e-4, "max_points": 1_000_000 }),
+        )
+        .unwrap();
+    let t = floats(&tran["time"]);
+    let at = |name: &str, x: f64| interp(&t, &floats(&tran["signals"][name]), x);
+    // Lamp: about ten times its rated current cold, 5 W / 12 V hot.
+    let rated = 5.0 / 12.0;
+    let peak = floats(&tran["signals"]["i(la1)"])
+        .into_iter()
+        .fold(0.0, f64::max);
+    assert!(peak > 8.0 * rated && peak < 10.0 * rated, "{peak}");
+    assert!((at("i(la1)", 0.5) - rated).abs() < 2e-3 * rated);
+    // Fuse: dE/dt = i² - E/τ, τ = 1 A²s / (2 A)²; melts at -τ·ln(1 - 4/i²).
+    let i: f64 = 12.0 / 2.1;
+    let melt = -0.25 * (1.0 - 4.0 / (i * i)).ln();
+    assert!((at("i(f1)", melt - 1e-3) - i).abs() < 1e-6);
+    assert!(at("i(f1)", melt + 1e-3).abs() < 1e-6);
+    // Motor through 1 Ω (Ra 2 Ω, kt 5 mN·m/A, b 4e-7 N·m·s, j 1e-6 kg·m²):
+    // no-load ω = V / ((Ra + R)·b/kt + kt), reached with the mechanical
+    // time constant j·(Ra + R)/kt² = 0.12 s.
+    let omega = 12.0 / (3.0 * 4e-7 / 5e-3 + 5e-3);
+    let rpm = omega * 60.0 / std::f64::consts::TAU;
+    let tau: f64 = 1e-6 * 3.0 / (5e-3 * 5e-3);
+    let run_up = at("v(m1.rpm)", 0.1) / rpm;
+    assert!(
+        (run_up - (1.0 - (-0.1 / tau).exp())).abs() < 0.02,
+        "{run_up}"
+    );
+    // The operating point is the steady state: a hot lamp, a spinning motor.
+    let dc = json!({ "ref": "V1", "source": { "type": "dc", "value": 12 } });
+    reg.call(&mut s, "schematic.set_value", &dc).unwrap();
+    let op = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap();
+    let lamp = op["branch_currents"]["la1"].as_f64().unwrap();
+    assert!((lamp - rated).abs() < 1e-6 * rated, "{op}");
+    // (Within the 1e-12 S every node has to ground: 2e-5 here.)
+    let speed = op["node_voltages"]["m1.rpm"].as_f64().unwrap();
+    assert!((speed - rpm).abs() < 1e-4 * rpm, "{op}");
+    let current = op["branch_currents"]["m1.la"].as_f64().unwrap();
+    assert!(
+        (current - 4e-7 * omega / 5e-3).abs() < 1e-4 * current,
+        "{op}"
+    );
+    let bad = json!({ "ref": "LA1", "value": "12V" });
+    reg.call(&mut s, "schematic.set_value", &bad).unwrap();
+    let err = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap_err();
+    assert!(err.to_string().contains("voltage and a power"), "{err}");
 }

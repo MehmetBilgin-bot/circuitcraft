@@ -10,6 +10,7 @@ pub mod capture;
 mod commands;
 mod convert;
 pub mod layout;
+pub mod parts;
 pub mod pdf;
 pub mod print;
 pub mod registry;
@@ -25,7 +26,9 @@ use thiserror::Error;
 pub mod examples;
 /// Open-loop gain of an op-amp without a `gain` parameter.
 pub use cc_spice_core::{DEFAULT_TEMP_C, TEMP_RANGE_C, TEMP_SWEEP};
-pub use convert::{OPAMP_GAIN, component_symbol, default_param, subcircuit_definition};
+pub use convert::{
+    OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
+};
 pub use registry::{CommandSpec, Registry};
 
 #[derive(Debug, Clone, PartialEq, Error)]

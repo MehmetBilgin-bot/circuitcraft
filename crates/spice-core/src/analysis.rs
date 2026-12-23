@@ -616,7 +616,9 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
         .into_iter()
         .filter_map(|(n, p)| match p {
             Probe::Unknown(i) => Some((n, i)),
-            Probe::Device(_) | Probe::Terminal(..) | Probe::Drain(..) => None,
+            Probe::Device(_) | Probe::Terminal(..) | Probe::Drain(..) | Probe::Behavioural(_) => {
+                None
+            }
         })
         .collect();
     let mut series: Vec<ComplexSeries> = names.iter().map(|_| ComplexSeries::default()).collect();
@@ -1234,7 +1236,7 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
         .iter()
         .map(|_| Vec::with_capacity(pts.len()))
         .collect();
-    record(&mut signals, &names, c, &x0, &state);
+    record(&mut signals, &names, (c, &layout), (0.0, &x0), &state);
 
     let hmax = spec.tstep;
     let hmin = spec.tstep * 1e-9;
@@ -1321,7 +1323,7 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
             h_next = h_next.min(hmax);
 
             advance_state(c, &layout, &x, h, spec.method, &mut state);
-            record(&mut signals, &names, c, &x, &state);
+            record(&mut signals, &names, (c, &layout), (t_new, &x), &state);
             time.push(t_new);
             if time.len() > MAX_TRAN_POINTS {
                 return Err(SpiceError::Limit(format!(
@@ -1370,6 +1372,8 @@ enum Probe {
     /// Drain current of the MOSFET at element index `ei`, with the index of
     /// its hidden drain-bulk junction diode.
     Drain(usize, Option<usize>),
+    /// Current of the behavioural current source at element index `ei`.
+    Behavioural(usize),
 }
 
 fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
@@ -1403,6 +1407,9 @@ fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
             (None, ElementKind::Mosfet { .. }) => {
                 let junction = drain_junction(c, &e.name);
                 v.push((format!("id({})", e.name), Probe::Drain(ei, junction)));
+            }
+            (None, ElementKind::Behavioural { current: true, .. }) => {
+                v.push((format!("i({})", e.name), Probe::Behavioural(ei)));
             }
             _ => {}
         }
@@ -1495,12 +1502,18 @@ fn terminal_currents(
 fn record(
     signals: &mut [Vec<f64>],
     names: &[(String, Probe)],
-    c: &Circuit,
-    x: &[f64],
+    (c, layout): (&Circuit, &Layout),
+    (t, x): (f64, &[f64]),
     state: &[ReactiveState],
 ) {
     for (sig, (_, probe)) in signals.iter_mut().zip(names) {
         sig.push(match *probe {
+            Probe::Behavioural(ei) => match c.elements().get(ei).map(|e| &e.kind) {
+                Some(ElementKind::Behavioural { expr, .. }) => {
+                    mna::behavioural(c, layout, ei, expr, t, x).map_or(0.0, |(i, _)| i)
+                }
+                _ => 0.0,
+            },
             Probe::Unknown(i) => x.get(i).copied().unwrap_or(0.0),
             Probe::Device(ei) => device_current(c, ei, x, state),
             Probe::Drain(ei, junction) => c

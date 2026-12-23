@@ -171,6 +171,13 @@ pub(crate) fn bjt_param(mut m: BjtModel, name: &str) -> Option<f64> {
 
 /// Value a part uses for parameter `name` when the document does not set
 /// it (what an inspector should show), or `None` when it has no default.
+/// What parameter `name` of component `c` is when it is not set: the
+/// default of its kind or, for parts rated by their value (relays, fuses),
+/// the default that follows that rating.
+pub fn component_default(c: &Component, name: &str) -> Option<f64> {
+    crate::parts::default_of(c, name).or_else(|| default_param(c.kind, name))
+}
+
 pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
     let d = diode_model(kind);
     match (kind, name) {
@@ -344,7 +351,8 @@ pub fn check_value(v: &str) -> Result<f64> {
 
 /// The symbol a component is drawn with: its kind's built-in symbol, for
 /// a subcircuit block a box with its definition's pins, for a power port
-/// or net label one that shows its name.
+/// or net label one that shows its name, for a hand switch one in its
+/// state.
 pub fn component_symbol(sch: &Schematic, c: &Component) -> Option<Symbol> {
     let name = c.value.as_deref().unwrap_or_default();
     match c.kind {
@@ -354,6 +362,18 @@ pub fn component_symbol(sch: &Schematic, c: &Component) -> Option<Symbol> {
         }
         ComponentKind::PowerPort => Some(symbol::power_port(name)),
         ComponentKind::NetLabel => Some(symbol::net_label(name)),
+        // Hand switches are drawn in their state.
+        ComponentKind::Switch => Some(symbol::switch(c.params.get("closed") == Some(&1.0))),
+        ComponentKind::PushButton => {
+            Some(symbol::push_button(c.params.get("pressed") == Some(&1.0)))
+        }
+        ComponentKind::SwitchSpdt => Some(symbol::switch_spdt(
+            if c.params.get("position") == Some(&2.0) {
+                2
+            } else {
+                1
+            },
+        )),
         _ => symbol::builtin(c.kind.as_str()),
     }
 }
@@ -536,6 +556,18 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                 })?;
             continue;
         }
+        // A contact pin left unwired (or reaching only net names) leaves
+        // its contact out.
+        let optional = |pin: &str| -> Result<Option<String>> {
+            let p = format!("{}.{pin}", comp.reference);
+            if lonely.contains_key(&p) {
+                return Ok(None);
+            }
+            Ok(pin_net.get(&p).cloned())
+        };
+        if crate::parts::add(&mut c, comp, &net, &optional)? {
+            continue;
+        }
         if comp.kind == ComponentKind::OpAmp {
             // Output driven against ground by gain · (v(+) - v(-)).
             let gain = comp.params.get("gain").copied().unwrap_or(OPAMP_GAIN);
@@ -690,7 +722,15 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             | ComponentKind::Pmos4
             | ComponentKind::Ground
             | ComponentKind::PowerPort
-            | ComponentKind::NetLabel => continue,
+            | ComponentKind::NetLabel
+            | ComponentKind::Switch
+            | ComponentKind::SwitchSpdt
+            | ComponentKind::PushButton
+            | ComponentKind::Vswitch
+            | ComponentKind::Relay
+            | ComponentKind::Fuse
+            | ComponentKind::Lamp
+            | ComponentKind::DcMotor => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;
         if let Some(mag) = comp.params.get("ac_mag") {

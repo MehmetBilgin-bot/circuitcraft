@@ -72,10 +72,34 @@ pub enum ComponentKind {
     /// to. Labels and power ports with the same name are connected
     /// without a wire.
     NetLabel,
+    /// Single-pole single-throw switch, operated by hand: `closed` (0 or
+    /// 1) sets its state; `ron` / `roff` its contact and open resistance.
+    Switch,
+    /// Single-pole double-throw (changeover) switch: `position` 1 joins
+    /// `COM` to pin `1`, position 2 to pin `2`.
+    SwitchSpdt,
+    /// Momentary push button, normally open: closed while `pressed` is 1.
+    PushButton,
+    /// Voltage-controlled switch (SPICE `S`): pins `1`/`2` switch, `3`/`4`
+    /// are the control +/-; on above `vt + vh`, off below `vt - vh`.
+    Vswitch,
+    /// Electromechanical relay with a changeover contact: coil `A1`/`A2`,
+    /// contact `COM` joined to `NO` while energised, to `NC` otherwise.
+    /// Value = nominal coil voltage.
+    Relay,
+    /// Fuse: value = rated current. It opens for good once the current's
+    /// heat exceeds its melting integral (see the engine's fuse model).
+    Fuse,
+    /// Incandescent lamp: value = rating, e.g. `12V 5W`. Its filament
+    /// resistance rises from cold to hot with a thermal time constant.
+    Lamp,
+    /// Permanent-magnet DC motor: armature resistance and inductance,
+    /// back-EMF and torque constant, rotor inertia, friction and load.
+    DcMotor,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 23] = [
+    pub const ALL: [ComponentKind; 31] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -99,6 +123,14 @@ impl ComponentKind {
         Self::BehaviouralCurrent,
         Self::PowerPort,
         Self::NetLabel,
+        Self::Switch,
+        Self::SwitchSpdt,
+        Self::PushButton,
+        Self::Vswitch,
+        Self::Relay,
+        Self::Fuse,
+        Self::Lamp,
+        Self::DcMotor,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -126,6 +158,14 @@ impl ComponentKind {
             Self::BehaviouralCurrent => "behavioural_current",
             Self::PowerPort => "power_port",
             Self::NetLabel => "net_label",
+            Self::Switch => "switch",
+            Self::SwitchSpdt => "switch_spdt",
+            Self::PushButton => "push_button",
+            Self::Vswitch => "vswitch",
+            Self::Relay => "relay",
+            Self::Fuse => "fuse",
+            Self::Lamp => "lamp",
+            Self::DcMotor => "dc_motor",
         }
     }
 
@@ -154,6 +194,11 @@ impl ComponentKind {
             Self::BehaviouralVoltage | Self::BehaviouralCurrent => "B",
             Self::PowerPort => "PWR",
             Self::NetLabel => "LBL",
+            Self::Switch | Self::SwitchSpdt | Self::PushButton | Self::Vswitch => "S",
+            Self::Relay => "K",
+            Self::Fuse => "F",
+            Self::Lamp => "LA",
+            Self::DcMotor => "M",
         }
     }
 
@@ -168,7 +213,9 @@ impl ComponentKind {
             Self::Npn | Self::Pnp => &["C", "B", "E"],
             Self::Nmos | Self::Pmos => &["D", "G", "S"],
             Self::Nmos4 | Self::Pmos4 => &["D", "G", "S", "B"],
-            Self::Vcvs | Self::Vccs => &["1", "2", "3", "4"],
+            Self::Vcvs | Self::Vccs | Self::Vswitch => &["1", "2", "3", "4"],
+            Self::SwitchSpdt => &["COM", "1", "2"],
+            Self::Relay => &["A1", "A2", "COM", "NO", "NC"],
             _ => &["1", "2"],
         }
     }
@@ -186,7 +233,20 @@ impl ComponentKind {
                 | Self::BehaviouralCurrent
                 | Self::PowerPort
                 | Self::NetLabel
+                | Self::Relay
+                | Self::Fuse
+                | Self::Lamp
         )
+    }
+
+    /// Pins that may stay unconnected: an unused throw of a changeover
+    /// switch or relay contact (its contact is then left out).
+    pub fn optional_pins(self) -> &'static [&'static str] {
+        match self {
+            Self::SwitchSpdt => &["COM", "1", "2"],
+            Self::Relay => &["COM", "NO", "NC"],
+            _ => &[],
+        }
     }
 
     /// Symbols that only name a net (ground, power ports, net labels):
@@ -264,6 +324,24 @@ impl ComponentKind {
             Self::VoltageSource | Self::CurrentSource => &["ac_mag", "ac_phase"],
             // Initial voltage (V) / current (A) for a `uic` transient.
             Self::Capacitor | Self::Inductor => &["ic"],
+            // State (0/1), contact and open resistance (Ω).
+            Self::Switch => &["closed", "ron", "roff"],
+            Self::SwitchSpdt => &["position", "ron", "roff"],
+            Self::PushButton => &["pressed", "ron", "roff"],
+            // SPICE `SW` model; `on` = initial state inside the band.
+            Self::Vswitch => &["vt", "vh", "ron", "roff", "on"],
+            // Coil resistance (Ω) and inductance (H), pick-up and drop-out
+            // voltages (V), contact and open resistance (Ω).
+            Self::Relay => &["rcoil", "lcoil", "von", "voff", "ron", "roff"],
+            // Cold resistance (Ω), minimum fusing current (A), melting
+            // integral (A²s), blown (0/1).
+            Self::Fuse => &["r", "imin", "i2t", "blown"],
+            // Hot/cold resistance ratio, thermal time constant (s).
+            Self::Lamp => &["ratio", "tau"],
+            // Armature resistance (Ω) and inductance (H), torque constant
+            // (N·m/A = V·s/rad), rotor inertia (kg·m²), viscous friction
+            // (N·m·s/rad), load torque (N·m).
+            Self::DcMotor => &["ra", "la", "kt", "j", "b", "tl"],
             _ => &[],
         }
     }
