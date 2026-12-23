@@ -6,7 +6,7 @@
 //! point.
 
 use crate::analysis::IntegrationMethod;
-use crate::circuit::{Circuit, DiodeModel, ElementKind, NodeId, Quantity};
+use crate::circuit::{Circuit, DiodeModel, ElementKind, NodeId, Quantity, SwitchControl};
 use crate::error::{Result, SpiceError};
 use cc_math::complex::Complex;
 use cc_math::linalg::{Scalar, SparseBuilder};
@@ -146,6 +146,10 @@ pub fn behavioural(
 /// uses two pairs: base-emitter (`v`, `i`) and base-collector (`v2`, `i2`);
 /// a MOSFET's Meyer capacitances use three: gate-source, gate-drain and
 /// gate-bulk (`v3`, `i3`).
+///
+/// Devices with a discrete state keep it here too: a switch whether it is
+/// energised (`flag`), a fuse whether it has blown (`flag`) and its heat
+/// (`heat`, A²s).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReactiveState {
     pub v: f64,
@@ -154,6 +158,8 @@ pub struct ReactiveState {
     pub i2: f64,
     pub v3: f64,
     pub i3: f64,
+    pub flag: bool,
+    pub heat: f64,
 }
 
 /// Controlling voltages of a nonlinear device at the last iterate (after
@@ -173,6 +179,9 @@ pub enum Mode<'a> {
         source_scale: f64,
         /// Nodes held at a voltage (`.ic` without `uic`): (unknown, volts).
         clamps: &'a [(usize, f64)],
+        /// Discrete states the solution starts from (the previous point
+        /// of a `.dc` sweep); empty means each element's initial state.
+        memory: &'a [ReactiveState],
     },
     /// One transient step of size `h` ending at time `t`.
     Tran {
@@ -184,14 +193,44 @@ pub enum Mode<'a> {
 }
 
 impl<'a> Mode<'a> {
-    pub fn dc(t: f64, overrides: &'a [(usize, f64)], clamps: &'a [(usize, f64)]) -> Mode<'a> {
+    pub fn dc(
+        t: f64,
+        overrides: &'a [(usize, f64)],
+        clamps: &'a [(usize, f64)],
+        memory: &'a [ReactiveState],
+    ) -> Mode<'a> {
         Mode::Dc {
             t,
             overrides,
             gshunt: 0.0,
             source_scale: 1.0,
             clamps,
+            memory,
         }
+    }
+
+    /// The discrete state element `ei` starts this solve from: the last
+    /// accepted time step, the previous sweep point, or `initial`.
+    pub fn prior(&self, ei: usize, initial: bool) -> bool {
+        let states = match self {
+            Mode::Dc { memory, .. } => memory,
+            Mode::Tran { state, .. } => state,
+        };
+        states.get(ei).map_or(initial, |s| s.flag)
+    }
+}
+
+/// The quantity controlling switch element `ei` in solution `x`.
+pub fn switch_control(layout: &Layout, ei: usize, control: &SwitchControl, x: &[f64]) -> f64 {
+    match control {
+        SwitchControl::Voltage(a, b) => node_voltage(x, *a) - node_voltage(x, *b),
+        SwitchControl::Current(_) => layout
+            .ctrl_branch
+            .get(ei)
+            .copied()
+            .flatten()
+            .and_then(|k| x.get(k).copied())
+            .unwrap_or(0.0),
     }
 }
 
@@ -204,6 +243,9 @@ pub struct System {
     pub rhs: Vec<f64>,
     /// True if any junction voltage was limited (iteration not converged).
     pub limited: bool,
+    /// True if a switch changed state since the previous iterate: the
+    /// guess is not a solution yet, however close the next one is.
+    pub switched: bool,
 }
 
 fn stamp_g<T: Scalar>(
@@ -692,6 +734,7 @@ pub fn assemble(
         }
     }
     let mut limited = false;
+    let mut switched = false;
     for (ei, e) in c.elements().iter().enumerate() {
         let (a, b) = (idx(e.nodes.0), idx(e.nodes.1));
         let branch = layout.branch.get(ei).copied().flatten();
@@ -841,6 +884,24 @@ pub fn assemble(
                     }
                 }
             }
+            ElementKind::Switch { model, control, on } => {
+                // Piecewise constant: the state the control at the guess
+                // selects. A change from the previous iterate's state is
+                // not converged yet.
+                let x = switch_control(layout, ei, control, guess);
+                let state = model.energised(mode.prior(ei, *on), x);
+                if let Some(slot) = junction.get_mut(ei) {
+                    let flag = if state { 1.0 } else { 0.0 };
+                    if slot[2] != 0.0 && slot[0] != flag {
+                        switched = true;
+                    }
+                    *slot = [flag, x, 1.0];
+                }
+                stamp_g(&mut m, a, b, model.conductance(state))?;
+            }
+            ElementKind::Fuse { model, blown } => {
+                stamp_g(&mut m, a, b, model.conductance(mode.prior(ei, *blown)))?;
+            }
             ElementKind::Behavioural { current, expr, .. } => {
                 // Linearised at the guess: f(x) ≈ f0 + Σ s·(x - x0).
                 let (f0, slopes) = behavioural(c, layout, ei, expr, t, guess)?;
@@ -878,6 +939,7 @@ pub fn assemble(
         matrix: m,
         rhs,
         limited,
+        switched,
     })
 }
 
@@ -976,6 +1038,15 @@ pub fn assemble_ac(
                         stamp_g(&mut m, g, other, Complex::new(0.0, omega * cap))?;
                     }
                 }
+            }
+            // Linear at the operating point's state (`junction[ei][0]`).
+            ElementKind::Switch { model, .. } => {
+                let on = junction.get(ei).is_some_and(|j| j[0] != 0.0);
+                stamp_g(&mut m, a, b, Complex::from(model.conductance(on)))?;
+            }
+            ElementKind::Fuse { model, .. } => {
+                let blown = junction.get(ei).is_some_and(|j| j[0] != 0.0);
+                stamp_g(&mut m, a, b, Complex::from(model.conductance(blown)))?;
             }
             ElementKind::Behavioural { current, expr, .. } => {
                 let (_, slopes) = behavioural(c, layout, ei, expr, 0.0, op)?;

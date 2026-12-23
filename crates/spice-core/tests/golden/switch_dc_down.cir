@@ -1,0 +1,9 @@
+Switch hysteresis in a DC sweep from high to low control voltage
+* golden-tol: 1e-8
+V1 a 0 DC 1
+R1 a o 1k
+Vc c 0 DC 0
+S1 o 0 c 0 swm
+.model swm SW(VT=2.5 VH=0.5 RON=1 ROFF=1e6)
+.dc Vc 5 0 -0.25
+.end

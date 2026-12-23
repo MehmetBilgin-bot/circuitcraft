@@ -1,0 +1,15 @@
+Current-controlled switch driven by a coil current (relay-like)
+* golden-tol: 2e-3
+* golden-ref-tmax: 1u
+* golden-nodes: o k
+V1 in 0 PULSE(0 5 0.2m 1u 1u 2m 5m)
+Rc in k 70
+Lc k s 0.14
+Vs s 0 DC 0
+V2 a 0 DC 5
+R2 a o 1k
+C2 o 0 1u
+W1 o 0 Vs cswm
+.model cswm CSW(IT=34m IH=20m RON=50 ROFF=1e9)
+.tran 5u 5m
+.end

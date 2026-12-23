@@ -1303,6 +1303,46 @@ fn parse_element(
                 bulk,
             }
         }
+        // `S n+ n- nc+ nc- model [ON|OFF]`, `W n+ n- vctrl model [ON|OFF]`.
+        Some(c @ ('s' | 'w')) => {
+            let by_current = c == 'w';
+            let usage = if by_current {
+                "switch card needs `W n+ n- vctrl model [ON|OFF]`"
+            } else {
+                "switch card needs `S n+ n- nc+ nc- model [ON|OFF]`"
+            };
+            let (ctrl, tail) = rest.split_at(rest.len().min(if by_current { 1 } else { 2 }));
+            let (m, on) = match tail {
+                [m] => (m, false),
+                [m, f] if f == "off" => (m, false),
+                [m, f] if f == "on" => (m, true),
+                [_, f] => {
+                    return Err(perr(ln, format!("not yet supported: switch flag {f:?}")));
+                }
+                _ => return Err(perr(ln, usage)),
+            };
+            let model = match (scope.model(m), by_current) {
+                (Some(Model::Switch(sw)), false) | (Some(Model::CurrentSwitch(sw)), true) => *sw,
+                (Some(_), false) => {
+                    return Err(perr(ln, format!("model {m:?} is not an SW model")));
+                }
+                (Some(_), true) => {
+                    return Err(perr(ln, format!("model {m:?} is not a CSW model")));
+                }
+                (None, _) => return Err(perr(ln, format!("unknown switch model {m:?}"))),
+            };
+            let mut node = |n: &str| {
+                circuit
+                    .node(&scope.node(n))
+                    .map_err(|e| perr(ln, e.to_string()))
+            };
+            let control = match ctrl {
+                [src] => crate::SwitchControl::Current(scope.element(own_name(src))),
+                [cp, cn] => crate::SwitchControl::Voltage(node(cp)?, node(cn)?),
+                _ => return Err(perr(ln, usage)),
+            };
+            ElementKind::Switch { model, control, on }
+        }
         _ => {
             return Err(perr(
                 ln,
@@ -1586,6 +1626,8 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, Model)> {
         "d" => Model::Diode(diode_model(ln, &pairs)?),
         "npn" | "pnp" => Model::Bjt(bjt_model(ln, kind, &pairs)?),
         "nmos" | "pmos" => Model::Mos(mos_model(ln, kind, &pairs)?),
+        "sw" => Model::Switch(switch_model(ln, ["vt", "vh"], &pairs)?),
+        "csw" => Model::CurrentSwitch(switch_model(ln, ["it", "ih"], &pairs)?),
         _ => return Err(perr(ln, format!("not yet supported: model type {kind:?}"))),
     };
     Ok(((*name).to_owned(), model))
@@ -1597,6 +1639,40 @@ enum Model {
     Diode(DiodeModel),
     Bjt(BjtModel),
     Mos(MosModel),
+    /// `SW`: voltage-controlled switch.
+    Switch(crate::SwitchModel),
+    /// `CSW`: current-controlled switch.
+    CurrentSwitch(crate::SwitchModel),
+}
+
+/// `SW(VT VH RON ROFF)` / `CSW(IT IH RON ROFF)`: `names` are the threshold
+/// and hysteresis keys.
+fn switch_model(
+    ln: usize,
+    [vt, vh]: [&str; 2],
+    pairs: &[(&str, f64)],
+) -> Result<crate::SwitchModel> {
+    let mut m = crate::SwitchModel::DEFAULT;
+    for &(k, v) in pairs {
+        match k {
+            k if k == vt => m.vt = v,
+            k if k == vh => {
+                if v < 0.0 {
+                    return Err(perr(ln, "not yet supported: negative switch hysteresis"));
+                }
+                m.vh = v;
+            }
+            "ron" => m.ron = v,
+            "roff" => m.roff = v,
+            other => {
+                return Err(perr(
+                    ln,
+                    format!("not yet supported: switch model parameter {other}"),
+                ));
+            }
+        }
+    }
+    Ok(m)
 }
 
 /// Instance parameters of an `M` card: `L`, `W`, `AD`, `AS`, `NRD`, `NRS`
@@ -1989,6 +2065,48 @@ mod tests {
             "t\nM1 d g s b nm\n.model nm NMOS(NSUB=1e15)\n.end",
             "t\nM1 d g s b nm\n.model nm NMOS(PHI=0)\n.end",
             "t\nM1 d g s b nm\n.model nm NMOS(KP=-1)\n.end",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn switch_cards_parse_round_trip_and_reject_what_is_missing() {
+        let n = parse(
+            "t\nVC c 0 1\nV1 a 0 1\nS1 a o c 0 sw ON\nR1 o 0 1k\nVS o s 0\n\
+             W1 s 0 vs cs\n.model sw SW(VT=0.5 VH=0.1 RON=2 ROFF=1meg)\n\
+             .model cs CSW(IT=1m IH=0.2m)\n.op\n.end",
+        )
+        .unwrap();
+        let ElementKind::Switch { model, control, on } = &n.circuit.element("s1").unwrap().kind
+        else {
+            panic!("s1")
+        };
+        assert!(*on && matches!(control, crate::SwitchControl::Voltage(..)));
+        assert_eq!(
+            (model.vt, model.vh, model.ron, model.roff),
+            (0.5, 0.1, 2.0, 1e6)
+        );
+        let ElementKind::Switch { model, control, on } = &n.circuit.element("w1").unwrap().kind
+        else {
+            panic!("w1")
+        };
+        assert_eq!(control, &crate::SwitchControl::Current("vs".into()));
+        assert!(!on && model.ron == 1.0 && model.roff == 1e12 && model.vh == 0.2e-3);
+        let text = write("t", &n.circuit, &n.analyses);
+        assert!(text.contains("s1 a o c 0 swm_s1 ON"), "{text}");
+        assert!(text.contains("w1 s 0 vs swm_w1"), "{text}");
+        let again = parse(&text).unwrap();
+        assert_eq!(again.circuit, n.circuit);
+        for bad in [
+            "t\nS1 a 0 c\n.end",
+            "t\nS1 a 0 c 0 nomodel\n.end",
+            "t\nS1 a 0 c 0 cs\n.model cs CSW()\n.end",
+            "t\nW1 a 0 vs sw\n.model sw SW()\n.end",
+            "t\nS1 a 0 c 0 sw MAYBE\n.model sw SW()\n.end",
+            "t\nS1 a 0 c 0 sw\n.model sw SW(VH=-1)\n.end",
+            "t\nS1 a 0 c 0 sw\n.model sw SW(RON=0)\n.end",
+            "t\nS1 a 0 c 0 sw\n.model sw SW(IT=1)\n.end",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -2741,6 +2859,13 @@ fn type_letter(name: &str, kind: &ElementKind) -> char {
         ElementKind::Cccs { .. } => 'f',
         ElementKind::Ccvs { .. } => 'h',
         ElementKind::Behavioural { .. } => 'b',
+        ElementKind::Switch {
+            control: crate::SwitchControl::Voltage(..),
+            ..
+        } => 's',
+        ElementKind::Switch { .. } => 'w',
+        // SPICE has no fuse: it is written as its cold resistance.
+        ElementKind::Fuse { .. } => 'r',
     }
 }
 
@@ -2936,6 +3061,36 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                     (_, false) => "V",
                 };
                 format!("{key}={}", expr.to_text(&probe))
+            }
+            ElementKind::Switch { model, control, on } => {
+                let m = format!("swm_{}", e.name);
+                let (ty, t, h, ctrl) = match control {
+                    crate::SwitchControl::Voltage(a, b) => {
+                        ("SW", "VT", "VH", format!("{} {}", node(*a), node(*b)))
+                    }
+                    crate::SwitchControl::Current(c) => ("CSW", "IT", "IH", ctrl_name(c)),
+                };
+                let _ = writeln!(
+                    models,
+                    ".model {m} {ty}({t}={:e} {h}={:e} RON={:e} ROFF={:e})",
+                    model.vt, model.vh, model.ron, model.roff
+                );
+                format!("{ctrl} {m}{}", if *on { " ON" } else { "" })
+            }
+            ElementKind::Fuse { model, blown } => {
+                let _ = writeln!(
+                    out,
+                    "* {}: fuse (imin {:e} A, I2t {:e} A2s{}), written as its cold resistance",
+                    e.name,
+                    model.imin,
+                    model.i2t,
+                    if *blown { ", blown" } else { "" }
+                );
+                if *blown {
+                    format!("{:e}", crate::FUSE_OPEN_OHMS)
+                } else {
+                    format!("{:e}", model.r)
+                }
             }
         };
         let terminals = match &e.kind {

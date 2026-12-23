@@ -122,6 +122,127 @@ pub enum ElementKind {
         expr: crate::expr::Expr,
         inputs: Vec<Quantity>,
     },
+    /// `S` / `W`: a switch between terminals 1 and 2 whose resistance is
+    /// `ron` or `roff`, controlled by a voltage or a branch current with
+    /// hysteresis (see [`SwitchModel::energised`]). `on` is the state
+    /// before any history: inside the hysteresis band at the operating
+    /// point (SPICE `ON` / `OFF`, default off).
+    Switch {
+        model: SwitchModel,
+        control: SwitchControl,
+        #[serde(default)]
+        on: bool,
+    },
+    /// A fuse between terminals 1 and 2: its cold resistance until the
+    /// heat of the current through it melts it, then open for good (see
+    /// [`FuseModel`]). `blown` starts it open.
+    Fuse {
+        model: FuseModel,
+        #[serde(default)]
+        blown: bool,
+    },
+}
+
+/// What controls a [`ElementKind::Switch`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum SwitchControl {
+    /// `v(a) - v(b)` (SPICE `S`).
+    Voltage(NodeId, NodeId),
+    /// The branch current of the named element (SPICE `W`): a voltage
+    /// source, inductor or voltage-output source.
+    Current(String),
+}
+
+/// Switch model (SPICE `.model NAME SW(VT VH RON ROFF)` for voltage
+/// control, `CSW(IT IH RON ROFF)` for current control). The defaults are
+/// SPICE's: threshold 0, no hysteresis, 1 Ω on, 1 TΩ off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SwitchModel {
+    /// Threshold (V or A).
+    pub vt: f64,
+    /// Hysteresis half-width (V or A), not negative.
+    pub vh: f64,
+    /// Resistance when energised (Ω).
+    pub ron: f64,
+    /// Resistance when not energised (Ω).
+    pub roff: f64,
+}
+
+impl SwitchModel {
+    pub const DEFAULT: SwitchModel = SwitchModel {
+        vt: 0.0,
+        vh: 0.0,
+        ron: 1.0,
+        roff: 1e12,
+    };
+
+    /// State after the control reads `x`, given state `prev`: energised
+    /// above `vt + vh`, released below `vt - vh`, unchanged in between
+    /// (both bounds exclusive).
+    pub fn energised(&self, prev: bool, x: f64) -> bool {
+        if x > self.vt + self.vh {
+            true
+        } else if x < self.vt - self.vh {
+            false
+        } else {
+            prev
+        }
+    }
+
+    /// The bound the control crosses to leave state `from`.
+    pub fn threshold(&self, from: bool) -> f64 {
+        if from {
+            self.vt - self.vh
+        } else {
+            self.vt + self.vh
+        }
+    }
+
+    /// Conductance (S) in state `on`.
+    pub fn conductance(&self, on: bool) -> f64 {
+        1.0 / if on { self.ron } else { self.roff }
+    }
+}
+
+impl Default for SwitchModel {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Fuse model: a resistance `r` heated by the current through it. The
+/// heat `E` (A²s) follows `dE/dt = i² - E/τ` with `τ = i2t / imin²`, so a
+/// current far above `imin` melts the fuse once `∫i²dt` reaches `i2t`
+/// (its melting integral), while a current below `imin` never does (the
+/// heat settles at `i²τ < i2t`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FuseModel {
+    /// Cold resistance (Ω).
+    pub r: f64,
+    /// Minimum fusing current (A).
+    pub imin: f64,
+    /// Melting integral (A²s).
+    pub i2t: f64,
+}
+
+/// Resistance of a blown fuse (Ω).
+pub const FUSE_OPEN_OHMS: f64 = 1e9;
+
+impl FuseModel {
+    /// Cooling time constant (s).
+    pub fn tau(&self) -> f64 {
+        self.i2t / (self.imin * self.imin)
+    }
+
+    /// Conductance (S), intact or blown.
+    pub fn conductance(&self, blown: bool) -> f64 {
+        1.0 / if blown { FUSE_OPEN_OHMS } else { self.r }
+    }
+
+    /// Heat after a backward-Euler step of `h` seconds with current `i`.
+    pub fn heat_after(&self, heat: f64, i: f64, h: f64) -> f64 {
+        (heat + h * i * i) / (1.0 + h / self.tau())
+    }
 }
 
 /// A circuit quantity a behavioural source reads.
@@ -290,7 +411,11 @@ impl ElementKind {
     pub fn is_nonlinear(&self) -> bool {
         matches!(
             self,
-            Self::Diode { .. } | Self::Bjt { .. } | Self::Mosfet { .. } | Self::Behavioural { .. }
+            Self::Diode { .. }
+                | Self::Bjt { .. }
+                | Self::Mosfet { .. }
+                | Self::Behavioural { .. }
+                | Self::Switch { .. }
         )
     }
 
@@ -298,6 +423,10 @@ impl ElementKind {
     pub fn extra_nodes(&self) -> Vec<NodeId> {
         match self {
             Self::Vcvs { ctrl, .. } | Self::Vccs { ctrl, .. } => vec![ctrl.0, ctrl.1],
+            Self::Switch {
+                control: SwitchControl::Voltage(a, b),
+                ..
+            } => vec![*a, *b],
             Self::Bjt { base, .. } => vec![*base],
             Self::Mosfet { gate, bulk, .. } => vec![*gate, *bulk],
             Self::Behavioural { inputs, .. } => inputs
@@ -326,6 +455,10 @@ impl ElementKind {
     pub fn ctrl_nodes(&self) -> Option<(NodeId, NodeId)> {
         match self {
             Self::Vcvs { ctrl, .. } | Self::Vccs { ctrl, .. } => Some(*ctrl),
+            Self::Switch {
+                control: SwitchControl::Voltage(a, b),
+                ..
+            } => Some((*a, *b)),
             _ => None,
         }
     }
@@ -334,6 +467,10 @@ impl ElementKind {
     pub fn ctrl_element(&self) -> Option<&str> {
         match self {
             Self::Cccs { ctrl, .. } | Self::Ccvs { ctrl, .. } => Some(ctrl),
+            Self::Switch {
+                control: SwitchControl::Current(ctrl),
+                ..
+            } => Some(ctrl),
             _ => None,
         }
     }
@@ -375,6 +512,25 @@ impl ElementKind {
                 }
             }
             Self::Bjt { model, .. } => model.validate(),
+            Self::Switch { model, .. } => {
+                positive(model.ron, "switch on resistance RON")?;
+                positive(model.roff, "switch off resistance ROFF")?;
+                if !model.vt.is_finite() {
+                    return Err(format!("switch threshold must be finite, got {}", model.vt));
+                }
+                if !(model.vh.is_finite() && model.vh >= 0.0) {
+                    return Err(format!(
+                        "switch hysteresis must be finite and not negative, got {}",
+                        model.vh
+                    ));
+                }
+                Ok(())
+            }
+            Self::Fuse { model, .. } => {
+                positive(model.r, "fuse resistance")?;
+                positive(model.imin, "minimum fusing current")?;
+                positive(model.i2t, "melting integral I²t")
+            }
             Self::Mosfet {
                 model, geometry, ..
             } => {

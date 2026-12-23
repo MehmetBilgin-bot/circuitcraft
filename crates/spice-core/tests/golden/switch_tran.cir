@@ -1,0 +1,12 @@
+Voltage-controlled switch with hysteresis discharging a capacitor
+* golden-tol: 2e-3
+* golden-ref-tmax: 0.4u
+* golden-nodes: o c
+V1 a 0 DC 5
+R1 a o 1k
+C1 o 0 1u
+Vc c 0 SIN(2.5 2.5 500)
+S1 o 0 c 0 swm
+.model swm SW(VT=2.5 VH=0.5 RON=1k ROFF=1e9)
+.tran 2u 2.5m
+.end

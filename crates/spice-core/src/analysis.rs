@@ -224,14 +224,18 @@ fn newton(c: &Circuit, layout: &Layout, mode: &Mode<'_>, guess: &[f64]) -> Resul
     }
     for _ in 0..MAX_NEWTON_ITER {
         let sys = mna::assemble(c, layout, mode, &x, &mut junction)?;
-        let limited = sys.limited;
+        let unsettled = sys.limited || sys.switched;
         let next = solve_system(c, layout, sys)?;
-        let done = !limited && converged(layout, &x, &next);
+        let done = !unsettled && converged(layout, &x, &next);
         x = next;
         if done {
             // One polishing iteration: Newton converges quadratically, so this
             // makes the result essentially exact at negligible cost.
             let sys = mna::assemble(c, layout, mode, &x, &mut junction)?;
+            if sys.switched {
+                // The converged point puts a switch in the other state.
+                continue;
+            }
             if !sys.limited {
                 x = solve_system(c, layout, sys)?;
             }
@@ -251,8 +255,9 @@ fn dc_solve(
     overrides: &[(usize, f64)],
     clamps: &[(usize, f64)],
     guess: &[f64],
+    memory: &[ReactiveState],
 ) -> Result<Vec<f64>> {
-    let first = match newton(c, layout, &Mode::dc(0.0, overrides, clamps), guess) {
+    let first = match newton(c, layout, &Mode::dc(0.0, overrides, clamps, memory), guess) {
         Ok(x) => return Ok(x),
         Err(SpiceError::NoConvergence(m)) => m,
         Err(e) => return Err(e),
@@ -271,6 +276,7 @@ fn dc_solve(
                 gshunt,
                 source_scale: 1.0,
                 clamps,
+                memory,
             },
             &x,
         ) {
@@ -298,6 +304,7 @@ fn dc_solve(
                 gshunt: 0.0,
                 source_scale,
                 clamps,
+                memory,
             },
             &x,
         ) {
@@ -331,7 +338,32 @@ fn check_nonempty(c: &Circuit) -> Result<()> {
     c.check_references()
 }
 
-fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
+/// Discrete states (switches energised, fuses blown) of DC solution `x`,
+/// which started from `memory` (empty: the elements' initial states).
+fn settle(c: &Circuit, layout: &Layout, x: &[f64], memory: &[ReactiveState]) -> Vec<ReactiveState> {
+    c.elements()
+        .iter()
+        .enumerate()
+        .map(|(ei, e)| {
+            let prior = |initial: bool| memory.get(ei).map_or(initial, |m| m.flag);
+            let flag = match &e.kind {
+                ElementKind::Switch { model, control, on } => {
+                    model.energised(prior(*on), mna::switch_control(layout, ei, control, x))
+                }
+                ElementKind::Fuse { blown, .. } => prior(*blown),
+                _ => false,
+            };
+            ReactiveState {
+                flag,
+                ..ReactiveState::default()
+            }
+        })
+        .collect()
+}
+
+/// Operating-point results of solution `x` with discrete states `discrete`
+/// (from [`settle`]).
+fn collect_op(c: &Circuit, layout: &Layout, x: &[f64], discrete: &[ReactiveState]) -> OpResult {
     let mut node_voltages = BTreeMap::new();
     for (i, name) in c.node_names().iter().enumerate().skip(1) {
         if !crate::circuit::is_internal(name) {
@@ -351,6 +383,12 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64]) -> OpResult {
         let vd = mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1);
         let i = match &e.kind {
             ElementKind::Resistor { ohms } if *ohms != 0.0 => Some(vd / ohms),
+            ElementKind::Switch { model, .. } => {
+                Some(vd * model.conductance(discrete.get(ei).is_some_and(|s| s.flag)))
+            }
+            ElementKind::Fuse { model, .. } => {
+                Some(vd * model.conductance(discrete.get(ei).is_some_and(|s| s.flag)))
+            }
             ElementKind::Diode { model } => Some(mna::diode_iv(vd, model, c.thermal_voltage()).0),
             ElementKind::Bjt { .. } => {
                 let [ic, ib, ie] = terminal_currents(c, e, x, None);
@@ -389,8 +427,9 @@ pub fn run_op(c: &Circuit) -> Result<OpResult> {
     check_nonempty(c)?;
     let c = &c.for_analysis()?;
     let layout = Layout::new(c);
-    let x = dc_solve(c, &layout, &[], &[], &[])?;
-    Ok(collect_op(c, &layout, &x))
+    let x = dc_solve(c, &layout, &[], &[], &[], &[])?;
+    let discrete = settle(c, &layout, &x, &[]);
+    Ok(collect_op(c, &layout, &x, &discrete))
 }
 
 /// Name of the `.dc` sweep variable that sweeps the circuit temperature (°C)
@@ -455,14 +494,17 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
         signals: BTreeMap::new(),
     };
     let mut guess = Vec::new();
+    // Switches remember their state from point to point (hysteresis).
+    let mut memory: Vec<ReactiveState> = Vec::new();
     for k in 0..=(n as usize) {
         let v = spec.start + spec.step * k as f64;
         let (x, op) = if temp_sweep {
             let mut hot = c.clone();
             hot.set_temperature(v)?;
             let hot = hot.for_analysis()?;
-            let x = dc_solve(&hot, &layout, &[], &[], &guess)?;
-            let op = collect_op(&hot, &layout, &x);
+            let x = dc_solve(&hot, &layout, &[], &[], &guess, &memory)?;
+            memory = settle(&hot, &layout, &x, &memory);
+            let op = collect_op(&hot, &layout, &x, &memory);
             (x, op)
         } else if resistor {
             // A new value, never a new structure: the layout still serves.
@@ -474,12 +516,14 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
                     .map_err(|m| SpiceError::InvalidCircuit(format!("{src} swept to {v}: {m}")))?;
             }
             let changed = changed.for_analysis()?;
-            let x = dc_solve(&changed, &layout, &[], &[], &guess)?;
-            let op = collect_op(&changed, &layout, &x);
+            let x = dc_solve(&changed, &layout, &[], &[], &guess, &memory)?;
+            memory = settle(&changed, &layout, &x, &memory);
+            let op = collect_op(&changed, &layout, &x, &memory);
             (x, op)
         } else {
-            let x = dc_solve(&base, &layout, &[(ei, v)], &[], &guess)?;
-            let op = collect_op(&base, &layout, &x);
+            let x = dc_solve(&base, &layout, &[(ei, v)], &[], &guess, &memory)?;
+            memory = settle(&base, &layout, &x, &memory);
+            let op = collect_op(&base, &layout, &x, &memory);
             (x, op)
         };
         guess = x;
@@ -559,8 +603,14 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     let freqs = ac_frequencies(spec)?;
     let c = &c.for_analysis()?;
     let layout = Layout::new(c);
-    let op = dc_solve(c, &layout, &[], &[], &[])?;
-    let junction = junctions(c, &op);
+    let op = dc_solve(c, &layout, &[], &[], &[], &[])?;
+    let mut junction = junctions(c, &op);
+    // Switches and fuses are linear in the state of the operating point.
+    for (slot, s) in junction.iter_mut().zip(settle(c, &layout, &op, &[])) {
+        if s.flag {
+            slot[0] = 1.0;
+        }
+    }
     // Small-signal device currents are not reported yet: unknowns only.
     let names: Vec<(String, usize)> = signal_names(c, &layout)
         .into_iter()
@@ -820,6 +870,20 @@ fn advance_state(
                     .unwrap_or(0.0);
                 *s = ReactiveState { v, i, ..*s };
             }
+            ElementKind::Switch {
+                model, ref control, ..
+            } => {
+                s.flag = model.energised(s.flag, mna::switch_control(layout, ei, control, x));
+            }
+            // `i` keeps the current of the solved step; the fuse melts once
+            // its heat reaches the melting integral.
+            ElementKind::Fuse { model, .. } => {
+                s.i = v * model.conductance(s.flag);
+                if !s.flag {
+                    s.heat = model.heat_after(s.heat, s.i, h);
+                    s.flag = s.heat >= model.i2t;
+                }
+            }
             ElementKind::Diode { model } if model.has_charge() => {
                 let vt = c.thermal_voltage();
                 let (i, _) = mna::charge_companion(&model, vt, v, h, method, *s);
@@ -864,11 +928,65 @@ fn advance_state(
                     i2,
                     v3: vgs - vbs,
                     i3,
+                    ..*s
                 };
             }
             _ => {}
         }
     }
+}
+
+/// Resolution, as a fraction of `tstep`, to which a transient locates the
+/// instant a switch flips or a fuse melts: a step stops just before it,
+/// and a step of at most three times this length crosses it.
+const EVENT_RESOLUTION: f64 = 1e-4;
+
+/// Where `level` lies between `a` and `b`, as a fraction in 0..=1.
+fn crossing(a: f64, b: f64, level: f64) -> f64 {
+    let d = b - a;
+    let f = (level - a) / d;
+    if f.is_finite() {
+        f.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// The earliest discrete event in the step of length `h` from `x_prev` to
+/// `x` (a switch changing state, a fuse melting), as a fraction of the
+/// step estimated by linear interpolation; `None` if nothing changes.
+fn event_fraction(
+    c: &Circuit,
+    layout: &Layout,
+    (x_prev, x): (&[f64], &[f64]),
+    h: f64,
+    state: &[ReactiveState],
+) -> Option<f64> {
+    let mut first: Option<f64> = None;
+    for (ei, e) in c.elements().iter().enumerate() {
+        let Some(s) = state.get(ei) else { continue };
+        let f = match &e.kind {
+            ElementKind::Switch { model, control, .. } => {
+                let now = mna::switch_control(layout, ei, control, x);
+                if model.energised(s.flag, now) == s.flag {
+                    continue;
+                }
+                let before = mna::switch_control(layout, ei, control, x_prev);
+                crossing(before, now, model.threshold(s.flag))
+            }
+            ElementKind::Fuse { model, .. } if !s.flag => {
+                let v = mna::node_voltage(x, e.nodes.0) - mna::node_voltage(x, e.nodes.1);
+                let heat = model.heat_after(s.heat, v * model.conductance(false), h);
+                if heat < model.i2t {
+                    continue;
+                }
+                crossing(s.heat, heat, model.i2t)
+            }
+            _ => continue,
+        };
+        first = Some(first.map_or(f, |g: f64| g.min(f)));
+    }
+    first
 }
 
 /// `.ic` node voltages as `(unknown index, volts)`, checked.
@@ -942,6 +1060,15 @@ fn uic_start(
                     i: e.ic.unwrap_or(0.0),
                     ..ReactiveState::default()
                 },
+                ElementKind::Switch { on, .. } => ReactiveState {
+                    flag: on,
+                    ..ReactiveState::default()
+                },
+                // A cold fuse.
+                ElementKind::Fuse { blown, .. } => ReactiveState {
+                    flag: blown,
+                    ..ReactiveState::default()
+                },
                 // Like a capacitor without its own IC: the terminal values.
                 ElementKind::Diode { .. }
                 | ElementKind::Bjt { .. }
@@ -1006,12 +1133,14 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
         uic_start(c, &layout, spec, &ic_nodes)?
     } else {
         // Operating point, with `.ic` nodes held at their values.
-        let x0 = dc_solve(c, &layout, &[], &ic_nodes, &[])?;
+        let x0 = dc_solve(c, &layout, &[], &ic_nodes, &[], &[])?;
+        let discrete = settle(c, &layout, &x0, &[]);
         let state = c
             .elements()
             .iter()
             .zip(&layout.branch)
-            .map(|(e, b)| match e.kind {
+            .zip(&discrete)
+            .map(|((e, b), d)| match e.kind {
                 ElementKind::Capacitor { .. } => ReactiveState {
                     v: mna::node_voltage(&x0, e.nodes.0) - mna::node_voltage(&x0, e.nodes.1),
                     ..ReactiveState::default()
@@ -1025,6 +1154,18 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
                 | ElementKind::Bjt { .. }
                 | ElementKind::Mosfet { .. } => {
                     junction_state(&e.kind, junction_voltages(e, |n| mna::node_voltage(&x0, n)))
+                }
+                ElementKind::Switch { .. } => *d,
+                // A fuse starts with the heat of its operating-point current
+                // (it melts at once if that current is above `imin`).
+                ElementKind::Fuse { model, .. } => {
+                    let v = mna::node_voltage(&x0, e.nodes.0) - mna::node_voltage(&x0, e.nodes.1);
+                    let i = v * model.conductance(d.flag);
+                    ReactiveState {
+                        i,
+                        heat: if d.flag { 0.0 } else { i * i * model.tau() },
+                        ..*d
+                    }
                 }
                 _ => ReactiveState::default(),
             })
@@ -1097,6 +1238,7 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
 
     let hmax = spec.tstep;
     let hmin = spec.tstep * 1e-9;
+    let slack = spec.tstep * EVENT_RESOLUTION;
     let mut t = 0.0;
     let mut x_prev = x0.clone();
     let mut hist: Vec<(f64, Vec<f64>)> = vec![(0.0, x0)];
@@ -1104,14 +1246,18 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
     time.push(0.0);
     let mut h_next = FIRST_STEP_FRACTION * hmax.min(next_breakpoint(0.0));
     let mut retries = 0usize;
+    // A step length that ends just past a switching instant.
+    let mut forced: Option<f64> = None;
     for &(target, is_breakpoint) in pts.iter().skip(1) {
         while target - t > spec.tstop * 1e-12 {
             let gap = target - t;
             // Take the whole gap when it is at most ~10 % longer than the
             // proposed step, so the grid is not split into a long and a
             // short step; otherwise split it evenly.
-            let n = (gap / h_next - 0.1).ceil().max(1.0);
-            let h = gap / n;
+            let h = match forced.take() {
+                Some(f) if f < gap => f,
+                _ => gap / (gap / h_next - 0.1).ceil().max(1.0),
+            };
             let t_new = if h >= gap { target } else { t + h };
             let mode = Mode::Tran {
                 t: t_new,
@@ -1133,23 +1279,44 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
                 }
                 Err(e) => return Err(e),
             };
-            // Error control: reject and retry smaller, or accept and pick
-            // the next step from the same estimate (safety factor 0.9).
-            match step_check(
-                spec.method,
-                spec.reltol.unwrap_or(LTE_RELTOL),
-                &hist,
-                t_new,
-                &x,
-                &checked,
-            ) {
-                Some(e) if e.worst > 1.0 && h > hmin && retries < MAX_SUBDIVISIONS => {
-                    retries += 1;
-                    h_next = (h * (0.9 * e.ideal).clamp(0.125, 0.9)).max(hmin);
-                    continue;
+            // A switch that flips (or a fuse that melts) inside the step:
+            // retry with a step that stops just before the instant, then
+            // cross it with a very short one, so that the state changes
+            // within `slack` of the right time. The error history then
+            // restarts as at a breakpoint.
+            let event = event_fraction(c, &layout, (&x_prev, &x), h, &state);
+            if let Some(f) = event
+                && h > 3.0 * slack
+                && retries < MAX_SUBDIVISIONS
+            {
+                retries += 1;
+                forced = Some(if f * h > 2.0 * slack {
+                    f * h - slack
+                } else {
+                    f * h + slack
+                });
+                continue;
+            }
+            if event.is_none() {
+                // Error control: reject and retry smaller, or accept and
+                // pick the next step from the same estimate (safety factor
+                // 0.9).
+                match step_check(
+                    spec.method,
+                    spec.reltol.unwrap_or(LTE_RELTOL),
+                    &hist,
+                    t_new,
+                    &x,
+                    &checked,
+                ) {
+                    Some(e) if e.worst > 1.0 && h > hmin && retries < MAX_SUBDIVISIONS => {
+                        retries += 1;
+                        h_next = (h * (0.9 * e.ideal).clamp(0.125, 0.9)).max(hmin);
+                        continue;
+                    }
+                    Some(e) => h_next = h * (0.9 * e.ideal).clamp(0.25, 2.0),
+                    None => h_next = h * 2.0,
                 }
-                Some(e) => h_next = h * (0.9 * e.ideal).clamp(0.25, 2.0),
-                None => h_next = h * 2.0,
             }
             h_next = h_next.min(hmax);
 
@@ -1160,6 +1327,10 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
                 return Err(SpiceError::Limit(format!(
                     "more than {MAX_TRAN_POINTS} time points"
                 )));
+            }
+            if event.is_some() {
+                hist.clear();
+                h_next = (FIRST_STEP_FRACTION * hmax.min(next_breakpoint(t_new) - t_new)).max(hmin);
             }
             hist.push((t_new, x.clone()));
             if hist.len() > 4 {
@@ -1220,7 +1391,9 @@ fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
                 None,
                 ElementKind::Resistor { .. }
                 | ElementKind::Capacitor { .. }
-                | ElementKind::Diode { .. },
+                | ElementKind::Diode { .. }
+                | ElementKind::Switch { .. }
+                | ElementKind::Fuse { .. },
             ) => v.push((format!("i({})", e.name), Probe::Device(ei))),
             (None, ElementKind::Bjt { .. }) => {
                 for (k, key) in ["ic", "ib", "ie"].iter().enumerate() {
@@ -1254,7 +1427,12 @@ fn device_current(c: &Circuit, ei: usize, x: &[f64], state: &[ReactiveState]) ->
             };
             mna::diode_iv(vd, model, c.thermal_voltage()).0 + charge
         }
-        ElementKind::Capacitor { .. } => state.get(ei).map_or(0.0, |s| s.i),
+        ElementKind::Capacitor { .. } | ElementKind::Fuse { .. } => {
+            state.get(ei).map_or(0.0, |s| s.i)
+        }
+        ElementKind::Switch { model, .. } => {
+            vd * model.conductance(state.get(ei).is_some_and(|s| s.flag))
+        }
         _ => 0.0,
     }
 }
@@ -1975,6 +2153,201 @@ mod tests {
         }
     }
 
+    /// A step from 0 to `volts` at t = 0+ through fuse F1 (0.1 Ω, imin 2 A,
+    /// 1 A²s) into `load` ohms.
+    fn fused(volts: f64, load: f64, blown: bool) -> Circuit {
+        let mut c = Circuit::new();
+        let step = Waveform::Pulse {
+            v1: 0.0,
+            v2: volts,
+            delay: 0.0,
+            rise: 1e-6,
+            fall: 1e-6,
+            width: 10.0,
+            period: 20.0,
+        };
+        c.add_between("v1", K::VoltageSource { wave: step }, "a", "0")
+            .unwrap();
+        let model = crate::FuseModel {
+            r: 0.1,
+            imin: 2.0,
+            i2t: 1.0,
+        };
+        c.add_between("f1", K::Fuse { model, blown }, "a", "b")
+            .unwrap();
+        c.add_between("rl", K::Resistor { ohms: load }, "b", "0")
+            .unwrap();
+        c
+    }
+
+    #[test]
+    fn a_fuse_melts_after_its_i2t_and_stays_open() {
+        let spec = TranSpec {
+            tstep: 1e-4,
+            tstop: 0.03,
+            ..Default::default()
+        };
+        let r = run_tran(&fused(10.0, 1.0, false), &spec).unwrap();
+        let i = &r.signals["i(f1)"];
+        // 10 V / 1.1 Ω; heat dE/dt = i² - E/τ with τ = i2t/imin² = 0.25 s.
+        let on: f64 = 10.0 / 1.1;
+        let expected = -0.25 * (1.0 - 4.0 / (on * on)).ln();
+        let melt = r
+            .time
+            .iter()
+            .zip(i)
+            .find(|(t, i)| **t > 1e-3 && i.abs() < 1e-3)
+            .map(|(t, _)| *t)
+            .unwrap();
+        assert!(
+            (melt - expected).abs() < 2e-4,
+            "melted at {melt}, expected {expected}"
+        );
+        let before = r.sample("i(f1)", expected - 1e-3).unwrap();
+        assert!((before - on).abs() < 1e-6, "{before}");
+        assert!(i.last().unwrap().abs() < 1e-7);
+        assert!(r.sample("v(b)", 0.029).unwrap().abs() < 1e-6);
+        // Same run, same answer.
+        assert_eq!(r, run_tran(&fused(10.0, 1.0, false), &spec).unwrap());
+    }
+
+    #[test]
+    fn a_fuse_carries_less_than_its_minimum_fusing_current_for_ever() {
+        let spec = TranSpec {
+            tstep: 1e-2,
+            tstop: 5.0,
+            ..Default::default()
+        };
+        // 1.9 A < imin.
+        let r = run_tran(&fused(1.9 * 5.1, 5.0, false), &spec).unwrap();
+        let i = &r.signals["i(f1)"];
+        assert!((i.last().unwrap() - 1.9).abs() < 1e-9);
+        // An operating point never melts a fuse; a blown one is open.
+        let op = run_op(&fused(0.0, 1.0, false)).unwrap();
+        assert_eq!(op.branch_currents["f1"], 0.0);
+        let blown = run_tran(&fused(10.0, 1.0, true), &spec).unwrap();
+        assert!(blown.signals["i(f1)"].iter().all(|i| i.abs() < 1e-7));
+    }
+
+    /// `v(c)` ramps 0 → 5 V over 1 ms and back; S1 (on above 3 V, off below
+    /// 2 V) shorts `o` through 1 Ω.
+    fn hysteresis() -> Circuit {
+        let mut c = Circuit::new();
+        let ramp = Waveform::Pulse {
+            v1: 0.0,
+            v2: 5.0,
+            delay: 0.0,
+            rise: 1e-3,
+            fall: 1e-3,
+            width: 1e-9,
+            period: 1.0,
+        };
+        c.add_between("vc", K::VoltageSource { wave: ramp }, "c", "0")
+            .unwrap();
+        c.add_between(
+            "v1",
+            K::VoltageSource {
+                wave: Waveform::dc(1.0),
+            },
+            "a",
+            "0",
+        )
+        .unwrap();
+        c.add_between("r1", K::Resistor { ohms: 1e3 }, "a", "o")
+            .unwrap();
+        let model = crate::SwitchModel {
+            vt: 2.5,
+            vh: 0.5,
+            ron: 1.0,
+            roff: 1e6,
+        };
+        let control = crate::SwitchControl::Voltage(c.node("c").unwrap(), crate::NodeId::GROUND);
+        c.add_between(
+            "s1",
+            K::Switch {
+                model,
+                control,
+                on: false,
+            },
+            "o",
+            "0",
+        )
+        .unwrap();
+        c
+    }
+
+    #[test]
+    fn a_switch_flips_at_its_hysteresis_bounds() {
+        let spec = TranSpec {
+            tstep: 1e-5,
+            tstop: 2e-3,
+            ..Default::default()
+        };
+        let r = run_tran(&hysteresis(), &spec).unwrap();
+        let o = &r.signals["v(o)"];
+        let flips: Vec<f64> = r
+            .time
+            .windows(2)
+            .zip(o.windows(2))
+            .filter(|(_, v)| (v[0] > 0.5) != (v[1] > 0.5))
+            .map(|(t, _)| t[1])
+            .collect();
+        // On at 3 V (0.6 ms), off at 2 V on the way down (1.6 ms), each
+        // located within EVENT_RESOLUTION · tstep (a few ns).
+        assert_eq!(flips.len(), 2, "{flips:?}");
+        assert!((flips[0] - 0.6e-3).abs() < 5e-9, "{flips:?}");
+        assert!((flips[1] - 1.6e-3).abs() < 5e-9, "{flips:?}");
+        assert!((r.sample("i(s1)", 1e-3).unwrap() - 1.0 / 1001.0).abs() < 1e-9);
+        // An operating point in the band takes the initial state.
+        let mut on = hysteresis();
+        let control = crate::SwitchControl::Voltage(on.node("c").unwrap(), crate::NodeId::GROUND);
+        if let Some(e) = on.element_mut("vc") {
+            e.kind = K::VoltageSource {
+                wave: Waveform::dc(2.5),
+            };
+        }
+        if let Some(e) = on.element_mut("s1") {
+            e.kind = K::Switch {
+                model: crate::SwitchModel {
+                    vt: 2.5,
+                    vh: 0.5,
+                    ron: 1.0,
+                    roff: 1e6,
+                },
+                control,
+                on: true,
+            };
+        }
+        let op = run_op(&on).unwrap();
+        assert!((op.node_voltages["o"] - 1.0 / 1001.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_switch_remembers_its_state_along_a_dc_sweep() {
+        let sweep = |start: f64, stop: f64, step: f64| {
+            run_dc_sweep(
+                &hysteresis(),
+                &DcSweepSpec {
+                    source: "vc".into(),
+                    start,
+                    stop,
+                    step,
+                },
+            )
+            .unwrap()
+        };
+        let up = sweep(0.0, 5.0, 0.25);
+        let down = sweep(5.0, 0.0, -0.25);
+        let at = |r: &DcSweepResult, v: f64| {
+            let k = r.sweep.iter().position(|s| (s - v).abs() < 1e-9).unwrap();
+            r.signals["v(o)"][k]
+        };
+        // 2.5 V is off on the way up, on on the way down.
+        assert!(at(&up, 2.5) > 0.9);
+        assert!(at(&down, 2.5) < 0.01);
+        assert!(at(&up, 3.25) < 0.01 && at(&down, 1.75) > 0.9);
+    }
+
     #[test]
     fn uic_capacitor_discharges_from_its_ic() {
         let r = run_tran(&rc_discharge(Some(5.0)), &tran_spec(true, &[])).unwrap();
@@ -2255,9 +2628,9 @@ mod tests {
         let c = ladder(150);
         let layout = Layout::new(&c);
         assert!(layout.size > cc_math::linalg::DENSE_LIMIT);
-        let x = dc_solve(&c, &layout, &[], &[], &[]).unwrap();
+        let x = dc_solve(&c, &layout, &[], &[], &[], &[]).unwrap();
         for _ in 0..3 {
-            let again = dc_solve(&c, &layout, &[], &[], &x).unwrap();
+            let again = dc_solve(&c, &layout, &[], &[], &x, &[]).unwrap();
             assert_eq!(again, x, "reuse must not change the answer");
         }
         let lu = layout.lu.borrow();

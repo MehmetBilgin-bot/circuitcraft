@@ -1,0 +1,11 @@
+Switch inside its hysteresis band starts in its ON state
+* golden-tol: 1e-8
+V1 a 0 DC 1
+R1 a o 1k
+Vc c 0 DC 2.5
+S1 o 0 c 0 swm ON
+S2 a p c 0 swm
+R2 p 0 1k
+.model swm SW(VT=2.5 VH=0.5 RON=1 ROFF=1e6)
+.op
+.end
