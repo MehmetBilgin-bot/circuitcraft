@@ -35,12 +35,14 @@ const CROSSOVER: f64 = 1e-3;
 /// Typical figures of an op-amp type at 25 °C.
 pub struct Type {
     pub name: &'static str,
+    /// Two amplifiers in the package (the part is the first of them).
+    pub dual: bool,
     /// Values in the order of `ComponentKind::OpAmpReal.param_names()`.
     values: [f64; 14],
 }
 
-const fn typical(name: &'static str, values: [f64; 14]) -> Type {
-    Type { name, values }
+const fn typical(name: &'static str, dual: bool, values: [f64; 14]) -> Type {
+    Type { name, dual, values }
 }
 
 /// The types a value may name. The numbers are the *typical* figures the
@@ -55,12 +57,14 @@ pub const TYPES: [Type; 5] = [
     //  gain, gbw, sr, vos, ib, rin, rout, voh, vol, isc, iq, en, enc, in
     typical(
         "LM741",
+        false,
         [
             2e5, 1e6, 0.5e6, 0.0, 80e-9, 2e6, 75.0, 1.0, 1.0, 25e-3, 1.7e-3, 20e-9, 200.0, 0.16e-12,
         ],
     ),
     typical(
         "LM358",
+        true,
         [
             1e5, 0.7e6, 0.3e6, 0.0, -20e-9, 2.6e6, 75.0, 1.5, 5e-3, 40e-3, 350e-6, 40e-9, 100.0,
             0.08e-12,
@@ -68,6 +72,7 @@ pub const TYPES: [Type; 5] = [
     ),
     typical(
         "TL072",
+        true,
         [
             2e5, 3e6, 13e6, 0.0, 65e-12, 1e12, 75.0, 1.5, 1.5, 40e-3, 1.4e-3, 18e-9, 100.0,
             0.01e-12,
@@ -75,12 +80,14 @@ pub const TYPES: [Type; 5] = [
     ),
     typical(
         "NE5532",
+        true,
         [
             1e5, 10e6, 9e6, 0.0, 200e-9, 300e3, 75.0, 2.0, 2.0, 38e-3, 4e-3, 5e-9, 47.0, 0.7e-12,
         ],
     ),
     typical(
         "MCP6002",
+        true,
         [
             4e5, 1e6, 0.6e6, 0.0, 1e-12, 1e13, 75.0, 25e-3, 25e-3, 23e-3, 100e-6, 28e-9, 200.0,
             0.6e-15,

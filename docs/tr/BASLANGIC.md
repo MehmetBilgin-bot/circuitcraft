@@ -214,7 +214,8 @@ cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 **Dosya → Örnekler** menüsü hazır devreleri açar ve her birinin
 asıl simülasyonunu hemen çalıştırır. Örnekler konulara ayrılmıştır
 (Temel devreler; Diyotlar ve LED'ler; Transistörler; Op-amp ve
-davranışsal kaynaklar; Anahtarlar, röleler ve canlı simülasyon). Bu
+davranışsal kaynaklar; Anahtarlar, röleler ve canlı simülasyon; Arduino
+Uno). Bu
 kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 örneği seçin.
 
@@ -236,6 +237,9 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | CMOS evirici | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Eviren op-amp yükselteç | Geçici durum, 2 ms | Osiloskop |
 | Op-amp bant genişliği | AC tarama, 10 Hz … 10 MHz | Bode sekmesi |
+| Gerçek op-amp: yükselme hızı ve çıkış sınırı (LM741) | Geçici durum, 200 µs | Osiloskop, Alıştırma 28 |
+| Ön yükselteç gürültüsü (NE5532) | Gürültü analizi, 1 Hz … 1 MHz | Gürültü sekmesi, Alıştırma 30 |
+| Toleranslar: Sallen-Key süzgeci | Monte Carlo, 500 devre | Monte Carlo sekmesi, Alıştırma 29 |
 | Parametreli RC alçak geçiren bloklar | AC tarama, 10 Hz … 1 MHz | Bode sekmesi |
 | AM modülatörü | Geçici durum, 2 ms | Osiloskop |
 | Yumuşak sınırlayıcı | Geçici durum, 3 ms | Osiloskop |
@@ -312,8 +316,9 @@ neredeyse sıfırdır (birkaç µV). Buna "sanal toprak" denir.
 2. U1'i seçin ve **Açık çevrim kazancı** değerini 1e5'ten 100'e düşürün.
    Kazanç neden artık tam −4,7 değil?
 
-Op-amp modeli sonlu kazançlı ideal bir yükselteçtir: besleme sınırı, bant
-genişliği ve eğim hızı (slew rate) henüz modellenmez. Parça kütüphanesinin
+Bu op-amp modeli sonlu kazançlı ideal bir yükselteçtir: besleme sınırı,
+bant genişliği ve yükselme hızı (slew rate) yoktur. Bunları içeren
+**Gerçek op-amp** parçası Alıştırma 28'dedir. Parça kütüphanesinin
 **Bağımlı kaynaklar** grubunda gerilim kontrollü gerilim kaynağı (E) ve akım
 kaynağı (G) da bulunur.
 
@@ -1368,6 +1373,161 @@ akımları (motorda ≈ 6 A, lambada 3–4 A) görürsünüz.
 * Hız 1:1 iken simülasyon zamanı gerçek zamanla birlikte ilerler;
   bilgisayar yetişemezse bir karede en fazla 0,1 s ilerler.
 
+### Alıştırma 28: Gerçek op-amp (yükselme hızı, çıkış sınırı)
+
+Alıştırma 6'daki op-amp idealdi: besleme pini yoktu ve çıkışı istediği
+gerilime istediği hızda gidebiliyordu. **Gerçek op-amp** parçası (kütüphanede
+**Analog entegreler**) beş pinlidir: iki giriş, çıkış ve **V+**, **V−**
+besleme pinleri. Değeri bir tür adıdır: LM741, LM358, TL072, NE5532 ya da
+MCP6002. Tür seçilince veri sayfasındaki tipik değerler gelir.
+
+**Dosya → Örnekler → Op-amp ve davranışsal kaynaklar → Gerçek op-amp:
+yükselme hızı ve çıkış sınırı (LM741)** devresini açın. Bu bir gerilim
+izleyicidir: ideal bir op-amp girişi aynen çıkışa verirdi. Giriş (`in`)
+−5 V'tan 14 V'a sıçrar, 90 µs sonra geri döner. Besleme ±12 V'tur.
+
+![LM741 gerilim izleyicinin cevabı](../screenshots/desktop-tr-opamp-slew.png)
+
+**Beklenen sonuç:**
+
+| Ne görülür | Değer | Neden |
+|---|---|---|
+| `out` bir rampa çizerek yükselir | ≈ 0,5 V/µs | LM741'in **yükselme hızı** (slew rate) sınırı |
+| `out` 14 V'a hiç ulaşamaz | ≈ 10,93 V'ta durur | Çıkış, V+'nın 1 V altına kadar çıkabilir; 0,07 V da çıkış direncinde düşer |
+
+**Sorular:**
+
+1. **U1**'i seçin, denetçideki **Tür** listesinden **TL072**'yi seçin ve
+   **F5**'e basın. Çıkış şimdi neden neredeyse dik yükselir? (TL072'nin
+   yükselme hızı 13 V/µs'dir.) Çıkış bu kez kaç voltta durur? (≈ 10,43 V:
+   TL072 raya LM741 kadar yaklaşamaz.)
+2. Tepe değeri 10 V olan bir sinüsü bozmadan geçirmek için LM741 ile en
+   yüksek frekans nedir? (f = SR / (2π·V) = 0,5 V/µs / 62,8 V ≈ 8 kHz.)
+   V1'i 10 V, 20 kHz sinüs yapıp bitiş zamanını 200 µs seçerek
+   çıkışın üçgene dönüştüğünü görün.
+3. RL'yi `100` yapın. Çıkış neden 2,5 V'u geçemez? (Çıkış akımı 25 mA ile
+   sınırlıdır.)
+
+İpuçları:
+
+* Besleme pinleri bağlanmazsa analiz hata verir. İki kaynak ve güç
+  sembolleriyle (+12V, -12V) bağlamak en kolayıdır.
+* Denetçide türün değerlerini tek tek değiştirebilirsiniz (GBW, SR, ofset
+  gerilimi, kutuplama akımı, akım sınırı …). Listede olmayan bir tür adı
+  yazarsanız girmediğiniz değerler LM741'inkiler olur.
+* Modelde olmayanlar: besleme bastırma (PSRR), ortak mod bastırma (CMRR),
+  giriş gerilim aralığı, ikinci kutup ve sıcaklıkla kayma.
+* LM358, TL072, NE5532 ve MCP6002 kılıflarında iki op-amp vardır.
+  PCB'de parça, kılıfın birinci op-amp'ını (1, 2, 3 numaralı bacaklar)
+  kullanır; ikincisi boşta kalır.
+
+### Alıştırma 29: Toleranslar ve Monte Carlo
+
+Gerçek bir 10 nF kondansatör tam 10 nF değildir: ±%10 toleranslı olan
+9 nF ile 11 nF arasında herhangi bir değerde gelebilir. 500 tane üretilen
+bir devrede kaçı istediğiniz gibi çalışır? **Monte Carlo analizi** her
+parçaya toleransı içinde rastgele bir değer verir ve analizi yüzlerce
+kez tekrarlar.
+
+**Dosya → Örnekler → Op-amp ve davranışsal kaynaklar → Toleranslar:
+Sallen-Key süzgeci (Monte Carlo)** devresini açın. R1 ve R2 ±%1, C1 ve
+C2 ±%10 toleranslıdır (denetçideki **Tolerans** alanı). 500 devre bir
+iki saniyede hesaplanır.
+
+![Monte Carlo sonucu: histogram ve eğri bandı](../screenshots/desktop-tr-monte-carlo.png)
+
+Üstteki histogram −3 dB frekansının dağılımını gösterir: siyah çizgi nominal
+devredir, kırmızı çizgiler kabul sınırlarıdır (1,05 kHz ve 1,2 kHz). Alttaki
+grafikte 500 devrenin frekans cevabının içinde kaldığı bant vardır.
+
+**Beklenen sonuç:**
+
+| Ölçüm | Değer |
+|---|---|
+| Nominal −3 dB frekansı | ≈ 1,118 kHz |
+| Standart sapma σ | ≈ 32 Hz |
+| **Verim** (sınırların içindeki devreler) | %97,6 |
+| Neye bağlı | C2 (korelasyon −0,99); C1 çok daha az, dirençler neredeyse hiç |
+
+**Sorular:**
+
+1. C1 ve C2'nin toleransını 5 yapın, **Simülasyon → Monte Carlo
+   (toleranslar)…** penceresinde **Monte Carlo'yu çalıştır**'a basın.
+   σ ve verim ne olur? (σ yarıya iner, ≈ 16 Hz; verim %100 olur.)
+2. Daha pahalı %0,1'lik dirençler almak bu devreyi iyileştirir mi?
+   ("Neye bağlı" listesine bakın.)
+3. **Devre sayısı**nı 2000 yapın. Histogram neden daha düzgün görünür?
+
+![Monte Carlo penceresi](../screenshots/desktop-tr-monte-carlo-window.png)
+
+İpuçları:
+
+* **Tohum** aynı kaldıkça aynı devreler üretilir; sonucunuzu arkadaşınız da
+  aynen elde eder. Başka bir örneklem için tohumu değiştirin.
+* **Normal** dağılımda tolerans üç standart sapma sayılır; **Düzgün**
+  dağılımda bandın her yeri eşit olasılıklıdır (daha kötümser).
+* Penceredeki direnç, kondansatör ve bobin toleransları, kendi toleransı
+  girilmemiş parçalar içindir. Devrede gerçek op-amp varsa ofset gerilimi
+  de değiştirilebilir (LM741 için en çok ±5 mV gibi).
+* Analiz olarak çalışma noktası, geçici durum, AC ya da DC tarama
+  seçilebilir; "seviyeyi geçtiği yer" ölçümü gecikme süresi için uygundur.
+
+### Alıştırma 30: Gürültü analizi
+
+Her direnç, içindeki elektronların ısıl hareketi yüzünden küçük bir gürültü
+üretir: 1 kΩ için oda sıcaklığında ≈ 4 nV/√Hz. Transistörler ve op-amp'lar
+da kendi gürültülerini ekler. Zayıf bir sinyali (mikrofon, sıcaklık
+algılayıcı) yükseltirken bu gürültü sınırı belirler.
+
+**Dosya → Örnekler → Op-amp ve davranışsal kaynaklar → Ön yükselteç
+gürültüsü (NE5532, gürültü analizi)** devresini açın. Kazanç
+1 + R2/R1 = 101'dir; RS = 1 kΩ sinyal kaynağının iç direncidir.
+
+![Gürültü yoğunluğu ve parçaların payı](../screenshots/desktop-tr-noise.png)
+
+Siyah eğri çıkıştaki toplam gürültü yoğunluğudur, renkli eğriler tek tek
+parçaların katkısıdır. Düşük frekanslarda U1'in **1/f gürültüsü** baskındır,
+100 kHz'ten sonra op-amp'ın kazancıyla birlikte gürültü de düşer.
+
+**Beklenen sonuç:**
+
+| Ölçüm | Değer |
+|---|---|
+| Çıkıştaki toplam gürültü (1 Hz … 1 MHz) | ≈ 253 µV RMS |
+| Girişe indirgenmiş yoğunluk, 1 kHz | ≈ 6,71 nV/√Hz |
+| Paylar | U1 %58,6; RS %37,7; R1 %3,7; R2 ve RL ≈ 0 |
+
+**Sorular:**
+
+1. U1'in türünü LM741 yapıp **Simülasyon → Gürültü analizi…** ile
+   tekrarlayın. **Girişe indirgenmiş** seçiliyken 1 kHz'teki değer ne oldu?
+   (≈ 22,3 nV/√Hz: ses devrelerinde neden NE5532 kullanıldığını gösterir.)
+2. RS'yi `100k` yapın ve NE5532 ile TL072'yi karşılaştırın. Bu kez hangisi
+   daha sessiz? (TL072 ≈ 45, NE5532 ≈ 81 nV/√Hz. Yüksek dirençli kaynakta
+   op-amp'ın **akım gürültüsü** önem kazanır; FET girişli TL072'ninki çok
+   küçüktür.)
+3. R2'nin direnci R1'in 100 katı, ama gürültü payı neden daha küçük?
+   (R1'in gürültüsü R2/R1 = 100 kat yükseltilir, R2'ninki olduğu gibi
+   çıkar.)
+
+İpuçları:
+
+* Gürültü yoğunluğunun birimi V/√Hz'dir. Toplam (RMS) değer, yoğunluğun
+  karesinin frekans aralığı boyunca toplanıp karekökünün alınmasıdır.
+* Dirençler, diyotlar, transistörler, anahtarlar ve gerçek op-amp gürültü
+  üretir. İdeal op-amp, kontrollü ve davranışsal kaynaklar gürültüsüzdür.
+* Diyot ve transistörlerde 1/f gürültüsü KF ve AF parametreleriyle açılır
+  (varsayılan KF = 0: kapalı).
+* SPICE dosyasındaki `.noise v(out) V1 dec 20 1 1meg` kartı okunur ve
+  gürültü analizi olarak önerilir.
+
+Konsoldan aynı işler:
+
+```
+sim.run_noise {"output": "v(out)", "input": "V1", "fstart": 1, "fstop": 1e6}
+sim.monte_carlo {"analysis": "sim.run_op", "signals": ["v(out)"], "runs": 200, "tolerance": {"resistor": 5}}
+```
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1630,7 +1790,7 @@ türü kendiliğinden yaygın bir kılıf alır:
 | Bobin | AXIAL-12.7 |
 | Diyot / zener / LED | DO-41 / DO-35 / LED-5MM (1 numaralı kare ped katottur) |
 | Transistör, MOSFET | TO-92 (bacak sırası E-B-C, MOSFET'te S-G-D) |
-| Op-amp | DIP-8 (2: − giriş, 3: + giriş, 6: çıkış) |
+| Op-amp | DIP-8 (2: − giriş, 3: + giriş, 6: çıkış; gerçek op-amp'ta 7: V+, 4: V−; LM358 gibi ikili kılıflarda 1: çıkış, 8: V+) |
 | Anahtar, komütatör | HEADER-1X2 / HEADER-1X3 (panel anahtarı için konnektör) |
 | Buton, röle, sigorta | TACT-6X6, RELAY-SPDT, AXIAL-15.24 |
 | Kaynaklar, lamba, motor | TERMINAL-2 (vidalı klemens: kart dışından gelir) |
@@ -2212,6 +2372,14 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
   ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.
+* Gerçek op-amp (Alıştırma 28) bir makro modeldir: PSRR, CMRR, giriş
+  gerilim aralığı, ikinci kutup ve sıcaklıkla kayma yoktur; türlerin
+  değerleri tipiktir, üretici modeli değildir. Kılıftaki ikinci op-amp
+  için ayrı bir parça koymak gerekir. SPICE dışa aktarmada op-amp'ın
+  gürültüsü yazılamaz (dosyada not olarak kalır).
+* Gürültü analizi (Alıştırma 30) MOSFET'te kanal ve 1/f gürültüsünü,
+  dirençlerde yalnızca ısıl gürültüyü hesaplar. Bir devrede Arduino Uno
+  varsa gürültü analizi yapılmaz.
 * Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
@@ -2248,7 +2416,14 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Bobin | inductor |
 | Diyot | diode |
 | LED (ışık yayan diyot) | led |
-| İşlemsel yükselteç (op-amp) | opamp |
+| İşlemsel yükselteç (op-amp) | opamp (ideal), opamp_real (beslemeli) |
+| Yükselme hızı | slew rate (`sr`) |
+| Çıkış sınırı (raya kalan gerilim) | output swing, headroom (`voh`, `vol`) |
+| Ofset gerilimi | input offset voltage (`vos`) |
+| Tolerans, verim | tolerance (`tol`), yield |
+| Monte Carlo analizi | `sim.monte_carlo` |
+| Gürültü analizi | noise analysis (`sim.run_noise`, `.noise`) |
+| 1/f gürültüsü | flicker noise (`kf`, `af`, op-amp'ta `enc`) |
 | Gerilim/akım kontrollü kaynak | vcvs (E) / vccs (G) |
 | Gerilim kaynağı | voltage_source |
 | Toprak | ground |

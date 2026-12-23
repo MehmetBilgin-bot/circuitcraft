@@ -200,6 +200,17 @@ else here.
   program and serial monitor in the inspector, shield footprint; guide
   exercise 27.
 
+## Done (round 40)
+* Realistic op-amp (D47): `opamp_real` with supply pins, gain-bandwidth,
+  slew rate, output swing, current limit, offset, bias and noise; types
+  LM741, LM358, TL072, NE5532 and MCP6002.
+* Noise analysis `.noise` / `sim.run_noise` with thermal, shot and 1/f
+  noise and each part's share; Noise tab.
+* Monte Carlo `sim.monte_carlo` (78 commands): part tolerances, yield,
+  histogram, sensitivity and curve bands; Monte Carlo tab.
+* Pseudo-transient continuation as a last operating-point fallback; three
+  examples (26), guide exercises 28–30, six goldens.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -219,9 +230,10 @@ round 33 is provisional. Large rounds may be split.
 | 37 | Arduino Uno: AVR instruction set, GPIO and interrupts, MCU tab (done) |
 | 38 | Arduino Uno: timers, USART, ADC, EEPROM, watchdog, serial monitor, HEX files (done) |
 | 39 | Arduino Uno part on the schematic, pins in transient and live simulation (done) |
-| 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise |
+| 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise (done) |
 
-Later:
+The numbered list ends here; later (in this order unless the maintainer
+chooses otherwise):
 * BSIM-class MOSFET models (with ngspice goldens).
 * Hierarchical sheets (blocks that open as their own schematic sheet).
 * Buses; IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement

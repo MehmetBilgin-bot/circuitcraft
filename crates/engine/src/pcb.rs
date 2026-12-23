@@ -107,10 +107,11 @@ pub fn footprint_name(c: &Component) -> Option<String> {
 }
 
 /// Pin → pad for the known package families.
-fn family_map(kind: ComponentKind, fp: &str) -> Option<&'static [(&'static str, &'static str)]> {
+fn family_map(c: &Component, fp: &str) -> Option<&'static [(&'static str, &'static str)]> {
     use ComponentKind as K;
     let fam = |prefix: &str| fp.starts_with(prefix);
-    Some(match kind {
+    let dual = crate::opamp::type_of(c.value.as_deref()).is_some_and(|t| t.dual);
+    Some(match c.kind {
         K::Diode | K::Led | K::Zener => &[("1", "2"), ("2", "1")],
         K::Npn | K::Pnp if fam("TO-92") => &[("E", "1"), ("B", "2"), ("C", "3")],
         K::Npn | K::Pnp if fam("TO-220") || fam("SOT-223") => &[("B", "1"), ("C", "2"), ("E", "3")],
@@ -121,6 +122,10 @@ fn family_map(kind: ComponentKind, fp: &str) -> Option<&'static [(&'static str, 
         }
         K::Nmos | K::Pmos if fam("SOT-23") => &[("G", "1"), ("S", "2"), ("D", "3")],
         K::OpAmp if fp == "DIP-8" || fp == "SOIC-8" => &[("1", "3"), ("2", "2"), ("3", "6")],
+        // The first amplifier of a dual package.
+        K::OpAmpReal if dual && (fp == "DIP-8" || fp == "SOIC-8") => {
+            &[("1", "3"), ("2", "2"), ("3", "1"), ("V+", "8"), ("V-", "4")]
+        }
         K::OpAmpReal if fp == "DIP-8" || fp == "SOIC-8" => {
             &[("1", "3"), ("2", "2"), ("3", "6"), ("V+", "7"), ("V-", "4")]
         }
@@ -135,7 +140,7 @@ pub fn pad_map(sch: &Schematic, c: &Component, fp: &Footprint) -> Result<BTreeMa
     let pins = sch.pins_of(c);
     let pads = fp.pad_names();
     let mut map: BTreeMap<String, String> = BTreeMap::new();
-    if let Some(fixed) = family_map(c.kind, &fp.name)
+    if let Some(fixed) = family_map(c, &fp.name)
         && fixed.iter().all(|(_, pad)| pads.contains(pad))
         && fixed.len() == pins.len()
     {
@@ -204,7 +209,7 @@ pub fn compatible(sch: &Schematic, c: &Component) -> Vec<String> {
             continue;
         }
         if let Ok(fp) = footprint::by_name(name)
-            && (fp.pad_names().len() == pins || family_map(c.kind, &fp.name).is_some())
+            && (fp.pad_names().len() == pins || family_map(c, &fp.name).is_some())
             && pad_map(
                 sch,
                 &Component {

@@ -295,11 +295,15 @@ impl<'a> Chart<'a> {
             [pos2(cx, self.plot.top()), pos2(cx, self.plot.bottom())],
             Stroke::new(1.0, pal.cursor),
         );
-        let mut lines = vec![(self.x.text(xi), pal.cursor)];
+        let mut lines = vec![(
+            short(if self.x.log { 10f64.powf(xi) } else { xi }, self.x.unit),
+            pal.cursor,
+        )];
         for (name, c, ys) in rows {
             if let Some(y) = ys.get(i).copied().filter(|y| y.is_finite()) {
                 self.painter.circle_filled(self.at(xi, y), 3.0, *c);
-                lines.push((format!("{name} = {}", self.y.text(y)), *c));
+                let y = if self.y.log { 10f64.powf(y) } else { y };
+                lines.push((format!("{name} = {}", short(y, self.y.unit)), *c));
             }
         }
         let widest = lines.iter().map(|(t, _)| t.chars().count()).max();
@@ -330,6 +334,16 @@ impl<'a> Chart<'a> {
             );
         }
     }
+}
+
+/// `v` with four significant digits and its unit.
+fn short(v: f64, unit: &str) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return si_unit(v, unit);
+    }
+    let scale = 10f64.powi(3 - v.abs().log10().floor() as i32);
+    let rounded = (v * scale).round() / scale;
+    si_unit(if rounded.is_finite() { rounded } else { v }, unit)
 }
 
 /// A small filled square that names a curve's colour.
@@ -517,10 +531,10 @@ impl CircuitCraftApp {
                         .num_columns(2)
                         .show(ui, |ui| {
                             ui.label(self.tr.t("noise.at_output"));
-                            ui.strong(format!("{} RMS", si_unit(r.onoise_total, "V")));
+                            ui.strong(format!("{} RMS", short(r.onoise_total, "V")));
                             ui.end_row();
                             ui.label(self.tr.t("noise.at_input"));
-                            ui.strong(format!("{} RMS", si_unit(r.inoise_total, input_unit)));
+                            ui.strong(format!("{} RMS", short(r.inoise_total, input_unit)));
                             ui.end_row();
                         });
                 });
@@ -616,6 +630,7 @@ impl CircuitCraftApp {
             .open(&mut open)
             .show(ctx, |ui| {
                 let f = &mut self.mc_form;
+                let before = (f.analysis, f.what.clone());
                 let tr = &self.tr;
                 egui::Grid::new("mc_form").num_columns(2).show(ui, |ui| {
                     ui.label(tr.t("step.analysis"));
@@ -702,6 +717,11 @@ impl CircuitCraftApp {
                         .on_hover_text(tr.t("mc.seed_hint"));
                     ui.end_row();
                 });
+                if before != (f.analysis, f.what.clone()) {
+                    // Limits belong to the quantity they were typed for.
+                    f.low.clear();
+                    f.high.clear();
+                }
                 if let Some(problem) = &f.problem {
                     ui.colored_label(error, problem);
                 }
@@ -880,7 +900,7 @@ impl CircuitCraftApp {
                             }
                             if let Some(y) = num("yield") {
                                 ui.label(tr.t("mc.yield"));
-                                let c = if y > 0.99 { pal.ok } else { pal.warn };
+                                let c = if y > 0.99 { pal.ok } else { pal.text };
                                 let text = format!("{:.1} %", 100.0 * y);
                                 ui.label(egui::RichText::new(text).strong().color(c));
                                 ui.end_row();
@@ -890,7 +910,7 @@ impl CircuitCraftApp {
                             {
                                 if let Some(v) = num(key) {
                                     ui.label(tr.t(&format!("mc.{key}")));
-                                    ui.strong(si_unit(v, unit));
+                                    ui.strong(short(v, unit));
                                     ui.end_row();
                                 }
                             }
@@ -985,7 +1005,7 @@ impl CircuitCraftApp {
 }
 
 /// The histogram of measurement `m`: bars, acceptance limits (bars outside
-/// them in the warning colour) and the nominal value.
+/// them in red) and the nominal value.
 fn histogram(ui: &egui::Ui, pal: &Palette, rect: Rect, m: &Value, unit: &str) {
     let h = field(m, "histogram");
     let counts = numbers(field(h, "counts"));
@@ -1023,7 +1043,7 @@ fn histogram(ui: &egui::Ui, pal: &Palette, rect: Rect, m: &Value, unit: &str) {
             // Every run gave the same value.
             bar = bar.expand2(vec2(2.0, 0.0));
         }
-        let c = if bad { pal.warn } else { pal.trace(0) };
+        let c = if bad { pal.trace(1) } else { pal.trace(0) };
         chart
             .painter
             .rect_filled(bar.shrink2(vec2(0.5, 0.0)), 0.0, c.gamma_multiply(0.75));
@@ -1034,7 +1054,7 @@ fn histogram(ui: &egui::Ui, pal: &Palette, rect: Rect, m: &Value, unit: &str) {
         chart.painter.line_segment(ends, Stroke::new(1.6, c));
     };
     for v in limits.into_iter().flatten() {
-        line(v, pal.warn);
+        line(v, pal.trace(1));
     }
     if let Some(v) = nominal {
         line(v, pal.text);
@@ -1060,6 +1080,9 @@ mod tests {
         assert_eq!(Axis::fit([f64::NAN].into_iter()), None);
         let (lo, hi) = Axis::fit([2.0, 2.0].into_iter()).unwrap();
         assert!(lo < 2.0 && hi > 2.0);
+        assert_eq!(short(253.335_635e-6, "V"), "253.3 µV");
+        assert_eq!(short(0.0, "V"), "0 V");
+        assert_eq!(short(-1118.339, "Hz"), "-1.118 kHz");
     }
 
     #[test]

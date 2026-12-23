@@ -136,6 +136,22 @@
   `"ref": "temp"` steps the temperature; with `sim.run_op` the signals
   come back against the values like a DC sweep. `sim.run_dc` and `.dc`
   also sweep a resistor: `{"source": "R2", "start": 1e3, ...}`.
+* Noise: `sim.run_noise {"output": "v(out)", "input": "V1", "fstart": 1,
+  "fstop": 1e6}` returns the output density `onoise` (V/√Hz), the same
+  referred to the input `inoise`, RMS totals over the sweep and each
+  part's `share` of the noise power, loudest first. Resistors, diodes,
+  transistors, switches and `opamp_real` are noisy; `kf`/`af` add 1/f
+  noise. Decks may hold `.noise v(out) V1 dec 20 1 1meg`. Example:
+  `noise_preamp`.
+* Tolerances: give parts a `tol` parameter (%), then `sim.monte_carlo
+  {"analysis": "sim.run_ac", "params": {"fstart": 10, "fstop": 1e5},
+  "signals": ["v(out)"], "runs": 500, "measures": [{"signal": "v(out)",
+  "what": "bandwidth", "low": 1050, "high": 1200}]}` returns mean, sigma,
+  percentiles, histogram, `yield` and the `sensitivity` to each part.
+  `tolerance` gives a default per kind, `vary` adds others (`{"ref": "U1",
+  "param": "vos", "abs": 5e-3}`). gaussian (default) counts the tolerance
+  as 3 sigma, uniform is harsher. The same `seed` repeats the same runs.
+  Example: `tolerance_filter`.
 * Not yet supported: single-pin net labels, `.step` cards (use
   `sim.step`), MOSFET level 2 and BSIM, sidewall junctions (`PD`/`PS`), BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
@@ -161,6 +177,10 @@ the id rather than parsing the English message.
 ## Controlled sources and SPICE decks
 
 * Parts `opamp` (pins 1 = +in, 2 = -in, 3 = out; param `gain`, default 1e5),
+  `opamp_real` (pins 1, 2, 3, `V+`, `V-`; its value names a type: LM741,
+  LM358, TL072, NE5532 or MCP6002; params `gbw` `sr` `vos` `ib` `voh`
+  `vol` `isc` `iq` `en` … override the typical figures) when bandwidth,
+  slew rate, output swing, offset, supply current or noise matter,
   `vcvs` / `vccs` (pins 1/2 output, 3/4 control; value = gain or gm).
 * `document.export_spice` returns the exact deck CircuitCraft simulates;
   `document.import_spice` accepts R C L V I D E G cards, `.model D` and one

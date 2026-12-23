@@ -291,6 +291,21 @@ fn hostile_opamp_parameters_are_errors() {
     assert!(reg.call(&mut s, "sim.run_op", &json!({})).is_err());
 }
 
+#[test]
+fn a_dual_type_takes_the_first_amplifier_of_its_package() {
+    let fp = cc_pcb_geom::footprint::by_name("DIP-8").unwrap();
+    for (kind, out, plus) in [("LM741", "6", "7"), ("LM358", "1", "8"), ("OPA1", "6", "7")] {
+        let (_, s) = stage(kind, json!({}), "0", ["1", "1k", "1k", "1k"]);
+        let sch = &s.doc.schematic;
+        let map = crate::pcb::pad_map(sch, &sch.components["U1"], &fp).unwrap();
+        let pads: Vec<&str> = ["1", "2", "3", "V+", "V-"]
+            .iter()
+            .map(|p| map[*p].as_str())
+            .collect();
+        assert_eq!(pads, ["3", "2", out, plus, "4"], "{kind}");
+    }
+}
+
 const K: f64 = 1.380_649e-23;
 
 #[test]
@@ -368,7 +383,23 @@ fn the_noise_exercise_matches_the_guide() {
     reg.call(&mut s, "schematic.set_value", &set).unwrap();
     let out = run(&mut s);
     let noisy = floats(&out["inoise"])[at];
-    assert!((noisy - 22.4e-9).abs() < 0.2e-9, "{noisy}");
+    assert!((noisy - 22.3e-9).abs() < 0.1e-9, "{noisy}");
+    // Behind 100 kohm the current noise decides.
+    let mut with = |rs: &str, kind: &str| {
+        for (r, v) in [("RS", rs), ("U1", kind)] {
+            let set = json!({ "ref": r, "value": v });
+            reg.call(&mut s, "schematic.set_value", &set).unwrap();
+        }
+        floats(&run(&mut s)["inoise"])[at]
+    };
+    for (rs, kind, want) in [
+        ("100k", "NE5532", 81.3e-9),
+        ("100k", "TL072", 44.9e-9),
+        ("100", "NE5532", 5.43e-9),
+    ] {
+        let n = with(rs, kind);
+        assert!((n / want - 1.0).abs() < 2e-3, "{rs} {kind}: {n}");
+    }
 }
 
 /// Exercise 28: `opamp_slew` (the curve itself is compared with ngspice).
@@ -468,6 +499,21 @@ fn the_monte_carlo_exercise_matches_the_guide() {
     for ((a, b), c) in lo.iter().zip(&mid).zip(&hi) {
         assert!(a <= b && b <= c, "{a} {b} {c}");
     }
+    // 5 % capacitors halve the spread.
+    for r in ["C1", "C2"] {
+        let set = json!({ "ref": r, "params": { "tol": 5 } });
+        reg.call(&mut s, "schematic.set_value", &set).unwrap();
+    }
+    let out = reg
+        .call(
+            &mut s,
+            "sim.monte_carlo",
+            &ex["suggested_analysis"]["params"],
+        )
+        .unwrap();
+    let bw = &out["measures"][0];
+    assert!((bw["sigma"].as_f64().unwrap() - 16.2).abs() < 0.1, "{bw}");
+    assert_eq!(bw["yield"], 1.0);
     // The document keeps its nominal values.
     assert_eq!(
         s.doc.schematic.components["C2"].value.as_deref(),

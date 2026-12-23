@@ -50,7 +50,17 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
   footprints in `crates/pcb-geom/src/footprint.rs` are computed from these
   nominal sizes with CircuitCraft's own land rules; no footprint library
   is copied. The default pinouts in `crates/engine/src/pcb.rs` are the
-  common industry ones (TO-92 E-B-C, single op-amp DIP-8 2/3/6).
+  common industry ones (TO-92 E-B-C, single op-amp DIP-8 2/3/6/7/4,
+  dual op-amp DIP-8 1/2/3/8/4).
+* Typical figures of the op-amp types in `crates/engine/src/opamp.rs`
+  (gain, bandwidth, slew rate, bias current, output range, current limit,
+  supply current, noise) are single numbers read from the makers' public
+  datasheets: LM741, LM358, TL072 and NE5532 (Texas Instruments), MCP6002
+  (Microchip). No vendor SPICE model was used or read; values a datasheet
+  does not give are marked as estimates in the source.
+* SplitMix64 (G. Steele, D. Lea, C. Flood, OOPSLA 2014; public-domain
+  description by S. Vigna) — the Monte Carlo generator in
+  `crates/engine/src/commands/monte_carlo.rs`.
 
 ## Textbook algorithms
 Modified Nodal Analysis, companion models for trapezoidal / backward-Euler
