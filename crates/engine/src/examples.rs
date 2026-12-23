@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 20] = [
+pub const NAMES: [&str; 21] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -32,6 +32,7 @@ pub const NAMES: [&str; 20] = [
     "mos_body_effect",
     "mos_short_channel",
     "split_supply",
+    "relay_lamp",
 ];
 
 /// The single-pole op-amp macro model of the `opamp_bandwidth` example:
@@ -183,11 +184,16 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_op",
             json!({}),
         ),
+        "relay_lamp" => (
+            "Relay: a 5 V pulse on the coil moves the changeover contact from lamp LA2 to lamp LA1 (inrush, fuse)",
+            "sim.run_tran",
+            json!({ "tstop": 0.2, "tstep": 50e-6 }),
+        ),
         _ => return None,
     };
     // The diode and output-curve examples are about device currents.
     let view = match name {
-        "diode_iv" | "diode_recovery" | "mos_short_channel" => "currents",
+        "diode_iv" | "diode_recovery" | "mos_short_channel" | "relay_lamp" => "currents",
         _ => "voltages",
     };
     Some(Info {
@@ -735,6 +741,48 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("M2.S", "GND3.1", None)?
                 .wire("V1.2", "GND1.1", None)?
                 .wire("V2.2", "GND4.1", None)?;
+        }
+        "relay_lamp" => {
+            // V1 drives K1's 5 V coil for 100 ms from t = 10 ms. The coil
+            // current rises with L/R = 2 ms and the contact picks up at
+            // 75 % of it (2.8 ms later), moving the +12V rail, through the
+            // 1 A fuse F1, from LA2 (normally closed) to LA1 (normally
+            // open). A cold filament draws about ten times its rated
+            // current; the fuse rides through that inrush.
+            let pulse = SourceWave::Pulse {
+                v1: 0.0,
+                v2: 5.0,
+                delay: 0.01,
+                rise: 1e-4,
+                fall: 1e-4,
+                width: 0.1,
+                period: 1.0,
+            };
+            let dc = |v: f64| Some(SourceWave::Dc { value: v });
+            b.part(K::VoltageSource, "V2", None, dc(12.0), (-6.0, 0.0), 0)?
+                .part(K::PowerPort, "PWR1", Some("+12V"), None, (-6.0, -5.0), 0)?
+                .part(K::Ground, "GND1", None, None, (-6.0, 5.0), 0)?
+                .part(K::PowerPort, "PWR2", Some("+12V"), None, (8.0, -12.0), 0)?
+                .part(K::Fuse, "F1", Some("1A"), None, (8.0, -7.0), 0)?
+                .part(K::Relay, "K1", Some("5V"), None, (10.0, 0.0), 180)?
+                .part(K::Lamp, "LA1", Some("12V 5W"), None, (3.0, 9.0), 0)?
+                .part(K::Lamp, "LA2", Some("12V 1W"), None, (9.0, 9.0), 0)?
+                .part(K::Ground, "GND2", None, None, (3.0, 14.0), 0)?
+                .part(K::Ground, "GND3", None, None, (9.0, 14.0), 0)?
+                .part(K::Ground, "GND4", None, None, (13.0, 8.0), 0)?
+                .part(K::VoltageSource, "V1", None, Some(pulse), (20.0, 0.0), 0)?
+                .part(K::Ground, "GND5", None, None, (20.0, 5.0), 0)?
+                .wire("V2.1", "PWR1.1", None)?
+                .wire("V2.2", "GND1.1", None)?
+                .wire("PWR2.1", "F1.1", None)?
+                .wire("F1.2", "K1.COM", Some("com"))?
+                .wire("K1.NO", "LA1.1", Some("no"))?
+                .wire("K1.NC", "LA2.1", Some("nc"))?
+                .wire("LA1.2", "GND2.1", None)?
+                .wire("LA2.2", "GND3.1", None)?
+                .wire("K1.A1", "GND4.1", None)?
+                .wire("V1.1", "K1.A2", Some("coil"))?
+                .wire("V1.2", "GND5.1", None)?;
         }
         "split_supply" => {
             // Two 12 V sources in series make the +12V and -12V rails

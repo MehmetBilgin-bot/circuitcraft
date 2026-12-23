@@ -1,0 +1,12 @@
+Lamp inrush: the lamp part's filament model (12 V 5 W, hot/cold 10, tau 50 ms)
+* The filament conducts v/(cold + (hot - cold)*T); the thermal node T is
+* driven by (v/V)^0.51 through 1 ohm || tau F, so T = 1 at rated voltage.
+* golden-tol: 1e-3
+V1 in 0 PULSE(0 12 1m 50u 50u 1 2)
+R1 in a 0.1
+B1 a 0 I=v(a)/(2.88+25.92*v(th))
+B2 0 th I=pow((v(a)*v(a)+1.44e-10)/144,0.255)
+Rth th 0 1
+Cth th 0 0.05
+.tran 50u 0.2
+.end

@@ -1043,14 +1043,24 @@ pub fn check_behavioural(text: &str) -> std::result::Result<(), String> {
 /// `v(a,b)` and `i(name)` written by name (as a `B` card or a schematic
 /// part holds it).
 pub fn behavioural_text(circuit: &Circuit, kind: &ElementKind) -> Option<String> {
+    let node = |id: crate::NodeId| circuit.node_name(id).unwrap_or("0").to_owned();
+    behavioural_text_with(kind, &node, &|c| c.to_owned())
+}
+
+/// [`behavioural_text`] with each node named by `node` and each
+/// controlling element by `current` (an importer's names for them).
+pub fn behavioural_text_with(
+    kind: &ElementKind,
+    node: &dyn Fn(crate::NodeId) -> String,
+    current: &dyn Fn(&str) -> String,
+) -> Option<String> {
     let ElementKind::Behavioural { expr, inputs, .. } = kind else {
         return None;
     };
-    let node = |id: crate::NodeId| circuit.node_name(id).unwrap_or("0").to_owned();
     let probe = |k: usize| match inputs.get(k) {
         Some(Quantity::Voltage(a, b)) if b.0 == 0 => format!("v({})", node(*a)),
         Some(Quantity::Voltage(a, b)) => format!("v({},{})", node(*a), node(*b)),
-        Some(Quantity::Current(c)) => format!("i({c})"),
+        Some(Quantity::Current(c)) => format!("i({})", current(c)),
         None => "0".to_owned(),
     };
     Some(expr.to_text(&probe))

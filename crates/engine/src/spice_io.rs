@@ -386,7 +386,26 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
         }
         refs.insert(inst.name.clone(), r);
     }
-    for (i, e) in placed.into_iter().enumerate() {
+    // References first, so that a source controlled by an element placed
+    // after it reads that element's reference (`k1.lcoil` → `K1_LCOIL`).
+    let element_refs: Vec<String> = placed
+        .iter()
+        .map(|e| unique_ref(&mut taken, &e.name))
+        .collect();
+    let ref_of: BTreeMap<&str, &str> = placed
+        .iter()
+        .zip(&element_refs)
+        .map(|(e, r)| (e.name.as_str(), r.as_str()))
+        .collect();
+    let by_ref = |name: &str| {
+        ref_of
+            .get(name)
+            .map_or_else(|| name.to_owned(), |r| r.to_ascii_lowercase())
+    };
+    // Behavioural parts whose expression is written once the nets have
+    // their names.
+    let mut expressions: Vec<(String, &ElementKind)> = Vec::new();
+    for (i, (e, r)) in placed.into_iter().zip(element_refs.clone()).enumerate() {
         let (kind, value, source) = match &e.kind {
             ElementKind::Resistor { ohms } => {
                 (ComponentKind::Resistor, Some(part_value(*ohms)), None)
@@ -427,16 +446,17 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
             // expression reads the controlling current by name.
             ElementKind::Cccs { gain, ctrl } => (
                 ComponentKind::BehaviouralCurrent,
-                Some(format!("{}*i({ctrl})", number(*gain))),
+                Some(format!("{}*i({})", number(*gain), by_ref(ctrl))),
                 None,
             ),
             ElementKind::Ccvs { r, ctrl } => (
                 ComponentKind::BehaviouralVoltage,
-                Some(format!("{}*i({ctrl})", number(*r))),
+                Some(format!("{}*i({})", number(*r), by_ref(ctrl))),
                 None,
             ),
             ElementKind::Behavioural { current, .. } => {
                 let text = cc_spice_core::netlist::behavioural_text(c, &e.kind).unwrap_or_default();
+                expressions.push((r.clone(), &e.kind));
                 if text.len() > cc_doc::schematic::MAX_EXPRESSION_LEN {
                     return Err(EngineError::Unsupported(format!(
                         "a behavioural expression longer than {} characters in the schematic ({})",
@@ -469,7 +489,6 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                 )));
             }
         };
-        let r = unique_ref(&mut taken, &e.name);
         sch.add_component(kind, Some(&r), value, source)?;
         let col = (i % 8) as f32;
         let row = (i / 8) as f32;
@@ -611,6 +630,31 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
         for (k, p) in it.enumerate() {
             let net = if k == 0 { label.clone() } else { None };
             sch.connect(first.clone(), p.clone(), net)?;
+        }
+    }
+    // Expressions read nets by the names the schematic gave them.
+    let nets = sch.nets();
+    let net_of = |id: NodeId| {
+        let first = pins_of_node.get(&id).and_then(|p| p.first());
+        match first.and_then(|p| nets.iter().find(|n| n.pins.contains(p))) {
+            Some(net) if id != NodeId::GROUND => net.name.clone(),
+            _ => c.node_name(id).unwrap_or("0").to_owned(),
+        }
+    };
+    let mut texts = Vec::new();
+    for (r, kind) in expressions {
+        let text = netlist::behavioural_text_with(kind, &net_of, &by_ref).unwrap_or_default();
+        if text.len() > cc_doc::schematic::MAX_EXPRESSION_LEN {
+            return Err(EngineError::Unsupported(format!(
+                "a behavioural expression longer than {} characters in the schematic ({r})",
+                cc_doc::schematic::MAX_EXPRESSION_LEN
+            )));
+        }
+        texts.push((r, text));
+    }
+    for (r, text) in texts {
+        if let Some(part) = sch.components.get_mut(&r) {
+            part.value = Some(text);
         }
     }
     sch.validate()?;

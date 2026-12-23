@@ -871,6 +871,7 @@ fn examples_match_ngspice_goldens() {
             "sweep",
         ),
         ("split_supply", None, ""),
+        ("relay_lamp", None, "time"),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -903,6 +904,8 @@ fn examples_match_ngspice_goldens() {
                 // 5 V * 10k / 14.7k.
                 let v = res["node_voltages"]["out"].as_f64().unwrap();
                 assert!((v - 5.0 * 10.0 / 14.7).abs() < 1e-6, "{v}");
+            } else if example == "relay_lamp" {
+                relay_lamp_story(&res);
             } else if example == "split_supply" {
                 // Thevenin 4 V behind 10k || 20k, loaded by 10k: 2.4 V.
                 let v = &res["node_voltages"];
@@ -2122,10 +2125,34 @@ fn spice_export_round_trips_through_import() {
         reg.call(&mut s, "document.import_spice", &json!({ "netlist": deck }))
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let again = reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+        // A part's inner nodes (`k1.coil`) come back as nets of their own,
+        // named without the dot (`k1_coil`); a subcircuit block's stay.
+        let renamed: serde_json::Map<String, Value> = first["node_voltages"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| match again["node_voltages"].get(k) {
+                Some(_) => (k.clone(), v.clone()),
+                None => (k.replace('.', "_"), v.clone()),
+            })
+            .collect();
+        // Bit for bit, but for a part split into elements (a relay, a
+        // lamp), whose elements come back in another order.
+        let back = again["node_voltages"].as_object().unwrap();
         assert_eq!(
-            first["node_voltages"], again["node_voltages"],
+            renamed.keys().collect::<Vec<_>>(),
+            back.keys().collect::<Vec<_>>(),
             "{name}: {deck}"
         );
+        for (k, v) in &renamed {
+            let (a, b) = (v.as_f64().unwrap(), back[k].as_f64().unwrap());
+            let close = if name == "relay_lamp" {
+                (a - b).abs() <= 1e-12 * a.abs() + 1e-18
+            } else {
+                a == b
+            };
+            assert!(close, "{name} {k}: {a} vs {b}");
+        }
         let _ = out;
     }
     // Hostile decks are rejected without touching the document.
@@ -3233,4 +3260,147 @@ fn a_fuse_blows_a_lamp_starts_cold_and_a_motor_runs_up() {
     reg.call(&mut s, "schematic.set_value", &bad).unwrap();
     let err = reg.call(&mut s, "sim.run_op", &Value::Null).unwrap_err();
     assert!(err.to_string().contains("voltage and a power"), "{err}");
+}
+
+/// What the `relay_lamp` example shows (and Exercise 20 of the guide
+/// quotes): LA2 lit until the relay picks up 2.8 ms after the coil pulse,
+/// LA1's inrush, the drop-out after the pulse, and a fuse that holds.
+fn relay_lamp_story(res: &Value) {
+    let t = floats(&res["time"]);
+    let at = |name: &str, x: f64| interp(&t, &floats(&res["signals"][name]), x);
+    let (la1, la2) = (5.0 / 12.0, 1.0 / 12.0);
+    // Before the pulse the normally-closed contact feeds the hot LA2.
+    assert!((at("i(la2)", 5e-3) - la2).abs() < 1e-3 * la2);
+    assert!(at("i(la1)", 5e-3).abs() < 1e-6);
+    // Pick-up: the coil current reaches 75 % about 2 ms * ln 4 after the
+    // 0.1 ms ramp; LA1 then starts cold.
+    let no = floats(&res["signals"]["v(no)"]);
+    let pick = t
+        .iter()
+        .zip(&no)
+        .find(|(_, v)| **v > 6.0)
+        .map(|(t, _)| *t)
+        .unwrap();
+    let want = 0.01 + 0.05e-3 + 2e-3 * 4f64.ln();
+    assert!(
+        (pick - want).abs() < 0.05e-3,
+        "pick-up at {pick}, want {want}"
+    );
+    let peak = floats(&res["signals"]["i(la1)"])
+        .into_iter()
+        .fold(0.0, f64::max);
+    assert!((8.0 * la1..10.0 * la1).contains(&peak), "inrush {peak}");
+    assert!(at("i(la2)", 20e-3).abs() < 1e-6);
+    // Still warming at the end of the pulse: above its rated current.
+    let warm = at("i(la1)", 0.109);
+    assert!((1.1..1.2).contains(&(warm / la1)), "{warm}");
+    // Drop-out: 10 % of the coil current, 2 ms * ln 10 after the pulse.
+    let back = t
+        .iter()
+        .zip(&floats(&res["signals"]["v(nc)"]))
+        .find(|(t, v)| **t > 0.11 && **v > 6.0)
+        .map(|(t, _)| *t)
+        .unwrap();
+    let want = 0.11 + 0.15e-3 + 2e-3 * 10f64.ln();
+    assert!(
+        (back - want).abs() < 0.1e-3,
+        "drop-out at {back}, want {want}"
+    );
+    assert!(at("i(la1)", 0.13).abs() < 1e-6);
+    // The fuse held: it still carries the lamp's current.
+    // (LA1 leaks 12 nA through the open contact.)
+    assert!((at("i(f1)", 0.2) - at("i(la2)", 0.2)).abs() < 1e-7);
+    assert!(at("i(f1)", 0.2) > 0.9 * la2);
+}
+
+/// The lamp and motor parts against their element-level decks run in
+/// ngspice (`lamp_inrush_parts.cir`, `motor_runup_parts.cir`).
+#[test]
+fn lamp_and_motor_parts_match_ngspice() {
+    let pulse = |v2: f64, edge: f64| {
+        json!({ "type": "pulse", "v1": 0, "v2": v2, "delay": 1e-3, "rise": edge,
+            "fall": edge, "width": 1, "period": 2 })
+    };
+    let cases = [
+        (
+            "lamp_inrush_parts",
+            json!({ "kind": "lamp", "ref": "LA1", "value": "12V 5W" }),
+            pulse(12.0, 50e-6),
+            Some(json!({ "kind": "resistor", "ref": "R1", "value": "0.1" })),
+            json!({ "tstop": 0.2, "tstep": 50e-6, "max_points": 1_000_000 }),
+            vec![("v(a)", "v(a)")],
+        ),
+        (
+            "motor_runup_parts",
+            json!({ "kind": "dc_motor", "ref": "M1" }),
+            pulse(12.0, 1e-3),
+            None,
+            json!({ "tstop": 0.6, "tstep": 0.5e-3, "max_points": 1_000_000 }),
+            vec![("v(rpm)", "v(m1.rpm)"), ("v(m)", "v(m1.m)")],
+        ),
+    ];
+    for (name, part, wave, series, tran, columns) in cases {
+        let mut steps = vec![
+            json!({ "command": "schematic.add_component", "params": {
+                "kind": "voltage_source", "ref": "V1", "source": wave } }),
+            json!({ "command": "schematic.add_component", "params": { "kind": "ground" } }),
+            json!({ "command": "schematic.add_component", "params": part }),
+            json!({ "command": "schematic.connect", "params": { "a": "V1.2", "b": "GND1.1" } }),
+        ];
+        let reference = part["ref"].as_str().unwrap().to_owned();
+        if let Some(r) = series {
+            steps.push(json!({ "command": "schematic.add_component", "params": r }));
+            steps.push(json!({ "command": "schematic.connect",
+                "params": { "a": "V1.1", "b": "R1.1", "net": "in" } }));
+            steps.push(json!({ "command": "schematic.connect",
+                "params": { "a": "R1.2", "b": format!("{reference}.1"), "net": "a" } }));
+        } else {
+            steps.push(json!({ "command": "schematic.connect",
+                "params": { "a": "V1.1", "b": format!("{reference}.1"), "net": "in" } }));
+        }
+        steps.push(json!({ "command": "schematic.connect",
+            "params": { "a": format!("{reference}.2"), "b": "GND1.1" } }));
+        let (reg, mut s) = session_with(Value::Array(steps));
+        let res = reg.call(&mut s, "sim.run_tran", &tran).unwrap();
+        let t = floats(&res["time"]);
+        let (header, rows) = golden(name);
+        for (theirs, ours) in columns {
+            let col = header.iter().position(|h| h == theirs).unwrap();
+            let ys = floats(&res["signals"][ours]);
+            let peak = rows.iter().map(|r| r[col].abs()).fold(0.0, f64::max);
+            let worst = rows
+                .iter()
+                .map(|r| (interp(&t, &ys, r[0]) - r[col]).abs())
+                .fold(0.0, f64::max);
+            // The armature current steps at the supply's 1 ms edges.
+            assert!(worst <= 1e-3 * peak, "{name} {ours}: {worst} of {peak}");
+        }
+    }
+}
+
+/// Exercise 20 of the guide: a 0.3 A fuse rides through LA1's inrush,
+/// a 0.25 A fuse melts on it although the lamp's steady 0.42 A is below
+/// its 0.5 A minimum fusing current.
+#[test]
+fn a_small_fuse_melts_on_the_lamp_inrush() {
+    let reg = Registry::builtin();
+    for (rating, melts) in [("0.3A", false), ("0.25A", true)] {
+        let mut s = Session::new();
+        let example = json!({ "name": "relay_lamp" });
+        reg.call(&mut s, "document.load_example", &example).unwrap();
+        let value = json!({ "ref": "F1", "value": rating });
+        reg.call(&mut s, "schematic.set_value", &value).unwrap();
+        let tran = json!({ "tstop": 0.2, "tstep": 50e-6 });
+        let res = reg.call(&mut s, "sim.run_tran", &tran).unwrap();
+        let t = floats(&res["time"]);
+        let open = t
+            .iter()
+            .zip(&floats(&res["signals"]["i(f1)"]))
+            .find(|(t, i)| **t > 0.011 && i.abs() < 1e-6)
+            .map(|(t, _)| *t);
+        match open {
+            Some(at) => assert!(melts && (0.027..0.030).contains(&at), "{rating}: {at}"),
+            None => assert!(!melts, "{rating} held"),
+        }
+    }
 }

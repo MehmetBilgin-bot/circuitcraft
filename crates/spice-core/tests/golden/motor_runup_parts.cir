@@ -1,0 +1,17 @@
+Motor run-up: the DC motor part's model (ra 2, la 1 mH, kt 5 mN.m/A)
+* The speed node reads in rpm: back-EMF kt*w, torque kt*i into the
+* inertia j*2pi/60 F and the friction 1/(b*2pi/60) ohm.
+* Tolerance: 0.5 rpm is 2e-5 of the 22,000 rpm full speed.
+* golden-tol: 0.5
+* golden-ref-tmax: 0.1m
+* golden-nodes: m e rpm
+V1 in 0 PULSE(0 12 1m 1m 1m 10 20)
+Ra in m 2
+La m x 1m
+Vsense x e 0
+E1 e 0 rpm 0 5.235987755982988e-4
+F1 0 rpm Vsense 5e-3
+Cj rpm 0 1.0471975511965977e-7
+Rb rpm 0 23873241.463784303
+.tran 0.5m 0.6
+.end

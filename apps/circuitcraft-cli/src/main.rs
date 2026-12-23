@@ -57,6 +57,7 @@ enum Example {
     MosBodyEffect,
     MosShortChannel,
     SplitSupply,
+    RelayLamp,
 }
 
 impl Example {
@@ -83,6 +84,7 @@ impl Example {
             Self::MosBodyEffect => "mos_body_effect",
             Self::MosShortChannel => "mos_short_channel",
             Self::SplitSupply => "split_supply",
+            Self::RelayLamp => "relay_lamp",
         }
     }
 }
