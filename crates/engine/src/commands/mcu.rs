@@ -1,14 +1,17 @@
 //! The ATmega328P (Arduino Uno chip): assembling programs, running them
 //! headless, and a session microcontroller that is stepped, reset and fed
-//! pin levels (for the UI's microcontroller tab).
+//! pin levels, analog voltages and serial bytes (for the UI's
+//! microcontroller tab).
 
 use super::to_json;
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
 use cc_mcu_vsm::avr::asm::{self, AsmError, Program};
+use cc_mcu_vsm::avr::timer::Wave;
+use cc_mcu_vsm::avr::usart::MAX_INCOMING;
 use cc_mcu_vsm::avr::{self, Atmega328p, FLASH_WORDS, io};
 use cc_mcu_vsm::hex::{parse_intel_hex, write_intel_hex};
-use cc_mcu_vsm::pins::DigitalPins;
+use cc_mcu_vsm::pins::{DigitalPins, Input};
 use cc_mcu_vsm::{ClockedDevice, Logic, PinBus, PinDrive, PinId};
 use serde_json::{Map, Value, json};
 
@@ -43,6 +46,128 @@ w1:     dec r16             ; 1 cycle
         ret
 ";
 
+/// Timer1 in CTC mode interrupts every 0.5 s (31 250 · 256 cycles) and
+/// the handler toggles the LED: a 1 Hz blink while the CPU sleeps
+/// (exercise 26).
+pub const TIMER_BLINK_ASM: &str = "; Arduino Uno: Timer1 blinks the LED on pin 13 (PB5) at 1 Hz
+        .org 0
+        rjmp main
+        .org OC1Aaddr       ; Timer1 compare A interrupt
+        rjmp tick
+        .org 0x34
+main:
+        sbi DDRB, DDB5      ; PB5 is an output
+        ldi r16, high(31249)
+        sts OCR1AH, r16     ; high byte first (16-bit register)
+        ldi r16, low(31249)
+        sts OCR1AL, r16     ; 31250 counts of 16 us = 0.5 s
+        ldi r16, (1<<WGM12)|(1<<CS12)
+        sts TCCR1B, r16     ; CTC mode, clock / 256
+        ldi r16, 1<<OCIE1A
+        sts TIMSK1, r16     ; interrupt on compare match A
+        ldi r16, 1<<SE
+        out SMCR, r16       ; sleep (idle) between interrupts
+        sei
+loop:
+        sleep
+        rjmp loop
+
+tick:
+        sbi PINB, PINB5     ; toggle the LED
+        reti
+";
+
+/// Reads the potentiometer on A0 every 100 ms, prints the value at 9600
+/// baud and sets the PWM duty of D6 (OC0A) to value / 4 (exercise 26).
+pub const ADC_SERIAL_ASM: &str =
+    "; Arduino Uno: potentiometer on A0 -> serial port and LED brightness on D6
+        .org 0
+        rjmp main
+        .org 0x34
+main:
+        ldi r16, 103
+        sts UBRR0L, r16     ; 9600 baud: 16 MHz / (16 * 104)
+        ldi r16, 1<<TXEN0
+        sts UCSR0B, r16     ; transmitter on (8 data bits, no parity, 1 stop)
+        sbi DDRD, DDD6      ; D6 (OC0A) is an output
+        ldi r16, (1<<COM0A1)|(1<<WGM01)|(1<<WGM00)
+        out TCCR0A, r16     ; fast PWM on OC0A
+        ldi r16, (1<<CS01)|(1<<CS00)
+        out TCCR0B, r16     ; clock / 64: 976.6 Hz
+        ldi r16, 1<<REFS0
+        sts ADMUX, r16      ; reference AVCC (5 V), channel A0
+        ldi r16, (1<<ADEN)|(1<<ADPS2)|(1<<ADPS1)|(1<<ADPS0)
+        sts ADCSRA, r16     ; ADC on, clock / 128
+loop:
+        lds r16, ADCSRA
+        ori r16, 1<<ADSC
+        sts ADCSRA, r16     ; start a conversion
+wait:
+        lds r16, ADCSRA
+        sbrc r16, ADSC      ; ADSC stays 1 while converting
+        rjmp wait
+        lds r24, ADCL       ; read ADCL first, then ADCH
+        lds r25, ADCH       ; r25:r24 = 0..1023
+        movw r22, r24
+        lsr r23
+        ror r22
+        lsr r23
+        ror r22
+        out OCR0A, r22      ; duty = value / 4
+        rcall print
+        rcall pause
+        rjmp loop
+
+print:                      ; r25:r24 in decimal, then CR LF
+        ldi r20, 0
+p1:     rcall div10
+        subi r18, -'0'      ; remainder as a digit
+        push r18
+        inc r20
+        mov r16, r24
+        or r16, r25
+        brne p1
+p2:     pop r17
+        rcall send
+        dec r20
+        brne p2
+        ldi r17, 13
+        rcall send
+        ldi r17, 10
+        rcall send
+        ret
+
+div10:                      ; r25:r24 / 10 -> r25:r24, remainder r18
+        clr r18
+        ldi r19, 16
+d1:     lsl r24
+        rol r25
+        rol r18
+        cpi r18, 10
+        brlo d2
+        subi r18, 10
+        inc r24
+d2:     dec r19
+        brne d1
+        ret
+
+send:                       ; send r17 when the transmitter is free
+        lds r16, UCSR0A
+        sbrs r16, UDRE0
+        rjmp send
+        sts UDR0, r17
+        ret
+
+pause:                      ; 98 Timer0 overflows of 1.024 ms
+        ldi r19, 98
+pa1:    sbis TIFR0, TOV0
+        rjmp pa1
+        sbi TIFR0, TOV0     ; clear the flag by writing one
+        dec r19
+        brne pa1
+        ret
+";
+
 /// A microcontroller kept in the session.
 #[derive(Debug, Clone)]
 pub struct McuRun {
@@ -54,6 +179,8 @@ pub struct McuRun {
     pub fault: Option<String>,
     /// Pin changes already reported.
     seen: usize,
+    /// Serial bytes already reported.
+    serial_seen: usize,
 }
 
 impl McuRun {
@@ -64,6 +191,7 @@ impl McuRun {
             lines,
             fault: None,
             seen: 0,
+            serial_seen: 0,
         }
     }
 }
@@ -79,6 +207,13 @@ fn hex_schema() -> Value {
 fn level_schema() -> Value {
     json!({ "type": "string", "enum": ["high", "low", "float"] })
 }
+
+fn volts_schema() -> Value {
+    json!({ "type": "number", "minimum": -0.5, "maximum": 5.5 })
+}
+
+/// Most characters one mcu.serial_send or run input may carry.
+const MAX_SERIAL_TEXT: usize = 4096;
 
 pub fn specs() -> Vec<CommandSpec> {
     let program = json!({
@@ -97,17 +232,20 @@ pub fn specs() -> Vec<CommandSpec> {
         json!({
             "type": "array", "maxItems": MAX_INPUTS,
             "items": {
-                "type": "object", "required": ["pin", "at_us", "level"],
+                "type": "object", "required": ["at_us"],
                 "properties": {
                     "pin": { "type": "string", "maxLength": 8 },
                     "at_us": { "type": "number", "minimum": 0, "maximum": 1e9 },
-                    "level": level_schema()
+                    "level": level_schema(),
+                    "volts": volts_schema(),
+                    "serial": { "type": "string", "maxLength": MAX_SERIAL_TEXT }
                 },
                 "additionalProperties": false
             }
         }),
     );
     run_props.insert("memory".into(), memory_schema());
+    run_props.insert("eeprom".into(), eeprom_schema());
     vec![
         CommandSpec {
             id: "mcu.assemble",
@@ -138,7 +276,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.run",
             category: "mcu",
-            summary: "Run an ATmega328P program (assembly `source` or Intel `hex`) on its own, without a circuit, from reset: until a BREAK instruction (default), `max_cycles` (default 1 000 000 = 62.5 ms at 16 MHz), a sleep nothing can wake, or a fault. `inputs` apply pin levels at given times (a button on PD2 at 100 µs: {\"pin\": \"PD2\", \"at_us\": 100, \"level\": \"low\"}). Returns registers, flags, ports, pin drives and every pin change with its time.",
+            summary: "Run an ATmega328P program (assembly `source` or Intel `hex`, e.g. exported from the Arduino IDE) on its own, without a circuit, from reset: until a BREAK instruction (default), `max_cycles` (default 1 000 000 = 62.5 ms at 16 MHz), a sleep nothing can wake, or a fault. Timers (PWM), the USART, the ADC, the EEPROM and the watchdog are modelled. `inputs` act at given times: a pin level (a button on PD2 at 100 µs: {\"pin\": \"PD2\", \"at_us\": 100, \"level\": \"low\"}), a voltage for the ADC ({\"pin\": \"PC0\", \"at_us\": 0, \"volts\": 2.5}) or text for the serial receiver ({\"at_us\": 0, \"serial\": \"hello\\n\"}). Returns registers, flags, ports, pin drives, every pin change with its time, the serial output, timers and PWM waves.",
             mutates: false,
             input_schema: json!({ "type": "object", "properties": run_props, "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "stop": { "type": "string" }, "cycles": { "type": "integer" }, "registers": { "type": "array" }, "changes": { "type": "array" } } }),
@@ -163,7 +301,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "instructions": { "type": "integer", "minimum": 1, "maximum": MAX_CYCLES },
                     "cycles": { "type": "integer", "minimum": 1, "maximum": MAX_CYCLES },
-                    "memory": memory_schema()
+                    "memory": memory_schema(),
+                    "eeprom": eeprom_schema()
                 },
                 "additionalProperties": false
             }),
@@ -173,11 +312,15 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.set_input",
             category: "mcu",
-            summary: "Apply a level to a pin of the session's microcontroller from outside, as a button or another chip would (\"float\" lets it float again).",
+            summary: "Apply a level (\"high\", \"low\"; \"float\" lets it float again) or a voltage (`volts`, for the ADC: a potentiometer on PC0 = A0) to a pin of the session's microcontroller from outside, as a button, a sensor or another chip would.",
             mutates: false,
             input_schema: json!({
-                "type": "object", "required": ["pin", "level"],
-                "properties": { "pin": { "type": "string", "maxLength": 8 }, "level": level_schema() },
+                "type": "object", "required": ["pin"],
+                "properties": {
+                    "pin": { "type": "string", "maxLength": 8 },
+                    "level": level_schema(),
+                    "volts": volts_schema()
+                },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object" }),
@@ -186,11 +329,11 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.state",
             category: "mcu",
-            summary: "The session microcontroller's registers, flags, stack pointer, ports, pin drives and next instruction; `memory` adds a range of data memory.",
+            summary: "The session microcontroller's registers, flags, stack pointer, ports, pin drives, next instruction, timers, PWM waves, serial port and ADC; `memory` adds a range of data memory and `eeprom` a range of the EEPROM.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
-                "properties": { "memory": memory_schema() },
+                "properties": { "memory": memory_schema(), "eeprom": eeprom_schema() },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object" }),
@@ -199,13 +342,37 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.reset",
             category: "mcu",
-            summary: "Reset the session's microcontroller: registers, memory and pins as at power-on, the program kept.",
+            summary: "Reset the session's microcontroller: registers, memory and pins as at power-on, the program and the EEPROM kept.",
             mutates: false,
             input_schema: json!({ "type": "object", "additionalProperties": false }),
             output_schema: json!({ "type": "object" }),
             handler: reset,
         },
+        CommandSpec {
+            id: "mcu.serial_send",
+            category: "mcu",
+            summary: "Send text to the session microcontroller's serial receiver (USART0, RXD = PD0), as a serial terminal would: the bytes arrive one frame after another at the baud rate the program set, once its receiver is enabled. What the program sends comes back in the `serial` field of mcu.step and mcu.state.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object", "required": ["text"],
+                "properties": { "text": { "type": "string", "maxLength": MAX_SERIAL_TEXT } },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "waiting": { "type": "integer" } } }),
+            handler: serial_send,
+        },
     ]
+}
+
+fn eeprom_schema() -> Value {
+    json!({
+        "type": "object", "required": ["from", "count"],
+        "properties": {
+            "from": { "type": "integer", "minimum": 0, "maximum": 1023 },
+            "count": { "type": "integer", "minimum": 1, "maximum": 1024 }
+        },
+        "additionalProperties": false
+    })
 }
 
 fn memory_schema() -> Value {
@@ -287,6 +454,38 @@ fn clock(p: &Value) -> u64 {
     p.get("clock_hz")
         .and_then(Value::as_u64)
         .unwrap_or(CLOCK_HZ)
+}
+
+/// Something applied from outside at a time.
+#[derive(Debug, Clone, PartialEq)]
+enum Event {
+    Level(PinId, Logic),
+    Volts(PinId, f64),
+    Serial(Vec<u8>),
+}
+
+/// A level or a voltage for a pin, from `level` or `volts`.
+fn pin_input(p: &Value) -> Result<Event> {
+    let pin = pin(p)?;
+    match (p.get("level"), p.get("volts").and_then(Value::as_f64)) {
+        (Some(_), None) => Ok(Event::Level(pin, level(p)?)),
+        (None, Some(v)) if v.is_finite() && (-0.5..=5.5).contains(&v) => Ok(Event::Volts(pin, v)),
+        (None, Some(_)) => Err(EngineError::InvalidParams(
+            "volts must be -0.5..5.5 V".into(),
+        )),
+        _ => Err(EngineError::InvalidParams(
+            "give either `level` or `volts`".into(),
+        )),
+    }
+}
+
+fn apply(run: &mut McuRun, e: &Event) -> std::result::Result<(), String> {
+    match e {
+        Event::Level(pin, l) => run.pins.set_input(*pin, *l),
+        Event::Volts(pin, v) => run.pins.set_voltage(*pin, *v),
+        Event::Serial(bytes) => run.cpu.serial_receive(bytes).map_err(|e| e.to_string())?,
+    }
+    Ok(())
 }
 
 fn level(p: &Value) -> Result<Logic> {
@@ -375,7 +574,7 @@ fn gpio_pins() -> impl Iterator<Item = PinId> {
 }
 
 /// The state of a microcontroller as JSON.
-fn state_json(run: &McuRun, memory: Option<&Value>) -> Result<Value> {
+fn state_json(run: &McuRun, memory: Option<&Value>, eeprom: Option<&Value>) -> Result<Value> {
     let c = &run.cpu;
     let mut out = Map::new();
     let us = |cycles: u64| cycles as f64 * 1e6 / c.clock_hz() as f64;
@@ -422,12 +621,68 @@ fn state_json(run: &McuRun, memory: Option<&Value>) -> Result<Value> {
     out.insert("ports".into(), Value::Object(ports));
     let mut pins = Map::new();
     let mut levels = Map::new();
+    let mut inputs = Map::new();
     for p in gpio_pins() {
         pins.insert(avr::pin_name(p), json!(drive_name(c.drive(p))));
         levels.insert(avr::pin_name(p), json!(logic_name(run.pins.read(p))));
+        match run.pins.input(p) {
+            Some(Input::Level(l)) => {
+                inputs.insert(avr::pin_name(p), json!(logic_name(l)));
+            }
+            Some(Input::Volts(v)) => {
+                inputs.insert(avr::pin_name(p), json!(v));
+            }
+            None => {}
+        }
     }
     out.insert("pins".into(), Value::Object(pins));
     out.insert("levels".into(), Value::Object(levels));
+    out.insert("inputs".into(), Value::Object(inputs));
+    if c.is_sleeping() {
+        let mode = match c.sleep_mode() {
+            0 => "idle",
+            1 => "adc_noise_reduction",
+            2 => "power_down",
+            3 => "power_save",
+            6 => "standby",
+            _ => "extended_standby",
+        };
+        out.insert("sleep_mode".into(), json!(mode));
+    }
+    let timers: Vec<Value> = c
+        .timer_info()
+        .iter()
+        .map(|t| {
+            let mode = match t.wave {
+                Wave::Normal => "normal",
+                Wave::Ctc => "ctc",
+                Wave::Fast => "fast_pwm",
+                Wave::Phase => "phase_correct_pwm",
+                Wave::PhaseFreq => "phase_frequency_correct_pwm",
+            };
+            json!({ "name": t.name, "mode": mode, "divisor": t.divisor, "external_clock": t.external, "tcnt": t.tcnt, "top": t.top })
+        })
+        .collect();
+    out.insert("timers".into(), Value::Array(timers));
+    let pwm: Vec<Value> = c
+        .pwm_outputs()
+        .iter()
+        .map(|w| json!({ "pin": avr::pin_name(w.pin), "hz": w.hz, "duty": w.duty }))
+        .collect();
+    out.insert("pwm".into(), Value::Array(pwm));
+    let b = c.peek(cc_mcu_vsm::avr::usart::UCSR0B);
+    out.insert(
+        "usart".into(),
+        json!({
+            "baud": c.serial_baud(),
+            "tx": b >> 3 & 1 != 0,
+            "rx": b >> 4 & 1 != 0,
+            "sent": c.serial_sent().len(),
+            "waiting": c.serial_waiting()
+        }),
+    );
+    out.insert("adc".into(), json!(c.adc_result()));
+    out.insert("resets".into(), json!(c.resets()));
     if let Some(f) = &run.fault {
         out.insert("fault".into(), json!(f));
     }
@@ -439,7 +694,21 @@ fn state_json(run: &McuRun, memory: Option<&Value>) -> Result<Value> {
             .collect();
         out.insert("memory".into(), json!({ "from": from, "bytes": bytes }));
     }
+    if let Some(m) = eeprom {
+        let from = m.get("from").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let count = m.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let bytes: Vec<u8> = c.eeprom().iter().skip(from).take(count).copied().collect();
+        out.insert("eeprom".into(), json!({ "from": from, "bytes": bytes }));
+    }
     Ok(Value::Object(out))
+}
+
+/// The serial bytes sent since the last report, as text.
+fn serial_json(run: &mut McuRun) -> Value {
+    let all = run.cpu.serial_sent();
+    let new: Vec<u8> = all.iter().skip(run.serial_seen).map(|(_, b)| *b).collect();
+    run.serial_seen = all.len();
+    json!(String::from_utf8_lossy(&new))
 }
 
 /// How a run ended.
@@ -464,15 +733,16 @@ impl Ended {
 
 /// Runs until `cycles` / `instructions` are used up, a BREAK (when
 /// `until_break`), a sleep nothing can wake, or a fault. `inputs` are
-/// (cycle, pin, level), sorted. With `wait_inputs` a sleeping chip with
-/// interrupts enabled sleeps out the cycle budget (levels may still
-/// come from outside, between calls) instead of stopping.
+/// (cycle, event), sorted. A sleeping chip with interrupts enabled sleeps
+/// on while a peripheral is busy (it may wake it); with `wait_inputs` it
+/// sleeps out the cycle budget (levels may still come from outside,
+/// between calls) instead of stopping.
 fn execute(
     run: &mut McuRun,
     max_cycles: u64,
     max_instructions: u64,
     until_break: bool,
-    inputs: &[(u64, PinId, Logic)],
+    inputs: &[(u64, Event)],
     wait_inputs: bool,
 ) -> Ended {
     if run.fault.is_some() {
@@ -482,14 +752,17 @@ fn execute(
     let start_instr = run.cpu.instructions();
     let mut next_input = inputs
         .iter()
-        .position(|(at, _, _)| *at >= start_cycles)
+        .position(|(at, _)| *at >= start_cycles)
         .unwrap_or(inputs.len());
     loop {
         let now = run.cpu.cycles();
-        while let Some((at, pin, level)) = inputs.get(next_input)
+        while let Some((at, event)) = inputs.get(next_input)
             && *at <= now
         {
-            run.pins.set_input(*pin, *level);
+            if let Err(e) = apply(run, event) {
+                run.fault = Some(e);
+                return Ended::Fault;
+            }
             next_input += 1;
         }
         if now - start_cycles >= max_cycles
@@ -507,19 +780,25 @@ fn execute(
             return Ended::Break;
         }
         if was_sleeping && run.cpu.is_sleeping() {
-            // Nothing woke it: sleep on to the next input, if any.
+            // Nothing woke it: sleep on to the next input or peripheral
+            // event, if any.
             let end = start_cycles.saturating_add(max_cycles);
             let wakeable = run.cpu.sreg() >> avr::I & 1 != 0;
+            let busy = run.cpu.next_event() != u64::MAX;
+            let cycle_limited = max_instructions == u64::MAX;
             match inputs.get(next_input) {
-                Some((at, _, _)) => {
+                Some((at, _)) => {
                     let to = (*at).min(end);
-                    run.cpu.idle(to.saturating_sub(run.cpu.cycles()));
+                    run.cpu
+                        .idle(to.saturating_sub(run.cpu.cycles()), &mut run.pins);
                 }
-                None if wait_inputs && wakeable && max_instructions == u64::MAX => {
-                    run.cpu.idle(end.saturating_sub(run.cpu.cycles()));
+                None if wakeable && cycle_limited && (busy || wait_inputs) => {
+                    run.cpu
+                        .idle(end.saturating_sub(run.cpu.cycles()), &mut run.pins);
                 }
                 None => return Ended::Sleep,
             }
+            run.pins.commit(run.cpu.cycles());
         }
     }
 }
@@ -544,13 +823,15 @@ fn changes_json(run: &mut McuRun) -> Value {
     Value::Array(new)
 }
 
-fn finish(run: &mut McuRun, ended: Ended, memory: Option<&Value>) -> Result<Value> {
-    let mut out = state_json(run, memory)?;
+fn finish(run: &mut McuRun, ended: Ended, p: &Value) -> Result<Value> {
+    let mut out = state_json(run, p.get("memory"), p.get("eeprom"))?;
     let changes = changes_json(run);
+    let serial = serial_json(run);
     if let Value::Object(m) = &mut out {
         m.insert("stop".into(), json!(ended.name()));
         m.insert("changes".into(), changes);
         m.insert("changes_dropped".into(), json!(run.pins.dropped()));
+        m.insert("serial".into(), serial);
     }
     Ok(out)
 }
@@ -564,6 +845,7 @@ fn run(_: &mut Session, p: &Value) -> Result<Value> {
     let cpu = Atmega328p::from_words(&words, hz)
         .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
     let mut inputs = Vec::new();
+    let mut serial_bytes = 0;
     for item in p
         .get("inputs")
         .and_then(Value::as_array)
@@ -575,9 +857,27 @@ fn run(_: &mut Session, p: &Value) -> Result<Value> {
             return Err(EngineError::InvalidParams("at_us must be 0..1e9 µs".into()));
         }
         let at = (at_us * hz as f64 / 1e6).round() as u64;
-        inputs.push((at, pin(item)?, level(item)?));
+        let event = match item.get("serial").and_then(Value::as_str) {
+            Some(text) => {
+                if item.get("pin").is_some() || item.get("level").is_some() {
+                    return Err(EngineError::InvalidParams(
+                        "a serial input takes no pin or level".into(),
+                    ));
+                }
+                serial_bytes += text.len();
+                Event::Serial(text.as_bytes().to_vec())
+            }
+            None => pin_input(item)?,
+        };
+        inputs.push((at, event));
     }
-    inputs.sort_by_key(|(at, _, _)| *at);
+    if serial_bytes > MAX_INCOMING {
+        return Err(EngineError::InvalidParams(format!(
+            "at most {MAX_INCOMING} bytes of serial input"
+        )));
+    }
+    // A stable sort keeps inputs given for the same time in their order.
+    inputs.sort_by_key(|(at, _)| *at);
     let max_cycles = p
         .get("max_cycles")
         .and_then(Value::as_u64)
@@ -589,7 +889,7 @@ fn run(_: &mut Session, p: &Value) -> Result<Value> {
         .unwrap_or(true);
     let mut r = McuRun::new(cpu, lines);
     let ended = execute(&mut r, max_cycles, u64::MAX, until_break, &inputs, false);
-    finish(&mut r, ended, p.get("memory"))
+    finish(&mut r, ended, p)
 }
 
 fn load(s: &mut Session, p: &Value) -> Result<Value> {
@@ -599,7 +899,7 @@ fn load(s: &mut Session, p: &Value) -> Result<Value> {
             let cpu = Atmega328p::from_words(&words, clock(p))
                 .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
             let run = McuRun::new(cpu, lines);
-            let mut out = state_json(&run, None)?;
+            let mut out = state_json(&run, None, None)?;
             s.mcu = Some(Box::new(run));
             if let Value::Object(m) = &mut out {
                 m.insert("ok".into(), json!(true));
@@ -627,20 +927,41 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
         (None, None) => (MAX_CYCLES, 1),
     };
     let ended = execute(run, max_cycles, max_instr, true, &[], true);
-    finish(run, ended, p.get("memory"))
+    finish(run, ended, p)
 }
 
 fn set_input(s: &mut Session, p: &Value) -> Result<Value> {
-    let (pin, level) = (pin(p)?, level(p)?);
+    let event = pin_input(p)?;
     let run = session_mcu(s)?;
-    run.pins.set_input(pin, level);
-    Ok(json!({ "pin": avr::pin_name(pin), "level": logic_name(run.pins.read(pin)) }))
+    apply(run, &event).map_err(EngineError::InvalidParams)?;
+    let pin = match event {
+        Event::Level(pin, _) | Event::Volts(pin, _) => pin,
+        Event::Serial(_) => PinId(0),
+    };
+    Ok(json!({
+        "pin": avr::pin_name(pin),
+        "level": logic_name(run.pins.read(pin)),
+        "volts": run.pins.voltage(pin)
+    }))
+}
+
+fn serial_send(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = super::str_param(p, "text")?;
+    let run = session_mcu(s)?;
+    run.cpu
+        .serial_receive(text.as_bytes())
+        .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+    Ok(json!({ "waiting": run.cpu.serial_waiting() }))
 }
 
 fn state(s: &mut Session, p: &Value) -> Result<Value> {
-    let memory = p.get("memory").cloned();
     let run = session_mcu(s)?;
-    state_json(run, memory.as_ref())
+    let mut out = state_json(run, p.get("memory"), p.get("eeprom"))?;
+    let serial = serial_json(run);
+    if let Value::Object(m) = &mut out {
+        m.insert("serial".into(), serial);
+    }
+    Ok(out)
 }
 
 fn reset(s: &mut Session, _: &Value) -> Result<Value> {
@@ -649,5 +970,6 @@ fn reset(s: &mut Session, _: &Value) -> Result<Value> {
     run.fault = None;
     run.pins.reset_drives();
     run.seen = 0;
-    state_json(run, None)
+    run.serial_seen = 0;
+    state_json(run, None, None)
 }

@@ -640,6 +640,7 @@ cmd.mcu.step = Mikrodenetleyiciyi birkaç komut ya da çevrim çalıştırır.
 cmd.mcu.set_input = Bir mikrodenetleyici pinine dışarıdan bir seviye uygular.
 cmd.mcu.state = Mikrodenetleyicinin kayıtlarını, bayraklarını ve pinlerini gösterir.
 cmd.mcu.reset = Mikrodenetleyiciyi sıfırlar.
+cmd.mcu.serial_send = Mikrodenetleyicinin seri portuna metin gönderir.
 live.start = Canlı simülasyon
 live.start_hint = Canlı simülasyon: devre gerçek zamanlı çalışır; şemadaki anahtarlara ve butonlara tıklayın
 live.stop = Canlı simülasyonu durdur

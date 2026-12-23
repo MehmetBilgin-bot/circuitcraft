@@ -639,6 +639,7 @@ cmd.mcu.step = Runs the microcontroller for some instructions or cycles.
 cmd.mcu.set_input = Applies a level to a microcontroller pin from outside.
 cmd.mcu.state = Shows the microcontroller's registers, flags and pins.
 cmd.mcu.reset = Resets the microcontroller.
+cmd.mcu.serial_send = Sends text to the microcontroller's serial port.
 live.start = Live simulation
 live.start_hint = Live simulation: the circuit runs in real time; click switches and buttons on the sheet
 live.stop = Stop live simulation
