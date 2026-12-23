@@ -5,12 +5,14 @@
 #![forbid(unsafe_code)]
 
 pub mod board;
+pub mod copper;
 pub mod drc;
 pub mod erc;
 pub mod export;
 pub mod footprint;
 pub mod place;
 pub mod ratsnest;
+pub mod route;
 pub mod stackup;
 pub mod symbol;
 

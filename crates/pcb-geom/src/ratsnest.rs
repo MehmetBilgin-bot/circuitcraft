@@ -1,9 +1,11 @@
 //! Ratsnest: the connections still to be made on a board, one minimum
-//! spanning tree of straight lines per net between its pads. Distances
-//! are exact (squared, on integers); ties go to the earlier pad, so the
-//! result is deterministic.
+//! spanning tree of straight lines per net between its pads. Pads that
+//! copper already joins (traces, vias, or inside the part) need no line.
+//! Distances are exact (squared, on integers); ties go to the earlier pad,
+//! so the result is deterministic.
 
 use crate::board::{Board, PlacedPad};
+use crate::copper::{connectivity, copper};
 use cc_math::geom::Point;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -39,13 +41,15 @@ fn exact2(a: Point, b: Point) -> i128 {
 }
 
 /// The ratsnest of every net with two or more pads, nets in name order.
-/// Pads of one part that share a name are joined inside the part and get
-/// no line between them.
 pub fn ratsnest(board: &Board) -> Vec<Airwire> {
-    let mut nets: BTreeMap<String, Vec<PlacedPad>> = BTreeMap::new();
-    for pad in board.pads() {
+    let items = copper(board);
+    let groups = connectivity(board, &items);
+    let mut nets: BTreeMap<String, Vec<(PlacedPad, usize)>> = BTreeMap::new();
+    // Pads come first in `copper`, in placement and pad order.
+    let pads = board.placements.iter().flat_map(|p| p.pads());
+    for (pad, group) in pads.zip(groups) {
         if let Some(net) = pad.net.clone() {
-            nets.entry(net).or_default().push(pad);
+            nets.entry(net).or_default().push((pad, group));
         }
     }
     let mut out = Vec::new();
@@ -56,12 +60,12 @@ pub fn ratsnest(board: &Board) -> Vec<Airwire> {
 }
 
 /// Prim's algorithm, O(n²) per net.
-fn spanning_tree(net: &str, pads: &[PlacedPad], out: &mut Vec<Airwire>) {
+fn spanning_tree(net: &str, pads: &[(PlacedPad, usize)], out: &mut Vec<Airwire>) {
     let n = pads.len();
     if n < 2 {
         return;
     }
-    let joined = |a: &PlacedPad, b: &PlacedPad| a.reference == b.reference && a.name == b.name;
+    let joined = |a: &(PlacedPad, usize), b: &(PlacedPad, usize)| a.1 == b.1;
     let mut in_tree = vec![false; n];
     // Best distance to the tree and the tree pad it comes from.
     let mut best: Vec<(i128, usize)> = vec![(i128::MAX, 0); n];
@@ -71,7 +75,14 @@ fn spanning_tree(net: &str, pads: &[PlacedPad], out: &mut Vec<Airwire>) {
     let first = pads.first();
     for (j, p) in pads.iter().enumerate() {
         if let (Some(slot), Some(f)) = (best.get_mut(j), first) {
-            *slot = (if joined(f, p) { 0 } else { exact2(f.at, p.at) }, 0);
+            *slot = (
+                if joined(f, p) {
+                    0
+                } else {
+                    exact2(f.0.at, p.0.at)
+                },
+                0,
+            );
         }
     }
     for _ in 1..n {
@@ -96,10 +107,10 @@ fn spanning_tree(net: &str, pads: &[PlacedPad], out: &mut Vec<Airwire>) {
         if d > 0 || !joined(pj, pf) {
             out.push(Airwire {
                 net: net.to_owned(),
-                from: (pf.reference.clone(), pf.name.clone()),
-                to: (pj.reference.clone(), pj.name.clone()),
-                a: pf.at,
-                b: pj.at,
+                from: (pf.0.reference.clone(), pf.0.name.clone()),
+                to: (pj.0.reference.clone(), pj.0.name.clone()),
+                a: pf.0.at,
+                b: pj.0.at,
             });
         }
         for (k, p) in pads.iter().enumerate() {
@@ -109,7 +120,7 @@ fn spanning_tree(net: &str, pads: &[PlacedPad], out: &mut Vec<Airwire>) {
             let dk = if joined(pj, p) {
                 0
             } else {
-                exact2(pj.at, p.at)
+                exact2(pj.0.at, p.0.at)
             };
             if let Some(slot) = best.get_mut(k)
                 && dk < slot.0
@@ -168,5 +179,21 @@ mod tests {
         assert_eq!(b[0].to, ("R2".into(), "1".into()));
         assert!((b[0].length() - 9_840_000.0).abs() < 1.0);
         assert_eq!(ratsnest(&board), wires);
+        // A trace from R1.1 to R3.2 makes net a: no line left.
+        let mut routed = board.clone();
+        routed.traces.push(crate::board::Trace {
+            net: "a".into(),
+            layer: Layer::BottomCopper,
+            width: Nm(400_000),
+            points: vec![
+                Point::new(Nm(-5_080_000), Nm(0)),
+                Point::new(Nm(-5_080_000), Nm(-5_000_000)),
+                Point::new(Nm(45_080_000), Nm(-5_000_000)),
+                Point::new(Nm(45_080_000), Nm(0)),
+            ],
+        });
+        let left = ratsnest(&routed);
+        assert_eq!(left.iter().filter(|w| w.net == "a").count(), 0);
+        assert_eq!(left.len(), wires.len() - 1);
     }
 }

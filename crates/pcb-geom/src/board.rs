@@ -14,6 +14,15 @@ pub struct Trace {
     pub points: Vec<Point>,
 }
 
+/// A plated hole joining the copper layers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Via {
+    pub net: String,
+    pub at: Point,
+    pub drill: Nm,
+    pub diameter: Nm,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CopperPour {
     pub net: String,
@@ -162,6 +171,8 @@ pub struct Board {
     pub outline: Vec<Point>,
     pub placements: Vec<Placement>,
     pub traces: Vec<Trace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vias: Vec<Via>,
     pub pours: Vec<CopperPour>,
 }
 
@@ -172,6 +183,7 @@ impl Default for Board {
             outline: Vec::new(),
             placements: Vec::new(),
             traces: Vec::new(),
+            vias: Vec::new(),
             pours: Vec::new(),
         }
     }
