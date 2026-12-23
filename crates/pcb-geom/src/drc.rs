@@ -1,6 +1,6 @@
 //! Design rule checks on exact board geometry.
 
-use crate::board::Board;
+use crate::board::{Board, polygon_contains_rect, rects_overlap};
 use cc_math::geom::segment_segment_distance;
 use cc_math::units::Nm;
 use serde::{Deserialize, Serialize};
@@ -27,10 +27,12 @@ pub struct Violation {
     pub items: Vec<String>,
 }
 
-/// Runs trace-width and trace-to-trace clearance checks. Pads and pours are
-/// tracked in `plan/units/pcb-geom.md`.
+/// Runs the placement checks (overlapping courtyards on one side, parts
+/// not inside the board outline) and the trace-width and trace-to-trace
+/// clearance checks. Pads and pours are tracked in
+/// `plan/units/pcb-geom.md`.
 pub fn run_drc(board: &Board, rules: &DrcRules) -> Vec<Violation> {
-    let mut out = Vec::new();
+    let mut out = placement_checks(board);
     for (i, t) in board.traces.iter().enumerate() {
         if t.width < rules.min_trace_width {
             out.push(Violation {
@@ -83,6 +85,45 @@ pub fn run_drc(board: &Board, rules: &DrcRules) -> Vec<Violation> {
     out
 }
 
+/// Courtyard overlaps between parts on the same side, and parts whose
+/// courtyard is not inside the outline (when there is one).
+pub fn placement_checks(board: &Board) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let courts: Vec<_> = board
+        .placements
+        .iter()
+        .filter_map(|p| Some((p, p.courtyard()?)))
+        .collect();
+    for (i, (a, ca)) in courts.iter().enumerate() {
+        for (b, cb) in courts.iter().skip(i + 1) {
+            if a.is_bottom() == b.is_bottom() && rects_overlap(ca, cb) {
+                out.push(Violation {
+                    rule: "courtyard_overlap".into(),
+                    message: format!(
+                        "{} and {} overlap on the {} side",
+                        a.reference,
+                        b.reference,
+                        if a.is_bottom() { "bottom" } else { "top" }
+                    ),
+                    items: vec![a.reference.clone(), b.reference.clone()],
+                });
+            }
+        }
+    }
+    if board.outline.len() >= 3 {
+        for (p, c) in &courts {
+            if !polygon_contains_rect(&board.outline, c) {
+                out.push(Violation {
+                    rule: "outside_board".into(),
+                    message: format!("{} is not inside the board outline", p.reference),
+                    items: vec![p.reference.clone()],
+                });
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +154,48 @@ mod tests {
         assert!(v.iter().any(|x| x.rule == "clearance"));
         assert!(v.iter().any(|x| x.rule == "min_trace_width"));
         b.traces = vec![tr("a", 0, 200_000), tr("b", 1_000_000, 200_000)];
+        assert!(run_drc(&b, &DrcRules::default()).is_empty());
+    }
+
+    #[test]
+    fn detects_overlapping_and_stray_parts() {
+        use crate::board::Placement;
+        use crate::footprint::by_name;
+        let part = |r: &str, x: i64, layer| Placement {
+            reference: r.into(),
+            footprint: by_name("CHIP-0805").unwrap(),
+            at: Point::new(Nm(x), Nm(5_000_000)),
+            layer,
+            rotation: 0,
+            value: String::new(),
+            nets: Default::default(),
+        };
+        let mut b = Board {
+            outline: Board::rect_outline(
+                Point::default(),
+                Point::new(Nm(20_000_000), Nm(10_000_000)),
+            ),
+            placements: vec![
+                part("R1", 5_000_000, Layer::TopCopper),
+                part("R2", 6_000_000, Layer::TopCopper),
+                part("R3", 6_000_000, Layer::BottomCopper),
+                part("R4", 19_500_000, Layer::TopCopper),
+            ],
+            ..Board::default()
+        };
+        let v = run_drc(&b, &DrcRules::default());
+        let rules: Vec<(&str, Vec<String>)> = v
+            .iter()
+            .map(|x| (x.rule.as_str(), x.items.clone()))
+            .collect();
+        assert_eq!(
+            rules,
+            vec![
+                ("courtyard_overlap", vec!["R1".to_owned(), "R2".to_owned()]),
+                ("outside_board", vec!["R4".to_owned()]),
+            ]
+        );
+        b.placements.truncate(1);
         assert!(run_drc(&b, &DrcRules::default()).is_empty());
     }
 }

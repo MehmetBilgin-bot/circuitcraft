@@ -4110,6 +4110,7 @@ impl CircuitCraftApp {
             "bom.quantity",
             "bom.references",
             "bom.value",
+            "bom.footprint",
             "bom.description",
             "bom.parameters",
         ]
@@ -4153,6 +4154,12 @@ impl CircuitCraftApp {
                                         ui.label(field(r, "quantity").to_string());
                                         ui.add(egui::Label::new(refs.join(", ")).wrap());
                                         ui.label(field(r, "value").as_str().unwrap_or_default());
+                                        ui.label(
+                                            egui::RichText::new(
+                                                field(r, "footprint").as_str().unwrap_or_default(),
+                                            )
+                                            .monospace(),
+                                        );
                                         ui.label(
                                             field(r, "description").as_str().unwrap_or_default(),
                                         );

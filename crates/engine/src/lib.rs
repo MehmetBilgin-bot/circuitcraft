@@ -11,6 +11,7 @@ mod commands;
 mod convert;
 pub mod layout;
 pub mod parts;
+pub mod pcb;
 pub mod pdf;
 pub mod print;
 pub mod registry;

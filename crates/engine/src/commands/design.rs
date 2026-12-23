@@ -66,7 +66,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "verify.drc",
             category: "verification",
-            summary: "Design rule check on the board (trace width and copper clearance).",
+            summary: "Design rule check on the board: overlapping parts, parts off the board, trace width and copper clearance.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
@@ -234,6 +234,7 @@ fn bom(s: &mut Session, p: &Value) -> Result<Value> {
         quantity: cat.t("bom.quantity"),
         references: cat.t("bom.references"),
         value: cat.t("bom.value"),
+        footprint: cat.t("bom.footprint"),
         description: cat.t("bom.description"),
         parameters: cat.t("bom.parameters"),
     };
@@ -248,6 +249,7 @@ fn bom(s: &mut Session, p: &Value) -> Result<Value> {
                 "kind": l.kind.as_str(),
                 "description": describe(l.kind),
                 "value": l.value,
+                "footprint": l.footprint,
                 "parameters": l.parameters,
             })
         })

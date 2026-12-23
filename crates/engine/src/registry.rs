@@ -95,9 +95,14 @@ impl Registry {
         let before = session.doc.clone();
         match (spec.handler)(session, params) {
             Ok(v) => {
+                // Board-only changes leave simulation results valid.
+                let circuit_changed = before.schematic != session.doc.schematic
+                    || before.parameters != session.doc.parameters;
                 session.history.record(id, before);
                 session.revision += 1;
-                session.clear_results();
+                if circuit_changed {
+                    session.clear_results();
+                }
                 Ok(v)
             }
             Err(e) => {

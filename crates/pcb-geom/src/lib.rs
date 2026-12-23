@@ -9,6 +9,8 @@ pub mod drc;
 pub mod erc;
 pub mod export;
 pub mod footprint;
+pub mod place;
+pub mod ratsnest;
 pub mod stackup;
 pub mod symbol;
 

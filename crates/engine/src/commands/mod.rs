@@ -2,6 +2,7 @@ mod capture;
 mod design;
 mod document;
 pub mod live;
+mod pcb;
 mod schematic;
 mod sim;
 mod step;
@@ -17,6 +18,7 @@ pub fn all() -> Vec<CommandSpec> {
     v.extend(live::specs());
     v.extend(step::specs());
     v.extend(design::specs());
+    v.extend(pcb::specs());
     v.extend(document::specs());
     v.extend(capture::specs());
     v

@@ -1,6 +1,7 @@
 //! Bill of materials: the design's parts grouped into order lines.
 //!
-//! Parts with the same kind, value and parameters form one line. Net
+//! Parts with the same kind, value, parameters and footprint form one
+//! line. Net
 //! symbols (ground, power ports, net labels) are never listed. Sources
 //! and controlled sources model the bench or the circuit's behaviour
 //! rather than parts on a board, so they are left out unless asked for.
@@ -22,6 +23,8 @@ pub struct BomLine {
     pub value: String,
     /// Non-default parameters, `name=value` in SI notation.
     pub parameters: String,
+    /// Footprint on the board; empty for a part kept off the board.
+    pub footprint: String,
 }
 
 impl BomLine {
@@ -96,18 +99,20 @@ fn natural(reference: &str) -> (String, u64, String) {
 
 /// The design's order lines, sorted by the first reference of each line.
 pub fn lines(sch: &Schematic, include_sources: bool) -> Vec<BomLine> {
-    let mut groups: BTreeMap<(ComponentKind, String, String), Vec<String>> = BTreeMap::new();
+    type Key = (ComponentKind, String, String, String);
+    let mut groups: BTreeMap<Key, Vec<String>> = BTreeMap::new();
     for c in sch.components.values() {
         if listed(c.kind, include_sources) {
+            let footprint = crate::pcb::footprint_name(c).unwrap_or_default();
             groups
-                .entry((c.kind, value_of(c), parameters_of(c)))
+                .entry((c.kind, value_of(c), parameters_of(c), footprint))
                 .or_default()
                 .push(c.reference.clone());
         }
     }
     let mut out: Vec<BomLine> = groups
         .into_iter()
-        .map(|((kind, value, parameters), mut references)| {
+        .map(|((kind, value, parameters, footprint), mut references)| {
             references.sort_by_key(|r| natural(r));
             BomLine {
                 item: 0,
@@ -115,6 +120,7 @@ pub fn lines(sch: &Schematic, include_sources: bool) -> Vec<BomLine> {
                 references,
                 value,
                 parameters,
+                footprint,
             }
         })
         .collect();
@@ -131,6 +137,7 @@ pub struct Captions<'a> {
     pub quantity: &'a str,
     pub references: &'a str,
     pub value: &'a str,
+    pub footprint: &'a str,
     pub description: &'a str,
     pub parameters: &'a str,
 }
@@ -168,6 +175,7 @@ pub fn csv(
         captions.quantity,
         captions.references,
         captions.value,
+        captions.footprint,
         captions.description,
         captions.parameters,
     ]);
@@ -177,6 +185,7 @@ pub fn csv(
             &l.quantity().to_string(),
             &l.references.join(", "),
             &l.value,
+            &l.footprint,
             &describe(l.kind),
             &l.parameters,
         ]);
@@ -255,20 +264,22 @@ mod tests {
             kind: ComponentKind::Resistor,
             value: "=HYPERLINK(\"x\")".into(),
             parameters: "tc1=1m; tc2=0".into(),
+            footprint: "CHIP-0805".into(),
         };
         let caps = Captions {
             item: "#",
             quantity: "Qty",
             references: "Refs",
             value: "Value",
+            footprint: "Footprint",
             description: "Description",
             parameters: "Parameters",
         };
         let text = csv(&[line], &caps, &|k| k.as_str().to_owned(), ';');
         assert_eq!(
             text,
-            "#;Qty;Refs;Value;Description;Parameters\r\n\
-             1;2;R1, R2;\"'=HYPERLINK(\"\"x\"\")\";resistor;\"tc1=1m; tc2=0\"\r\n"
+            "#;Qty;Refs;Value;Footprint;Description;Parameters\r\n\
+             1;2;R1, R2;\"'=HYPERLINK(\"\"x\"\")\";CHIP-0805;resistor;\"tc1=1m; tc2=0\"\r\n"
         );
         assert!(natural("R10") > natural("R9"));
         assert_eq!(natural("Q1A"), ("Q".into(), 1, "A".into()));

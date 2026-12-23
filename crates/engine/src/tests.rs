@@ -2952,8 +2952,9 @@ fn bill_of_materials_groups_parts_and_writes_csv() {
     assert_eq!(out["rows"][1]["references"], json!(["R2"]));
     assert_eq!(
         out["csv"].as_str().unwrap().lines().next(),
-        Some("Item,Qty,References,Value,Description,Parameters")
+        Some("Item,Qty,References,Value,Footprint,Description,Parameters")
     );
+    assert_eq!(out["rows"][0]["footprint"], "AXIAL-10.16");
     // Sources on request, Turkish captions, a semicolon for spreadsheets.
     let tr = reg
         .call(
@@ -2966,8 +2967,21 @@ fn bill_of_materials_groups_parts_and_writes_csv() {
     assert_eq!(tr["rows"][2]["references"], json!(["V1", "V2"]));
     assert_eq!(tr["rows"][2]["value"], "12V");
     let csv = tr["csv"].as_str().unwrap();
-    assert!(csv.starts_with("No;Adet;Referanslar;Değer;Açıklama;Parametreler\r\n"));
-    assert!(csv.contains("1;2;R1, RL;10k;Direnç;\r\n"), "{csv}");
+    assert!(csv.starts_with("No;Adet;Referanslar;Değer;Ayak izi;Açıklama;Parametreler\r\n"));
+    assert!(
+        csv.contains("1;2;R1, RL;10k;AXIAL-10.16;Direnç;\r\n"),
+        "{csv}"
+    );
+    // A different footprint makes a line of its own.
+    reg.call(
+        &mut s,
+        "schematic.set_footprint",
+        &json!({ "ref": "RL", "footprint": "CHIP-1206" }),
+    )
+    .unwrap();
+    let split = reg.call(&mut s, "design.bom", &json!({})).unwrap();
+    assert_eq!(split["lines"], 3);
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
     // To a file: UTF-8 with a byte order mark.
     let path = std::env::temp_dir().join(format!("cc-bom-{}.csv", std::process::id()));
     let p = path.to_string_lossy().into_owned();
@@ -3681,4 +3695,321 @@ fn the_live_panel_switches_its_loads() {
     let coil = floats(&spike["trace"]["signals"]["v(coil)"]);
     let lowest = coil.iter().copied().fold(f64::INFINITY, f64::min);
     assert!(lowest < -100.0, "{lowest}");
+}
+
+fn board_of(reg: &Registry, s: &mut Session) -> Value {
+    reg.call(s, "pcb.inspect", &json!({})).unwrap()
+}
+
+#[test]
+fn every_example_goes_onto_a_board_without_overlaps() {
+    let reg = Registry::builtin();
+    for name in crate::examples::NAMES {
+        let mut s = Session::new();
+        reg.call(&mut s, "document.load_example", &json!({ "name": name }))
+            .unwrap();
+        let out = reg
+            .call(&mut s, "pcb.update_from_schematic", &json!({}))
+            .unwrap();
+        assert_eq!(out["problems"], json!([]), "{name}");
+        assert_eq!(out["outline_fitted"], true, "{name}");
+        let board = board_of(&reg, &mut s);
+        assert_eq!(
+            board["violations"],
+            json!([]),
+            "{name}: {}",
+            board["violations"]
+        );
+        // Every part with a footprint is there, each pad on its pin's net.
+        let sch = &s.doc.schematic;
+        let parts: Vec<&str> = sch
+            .components
+            .values()
+            .filter(|c| crate::pcb::footprint_name(c).is_some())
+            .map(|c| c.reference.as_str())
+            .collect();
+        let placed: Vec<&str> = s
+            .doc
+            .board
+            .placements
+            .iter()
+            .map(|p| p.reference.as_str())
+            .collect();
+        assert_eq!(placed, parts, "{name}");
+        assert!(!placed.is_empty(), "{name}");
+        let nets = sch.nets();
+        for p in &s.doc.board.placements {
+            let c = &sch.components[&p.reference];
+            let fp = cc_pcb_geom::footprint::by_name(&p.footprint.name).unwrap();
+            let map = crate::pcb::pad_map(sch, c, &fp).unwrap();
+            for (pin, pad) in &map {
+                let net = nets
+                    .iter()
+                    .find(|n| {
+                        n.pins
+                            .iter()
+                            .any(|x| x.component == p.reference && &x.pin == pin)
+                    })
+                    .map(|n| n.name.clone());
+                assert_eq!(
+                    p.nets.get(pad).cloned(),
+                    net,
+                    "{name} {} {pin}",
+                    p.reference
+                );
+            }
+        }
+        // The same schematic gives the same board.
+        let mut again = Session::new();
+        reg.call(
+            &mut again,
+            "document.load_example",
+            &json!({ "name": name }),
+        )
+        .unwrap();
+        reg.call(&mut again, "pcb.update_from_schematic", &json!({}))
+            .unwrap();
+        assert_eq!(again.doc.board, s.doc.board, "{name}");
+    }
+}
+
+#[test]
+fn footprints_are_assigned_and_the_board_follows_the_schematic() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "ce_amplifier" }),
+    )
+    .unwrap();
+    let lib = reg.call(&mut s, "pcb.footprints", &json!({})).unwrap();
+    assert!(lib["footprints"].as_array().unwrap().len() >= 40);
+    let to92 = reg
+        .call(&mut s, "pcb.footprints", &json!({ "name": "to-92" }))
+        .unwrap();
+    assert_eq!(to92["footprint"]["pads"].as_array().unwrap().len(), 3);
+    let q = s
+        .doc
+        .schematic
+        .components
+        .values()
+        .find(|c| c.kind == cc_doc::ComponentKind::Npn)
+        .unwrap()
+        .reference
+        .clone();
+    // The default TO-92 pinout, then SOT-23 and a map of one's own.
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.set_footprint",
+            &json!({ "ref": q, "footprint": "default" }),
+        )
+        .unwrap();
+    assert_eq!(out["footprint"], "TO-92");
+    assert_eq!(out["pins"], json!({ "B": "2", "C": "3", "E": "1" }));
+    let out = reg
+        .call(
+            &mut s,
+            "schematic.set_footprint",
+            &json!({ "ref": q, "footprint": "sot-23" }),
+        )
+        .unwrap();
+    assert_eq!(out["footprint"], "SOT-23");
+    assert_eq!(out["pins"], json!({ "B": "1", "C": "3", "E": "2" }));
+    let mine = json!({ "ref": q, "footprint": "TO-92", "pins": { "E": "3", "C": "1" } });
+    let out = reg.call(&mut s, "schematic.set_footprint", &mine).unwrap();
+    assert_eq!(out["pins"], json!({ "B": "2", "C": "1", "E": "3" }));
+    for bad in [
+        json!({ "ref": q, "footprint": "QFN-32" }),
+        json!({ "ref": q, "footprint": "TO-92", "pins": { "E": "2" } }),
+        json!({ "ref": q, "footprint": "TO-92", "pins": { "X": "1" } }),
+        json!({ "ref": q, "footprint": "TO-92", "pins": { "E": "9" } }),
+        json!({ "ref": q, "footprint": "AXIAL-10.16" }),
+        json!({ "ref": "GND1", "footprint": "TO-92" }),
+        json!({ "ref": "Q99", "footprint": "TO-92" }),
+    ] {
+        let e = reg.call(&mut s, "schematic.set_footprint", &bad);
+        assert!(e.is_err(), "{bad}");
+    }
+    let e = reg
+        .call(
+            &mut s,
+            "schematic.set_footprint",
+            &json!({ "ref": q, "footprint": "QFN-32" }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("not yet supported: footprint"), "{e}");
+
+    // A simulation result survives board edits, not schematic edits.
+    reg.call(&mut s, "sim.run_op", &json!({})).unwrap();
+    let out = reg
+        .call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    assert!(s.last_op.is_some());
+    let n = s.doc.board.placements.len();
+    assert_eq!(out["added"].as_array().unwrap().len(), n);
+    let tr = s.doc.board.placement(&q).unwrap();
+    assert_eq!(tr.footprint.name, "TO-92");
+    let at = tr.at;
+    reg.call(
+        &mut s,
+        "pcb.place",
+        &json!({ "ref": q, "x": 12.7, "y": 25.4, "rotation": 90, "side": "bottom" }),
+    )
+    .unwrap();
+    let tr = s.doc.board.placement(&q).unwrap();
+    assert_eq!((tr.at.x.0, tr.at.y.0), (12_700_000, 25_400_000));
+    assert_eq!((tr.rotation, tr.is_bottom()), (90, true));
+    reg.call(
+        &mut s,
+        "pcb.move",
+        &json!({ "refs": [q], "dx": -2.54, "dy": 0 }),
+    )
+    .unwrap();
+    assert_eq!(s.doc.board.placement(&q).unwrap().at.x.0, 10_160_000);
+    assert!(s.last_op.is_some());
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    assert_eq!(s.doc.board.placement(&q).unwrap().at, at);
+    assert!(
+        reg.call(&mut s, "pcb.place", &json!({ "ref": "R99", "x": 0 }))
+            .is_err()
+    );
+    assert!(
+        reg.call(
+            &mut s,
+            "pcb.move",
+            &json!({ "refs": [q], "dx": 999, "dy": 999 })
+        )
+        .and_then(|_| reg.call(
+            &mut s,
+            "pcb.move",
+            &json!({ "refs": [q], "dx": 999, "dy": 0 })
+        ))
+        .is_err()
+    );
+
+    // Off the board, back on with another footprint, updated in place.
+    let r = s
+        .doc
+        .schematic
+        .components
+        .values()
+        .find(|c| c.kind == cc_doc::ComponentKind::Resistor)
+        .unwrap()
+        .reference
+        .clone();
+    let r_at = s.doc.board.placement(&r).unwrap().at;
+    reg.call(
+        &mut s,
+        "schematic.set_footprint",
+        &json!({ "ref": r, "footprint": "" }),
+    )
+    .unwrap();
+    assert!(s.last_op.is_none());
+    let out = reg
+        .call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    assert_eq!(out["removed"], json!([r]));
+    reg.call(
+        &mut s,
+        "schematic.set_footprint",
+        &json!({ "ref": r, "footprint": "CHIP-0805" }),
+    )
+    .unwrap();
+    let out = reg
+        .call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    assert_eq!(out["added"], json!([r]));
+    // A new part goes right of the board, clear of everything.
+    let bounds = s.doc.board.outline_bounds().unwrap();
+    assert!(s.doc.board.placement(&r).unwrap().at.x > bounds.max.x);
+    assert_ne!(s.doc.board.placement(&r).unwrap().at, r_at);
+    reg.call(
+        &mut s,
+        "schematic.set_value",
+        &json!({ "ref": r, "value": "3.3k" }),
+    )
+    .unwrap();
+    let out = reg
+        .call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    assert_eq!(out["changed"], json!([r]));
+    assert_eq!(s.doc.board.placement(&r).unwrap().value, "3.3k");
+    let board = board_of(&reg, &mut s);
+    let outside: Vec<&Value> = board["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["rule"] == "outside_board")
+        .collect();
+    assert_eq!(outside.len(), 1);
+    // Arranging again brings it in and fits the board.
+    reg.call(&mut s, "pcb.arrange", &json!({})).unwrap();
+    let board = board_of(&reg, &mut s);
+    assert_eq!(board["violations"], json!([]), "{}", board["violations"]);
+    assert!(board["airwires"].as_array().unwrap().len() >= 5);
+    assert!(board["airwire_length_mm"].as_f64().unwrap() > 10.0);
+    reg.call(
+        &mut s,
+        "pcb.set_outline",
+        &json!({ "width": 10, "height": 10 }),
+    )
+    .unwrap();
+    assert_eq!(board_of(&reg, &mut s)["size_mm"], json!([10.0, 10.0]));
+    // The board survives a save and load.
+    let text = s.doc.to_json().unwrap();
+    assert_eq!(cc_doc::Document::from_json(&text).unwrap(), s.doc);
+}
+
+#[test]
+fn an_empty_board_is_filled_inside_its_outline() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "led_resistor" }),
+    )
+    .unwrap();
+    assert!(reg.call(&mut s, "pcb.arrange", &json!({})).is_err());
+    reg.call(
+        &mut s,
+        "pcb.set_outline",
+        &json!({ "width": 80, "height": 60, "x": 10, "y": 10 }),
+    )
+    .unwrap();
+    let out = reg
+        .call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    assert_eq!(out["outline_fitted"], false);
+    let b = board_of(&reg, &mut s);
+    assert_eq!(b["size_mm"], json!([80.0, 60.0]));
+    assert_eq!(b["violations"], json!([]), "{}", b["violations"]);
+    // The LED's pad 1 is its cathode.
+    let led = b["placements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["footprint"] == "LED-5MM")
+        .unwrap();
+    let c = &s.doc.schematic.components[led["ref"].as_str().unwrap()];
+    let nets = s.doc.schematic.nets();
+    let cathode = nets
+        .iter()
+        .find(|n| {
+            n.pins
+                .iter()
+                .any(|p| p.component == c.reference && p.pin == "2")
+        })
+        .unwrap();
+    let pad1 = led["pads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "1")
+        .unwrap();
+    assert_eq!(pad1["net"], json!(cathode.name));
 }

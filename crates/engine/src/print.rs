@@ -447,7 +447,13 @@ fn list_pages(doc: &Document, cat: &Catalog, inks: &Inks, lines: &[BomLine]) -> 
             let row = Row {
                 cells: [
                     capped(wrap(&refs, col(2).1, Font::Sans, BODY)),
-                    capped(wrap(&l.value, col(3).1, Font::Sans, BODY)),
+                    capped({
+                        let mut v = wrap(&l.value, col(3).1, Font::Sans, BODY);
+                        if !l.footprint.is_empty() {
+                            v.extend(wrap(&l.footprint, col(3).1, Font::Sans, BODY));
+                        }
+                        v
+                    }),
                     capped(wrap(&describe(cat, l.kind), col(4).1, Font::Sans, BODY)),
                 ],
                 params: capped(wrap(&l.parameters, col(4).1, Font::Sans, SMALL)),
@@ -476,7 +482,7 @@ fn list_pages(doc: &Document, cat: &Catalog, inks: &Inks, lines: &[BomLine]) -> 
         cat.t("bom.item"),
         cat.t("bom.quantity"),
         cat.t("bom.references"),
-        cat.t("bom.value"),
+        cat.t("bom.value_footprint"),
         cat.t("bom.description"),
     ];
     let left_top = (HAlign::Left, VAlign::Top);

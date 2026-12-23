@@ -434,7 +434,19 @@ pub struct Component {
     /// Clockwise rotation in degrees: 0, 90, 180 or 270.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: u16,
+    /// Footprint on the board: `None` takes the kind's default, an empty
+    /// name keeps the part off the board.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<String>,
+    /// Symbol pin → footprint pad, where it differs from the default map.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pad_map: BTreeMap<String, String>,
 }
+
+/// Longest footprint name a component may carry.
+pub const MAX_FOOTPRINT_NAME: usize = 40;
+/// Most entries in a component's pin → pad map.
+pub const MAX_PAD_MAP: usize = 128;
 
 fn is_zero(v: &u16) -> bool {
     *v == 0
@@ -719,6 +731,8 @@ impl Schematic {
                 position,
                 params: BTreeMap::new(),
                 rotation: 0,
+                footprint: None,
+                pad_map: BTreeMap::new(),
             },
         );
         Ok(reference)
@@ -1063,6 +1077,16 @@ impl Schematic {
                 return Err(DocError::Invalid(format!(
                     "{k}: rotation {} must be 0, 90, 180 or 270",
                     c.rotation
+                )));
+            }
+            if c.footprint
+                .as_ref()
+                .is_some_and(|f| f.len() > MAX_FOOTPRINT_NAME)
+                || c.pad_map.len() > MAX_PAD_MAP
+                || c.pad_map.iter().any(|(a, b)| a.len() > 32 || b.len() > 32)
+            {
+                return Err(DocError::Invalid(format!(
+                    "{k}: footprint name over {MAX_FOOTPRINT_NAME} characters or pad map too large"
                 )));
             }
             let accepted = self.param_names_of(c);

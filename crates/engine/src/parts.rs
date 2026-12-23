@@ -506,6 +506,8 @@ mod tests {
             position: (0.0, 0.0),
             params: Default::default(),
             rotation: 0,
+            footprint: None,
+            pad_map: Default::default(),
         }
     }
 
