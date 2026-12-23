@@ -70,6 +70,82 @@ pub fn save(names: &Names<'_>, start: Option<&Path>, file_name: &str) -> Option<
 }
 
 /// A name chosen without an extension is saved as a design (`.json`).
+/// Save window for an export (PDF, CSV): one filter, and `ext` added to a
+/// name typed without an extension.
+pub fn save_export(
+    title: &str,
+    filter: &str,
+    ext: &str,
+    start: Option<&Path>,
+    file_name: &str,
+) -> Option<PathBuf> {
+    let mut d = rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(filter, &[ext])
+        .set_file_name(file_name);
+    if let Some(dir) = start {
+        d = d.set_directory(dir);
+    }
+    d.save_file().map(|p| {
+        if p.extension().is_none() {
+            p.with_extension(ext)
+        } else {
+            p
+        }
+    })
+}
+
+/// Export file name next to the design: `rc.json` gives `rc.pdf`.
+pub fn export_name(last: &str, ext: &str) -> String {
+    let name = file_name(last);
+    let stem = Path::new(&name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("devre");
+    format!("{stem}.{ext}")
+}
+
+/// Opens `path` in the system's default viewer (the PDF viewer, which
+/// prints). Returns the error text when no viewer could be started.
+pub fn open_in_viewer(path: &Path) -> Result<(), String> {
+    let mut cmd = match std::env::consts::OS {
+        "windows" => {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "start", ""]);
+            c
+        }
+        "macos" => std::process::Command::new("open"),
+        _ => std::process::Command::new("xdg-open"),
+    };
+    cmd.arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Where Print writes its PDF: the temporary folder, named after the
+/// design (letters, digits, `-` and `_` only).
+pub fn print_path(title: &str) -> PathBuf {
+    let stem: String = title
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(60)
+        .collect();
+    let stem = stem.trim_matches('_');
+    let stem = if stem.is_empty() { "devre" } else { stem };
+    std::env::temp_dir().join(format!("circuitcraft-{stem}.pdf"))
+}
+
 pub fn with_default_extension(path: PathBuf) -> PathBuf {
     if path.extension().is_none() {
         path.with_extension("json")
@@ -125,6 +201,14 @@ mod tests {
             PathBuf::from("/tmp/amp.cir")
         );
         assert_eq!(file_name("/home/u/lab/rc.json"), "rc.json");
+        assert_eq!(export_name("/home/u/lab/rc.json", "pdf"), "rc.pdf");
+        assert_eq!(export_name("", "csv"), "devre.csv");
+        let p = print_path("Bölücü / test: 1");
+        assert_eq!(
+            p.file_name().and_then(|n| n.to_str()),
+            Some("circuitcraft-B_l_c____test__1.pdf")
+        );
+        assert!(print_path("??").ends_with("circuitcraft-devre.pdf"));
         assert_eq!(file_name(""), "devre.json");
         let dir = std::env::temp_dir();
         let inside = dir.join("circuitcraft-none.json");

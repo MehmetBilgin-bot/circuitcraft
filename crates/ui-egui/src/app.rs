@@ -10,9 +10,6 @@ use cc_pcb_geom::symbol::{self, SymShape, Symbol};
 use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
-/// Longest value label drawn on the sheet, in characters.
-const MAX_LABEL_CHARS: usize = 16;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Schematic,
@@ -272,17 +269,13 @@ fn paint_shapes(
                 p.add(egui::Shape::convex_polygon(pts, stroke.color, stroke));
             }
             SymShape::Text { at, text, align } => {
-                let (ix, iy) = cc_doc::rotate_local((-f32::from(*align), 0.0), rotation);
-                let anchor = if *align == 0 {
-                    Align2::CENTER_CENTER
-                } else if ix > 0.5 {
-                    Align2::LEFT_CENTER
-                } else if ix < -0.5 {
-                    Align2::RIGHT_CENTER
-                } else if iy > 0.5 {
-                    Align2::CENTER_TOP
-                } else {
-                    Align2::CENTER_BOTTOM
+                use cc_engine::layout::{HAlign, VAlign};
+                let anchor = match cc_engine::layout::symbol_text_anchor(*align, rotation) {
+                    (HAlign::Left, _) => Align2::LEFT_CENTER,
+                    (HAlign::Right, _) => Align2::RIGHT_CENTER,
+                    (HAlign::Center, VAlign::Top) => Align2::CENTER_TOP,
+                    (HAlign::Center, VAlign::Bottom) => Align2::CENTER_BOTTOM,
+                    (HAlign::Center, VAlign::Center) => Align2::CENTER_CENTER,
                 };
                 p.text(
                     to(at.x, at.y),
@@ -401,36 +394,8 @@ fn essential_params(kind: cc_doc::ComponentKind) -> Option<&'static [&'static st
 /// Where a component's label goes: right of a vertical symbol, below a
 /// horizontal one.
 fn label_at(view: View, (cx, cy): (f32, f32), rotation: u16, kind: cc_doc::ComponentKind) -> Pos2 {
-    if kind == cc_doc::ComponentKind::OpAmp {
-        // Below the triangle, clear of the inputs, the output and feedback parts above.
-        let (dx, dy) = cc_doc::rotate_local((-0.5, 3.4), rotation);
-        return view.to_screen(cx + dx, cy + dy);
-    }
-    if matches!(
-        kind,
-        cc_doc::ComponentKind::Npn
-            | cc_doc::ComponentKind::Pnp
-            | cc_doc::ComponentKind::Nmos
-            | cc_doc::ComponentKind::Pmos
-            | cc_doc::ComponentKind::Nmos4
-            | cc_doc::ComponentKind::Pmos4
-    ) {
-        // Right of the envelope circle; turned, above the base lead; with
-        // a bulk pin, above the bulk lead.
-        let dy = if rotation != 0 {
-            -2.4
-        } else if kind.pins().contains(&"B") && kind.is_mosfet() {
-            -1.4
-        } else {
-            0.0
-        };
-        return view.to_screen(cx + 2.6, cy + dy);
-    }
-    if rotation.is_multiple_of(180) {
-        view.to_screen(cx + 2.0, cy)
-    } else {
-        view.to_screen(cx - 1.5, cy + 2.0)
-    }
+    let (dx, dy) = cc_engine::layout::label_offset(kind, rotation);
+    view.to_screen(cx + dx, cy + dy)
 }
 
 /// Size of part and net labels: about 0.8 grid units (2 mm), kept readable.
@@ -607,6 +572,18 @@ fn paint_sheet(
     }
 }
 
+/// `v[key]` without indexing (null when missing).
+fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
+    v.get(key).unwrap_or(&Value::Null)
+}
+
+/// Sets `v[key]` when `v` is an object.
+fn set_field(v: &mut Value, key: &str, value: Value) {
+    if let Some(map) = v.as_object_mut() {
+        map.insert(key.to_owned(), value);
+    }
+}
+
 /// Numeric field shown and typed in engineering notation (`4.7k`, `1n`).
 fn si_drag(ui: &mut egui::Ui, v: &mut f64) -> egui::Response {
     let speed = (v.abs() * 0.005).max(1e-12);
@@ -676,6 +653,12 @@ pub struct CircuitCraftApp {
     /// writes there without asking); `None` for a new design, an example,
     /// a link or an upload.
     doc_path: Option<String>,
+    /// Path typed into the export prompt (PDF, CSV).
+    export_path: String,
+    /// The prompt whose path box already got the keyboard focus.
+    prompt_focused: Option<FileMode>,
+    /// Bill of materials window, when open.
+    bom: Option<BomWindow>,
     /// Browser upload waiting to be imported (web build only).
     upload: crate::web_file::Inbox,
     /// Part library search text and highlighted entry.
@@ -815,6 +798,20 @@ fn step_values(text: &str) -> Result<Vec<f64>, String> {
 enum FileMode {
     Open,
     Save,
+    /// Path prompt for File → Export PDF… (desktop; the web downloads).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    ExportPdf,
+    /// Path prompt for the parts list's Save as CSV… (desktop).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    SaveCsv,
+}
+
+/// The bill of materials window: rows from `design.bom`, refreshed when
+/// the design or the sources switch changes.
+struct BomWindow {
+    sources: bool,
+    revision: u64,
+    data: Value,
 }
 
 const LANG_KEY: &str = "circuitcraft.lang";
@@ -902,6 +899,9 @@ impl CircuitCraftApp {
             file_dialog: None,
             file_path,
             doc_path: None,
+            export_path: String::new(),
+            prompt_focused: None,
+            bom: None,
             upload: Default::default(),
             lib_query: String::new(),
             lib_selected: None,
@@ -1442,12 +1442,7 @@ impl CircuitCraftApp {
             if let Some(v) = c.value.as_deref() {
                 // Long formulas are shortened on the sheet (the inspector
                 // shows them whole).
-                let shown: std::borrow::Cow<'_, str> = if v.chars().count() > MAX_LABEL_CHARS {
-                    let head: String = v.chars().take(MAX_LABEL_CHARS - 1).collect();
-                    format!("{head}…").into()
-                } else {
-                    v.into()
-                };
+                let shown = cc_engine::layout::sheet_value(v);
                 p.text(
                     at + vec2(0.0, gap),
                     Align2::LEFT_CENTER,
@@ -1598,12 +1593,16 @@ impl CircuitCraftApp {
     /// Path prompt for `document.open` / `document.save`.
     fn file_window(&mut self, ctx: &egui::Context) {
         let Some(mode) = self.file_dialog else {
+            self.prompt_focused = None;
             return;
         };
         let title = match mode {
             FileMode::Open => self.t("file.open"),
             FileMode::Save => self.t("file.save_as"),
+            FileMode::ExportPdf => self.t("file.export_pdf"),
+            FileMode::SaveCsv => self.t("bom.save_csv"),
         };
+        let export = matches!(mode, FileMode::ExportPdf | FileMode::SaveCsv);
         let mut open = true;
         let mut go = false;
         let mut cancel = false;
@@ -1614,16 +1613,27 @@ impl CircuitCraftApp {
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.label(self.t("file.path"));
-                let resp =
-                    ui.add(egui::TextEdit::singleline(&mut self.file_path).desired_width(360.0));
+                let buffer = if export {
+                    &mut self.export_path
+                } else {
+                    &mut self.file_path
+                };
+                let resp = ui.add(egui::TextEdit::singleline(buffer).desired_width(360.0));
+                // Typing goes to the path box when the window opens.
+                if self.prompt_focused != Some(mode) {
+                    resp.request_focus();
+                    self.prompt_focused = Some(mode);
+                }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     go = true;
                 }
-                ui.label(
-                    egui::RichText::new(self.t("file.path_hint"))
-                        .small()
-                        .color(Color32::GRAY),
-                );
+                if !export {
+                    ui.label(
+                        egui::RichText::new(self.t("file.path_hint"))
+                            .small()
+                            .color(Color32::GRAY),
+                    );
+                }
                 ui.horizontal(|ui| {
                     go |= ui.button(self.t("file.ok")).clicked();
                     cancel = ui.button(self.t("file.cancel")).clicked();
@@ -1640,10 +1650,16 @@ impl CircuitCraftApp {
             return;
         }
         if go {
-            let path = self.file_path.trim().to_owned();
+            let path = if export {
+                self.export_path.trim().to_owned()
+            } else {
+                self.file_path.trim().to_owned()
+            };
             let done = match mode {
                 FileMode::Open => self.open_path(&path),
                 FileMode::Save => self.save_path(&path),
+                FileMode::ExportPdf => self.pdf_to(&path),
+                FileMode::SaveCsv => self.csv_to(&path),
             };
             if done {
                 self.file_dialog = None;
@@ -3278,6 +3294,7 @@ impl eframe::App for CircuitCraftApp {
         self.take_upload();
         self.shortcuts(ui.ctx());
         self.file_window(ui.ctx());
+        self.bom_window(ui.ctx());
         self.dc_window(ui.ctx());
         self.step_window(ui.ctx());
         self.subckt_window(ui.ctx());
@@ -3486,6 +3503,8 @@ impl CircuitCraftApp {
         let picked = match mode {
             FileMode::Open => nf::open(&names, start.as_deref()),
             FileMode::Save => nf::save(&names, start.as_deref(), &nf::file_name(&self.file_path)),
+            // Exports open their own windows (see `export_pdf`).
+            FileMode::ExportPdf | FileMode::SaveCsv => None,
         };
         Some(picked.map(|p| p.to_string_lossy().into_owned()))
     }
@@ -3493,6 +3512,334 @@ impl CircuitCraftApp {
     #[cfg(target_arch = "wasm32")]
     fn native_dialog(&self, _mode: FileMode) -> Option<Option<String>> {
         None
+    }
+
+    /// Parameters every printed output shares: captions in the UI
+    /// language, sources listed when the parts list window asks for them.
+    fn print_params(&self) -> Value {
+        let sources = self.bom.as_ref().is_some_and(|b| b.sources);
+        json!({ "lang": self.tr.lang().code(), "include_sources": sources })
+    }
+
+    fn log_line(&mut self, ok: bool, text: String) {
+        self.log.push(LogLine {
+            hint: false,
+            ok,
+            text,
+        });
+    }
+
+    /// Export PDF…: the platform's Save window (a download on the web), or
+    /// the path prompt.
+    fn export_pdf(&mut self) {
+        if cfg!(target_arch = "wasm32") {
+            self.download_pdf();
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::native_file as nf;
+            let name = nf::export_name(&self.file_path, "pdf");
+            if nf::available() {
+                let start = nf::start_dir(&self.file_path);
+                let picked = nf::save_export(
+                    &self.t("file.export_pdf"),
+                    &self.t("file.filter_pdf"),
+                    "pdf",
+                    start.as_deref(),
+                    &name,
+                );
+                if let Some(path) = picked {
+                    self.pdf_to(&path.to_string_lossy());
+                }
+            } else {
+                self.export_path = name;
+                self.file_dialog = Some(FileMode::ExportPdf);
+            }
+        }
+    }
+
+    /// `document.export_pdf` to a file; returns whether it was written.
+    fn pdf_to(&mut self, path: &str) -> bool {
+        let mut params = self.print_params();
+        set_field(&mut params, "path", json!(path));
+        let Some(out) = self.exec("document.export_pdf", params) else {
+            return false;
+        };
+        let pages = field(&out, "pages").as_u64().unwrap_or(0).to_string();
+        let text = self
+            .tr
+            .tf("file.pdf_saved", &[("path", path), ("pages", &pages)]);
+        self.log_line(true, text);
+        true
+    }
+
+    /// The PDF as a browser download.
+    fn download_pdf(&mut self) {
+        let Some(out) = self.exec("document.export_pdf", self.print_params()) else {
+            return;
+        };
+        let pages = field(&out, "pages").as_u64().unwrap_or(0).to_string();
+        let result = {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(field(&out, "data_base64").as_str().unwrap_or_default())
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| {
+                    let name = crate::web_file::download_name_with(&self.file_path, "pdf");
+                    #[cfg(target_arch = "wasm32")]
+                    let r = crate::web_file::download_bytes(&name, &bytes, "application/pdf");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let r: Result<(), String> = {
+                        let _ = (name, bytes);
+                        Ok(())
+                    };
+                    r
+                })
+        };
+        let line = match result {
+            Ok(()) => (
+                true,
+                self.tr.tf("file.pdf_downloaded", &[("pages", &pages)]),
+            ),
+            Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
+        };
+        self.log_line(line.0, line.1);
+    }
+
+    /// Print…: the PDF opens in the system viewer, which prints (on the
+    /// web it is downloaded).
+    fn print(&mut self) {
+        if cfg!(target_arch = "wasm32") {
+            self.download_pdf();
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::native_file as nf;
+            let path = nf::print_path(&self.session.doc.title);
+            let shown = path.to_string_lossy().into_owned();
+            let mut params = self.print_params();
+            set_field(&mut params, "path", json!(shown));
+            let Some(out) = self.exec("document.export_pdf", params) else {
+                return;
+            };
+            let sheet = field(&out, "sheet").as_str().unwrap_or_default().to_owned();
+            let line = match nf::open_in_viewer(&path) {
+                Ok(()) => (
+                    true,
+                    self.tr
+                        .tf("file.print_opened", &[("path", &shown), ("sheet", &sheet)]),
+                ),
+                Err(e) => (
+                    false,
+                    self.tr
+                        .tf("file.print_no_viewer", &[("path", &shown), ("message", &e)]),
+                ),
+            };
+            self.log_line(line.0, line.1);
+        }
+    }
+
+    fn open_bom(&mut self) {
+        self.bom = Some(BomWindow {
+            sources: false,
+            revision: u64::MAX,
+            data: Value::Null,
+        });
+    }
+
+    /// `design.bom` parameters for the window's settings.
+    fn bom_params(&self, sources: bool) -> Value {
+        let sep = if self.tr.lang() == cc_i18n::Lang::Tr {
+            ";"
+        } else {
+            ","
+        };
+        json!({ "lang": self.tr.lang().code(), "include_sources": sources, "separator": sep })
+    }
+
+    /// Save as CSV…: the platform's Save window (a download on the web),
+    /// or the path prompt.
+    fn save_bom_csv(&mut self) {
+        let sources = self.bom.as_ref().is_some_and(|b| b.sources);
+        if cfg!(target_arch = "wasm32") {
+            let Some(out) = self.exec("design.bom", self.bom_params(sources)) else {
+                return;
+            };
+            // A byte order mark tells spreadsheets the file is UTF-8.
+            let csv = format!(
+                "\u{FEFF}{}",
+                field(&out, "csv").as_str().unwrap_or_default()
+            );
+            let name = crate::web_file::download_name_with(&self.file_path, "csv");
+            #[cfg(target_arch = "wasm32")]
+            let result = crate::web_file::download_text(&name, &csv, "text/csv");
+            #[cfg(not(target_arch = "wasm32"))]
+            let result: Result<(), String> = {
+                let _ = (name, csv);
+                Ok(())
+            };
+            let lines = field(&out, "lines").as_u64().unwrap_or(0).to_string();
+            let line = match result {
+                Ok(()) => (true, self.tr.tf("bom.csv_downloaded", &[("lines", &lines)])),
+                Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
+            };
+            self.log_line(line.0, line.1);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::native_file as nf;
+            let name = nf::export_name(&self.file_path, "csv");
+            if nf::available() {
+                let start = nf::start_dir(&self.file_path);
+                let picked = nf::save_export(
+                    &self.t("bom.save_csv"),
+                    &self.t("file.filter_csv"),
+                    "csv",
+                    start.as_deref(),
+                    &name,
+                );
+                if let Some(path) = picked {
+                    self.csv_to(&path.to_string_lossy());
+                }
+            } else {
+                self.export_path = name;
+                self.file_dialog = Some(FileMode::SaveCsv);
+            }
+        }
+    }
+
+    /// `design.bom` to a CSV file; returns whether it was written.
+    fn csv_to(&mut self, path: &str) -> bool {
+        let sources = self.bom.as_ref().is_some_and(|b| b.sources);
+        let mut params = self.bom_params(sources);
+        set_field(&mut params, "path", json!(path));
+        if self.exec("design.bom", params).is_none() {
+            return false;
+        }
+        let text = self.tr.tf("bom.csv_saved", &[("path", path)]);
+        self.log_line(true, text);
+        true
+    }
+
+    /// The bill of materials: a table of the order lines, with CSV and PDF
+    /// export.
+    fn bom_window(&mut self, ctx: &egui::Context) {
+        let Some(bom) = &self.bom else {
+            return;
+        };
+        // Refresh quietly (a read-only command) when the design changed.
+        if bom.revision != self.session.revision {
+            let params = self.bom_params(bom.sources);
+            let data = self
+                .registry
+                .call(&mut self.session, "design.bom", &params)
+                .unwrap_or(Value::Null);
+            if let Some(b) = self.bom.as_mut() {
+                b.data = data;
+                b.revision = self.session.revision;
+            }
+        }
+        let Some(bom) = &self.bom else {
+            return;
+        };
+        let mut sources = bom.sources;
+        let data = bom.data.clone();
+        let mut open = true;
+        let (mut csv, mut pdf) = (false, false);
+        let heads = [
+            "bom.item",
+            "bom.quantity",
+            "bom.references",
+            "bom.value",
+            "bom.description",
+            "bom.parameters",
+        ]
+        .map(|k| self.t(k).to_owned());
+        egui::Window::new(self.t("bom.title"))
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 80.0))
+            .collapsible(false)
+            .resizable(true)
+            .default_width(640.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.checkbox(&mut sources, self.t("bom.include_sources"));
+                ui.label(
+                    egui::RichText::new(self.t("bom.hint"))
+                        .small()
+                        .color(Color32::GRAY),
+                );
+                ui.separator();
+                let rows = field(&data, "rows").as_array().cloned().unwrap_or_default();
+                if rows.is_empty() {
+                    ui.label(self.t("bom.empty"));
+                } else {
+                    egui::ScrollArea::vertical()
+                        .max_height(360.0)
+                        .show(ui, |ui| {
+                            egui::Grid::new("bom_grid")
+                                .striped(true)
+                                .num_columns(heads.len())
+                                .spacing(vec2(14.0, 4.0))
+                                .show(ui, |ui| {
+                                    for h in &heads {
+                                        ui.label(egui::RichText::new(h).strong());
+                                    }
+                                    ui.end_row();
+                                    for r in &rows {
+                                        let refs: Vec<&str> = field(r, "references")
+                                            .as_array()
+                                            .map(|a| a.iter().filter_map(Value::as_str).collect())
+                                            .unwrap_or_default();
+                                        ui.label(field(r, "item").to_string());
+                                        ui.label(field(r, "quantity").to_string());
+                                        ui.add(egui::Label::new(refs.join(", ")).wrap());
+                                        ui.label(field(r, "value").as_str().unwrap_or_default());
+                                        ui.label(
+                                            field(r, "description").as_str().unwrap_or_default(),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(
+                                                field(r, "parameters").as_str().unwrap_or_default(),
+                                            )
+                                            .small(),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                    ui.separator();
+                    let total = self.tr.tf(
+                        "bom.total",
+                        &[
+                            ("lines", &field(&data, "lines").to_string()),
+                            ("parts", &field(&data, "parts").to_string()),
+                        ],
+                    );
+                    ui.label(egui::RichText::new(total).strong());
+                }
+                ui.horizontal(|ui| {
+                    csv = ui.button(self.t("bom.save_csv")).clicked();
+                    pdf = ui.button(self.t("file.export_pdf")).clicked();
+                });
+            });
+        if let Some(b) = self.bom.as_mut()
+            && b.sources != sources
+        {
+            b.sources = sources;
+            b.revision = u64::MAX;
+        }
+        if !open {
+            self.bom = None;
+        }
+        if csv {
+            self.save_bom_csv();
+        }
+        if pdf {
+            self.export_pdf();
+        }
     }
 
     /// Operating point; the values also go to the output panel.
@@ -3570,6 +3917,9 @@ impl CircuitCraftApp {
         } else if pressed(Modifiers::COMMAND, Key::S) {
             self.save_document();
         }
+        if pressed(Modifiers::COMMAND, Key::P) {
+            self.print();
+        }
         if pressed(Modifiers::NONE, Key::F5) {
             self.run_tran();
         }
@@ -3626,6 +3976,16 @@ impl CircuitCraftApp {
                 }
                 if menu_item(ui, self.t("file.save_as"), "Ctrl+Shift+S") {
                     self.save_document_as();
+                }
+                ui.separator();
+                if menu_item(ui, self.t("file.export_pdf"), "") {
+                    self.export_pdf();
+                }
+                if menu_item(ui, self.t("file.print"), "Ctrl+P") {
+                    self.print();
+                }
+                if menu_item(ui, self.t("file.bom"), "") {
+                    self.open_bom();
                 }
                 ui.separator();
                 if ui
@@ -3800,6 +4160,9 @@ impl CircuitCraftApp {
             }
             if icons::button(ui, Icon::Save, &tip(self, "file.save", "Ctrl+S")).clicked() {
                 self.save_document();
+            }
+            if icons::button(ui, Icon::Print, &tip(self, "file.print", "Ctrl+P")).clicked() {
+                self.print();
             }
             if icons::button(ui, Icon::Share, &self.t("file.share_hint")).clicked() {
                 self.copy_share_link(ui.ctx());

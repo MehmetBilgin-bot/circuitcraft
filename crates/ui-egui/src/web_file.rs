@@ -38,6 +38,11 @@ impl Inbox {
 /// File name offered for a download: the last component of the remembered
 /// path, with a `.json` extension, or `devre.json`.
 pub fn download_name(path: &str) -> String {
+    download_name_with(path, "json")
+}
+
+/// [`download_name`] with another extension (`rc.json` → `rc.pdf`).
+pub fn download_name_with(path: &str, ext: &str) -> String {
     let base = path
         .rsplit(['/', '\\'])
         .next()
@@ -47,12 +52,20 @@ pub fn download_name(path: &str) -> String {
         .filter(|c| !c.is_control())
         .take(100)
         .collect::<String>();
-    if base.is_empty() {
-        "devre.json".to_owned()
-    } else if base.to_ascii_lowercase().ends_with(".json") {
-        base
+    let lower = base.to_ascii_lowercase();
+    if lower.ends_with(&format!(".{ext}")) && base.len() > ext.len() + 1 {
+        return base;
+    }
+    // A design's name gives its exports' names: rc.json → rc.pdf.
+    let stem = if lower.ends_with(".json") {
+        base.get(..base.len() - 5).unwrap_or_default().to_owned()
     } else {
-        format!("{base}.json")
+        base
+    };
+    if stem.is_empty() {
+        format!("devre.{ext}")
+    } else {
+        format!("{stem}.{ext}")
     }
 }
 
@@ -74,14 +87,34 @@ mod web {
 
     /// Starts a download of `text` named `name`.
     pub fn download(name: &str, text: &str) -> Result<(), String> {
-        let document = document()?;
+        download_text(name, text, "application/json")
+    }
+
+    /// Starts a download of `text` with MIME type `mime`.
+    pub fn download_text(name: &str, text: &str, mime: &str) -> Result<(), String> {
         let parts = js_sys::Array::new();
         parts.push(&JsValue::from_str(text));
         let opts = web_sys::BlobPropertyBag::new();
-        opts.set_type("application/json");
+        opts.set_type(mime);
         let blob =
             web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts).map_err(js_err)?;
-        let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_err)?;
+        download_blob(name, &blob)
+    }
+
+    /// Starts a download of binary `bytes` (a PDF) with MIME type `mime`.
+    pub fn download_bytes(name: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
+        let parts = js_sys::Array::new();
+        parts.push(&js_sys::Uint8Array::from(bytes));
+        let opts = web_sys::BlobPropertyBag::new();
+        opts.set_type(mime);
+        let blob =
+            web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts).map_err(js_err)?;
+        download_blob(name, &blob)
+    }
+
+    fn download_blob(name: &str, blob: &web_sys::Blob) -> Result<(), String> {
+        let document = document()?;
+        let url = web_sys::Url::create_object_url_with_blob(blob).map_err(js_err)?;
         let anchor: web_sys::HtmlAnchorElement = document
             .create_element("a")
             .map_err(js_err)?
@@ -146,7 +179,7 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{download, pick};
+pub use web::{download, download_bytes, download_text, pick};
 
 #[cfg(test)]
 mod tests {
@@ -159,6 +192,10 @@ mod tests {
         assert_eq!(download_name("C:\\ders\\rc"), "rc.json");
         assert_eq!(download_name("dir/"), "devre.json");
         assert_eq!(download_name("  "), "devre.json");
+        assert_eq!(download_name_with("/home/a/rc.json", "pdf"), "rc.pdf");
+        assert_eq!(download_name_with("liste.CSV", "csv"), "liste.CSV");
+        assert_eq!(download_name_with("", "csv"), "devre.csv");
+        assert_eq!(download_name_with(".json", "pdf"), "devre.pdf");
         assert_eq!(download_name("a\u{0}b"), "ab.json");
         assert!(download_name(&"x".repeat(500)).len() <= 105);
     }

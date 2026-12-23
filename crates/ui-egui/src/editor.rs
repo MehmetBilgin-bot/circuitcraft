@@ -8,8 +8,8 @@
 //! `schematic.remove_components`).
 
 use cc_doc::{Component, PinRef, Schematic};
-use cc_pcb_geom::symbol::{LABEL_CHAR_WIDTH, SymShape};
-use egui::{Pos2, Rect, Vec2, pos2, vec2};
+use cc_engine::layout;
+use egui::{Pos2, Rect, pos2, vec2};
 
 /// Smallest and largest zoom (screen points per grid unit).
 pub const MIN_SCALE: f32 = 2.0;
@@ -82,49 +82,19 @@ pub fn snap((x, y): (f32, f32)) -> (f32, f32) {
     (x.round(), y.round())
 }
 
-/// World-space bounding box of a component's symbol (shapes and pins).
+/// World-space bounding box of a component's symbol (shapes, pins and
+/// upright text), see [`layout::component_bounds`].
 pub fn component_bounds(sch: &Schematic, c: &Component) -> Rect {
-    let (cx, cy) = c.position;
-    let at = |x: f32, y: f32| {
-        let (wx, wy) = c.place((x, y));
-        pos2(wx, wy)
-    };
-    let mut r = Rect::from_center_size(pos2(cx, cy), vec2(1.0, 1.0));
-    if let Some(s) = cc_engine::component_symbol(sch, c) {
-        for shape in &s.shapes {
-            match shape {
-                SymShape::Polyline(pts) | SymShape::Fill(pts) => {
-                    for q in pts {
-                        r.extend_with(at(q.x, q.y));
-                    }
-                }
-                SymShape::Circle { center, radius } => {
-                    let m = at(center.x, center.y);
-                    r = r.union(Rect::from_center_size(m, Vec2::splat(radius * 2.0)));
-                }
-                // Text is drawn upright: its box, approximately.
-                SymShape::Text { at: t, text, align } => {
-                    let w = text.chars().count() as f32 * LABEL_CHAR_WIDTH;
-                    let x0 = t.x - w * (f32::from(*align) + 1.0) * 0.5;
-                    for (x, y) in [(x0, t.y - 0.5), (x0 + w, t.y + 0.5)] {
-                        r.extend_with(at(x, y));
-                    }
-                }
-            }
-        }
-        for p in &s.pins {
-            r.extend_with(at(p.at.x, p.at.y));
-        }
-    }
-    r
+    rect(layout::component_bounds(sch, c))
+}
+
+fn rect(b: layout::Bounds) -> Rect {
+    Rect::from_min_max(pos2(b.min.0, b.min.1), pos2(b.max.0, b.max.1))
 }
 
 /// World position of `component.pin`, if both exist.
 pub fn pin_world(sch: &Schematic, pin: &PinRef) -> Option<(f32, f32)> {
-    let c = sch.components.get(&pin.component)?;
-    let s = cc_engine::component_symbol(sch, c)?;
-    let pp = s.pins.iter().find(|q| q.name == pin.pin)?;
-    Some(c.place((pp.at.x, pp.at.y)))
+    layout::pin_world(sch, pin)
 }
 
 /// Every pin of every component with its world position.
@@ -175,52 +145,29 @@ pub fn wire_segments(a: Pos2, b: Pos2) -> [(Pos2, Pos2); 2] {
 }
 
 /// Whether the axis-aligned segment `s` passes through the inside of `r`.
+#[cfg(test)]
 fn crosses(r: Rect, (a, b): (Pos2, Pos2)) -> bool {
     let seg = Rect::from_two_pos(a, b);
     seg.max.x > r.min.x && seg.min.x < r.max.x && seg.max.y > r.min.y && seg.min.y < r.max.y
 }
 
-/// World-space L route for a wire from `a` to `b`: horizontal-first unless
-/// vertical-first passes through fewer component bodies.
+/// World-space L route for a wire from `a` to `b` (see [`layout::route`]).
 pub fn route(sch: &Schematic, a: (f32, f32), b: (f32, f32)) -> [Pos2; 3] {
-    let (pa, pb) = (pos2(a.0, a.1), pos2(b.0, b.1));
-    let h = [pa, pos2(pb.x, pa.y), pb];
-    let v = [pa, pos2(pa.x, pb.y), pb];
-    let cost = |r: &[Pos2; 3]| -> usize {
-        sch.components
-            .values()
-            .map(|c| component_bounds(sch, c).shrink(0.4))
-            .filter(|b| b.is_positive())
-            .map(|b| usize::from(crosses(b, (r[0], r[1]))) + usize::from(crosses(b, (r[1], r[2]))))
-            .sum()
-    };
-    if cost(&v) < cost(&h) { v } else { h }
+    layout::route(sch, a, b).map(|(x, y)| pos2(x, y))
 }
 
-/// World-space polyline of a wire from `a` to `b` through `corners`: each
-/// leg between two consecutive points is an L route (see [`route`]).
+/// World-space polyline of a wire from `a` to `b` through `corners` (see
+/// [`layout::wire_path`]).
 pub fn wire_path(
     sch: &Schematic,
     a: (f32, f32),
     b: (f32, f32),
     corners: &[(f32, f32)],
 ) -> Vec<Pos2> {
-    let mut anchors = Vec::with_capacity(corners.len() + 2);
-    anchors.push(a);
-    anchors.extend_from_slice(corners);
-    anchors.push(b);
-    let mut out: Vec<Pos2> = vec![pos2(a.0, a.1)];
-    for leg in anchors.windows(2) {
-        if let (Some(&p), Some(&q)) = (leg.first(), leg.get(1)) {
-            let [_, mid, end] = route(sch, p, q);
-            for pt in [mid, end] {
-                if out.last() != Some(&pt) {
-                    out.push(pt);
-                }
-            }
-        }
-    }
-    out
+    layout::wire_path(sch, a, b, corners)
+        .into_iter()
+        .map(|(x, y)| pos2(x, y))
+        .collect()
 }
 
 /// Screen segments of the routed wire between two pins.
@@ -364,146 +311,46 @@ pub fn free_spot(sch: &Schematic) -> (f32, f32) {
     }
 }
 
-/// Millimetres per schematic grid unit (0.1 in).
-pub const MM_PER_UNIT: f32 = 2.54;
+pub use cc_engine::layout::{FRAME_INSET, MM_PER_UNIT, SheetSize, zone_letter};
 
-/// Standard drawing sheets (ISO 216 A series, landscape).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SheetSize {
-    A4,
-    A3,
-    A2,
-    A1,
-    A0,
-}
-
-impl SheetSize {
-    pub const ALL: [Self; 5] = [Self::A4, Self::A3, Self::A2, Self::A1, Self::A0];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::A4 => "A4",
-            Self::A3 => "A3",
-            Self::A2 => "A2",
-            Self::A1 => "A1",
-            Self::A0 => "A0",
-        }
-    }
-
-    /// Width and height in millimetres, landscape.
-    pub fn mm(self) -> (f32, f32) {
-        match self {
-            Self::A4 => (297.0, 210.0),
-            Self::A3 => (420.0, 297.0),
-            Self::A2 => (594.0, 420.0),
-            Self::A1 => (841.0, 594.0),
-            Self::A0 => (1189.0, 841.0),
-        }
-    }
-
-    /// Width and height in grid units.
-    pub fn units(self) -> (f32, f32) {
-        let (w, h) = self.mm();
-        (w / MM_PER_UNIT, h / MM_PER_UNIT)
-    }
-}
-
-/// Inset of the drawing frame from the sheet edge (10 mm).
-pub const FRAME_INSET: f32 = 10.0 / MM_PER_UNIT;
-/// Width of one reference zone along the frame (50 mm).
-pub const ZONE: f32 = 50.0 / MM_PER_UNIT;
-/// Title block in the lower right corner of the frame (170 mm x 32 mm;
-/// ISO 7200 asks for at most 180 mm width).
-pub const TITLE_BLOCK: (f32, f32) = (170.0 / MM_PER_UNIT, 32.0 / MM_PER_UNIT);
-/// Zone row letters: capitals without I and O, which read like 1 and 0.
-const ZONE_LETTERS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
-
-/// Default top-left corner of the sheet (grid units). Parts further left or
-/// up move it in steps of [`SHEET_STEP`], so the sheet stays put while
-/// parts are edited inside it.
-const SHEET_ANCHOR: f32 = -20.0;
-const SHEET_STEP: f32 = 20.0;
-/// Clearance between the parts and the drawing frame.
-const SHEET_CLEARANCE: f32 = 2.0;
-
-/// The drawing sheet shown behind the schematic (display only: the sheet
-/// is not part of the document and never affects netlists or checks).
+/// The drawing sheet shown behind the schematic ([`layout::Sheet`] in
+/// screen-friendly types; display only).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sheet {
     pub size: SheetSize,
     /// Sheet outline in grid units.
     pub rect: Rect,
+    inner: layout::Sheet,
 }
 
 impl Sheet {
     /// Drawing frame (border line inside the sheet edge).
     pub fn frame(&self) -> Rect {
-        self.rect.shrink(FRAME_INSET)
+        rect(self.inner.frame())
     }
 
     pub fn title_block(&self) -> Rect {
-        let f = self.frame();
-        Rect::from_min_max(
-            pos2(f.max.x - TITLE_BLOCK.0, f.max.y - TITLE_BLOCK.1),
-            f.max,
-        )
+        rect(self.inner.title_block())
     }
 
     /// Number of reference zones across and down the frame.
     pub fn zones(&self) -> (usize, usize) {
-        let f = self.frame();
-        let n = |len: f32| ((len / ZONE).round() as usize).max(1);
-        (n(f.width()), n(f.height()))
+        self.inner.zones()
     }
 
     /// Zone reference (`"B3"`) of a world position inside the frame.
-    pub fn zone_of(&self, (x, y): (f32, f32)) -> Option<String> {
-        let f = self.frame();
-        if !f.contains(pos2(x, y)) {
-            return None;
-        }
-        let (cols, rows) = self.zones();
-        let col = (((x - f.min.x) / f.width()) * cols as f32) as usize;
-        let row = (((y - f.min.y) / f.height()) * rows as f32) as usize;
-        Some(format!(
-            "{}{}",
-            zone_letter(row.min(rows.saturating_sub(1)))?,
-            col.min(cols.saturating_sub(1)) + 1
-        ))
+    pub fn zone_of(&self, at: (f32, f32)) -> Option<String> {
+        self.inner.zone_of(at)
     }
-}
-
-/// Letter of zone row `i` (`A` at the top).
-pub fn zone_letter(i: usize) -> Option<char> {
-    ZONE_LETTERS.get(i).map(|b| char::from(*b))
 }
 
 /// The smallest standard sheet that holds every part with a margin.
 pub fn sheet_for(sch: &Schematic) -> Sheet {
-    let bounds = sch
-        .components
-        .values()
-        .map(|c| component_bounds(sch, c))
-        .reduce(|a, b| a.union(b));
-    let pad = FRAME_INSET + SHEET_CLEARANCE;
-    let mut min = pos2(SHEET_ANCHOR, SHEET_ANCHOR);
-    if let Some(b) = bounds {
-        let down = |v: f32| (v / SHEET_STEP).floor() * SHEET_STEP;
-        min.x = min.x.min(down(b.min.x - pad));
-        min.y = min.y.min(down(b.min.y - pad));
-    }
-    let fits = |size: SheetSize| {
-        let (w, h) = size.units();
-        bounds.is_none_or(|b| b.max.x + pad <= min.x + w && b.max.y + pad <= min.y + h)
-    };
-    let size = SheetSize::ALL
-        .into_iter()
-        .find(|s| fits(*s))
-        .unwrap_or(SheetSize::A0);
-    let (w, h) = size.units();
+    let inner = layout::sheet_for(sch);
     Sheet {
-        size,
-        rect: Rect::from_min_size(min, vec2(w, h)),
+        size: inner.size,
+        rect: rect(inner.rect),
+        inner,
     }
 }
 
