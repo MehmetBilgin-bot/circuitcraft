@@ -3404,3 +3404,197 @@ fn a_small_fuse_melts_on_the_lamp_inrush() {
         }
     }
 }
+
+fn indicator<'a>(out: &'a Value, r: &str) -> &'a Value {
+    out["indicators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["ref"] == r)
+        .unwrap_or_else(|| panic!("no indicator for {r}: {out}"))
+}
+
+/// An LED behind a hand switch: thrown while the live simulation runs,
+/// the LED lights at once and goes dark again; undo works the same way.
+#[test]
+fn a_switch_thrown_during_a_live_run_lights_an_led() {
+    let (reg, mut s) = session_with(json!([
+        { "command": "schematic.add_component", "params": { "kind": "voltage_source", "ref": "V1",
+            "source": { "type": "dc", "value": 5 } } },
+        { "command": "schematic.add_component", "params": { "kind": "ground" } },
+        { "command": "schematic.add_component", "params": { "kind": "switch", "ref": "S1" } },
+        { "command": "schematic.add_component", "params": { "kind": "resistor", "ref": "R1", "value": "330" } },
+        { "command": "schematic.add_component", "params": { "kind": "led", "ref": "LED1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "S1.1" } },
+        { "command": "schematic.connect", "params": { "a": "S1.2", "b": "R1.1" } },
+        { "command": "schematic.connect", "params": { "a": "R1.2", "b": "LED1.1", "net": "a" } },
+        { "command": "schematic.connect", "params": { "a": "LED1.2", "b": "GND1.1" } },
+    ]));
+    let advance = |reg: &Registry, s: &mut Session| {
+        reg.call(s, "sim.live_advance", &json!({ "dt": 1e-3 }))
+            .unwrap()
+    };
+    assert!(
+        reg.call(&mut s, "sim.live_advance", &json!({ "dt": 1e-3 }))
+            .is_err()
+    );
+    let start = reg.call(&mut s, "sim.live_start", &json!({})).unwrap();
+    assert_eq!(start["time"], 0.0);
+    assert_eq!(indicator(&start, "S1")["closed"], false);
+    assert!(indicator(&start, "LED1")["level"].as_f64().unwrap() < 1e-6);
+    let dark = advance(&reg, &mut s);
+    assert!((dark["time"].as_f64().unwrap() - 1e-3).abs() < 1e-15);
+    assert!(indicator(&dark, "LED1")["level"].as_f64().unwrap() < 1e-6);
+
+    let thrown = reg
+        .call(&mut s, "schematic.toggle", &json!({ "ref": "S1" }))
+        .unwrap();
+    assert_eq!(thrown["state"], 1);
+    let lit = advance(&reg, &mut s);
+    assert_eq!(lit["restarted"], false);
+    assert!((lit["time"].as_f64().unwrap() - 2e-3).abs() < 1e-15);
+    // About (5 - 1.9) / 330 = 9.4 mA: half of full brightness.
+    let level = indicator(&lit, "LED1")["level"].as_f64().unwrap();
+    assert!((0.44..0.5).contains(&level), "{level}");
+    assert_eq!(indicator(&lit, "S1")["closed"], true);
+
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    let off = advance(&reg, &mut s);
+    assert!(indicator(&off, "LED1")["level"].as_f64().unwrap() < 1e-6);
+    // Setting a state rather than flipping it; other parts do not toggle.
+    let set = json!({ "ref": "S1", "state": 1 });
+    reg.call(&mut s, "schematic.toggle", &set).unwrap();
+    reg.call(&mut s, "schematic.toggle", &set).unwrap();
+    assert_eq!(s.doc.schematic.components["S1"].params["closed"], 1.0);
+    for bad in [
+        json!({ "ref": "R1" }),
+        json!({ "ref": "S1", "state": 2 }),
+        json!({ "ref": "X9" }),
+    ] {
+        assert!(reg.call(&mut s, "schematic.toggle", &bad).is_err(), "{bad}");
+    }
+
+    // A new part changes the structure: the run starts again at t = 0.
+    let add = json!({ "kind": "resistor", "ref": "R2", "value": "1k" });
+    reg.call(&mut s, "schematic.add_component", &add).unwrap();
+    reg.call(
+        &mut s,
+        "schematic.connect",
+        &json!({ "a": "R2.1", "b": "R1.2" }),
+    )
+    .unwrap();
+    reg.call(
+        &mut s,
+        "schematic.connect",
+        &json!({ "a": "R2.2", "b": "GND1.1" }),
+    )
+    .unwrap();
+    let again = advance(&reg, &mut s);
+    assert_eq!(again["restarted"], true);
+    assert!((again["time"].as_f64().unwrap() - 1e-3).abs() < 1e-15);
+    let stop = reg.call(&mut s, "sim.live_stop", &json!({})).unwrap();
+    assert_eq!(stop["stopped"], true);
+    assert!(s.live.is_none());
+    assert!(
+        reg.call(&mut s, "sim.live_advance", &json!({ "dt": 1e-3 }))
+            .is_err()
+    );
+    assert!(
+        reg.call(&mut s, "sim.live_advance", &json!({ "dt": 2.0 }))
+            .is_err()
+    );
+}
+
+/// The relay example run live in 5 ms segments tells the same story as
+/// its transient: same lamp current, relay and fuse states, and the same
+/// numbers again for the same segments.
+#[test]
+fn the_relay_example_runs_live_like_its_transient() {
+    let reg = Registry::builtin();
+    let live = |fuse: &str| {
+        let mut s = Session::new();
+        reg.call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "relay_lamp" }),
+        )
+        .unwrap();
+        let value = json!({ "ref": "F1", "value": fuse });
+        reg.call(&mut s, "schematic.set_value", &value).unwrap();
+        let start = reg.call(&mut s, "sim.live_start", &json!({})).unwrap();
+        let mut steps = vec![start];
+        for _ in 0..8 {
+            steps.push(
+                reg.call(&mut s, "sim.live_advance", &json!({ "dt": 5e-3 }))
+                    .unwrap(),
+            );
+        }
+        (s, steps)
+    };
+    let (mut s, steps) = live("1A");
+    // At rest LA2 glows at its rated power; LA1 is dark.
+    let level = |k: usize, r: &str| indicator(&steps[k], r)["level"].as_f64().unwrap();
+    assert!((level(0, "LA2") - 1.0).abs() < 2e-3, "{}", level(0, "LA2"));
+    assert!(level(0, "LA1") < 1e-2);
+    assert_eq!(indicator(&steps[2], "K1")["energised"], false);
+    // Picked up at 12.8 ms: by 15 ms LA1 heats, LA2 cools.
+    assert_eq!(indicator(&steps[3], "K1")["energised"], true);
+    // (The filament warms with τ = 50 ms: T ≈ 0.4 after 27 ms.)
+    assert!(level(8, "LA1") > 0.3 && level(8, "LA2") < level(0, "LA2"));
+    assert_eq!(indicator(&steps[8], "F1")["blown"], false);
+    let t = steps[8]["time"].as_f64().unwrap();
+    assert!((t - 0.04).abs() < 1e-12, "{t}");
+    let tran = reg
+        .call(
+            &mut s,
+            "sim.run_tran",
+            &json!({ "tstop": 0.04, "tstep": 50e-6 }),
+        )
+        .unwrap();
+    let want = *floats(&tran["signals"]["i(la1)"]).last().unwrap();
+    let got = steps[8]["values"]["i(la1)"].as_f64().unwrap();
+    assert!((got - want).abs() < 1e-3 * want, "{got} vs {want}");
+    // Deterministic, and a small fuse melts on the inrush.
+    assert_eq!(live("1A").1, steps);
+    let (_, small) = live("0.25A");
+    assert_eq!(indicator(&small[8], "F1")["blown"], true);
+    assert_eq!(indicator(&small[4], "F1")["blown"], false);
+}
+
+#[test]
+fn a_motor_spins_up_live() {
+    let (reg, mut s) = session_with(json!([
+        { "command": "schematic.add_component", "params": { "kind": "voltage_source", "ref": "V1",
+            "source": { "type": "dc", "value": 12 } } },
+        { "command": "schematic.add_component", "params": { "kind": "ground" } },
+        { "command": "schematic.add_component", "params": { "kind": "push_button", "ref": "S1" } },
+        { "command": "schematic.add_component", "params": { "kind": "dc_motor", "ref": "M1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.2", "b": "GND1.1" } },
+        { "command": "schematic.connect", "params": { "a": "V1.1", "b": "S1.1" } },
+        { "command": "schematic.connect", "params": { "a": "S1.2", "b": "M1.1" } },
+        { "command": "schematic.connect", "params": { "a": "M1.2", "b": "GND1.1" } },
+    ]));
+    reg.call(&mut s, "sim.live_start", &json!({})).unwrap();
+    let rpm = |s: &mut Session| {
+        let out = reg
+            .call(s, "sim.live_advance", &json!({ "dt": 0.05 }))
+            .unwrap();
+        indicator(&out, "M1")["rpm"].as_f64().unwrap()
+    };
+    assert!(rpm(&mut s).abs() < 1.0);
+    reg.call(&mut s, "schematic.toggle", &json!({ "ref": "S1" }))
+        .unwrap();
+    let mut speeds = Vec::new();
+    for _ in 0..6 {
+        speeds.push(rpm(&mut s));
+    }
+    // Pressed: speeds up towards ~22,000 rpm with τ ≈ 0.12 s.
+    assert!(speeds.windows(2).all(|w| w[1] > w[0]), "{speeds:?}");
+    assert!((15_000.0..22_500.0).contains(&speeds[5]), "{speeds:?}");
+    // Released: it coasts down.
+    reg.call(&mut s, "schematic.toggle", &json!({ "ref": "S1" }))
+        .unwrap();
+    let coast = rpm(&mut s);
+    assert!(coast < speeds[5], "{coast}");
+}

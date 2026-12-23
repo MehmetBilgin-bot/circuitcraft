@@ -26,6 +26,7 @@ use thiserror::Error;
 pub mod examples;
 /// Open-loop gain of an op-amp without a `gain` parameter.
 pub use cc_spice_core::{DEFAULT_TEMP_C, TEMP_RANGE_C, TEMP_SWEEP};
+pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
 };
@@ -162,6 +163,17 @@ pub struct Session {
     pub last_ac: Option<AcResult>,
     /// Incremented on every successful mutating command.
     pub revision: u64,
+    /// The live simulation, while one runs (`sim.live_start`). Document
+    /// changes do not stop it: the next segment uses the new values.
+    pub live: Option<LiveRun>,
+}
+
+/// A running live simulation: where it stopped (none before the first
+/// segment) and its temperature.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveRun {
+    pub checkpoint: Option<cc_spice_core::TranCheckpoint>,
+    pub temp: Option<f64>,
 }
 
 impl Default for Session {
@@ -188,6 +200,7 @@ impl Session {
             last_dc: None,
             last_ac: None,
             revision: 0,
+            live: None,
         }
     }
 }

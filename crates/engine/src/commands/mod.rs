@@ -1,6 +1,7 @@
 mod capture;
 mod design;
 mod document;
+pub mod live;
 mod schematic;
 mod sim;
 mod step;
@@ -13,6 +14,7 @@ pub fn all() -> Vec<CommandSpec> {
     let mut v = Vec::new();
     v.extend(schematic::specs());
     v.extend(sim::specs());
+    v.extend(live::specs());
     v.extend(step::specs());
     v.extend(design::specs());
     v.extend(document::specs());

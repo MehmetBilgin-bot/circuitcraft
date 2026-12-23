@@ -150,7 +150,7 @@ pub fn behavioural(
 /// Devices with a discrete state keep it here too: a switch whether it is
 /// energised (`flag`), a fuse whether it has blown (`flag`) and its heat
 /// (`heat`, A²s).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ReactiveState {
     pub v: f64,
     pub i: f64,

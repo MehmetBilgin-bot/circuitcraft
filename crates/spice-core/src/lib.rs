@@ -30,7 +30,8 @@ pub mod waveform;
 
 pub use analysis::{
     AcResult, AcSpec, AcSweep, ComplexSeries, DcSweepResult, DcSweepSpec, IntegrationMethod,
-    OpResult, TEMP_SWEEP, TranResult, TranSpec, run_ac, run_dc_sweep, run_op, run_tran,
+    OpResult, TEMP_SWEEP, TranCheckpoint, TranResult, TranSpec, run_ac, run_dc_sweep, run_op,
+    run_tran, run_tran_segment,
 };
 pub use bjt::{BjtModel, Polarity};
 pub use circuit::{

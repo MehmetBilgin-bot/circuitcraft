@@ -641,10 +641,11 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     })
 }
 
-/// Mandatory transient time points: the `tstep` output grid plus source
-/// breakpoints, ascending. The flag marks breakpoints, where a source's slope
-/// jumps and the local-truncation-error history has to restart.
-fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<(f64, bool)>> {
+/// Mandatory transient time points from `t0`: the `tstep` output grid plus
+/// source breakpoints, ascending. The flag marks breakpoints, where a
+/// source's slope jumps and the local-truncation-error history has to
+/// restart.
+fn time_points(c: &Circuit, spec: &TranSpec, t0: f64) -> Result<Vec<(f64, bool)>> {
     let TranSpec {
         tstep,
         tstop,
@@ -656,6 +657,11 @@ fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<(f64, bool)>> {
             "tstep and tstop must be positive and finite".into(),
         ));
     }
+    if !(t0.is_finite() && tstop > t0) {
+        return Err(SpiceError::InvalidCircuit(format!(
+            "tstop {tstop:e} s must be after the start {t0:e} s"
+        )));
+    }
     if let Some(r) = reltol
         && !(1e-9..=0.1).contains(&r)
     {
@@ -663,7 +669,7 @@ fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<(f64, bool)>> {
             "reltol {r:e} outside 1e-9..=0.1"
         )));
     }
-    let n = (tstop / tstep).ceil();
+    let n = ((tstop - t0) / tstep).ceil();
     if n.is_nan() || n >= MAX_TRAN_POINTS as f64 {
         return Err(SpiceError::Limit(format!(
             "tstop/tstep exceeds {MAX_TRAN_POINTS} points"
@@ -671,13 +677,14 @@ fn time_points(c: &Circuit, spec: &TranSpec) -> Result<Vec<(f64, bool)>> {
     }
     let n = n as usize;
     let mut pts: Vec<(f64, bool)> = (0..=n)
-        .map(|k| ((k as f64 * tstep).min(tstop), k == 0))
+        .map(|k| ((t0 + k as f64 * tstep).min(tstop), k == 0))
         .collect();
     for e in c.elements() {
         if let ElementKind::VoltageSource { wave } | ElementKind::CurrentSource { wave } = &e.kind {
             pts.extend(
                 wave.breakpoints(tstop, MAX_TRAN_POINTS)
                     .into_iter()
+                    .filter(|t| *t > t0)
                     .map(|t| (t, true)),
             );
         }
@@ -1126,14 +1133,87 @@ const UIC_START_STEP: f64 = 1e-7;
 /// grid point and every source breakpoint is hit exactly, so the result
 /// holds the grid plus any extra points the error control added.
 pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
+    run_tran_segment(c, spec, None).map(|(r, _)| r)
+}
+
+/// Where a transient stopped: the solution, the state of every capacitor,
+/// inductor, junction, switch and fuse, and the step control's history.
+/// [`run_tran_segment`] continues from it, also after element values have
+/// changed (a switch thrown by hand), as long as the circuit has the same
+/// elements and nodes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranCheckpoint {
+    t: f64,
+    x: Vec<f64>,
+    state: Vec<ReactiveState>,
+    hist: Vec<(f64, Vec<f64>)>,
+    h_next: f64,
+    elements: Vec<String>,
+    nodes: Vec<String>,
+}
+
+impl TranCheckpoint {
+    /// Simulated time of the checkpoint (seconds).
+    pub fn time(&self) -> f64 {
+        self.t
+    }
+
+    /// Whether [`run_tran_segment`] can continue `c` from here: the same
+    /// elements and nodes (values may differ).
+    pub fn fits(&self, c: &Circuit) -> bool {
+        c.for_analysis().is_ok_and(|a| {
+            a.node_names() == self.nodes.as_slice()
+                && a.elements().len() == self.elements.len()
+                && a.elements()
+                    .iter()
+                    .zip(&self.elements)
+                    .all(|(e, n)| e.name == *n)
+        })
+    }
+
+    /// Discrete state of element `name`: whether a switch is energised
+    /// (control past its threshold) or a fuse has melted.
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        let k = self.elements.iter().position(|e| e == name)?;
+        self.state.get(k).map(|s| s.flag)
+    }
+}
+
+/// A transient from the operating point (or `uic`) when `from` is `None`,
+/// otherwise from the checkpoint's time and state to `spec.tstop` (times
+/// are absolute, so sources keep their phase). Returns the samples of
+/// this segment, starting with the checkpoint's own point, and the
+/// checkpoint at `tstop`. A segment from a checkpoint ignores `uic` and
+/// `ic`; it fails when the circuit's elements or nodes differ from the
+/// checkpoint's.
+pub fn run_tran_segment(
+    c: &Circuit,
+    spec: &TranSpec,
+    from: Option<&TranCheckpoint>,
+) -> Result<(TranResult, TranCheckpoint)> {
     check_nonempty(c)?;
     let c = &c.for_analysis()?;
     let layout = Layout::new(c);
-    let pts = time_points(c, spec)?;
-    let ic_nodes = initial_node_voltages(c, spec)?;
-    let (x0, mut state) = if spec.uic {
+    let t0 = from.map_or(0.0, |f| f.t);
+    let pts = time_points(c, spec, t0)?;
+    let elements: Vec<String> = c.elements().iter().map(|e| e.name.clone()).collect();
+    let nodes: Vec<String> = c.node_names().to_vec();
+    let (x0, mut state) = if let Some(f) = from {
+        if f.elements != elements
+            || f.nodes != nodes
+            || f.x.len() != layout.size
+            || f.state.len() != elements.len()
+        {
+            return Err(SpiceError::InvalidCircuit(
+                "the circuit's elements or nodes changed since the checkpoint".into(),
+            ));
+        }
+        (f.x.clone(), f.state.clone())
+    } else if spec.uic {
+        let ic_nodes = initial_node_voltages(c, spec)?;
         uic_start(c, &layout, spec, &ic_nodes)?
     } else {
+        let ic_nodes = initial_node_voltages(c, spec)?;
         // Operating point, with `.ic` nodes held at their values.
         let x0 = dc_solve(c, &layout, &[], &ic_nodes, &[], &[])?;
         let discrete = settle(c, &layout, &x0, &[]);
@@ -1236,17 +1316,22 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
         .iter()
         .map(|_| Vec::with_capacity(pts.len()))
         .collect();
-    record(&mut signals, &names, (c, &layout), (0.0, &x0), &state);
+    record(&mut signals, &names, (c, &layout), (t0, &x0), &state);
 
     let hmax = spec.tstep;
     let hmin = spec.tstep * 1e-9;
     let slack = spec.tstep * EVENT_RESOLUTION;
-    let mut t = 0.0;
+    let mut t = t0;
     let mut x_prev = x0.clone();
-    let mut hist: Vec<(f64, Vec<f64>)> = vec![(0.0, x0)];
+    let (mut hist, mut h_next) = match from {
+        Some(f) if !f.hist.is_empty() => (f.hist.clone(), f.h_next.min(hmax)),
+        _ => (
+            vec![(t0, x0)],
+            FIRST_STEP_FRACTION * hmax.min(next_breakpoint(t0) - t0),
+        ),
+    };
     let mut time = Vec::with_capacity(pts.len());
-    time.push(0.0);
-    let mut h_next = FIRST_STEP_FRACTION * hmax.min(next_breakpoint(0.0));
+    time.push(t0);
     let mut retries = 0usize;
     // A step length that ends just past a switching instant.
     let mut forced: Option<f64> = None;
@@ -1351,10 +1436,22 @@ pub fn run_tran(c: &Circuit, spec: &TranSpec) -> Result<TranResult> {
                 .max(hmin);
         }
     }
-    Ok(TranResult {
-        time,
-        signals: names.into_iter().map(|(n, _)| n).zip(signals).collect(),
-    })
+    let checkpoint = TranCheckpoint {
+        t,
+        x: x_prev,
+        state,
+        hist,
+        h_next,
+        elements,
+        nodes,
+    };
+    Ok((
+        TranResult {
+            time,
+            signals: names.into_iter().map(|(n, _)| n).zip(signals).collect(),
+        },
+        checkpoint,
+    ))
 }
 
 /// Where a recorded transient signal comes from.
@@ -2359,6 +2456,94 @@ mod tests {
         assert!(at(&up, 2.5) > 0.9);
         assert!(at(&down, 2.5) < 0.01);
         assert!(at(&up, 3.25) < 0.01 && at(&down, 1.75) > 0.9);
+    }
+
+    #[test]
+    fn a_transient_continues_from_its_checkpoint() {
+        // The hysteresis circuit in four segments matches one run: the
+        // switch state, the source phase and the step control carry over.
+        let whole = TranSpec {
+            tstep: 1e-5,
+            tstop: 2e-3,
+            ..Default::default()
+        };
+        let one = run_tran(&hysteresis(), &whole).unwrap();
+        let c = hysteresis();
+        let mut from: Option<TranCheckpoint> = None;
+        let mut pieces = Vec::new();
+        for end in [0.35e-3, 0.9e-3, 1.4e-3, 2e-3] {
+            let spec = TranSpec {
+                tstop: end,
+                ..whole.clone()
+            };
+            let (r, next) = run_tran_segment(&c, &spec, from.as_ref()).unwrap();
+            assert!((next.time() - end).abs() < 1e-15);
+            pieces.push(r);
+            from = Some(next);
+        }
+        for t in [0.2e-3, 0.59e-3, 0.61e-3, 1.2e-3, 1.59e-3, 1.61e-3, 1.9e-3] {
+            let piece = pieces
+                .iter()
+                .find(|p| p.time.last().is_some_and(|e| *e >= t))
+                .unwrap();
+            let (a, b) = (
+                one.sample("v(o)", t).unwrap(),
+                piece.sample("v(o)", t).unwrap(),
+            );
+            assert!((a - b).abs() < 1e-6, "t={t}: {a} vs {b}");
+        }
+        // Same segments, same numbers (determinism).
+        let again = run_tran_segment(
+            &c,
+            &TranSpec {
+                tstop: 0.35e-3,
+                ..whole.clone()
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(again.0, pieces[0]);
+        // A value changed by hand takes effect at once; a new element
+        // cannot continue the old state.
+        let mut thrown = hysteresis();
+        if let Some(e) = thrown.element_mut("r1") {
+            e.kind = K::Resistor { ohms: 1.0 };
+        }
+        let mid = run_tran_segment(
+            &c,
+            &TranSpec {
+                tstop: 1e-3,
+                ..whole.clone()
+            },
+            None,
+        )
+        .unwrap()
+        .1;
+        let (r, _) = run_tran_segment(
+            &thrown,
+            &TranSpec {
+                tstop: 1.1e-3,
+                ..whole.clone()
+            },
+            Some(&mid),
+        )
+        .unwrap();
+        assert!((r.sample("v(o)", 1.05e-3).unwrap() - 0.5).abs() < 1e-9);
+        let mut grown = hysteresis();
+        grown
+            .add_between("r9", K::Resistor { ohms: 1.0 }, "a", "0")
+            .unwrap();
+        assert!(
+            run_tran_segment(
+                &grown,
+                &TranSpec {
+                    tstop: 1.1e-3,
+                    ..whole
+                },
+                Some(&mid)
+            )
+            .is_err()
+        );
     }
 
     #[test]

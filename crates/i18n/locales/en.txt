@@ -477,3 +477,9 @@ field.j = Rotor inertia J (kg·m²)
 field.b = Viscous friction b (N·m·s/rad)
 field.tl = Load torque (N·m)
 example.relay_lamp = Relay and two lamps: fuse and inrush current (transient)
+
+# Round 33: live simulation
+cmd.sim.live_start = Starts a live simulation from the operating point.
+cmd.sim.live_advance = Advances the live simulation; thrown switches act at once.
+cmd.sim.live_stop = Stops the live simulation.
+cmd.schematic.toggle = Throws a switch, presses a button or moves a changeover switch.

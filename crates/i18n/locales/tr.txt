@@ -478,3 +478,9 @@ field.j = Rotor eylemsizlik momenti J (kg·m²)
 field.b = Viskoz sürtünme b (N·m·s/rad)
 field.tl = Yük momenti (N·m)
 example.relay_lamp = Röle ve iki lamba: sigorta ve ani akım (geçici durum)
+
+# Round 33: live simulation
+cmd.sim.live_start = Canlı simülasyonu çalışma noktasından başlatır.
+cmd.sim.live_advance = Canlı simülasyonu ilerletir; çevrilen anahtarlar hemen etki eder.
+cmd.sim.live_stop = Canlı simülasyonu durdurur.
+cmd.schematic.toggle = Anahtarı çevirir, butona basar ya da komütatör anahtarın konumunu değiştirir.
