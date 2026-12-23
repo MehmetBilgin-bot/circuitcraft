@@ -47,3 +47,11 @@ letters, digits, `_`, `+` and `-`. A power port supplies no voltage: a source
 must still drive the net. A pin that reaches only a port or label is
 reported as unconnected, and `verify.erc` warns about a label wired to
 nothing (`unused_label`).
+
+Documentation output: `design.bom` lists the parts as order lines (same
+kind, value and parameters on one line, references in natural order) with
+a CSV copy; net symbols are never listed and sources only with
+`"include_sources": true`. `document.export_pdf` prints the schematic sheet
+at true scale with its title block, then the bill of materials; give
+`"path"` to write the file (inside an `--allow-path` folder over MCP) or
+read `data_base64`. Both take `"lang": "en"` or `"tr"` for captions.

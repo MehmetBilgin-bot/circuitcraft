@@ -16,6 +16,14 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
 * Intel HEX — `crates/mcu-vsm/src/hex.rs`
 * Gerber RS-274X — `crates/pcb-geom/src/export.rs`
 * JSON-RPC 2.0 and the Model Context Protocol — `crates/mcp`
+* PDF (ISO 32000-1:2008, the PDF 1.7 specification Adobe publishes free of
+  charge; PDF 1.4 subset with the standard Type 1 fonts, no embedded font
+  files) — `crates/engine/src/pdf.rs`. The advance widths of the eight
+  glyphs used to compose Ğ ğ İ Ş ş come from Adobe's published metrics for
+  the standard fonts.
+* CSV (RFC 4180) — `crates/engine/src/bom.rs`
+* ISO 216 sheet sizes and ISO 5457 / ISO 7200 style frames and title blocks
+  (dimensions only) — `crates/engine/src/layout.rs`
 
 ## Textbook algorithms
 Modified Nodal Analysis, companion models for trapezoidal / backward-Euler

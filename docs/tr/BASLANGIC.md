@@ -23,6 +23,9 @@ Firefox ile açın. Uygulama tarayıcının içinde çalışır; hiçbir şey ku
   olarak indirir (genellikle *İndirilenler* klasörüne).
 * **Dosya → Aç…** (Ctrl+O) bilgisayarınızdan bir `.json` devre dosyası
   seçmenizi ister.
+* **Dosya → PDF olarak dışa aktar…** ve **Yazdır…** (Ctrl+P) şemayı ve
+  malzeme listesini PDF olarak indirir; tarayıcının PDF görüntüleyicisinden
+  yazdırabilirsiniz.
 * Dil ve ayarlar tarayıcıda hatırlanır.
 
 **Öğretmenler için: devreyi bağlantıyla paylaşmak.** **Dosya → Bağlantı
@@ -84,7 +87,7 @@ işletim sisteminize uygun `.zip` dosyasını indirin, açın ve `circuitcraft`
 
 | Bölge | Ne işe yarar |
 |---|---|
-| **Menü çubuğu** (en üst) | **Dosya** (Yeni, Aç, Yol ya da bağlantı aç, Kaydet, Farklı kaydet, Bağlantı paylaş, Örnekler), **Düzen** (Geri al, Yinele, Döndür, Sil), **Görünüm** (sığdırma, tema, dil), **Yerleştir** (bütün parçalar, gruplar halinde), **Simülasyon**, **Yardım** |
+| **Menü çubuğu** (en üst) | **Dosya** (Yeni, Aç, Yol ya da bağlantı aç, Kaydet, Farklı kaydet, PDF olarak dışa aktar, Yazdır, Malzeme listesi, Bağlantı paylaş, Örnekler), **Düzen** (Geri al, Yinele, Döndür, Sil), **Görünüm** (sığdırma, tema, dil), **Yerleştir** (bütün parçalar, gruplar halinde), **Simülasyon**, **Yardım** |
 | **Araç çubuğu** | Dosya ve düzenleme simgeleri, sık kullanılan parçalar, sığdırma düğmeleri ve simülasyon grubu: **Çalışma noktası** (Ⓥ), **Bitiş zamanı**, **UIC**, geçici durum (▶, F5), AC taraması ve **DC tarama…** (fareyle üzerine gelince adı görünür) |
 | **Parça kütüphanesi** (sol üst) | Kategorilere ayrılmış, aranabilir parça listesi ve seçili parçanın sembol önizlemesi |
 | **Proje** (sol alt) | Bileşenler, düğümler (net) ve kart bilgisi |
@@ -1413,6 +1416,62 @@ Bunlar da birer komuttur: güç sembolü ve etiket `schematic.add_component`
 ile (`"kind": "power_port"` ya da `"net_label"`, `"value": "+12V"`), adı
 değiştirmek `schematic.set_value` ile yapılır.
 
+### Yazdırma, PDF ve malzeme listesi
+
+**Dosya** menüsündeki üç komut, devreyi kâğıda ve bir tabloya aktarır:
+
+| Komut | Ne yapar |
+|---|---|
+| **PDF olarak dışa aktar…** | Şema sayfasını (çerçeve, bölge numaraları ve antetle) gerçek ölçüsünde bir PDF'e yazar; ardından malzeme listesi sayfaları gelir |
+| **Yazdır…** (Ctrl+P, araç çubuğunda yazıcı simgesi) | Aynı PDF'i sistemin PDF görüntüleyicisinde açar; yazdırma oradan yapılır. Tarayıcı sürümünde PDF indirilir |
+| **Malzeme listesi…** | Parçaları sipariş satırları halinde gösterir; listeyi **CSV** dosyası (Excel, LibreOffice) ya da PDF olarak kaydeder |
+
+* PDF'te bir ızgara aralığı 2,54 mm'dir; sayfa ekranda gördüğünüz çizim
+  sayfasıyla aynıdır (A4, parçalar sığmazsa A3 … A0). Yazdırırken
+  görüntüleyicide **Gerçek boyut** (%100) ya da **Sayfaya sığdır**
+  seçebilirsiniz.
+* Antetteki yazılar ve malzeme listesinin başlıkları programın diliyle
+  yazılır (Türkçe arayüzde Türkçe).
+* Malzeme listesinde aynı tür, değer ve parametredeki parçalar tek satırdır
+  (ör. iki tane 10 kΩ direnç: `R1, RL`). Toprak, güç sembolleri ve net
+  etiketleri hiç listelenmez. Gerilim ve akım kaynakları devreyi besleyen
+  laboratuvar cihazlarını temsil ettiği için yalnızca **Kaynakları da
+  listele** işaretlenince listelenir.
+* Türkçe arayüzde CSV dosyası noktalı virgülle (`;`) ayrılır; Excel'in
+  Türkçe ayarları dosyayı doğrudan sütunlara böler.
+
+![Malzeme listesi penceresi](../screenshots/desktop-tr-bom.png)
+
+**Alıştırma:** **Dosya → Örnekler → Ayrık ±12 V besleme** devresini açın ve
+**Dosya → Malzeme listesi…** penceresine bakın. Ardından **PDF olarak dışa
+aktar…** ile `besleme.pdf` adıyla kaydedip açın.
+
+**Beklenen sonuç:**
+
+| | Satır | Parça | Satırlar |
+|---|---|---|---|
+| Kaynaklar olmadan | 2 | 3 | `R1, RL` 10k Direnç · `R2` 20k Direnç |
+| **Kaynakları da listele** ile | 3 | 5 | ayrıca `V1, V2` 12V Gerilim kaynağı |
+
+PDF iki sayfadır: 1. sayfa A4 yatay şema, 2. sayfa malzeme listesi.
+
+![PDF'in şema sayfası](../screenshots/pdf-tr-sheet.png)
+
+![PDF'in malzeme listesi sayfası](../screenshots/pdf-tr-bom.png)
+
+**Sorular:**
+
+1. R2'nin değerini 10k yapın. Malzeme listesi kaç satır olur? (Bir satır:
+   `R1, R2, RL`, adet 3.)
+2. Neden güç sembolleri (+12V, −12V) ve OUT etiketleri listede yok?
+   (Bunlar parça değil, yalnızca bir netin adıdır; karta lehimlenmezler.)
+3. Antetteki **Parça sayısı** neden 5? (13 bileşenden 8'i toprak, güç
+   sembolü ya da etikettir; kaynaklar parça sayısına girer.)
+
+Konsoldan: `design.bom {"include_sources": true, "lang": "tr"}` satırları
+ve CSV metnini, `document.export_pdf {"path": "besleme.pdf", "lang": "tr"}`
+PDF dosyasını verir.
+
 ## 9. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
@@ -1505,6 +1564,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   ikisi de yoksa **Aç…** ve **Farklı kaydet…** dosya yolu kutusunu açar.
   Tarayıcıda indirme / dosya seçme kullanılır.
 * Tarayıcı sürümünde MCP sunucusu (yapay zekâ ajanları) çalışmaz.
+* Yazdırma sistemin PDF görüntüleyicisi üzerinden yapılır (Linux'ta
+  `xdg-open`); program yazıcıyı doğrudan seçmez. Malzeme listesinde henüz
+  kılıf (footprint), üretici ve parça numarası sütunları yok; kılıflar PCB
+  turlarında gelecek.
 * PCB sekmesi henüz yalnızca kart bilgisini gösterir.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
@@ -1542,6 +1605,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Gerilim kaynağı | voltage_source |
 | Toprak | ground |
 | Düğüm | net |
+| Malzeme listesi | bill of materials, BOM (`design.bom`) |
+| Antet (başlık bloğu) | title block |
 | Güç sembolü | power port (`kind`: `power_port`, değer = net adı) |
 | Net etiketi | net label (`kind`: `net_label`, değer = net adı) |
 | Çalışma noktası | operating point (`sim.run_op`) |

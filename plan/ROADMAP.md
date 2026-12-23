@@ -130,6 +130,12 @@ else here.
   (D37); system Open / Save as dialogs on the desktop with Save to the
   current file; split ±12 V supply example and guide exercise.
 
+## Done (round 31)
+* Printing and PDF export of the schematic sheet at true scale with the
+  bill of materials, Print through the system PDF viewer, bill of
+  materials window with CSV (D38); sheet geometry shared by screen and
+  paper.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -140,7 +146,7 @@ round 33 is provisional. Large rounds may be split.
 |------:|------|
 | 29 | Multi-select, copy/paste, wire corners |
 | 30 | Power symbols, net labels, native file dialogs (done) |
-| 31 | Printing / PDF export and BOM |
+| 31 | Printing / PDF export and BOM (done) |
 | 32 | Switch, relay, fuse, lamp and motor parts |
 | 33 | Live simulation: glowing LED, clickable switch |
 | 34 | PCB: footprint assignment and part placement |

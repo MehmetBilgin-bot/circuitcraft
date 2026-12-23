@@ -831,3 +831,36 @@ are reversible; anything that changes the product's goal goes to the owner.
   the guide's section 8). Op probes sit at a real part's pin.
 * Not done: hierarchical ports between sheets, bus labels, off-page
   connectors.
+
+## D38. Printing, PDF export and bill of materials (round 31)
+
+* Sheet geometry (ISO 216 sizes, frame, zones, title block), symbol
+  bounds, wire routes and label anchors moved from the UI to
+  `engine::layout`, so the screen and paper draw the same thing; the UI's
+  `editor` wraps them in egui types.
+* `document.export_pdf` prints the schematic sheet at true scale (one grid
+  unit = 2.54 mm, A4 … A0 landscape as on screen) and, unless `bom` is
+  false, the bill of materials on A4 portrait pages. With `path` the PDF is
+  written there (the MCP sandbox checks it like any path), otherwise it is
+  returned as base64 (browser download). `lang` picks the captions'
+  language (`cc_i18n`, which the engine may now use); `monochrome` draws
+  black only.
+* Own PDF writer (`engine::pdf`, PDF 1.4 subset of ISO 32000-1): standard
+  Type 1 fonts only (Helvetica, Helvetica-Bold, Courier), so no font file
+  is bundled; Flate-compressed content (`miniz_oxide`, already in the tree);
+  no dates or random IDs, so output is deterministic. Viewers that stand in
+  for the standard fonts may lack Ğ ğ İ Ş ş: those are composed from a
+  letter and an accent glyph (breve, dot accent, cedilla); ı comes from
+  `/Differences`.
+* Print = the PDF opened in the system viewer (`xdg-open`, `open`,
+  `start`), which owns printer choice and settings; on the web the PDF is
+  downloaded. A direct printer API is platform-specific and not pure Rust.
+* `design.bom`: lines group parts by kind, value and parameters, sorted by
+  the first reference in natural order (`R2` before `R10`). Net symbols are
+  never listed; sources and controlled sources model the bench and are
+  listed only with `include_sources`. CSV follows RFC 4180 with CRLF, a
+  chosen separator (`;` in the Turkish UI for spreadsheets with a decimal
+  comma), a byte order mark when written to a file, and cells that would
+  run as spreadsheet formulas (`=`, `+`, `-`, `@`) prefixed with `'`.
+* Not done: footprint, manufacturer and part number columns (PCB rounds),
+  multi-sheet designs, a print preview inside the app.
