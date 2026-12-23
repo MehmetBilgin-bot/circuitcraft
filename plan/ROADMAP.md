@@ -177,6 +177,13 @@ else here.
   `pcb.export_fab` or File → Fabrication files (Gerber)…; 3 new commands
   (65); guide exercise 24.
 
+## Done (round 37)
+* ATmega328P core: the whole instruction set with datasheet cycle counts
+  and flags, GPIO, external and pin change interrupts, sleep (D44).
+* A built-in AVR assembler and disassembler, Intel HEX in and out.
+* 8 `mcu.*` commands (73); a Microcontroller tab to write, step and run
+  programs with the registers and Uno pins in view; guide exercise 25.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -193,7 +200,9 @@ round 33 is provisional. Large rounds may be split.
 | 34 | PCB: footprint assignment and part placement (done) |
 | 35 | PCB: interactive routing and exact DRC (done) |
 | 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output (done) |
-| 37–39 | Arduino Uno: AVR instruction set, pins and timers, schematic link |
+| 37 | Arduino Uno: AVR instruction set, GPIO and interrupts, MCU tab (done) |
+| 38 | Arduino Uno: timers, USART, ADC, EEPROM, watchdog; Arduino IDE HEX files run |
+| 39 | Arduino Uno part on the schematic, pins in transient and live simulation |
 | 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise |
 
 Later:
