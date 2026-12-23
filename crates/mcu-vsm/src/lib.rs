@@ -8,15 +8,19 @@
 //!   analog/digital boundary.
 //! * [`scheduler::CoSimScheduler`] — deterministic multi-device time ordering.
 //!
-//! Phase 1 targets AVR (ATmega328P); [`avr`] currently loads firmware and
-//! decodes a minimal instruction subset. Phase 2 (ARM Cortex-M3/M4, STM32F1/F4)
-//! plugs into the same traits via [`cortex_m::MemoryMappedPeripheral`].
+//! Phase 1 targets AVR (ATmega328P, the Arduino Uno's chip): [`avr`] runs
+//! its complete instruction set with GPIO and external/pin-change
+//! interrupts, and [`avr::asm`] assembles programs for it. [`pins`] is a
+//! digital pin bus for running without an analog circuit. Phase 2 (ARM
+//! Cortex-M3/M4, STM32F1/F4) plugs into the same traits via
+//! [`cortex_m::MemoryMappedPeripheral`].
 #![forbid(unsafe_code)]
 
 pub mod avr;
 pub mod bridge;
 pub mod cortex_m;
 pub mod hex;
+pub mod pins;
 pub mod scheduler;
 
 use serde::{Deserialize, Serialize};

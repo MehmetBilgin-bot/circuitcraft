@@ -42,6 +42,8 @@ pub enum Icon {
     Live,
     Scope,
     Board,
+    /// A microcontroller: a chip with pins on two sides.
+    Chip,
     Agent,
     Undo,
     Redo,
@@ -290,6 +292,19 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
             line(&[(0.2, 0.3), (0.5, 0.3), (0.7, 0.5), (0.7, 0.8)]);
             p.circle_filled(at(0.2, 0.3), 2.0, c);
             p.circle_filled(at(0.7, 0.8), 2.0, c);
+        }
+        Icon::Chip => {
+            p.rect_stroke(
+                Rect::from_min_max(at(0.3, 0.15), at(0.7, 0.85)),
+                1.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            for y in [0.3, 0.5, 0.7] {
+                line(&[(0.1, y), (0.3, y)]);
+                line(&[(0.7, y), (0.9, y)]);
+            }
+            p.circle_filled(at(0.42, 0.27), 1.2, c);
         }
         Icon::Agent => {
             p.rect_stroke(

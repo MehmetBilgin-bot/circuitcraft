@@ -11,13 +11,17 @@ fn field(v: &Value, key: &str) -> Value {
 }
 
 /// Workflow guides for connected agents (`skills/*.md`), embedded at build time.
-pub const SKILLS: [(&str, &str); 3] = [
+pub const SKILLS: [(&str, &str); 4] = [
     (
         "design-and-verify",
         include_str!("../../../skills/design-and-verify.md"),
     ),
     ("simulation", include_str!("../../../skills/simulation.md")),
     ("commands", include_str!("../../../skills/commands.md")),
+    (
+        "microcontroller",
+        include_str!("../../../skills/microcontroller.md"),
+    ),
 ];
 
 fn obj(props: Value, required: &[&str]) -> Value {

@@ -13,7 +13,14 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
 
 ## Public formats and standards implemented from their specifications
 * Berkeley SPICE netlist syntax (subset) — `crates/spice-core/src/netlist.rs`
-* Intel HEX — `crates/mcu-vsm/src/hex.rs`
+* Intel HEX (reading and writing) — `crates/mcu-vsm/src/hex.rs`
+* AVR Instruction Set Manual (Microchip DS40002198) and the ATmega328P
+  datasheet (Microchip DS40002061), both public: instruction encodings,
+  operand ranges, cycle counts and flag formulas
+  (`crates/mcu-vsm/src/avr/instr.rs`, `avr/mod.rs`), register addresses,
+  names and reset values (`avr/io.rs`), port, interrupt and sleep
+  behaviour. The assembler syntax follows the common Atmel conventions;
+  the assembler itself is our own (`avr/asm.rs`).
 * Gerber X2 / RS-274X (The Gerber Layer Format Specification, Ucamco,
   revision 2023.08, published free of charge) — `crates/pcb-geom/src/export.rs`
 * Excellon drill format (the publicly documented NC drill subset: M48

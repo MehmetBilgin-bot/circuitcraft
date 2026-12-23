@@ -1128,3 +1128,47 @@ are reversible; anything that changes the product's goal goes to the owner.
   pour with no violations and exports (test).
 * Not done: hatched pours, pour priorities, inner layers, non-plated holes
   and slots, pick-and-place and IPC-2581/ODB++ output, panelisation.
+
+## D44. The ATmega328P core, its assembler and the MCU tab (round 37)
+
+* `mcu_vsm::avr` runs the complete ATmega328P instruction set from the
+  public AVR Instruction Set Manual and datasheet: `instr` decodes,
+  encodes and prints every instruction (every used encoding round-trips,
+  and its text reassembles to the same words); the CPU uses the manual's
+  cycle counts, its flag formulas (checked against wide arithmetic for
+  every operand pair), the data map (32 registers, 64 + 160 I/O, 2 KiB
+  SRAM up to 0x08FF), the stack in SRAM, SLEEP and BREAK, and the
+  interrupt rules (vector table of 2-word entries, the instruction after
+  SEI/RETI runs first, 4 cycles to enter, 4 more to wake).
+* Peripherals: GPIO ports B/C/D (PINx write toggles PORTx, pull-ups,
+  MCUCR.PUD; PB6/PB7 crystal and PC6 RESET are not driven, as on the
+  Uno), INT0/INT1 (level, change, edges), pin change interrupts, GPIOR.
+  Peripherals not modelled yet stay in their reset state; writing any
+  other value is a "not yet supported" fault naming the register, so a
+  program never silently misbehaves (timer flag registers accept writes).
+  Out-of-memory accesses, stack overflow/underflow, erased flash and SPM
+  are faults with the program address.
+* Pin reads see the bus level directly (no one-cycle synchroniser);
+  floating inputs read 0. All sleep modes behave like idle.
+* The assembler (`avr::asm`) is our own, Atmel style, with word
+  addresses for code (`PC` is the current instruction), expressions,
+  `.org/.equ/.def/.db/.dw`, the chip's register and bit names, and every
+  error with its line. Intel HEX writing joins the existing reader.
+* `mcu.*` commands (73 in all): `mcu.assemble`, `mcu.disassemble`,
+  `mcu.run` (headless from reset, timed inputs, pin changes with times)
+  and a session chip (`Session::mcu`): `mcu.load`, `mcu.step`,
+  `mcu.set_input`, `mcu.state`, `mcu.reset`. A run stops at BREAK, a
+  fault, a sleep nothing can wake or its cycle budget (≤ 100 M cycles). A
+  cycle-limited step lets a sleeping chip with interrupts enabled sleep
+  on, since an input may come later.
+* UI: a Microcontroller tab with an assembly editor (the line about to
+  run and error lines highlighted), Assemble and load, Step, Run in real
+  time (×1 … ×0.001), Reset, three translated examples, Save HEX; the
+  panel shows time, cycles, PC/SP, the next instruction, SREG, the
+  registers and the Uno pins (with Arduino numbers) that a click drives
+  from outside.
+* Next (rounds 38–39): Timer0/1/2, USART, ADC, EEPROM, watchdog (enough
+  for Arduino IDE sketches), ELF loading, then the Arduino Uno part on
+  the schematic: pins stamped through `bridge::DriveModel` and read
+  through `bridge::Thresholds` during transient and live simulation.
+

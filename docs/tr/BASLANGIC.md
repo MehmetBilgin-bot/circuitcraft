@@ -1856,7 +1856,102 @@ dolguların netini, katmanını ve alanını listeler. Dolgu kartın tamamını
 değil yalnızca bir bölgesini kaplasın isterseniz köşelerini verin:
 `pcb.add_pour {"net": "0", "points": [[5, 5], [30, 5], [30, 20], [5, 20]]}`.
 
-## 10. Komut konsolunu kullanmak
+## 10. Mikrodenetleyici: Arduino Uno'nun işlemcisi
+
+Arduino Uno kartının beyni **ATmega328P** mikrodenetleyicisidir: 16 MHz'te
+çalışan 8 bitlik bir işlemci, 32 KB program belleği (flash), 2 KB veri
+belleği (SRAM) ve dışarıya açılan **pinler**. **Mikrodenetleyici**
+sekmesinde bu işlemciyi AVR **assembly** diliyle programlar, komut komut
+çalıştırır, kayıtlarını ve pinlerini izlersiniz. Program bir devreye
+bağlanmadan çalışır: pinler yalnızca dijital (0 / 1) olarak görünür.
+
+Temel kavramlar:
+
+| Kavram | Açıklama |
+|---|---|
+| Kayıt (r0–r31) | İşlemcinin içindeki 32 adet 8 bitlik hızlı bellek hücresi |
+| Komut | `ldi r16, 5` (r16'ya 5 yükle), `inc r16` (1 artır), `sbi PORTB, 5` (bit yap) gibi tek bir iş |
+| Çevrim | Saatin bir tıkı: 16 MHz'te 62,5 ns. Komutların çoğu 1, atlamalar 2, `rcall` 3, `ret` 4 çevrim sürer |
+| Etiket | `loop:` gibi bir ad: atlama komutları (`rjmp loop`) oraya gider |
+| SREG | Durum kaydı: sonucun sıfır (Z), negatif (N), elde (C) olup olmadığını tutar; dallanmalar (`brne`) buna bakar |
+| DDRx, PORTx, PINx | Port kayıtları: DDR pinin çıkış mı giriş mi olduğunu, PORT çıkış değerini (girişte pull-up'ı), PIN okunan değeri tutar |
+| Yığın (SP) | `rcall` dönüş adresini, `push` bir kaydı SRAM'in sonundaki yığına koyar |
+| Kesme | Bir olay (butona basılması) olunca işlemci o anki işini bırakıp bir alt programa (`reti` ile dönen) gider |
+
+Arduino pin numaraları ile işlemcinin pin adları: D0–D7 = PD0–PD7,
+D8–D13 = PB0–PB5 (13. pindeki LED = **PB5**), A0–A5 = PC0–PC5.
+Sekmedeki pin kutularının altında Arduino numarası yazar.
+
+### Alıştırma 25: LED yakıp söndürmek ve çevrim saymak
+
+1. **Mikrodenetleyici** sekmesini açın. Solda **Yanıp sönen LED (13.
+   pin)** örneği hazır gelir. **Derle ve yükle**'ye tıklayın: çıktı
+   panelinde "Program yüklendi: 14 sözcük." yazar ve ilk komutun satırı
+   renklenir.
+2. **Adım**'a üç kez tıklayın. Her tıkta bir komut çalışır ve sıradaki
+   satır renklenir. Üç komuttan sonra sağda **7 çevrim · 3 komut**, **PC
+   0x0008**, **SP 0x08fd** yazar: `sbi` 2, `rcall` 3 çevrim sürdü ve
+   `rcall` dönüş adresini yığına koyduğu için SP 0x08ff'ten iki azaldı.
+   **PB5 (D13)** kutusu kırmızı dolar: LED yandı.
+3. **Çalıştır**'a tıklayın (Hız ×1 = gerçek zaman). LED yaklaşık saniyede
+   iki kez yanıp söner. **Duraklat** ile durdurun.
+4. Bekleme süresini hesaplayın. En içteki döngü (`dec r16` 1 çevrim +
+   `brne w1` 2 çevrim) 255 kez döner: 255 × 3 − 1 = 764 çevrim. Bütün
+   `wait` alt programı ve döngünün kendisi birlikte **4 112 714 çevrim**
+   tutar, yani 4 112 714 / 16 000 000 = **257,04 ms**. LED her 257 ms'de
+   bir durum değiştirir; yanıp sönme frekansı 1 / (2 × 0,257 s) ≈ 1,95 Hz.
+5. `ldi r18, 21` satırındaki 21'i 42 yapın ve yeniden **Derle ve
+   yükle**: LED iki kat yavaş yanıp söner.
+6. Bir hata yapın: `ldi r5, 1` yazıp derleyin. Satır kırmızıya boyanır,
+   çıktı panelinde "Satır …: this instruction takes r16..r31, not r5"
+   yazar: `ldi` yalnızca r16–r31 kayıtlarıyla çalışır.
+7. **Örnekler → Kesme ile sayaç**'ı seçin ve **Çalıştır**'a tıklayın.
+   İşlemci uyur (SREG'de yalnız **I** yanar). **PD2 (D2)** kutusuna
+   tıklayın: pine dışarıdan 0 verilir, yani butona basılmış olur. Düşen
+   kenar INT0 kesmesini çalıştırır, r20 bir artar ve PB0–PB5 sayıyı
+   ikilik düzende gösterir. Her tıklama pini sırayla 0 (basılı), 1 ve
+   serbest yapar; yeniden basmak için kutuya iki kez tıklayıp sonra bir
+   kez daha tıklayın. Üç basıştan sonra r20 = 03, PB0 ve PB1 yanar.
+8. **HEX kaydet…** programı Intel HEX dosyası olarak kaydeder. Bu dosya
+   gerçek bir Arduino Uno'ya `avrdude` gibi bir yükleme aracıyla
+   yazılabilir.
+
+![Adım adım çalıştırma: sıradaki satır renkli, PB5 yanık](../screenshots/desktop-tr-mcu-step.png)
+
+![Kesme ile sayaç: üç basıştan sonra r20 = 3](../screenshots/desktop-tr-mcu-counter.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| Program boyu | 14 sözcük (28 bayt) |
+| Üç adımdan sonra | 7 çevrim, PC 0x0008, SP 0x08fd, PB5 = 1 |
+| LED'in iki değişimi arası | 4 112 714 çevrim = 257,04 ms |
+| Üç basıştan sonra (sayaç) | r20 = 3, PB0 ve PB1 yanık |
+
+**Sorular:**
+
+1. `sbi PINB, PINB5` neden LED'i tersine çevirir? (ATmega328P'de PIN
+   kaydına 1 yazmak PORT kaydındaki o biti tersine çevirir. Bu bir
+   okuma kaydına yazmak gibi görünse de veri sayfasında tanımlı bir
+   özelliktir.)
+2. Kesme ile sayaçta `sleep` ne işe yarar? (İşlemci bir kesme gelene kadar
+   komut çalıştırmaz; gerçek devrede akım çekişi düşer. Kesme biter,
+   `reti` ile `sleep`'ten sonraki satıra dönülür.)
+3. Butonun pull-up direnci neden gerekli? (`sbi PORTD, PD2` girişteki
+   iç pull-up direncini açar: buton basılı değilken pin 1 okunur, basınca
+   0'a çekilir. Pull-up olmadan pin boşta kalır ve seviyesi belirsizdir.)
+
+**İpuçları:** Sayılar `42`, `0x2A`, `$2A`, `0b101010` ya da `'A'` diye
+yazılabilir; `lo8(x)` / `hi8(x)` 16 bitlik bir sayının alt ve üst
+baytıdır. `.equ SURE = 21` bir ad tanımlar, `.def sayac = r20` bir kayda
+ad verir, `.db 1, 2, 3` program belleğine tablo yazar (`lpm` ile okunur;
+etiketi 2 ile çarpın: `ldi ZL, lo8(tablo*2)`). Konsoldan:
+`mcu.run {"source": "...", "max_cycles": 1000000}` programı baştan
+çalıştırıp her pin değişimini zamanıyla listeler; `mcu.assemble` Intel
+HEX'i verir.
+
+## 11. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
 biçiminde yazılır, Enter ile çalıştırılır:
@@ -1939,7 +2034,7 @@ sim.run_tran {"tstop": 0.005, "reltol": 1e-5}
 Büyük devrelerde (100'den fazla bilinmeyen) seyrek matris çözücüsü
 kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülür.
 
-## 11. Bilinen sınırlamalar (bu sürüm)
+## 12. Bilinen sınırlamalar (bu sürüm)
 
 * Kablolar her zaman pinden pine gider: bir kablonun ortasından başka
   bir kablo çıkarmak (bağlantı noktası) ve veri yolu (bus) henüz yok.
@@ -1960,6 +2055,14 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   yapar). Bir yolu sürükleyerek değiştirmek, net sınıfları ve fark
   çiftleri henüz yok. Kütüphanede olmayan bir kılıf (örneğin QFN) henüz
   tanımlanamaz.
+* Mikrodenetleyici sekmesinde ATmega328P'nin bütün komutları, G/Ç
+  portları, dış kesmeler (INT0/INT1) ve pin değişim kesmeleri çalışır.
+  Zamanlayıcılar (Timer0/1/2), seri port (USART), ADC, EEPROM ve
+  watchdog henüz yok: bunlara bir değer yazan program "not yet
+  supported" hatasıyla durur. Bu yüzden Arduino IDE'den gelen HEX
+  dosyaları (millis() zamanlayıcı kullanır) henüz çalışmaz. İşlemci
+  henüz şemadaki devreye bağlanmaz; pinler yalnız dijital görünür.
+  Uyku kipleri hep "idle" gibi davranır.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
   ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.
@@ -2018,6 +2121,12 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Isıl bağlantı (termal kollar) | thermal relief |
 | Lehim maskesi | solder mask |
 | Gerber dosyaları, delik dosyası | Gerber (RS-274X), Excellon drill (`pcb.export_fab`) |
+| Mikrodenetleyici | microcontroller, MCU (`mcu.*`) |
+| Kayıt | register |
+| Çevrim (saat tıkı) | clock cycle |
+| Kesme | interrupt (INT0, `reti`) |
+| Yığın, yığın işaretçisi | stack, stack pointer (SP) |
+| Derlemek (assembly → makine kodu) | assemble (`mcu.assemble`) |
 | Antet (başlık bloğu) | title block |
 | Güç sembolü | power port (`kind`: `power_port`, değer = net adı) |
 | Net etiketi | net label (`kind`: `net_label`, değer = net adı) |
