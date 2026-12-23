@@ -9,6 +9,7 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
 ## Reference tools (black box only)
 | Tool | Licence | How it is used |
 |------|---------|----------------|
+| avr8js 0.21.1 | MIT | Executed as a black box by `scripts/avr8js-crosscheck` (installed from npm into a temporary folder, never vendored) to compare timer and serial timing with our ATmega328P model. No source code copied. |
 | ngspice 42 | Modified BSD | Executed as a black box by `scripts/regen-spice-goldens.sh` to produce reference numbers in `crates/spice-core/tests/golden/*.ngspice.txt`. No source code read or copied. |
 
 ## Public formats and standards implemented from their specifications
@@ -19,7 +20,9 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
   operand ranges, cycle counts and flag formulas
   (`crates/mcu-vsm/src/avr/instr.rs`, `avr/mod.rs`), register addresses,
   names and reset values (`avr/io.rs`), port, interrupt and sleep
-  behaviour. The assembler syntax follows the common Atmel conventions;
+  behaviour, and the timer/counter, USART, ADC, EEPROM, watchdog and
+  power management chapters (`avr/timer.rs`, `usart.rs`, `adc.rs`,
+  `eeprom.rs`, `wdt.rs`). The assembler syntax follows the common Atmel conventions;
   the assembler itself is our own (`avr/asm.rs`).
 * Gerber X2 / RS-274X (The Gerber Layer Format Specification, Ucamco,
   revision 2023.08, published free of charge) — `crates/pcb-geom/src/export.rs`

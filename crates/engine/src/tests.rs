@@ -4764,6 +4764,7 @@ fn mcu_commands_assemble_run_and_step() {
     assert_eq!(st["stop"], "sleep");
 }
 
+/// The numbers quoted in Exercise 26 of `docs/tr/BASLANGIC.md`.
 #[test]
 fn mcu_peripherals_over_commands() {
     let reg = Registry::builtin();
