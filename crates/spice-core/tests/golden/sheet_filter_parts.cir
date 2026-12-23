@@ -1,0 +1,31 @@
+Hierarchical sheets: a Sallen-Key stage used twice, the sheet_filter example (AC)
+* The sheet as a .subckt, its op-amp (the TL072 macro model) as another one
+* inside it; the supplies are ports here, power ports on the sheet.
+* golden-tol: 1e-6
+* golden-nodes: mid out
+VP vp 0 DC 12
+VN 0 vn DC 12
+V1 in 0 DC 0 AC 1
+X1 in mid vp vn stage
+X2 mid out vp vn stage
+RL out 0 10k
+.subckt stage in out vp vn
+R1 in m 10k
+R2 m p 10k
+C1 m out 22n
+C2 p 0 10n
+X1 p out vp vn tl072
+.ends stage
+.subckt tl072 inp out vp vn
+Grin inp out inp out 1e-12
+Iibp inp vn DC 6.5e-11
+Iibn out vn DC 6.5e-11
+Bgm 0 a I=((1.3000000000000001e-2*(1.449965840118366e0*(v(inp,out)+0e0)))/sqrt((1e0+((1.449965840118366e0*(v(inp,out)+0e0))*(1.449965840118366e0*(v(inp,out)+0e0))))))
+Cc a 0 1e-9
+Blim a 0 I=((9.42477796076938e-8*(v(a)-(5e-1*(v(vp)+v(vn)))))+(1.3e0*(uramp(((v(a)-v(vp))+1.5e0))-uramp(((v(vn)+1.5e0)-v(a))))))
+Bsrc vp out I=(5e-1*(sqrt((((((v(a)-v(out))*1.3333333333333334e-2)/sqrt((1e0+((((v(a)-v(out))*1.3333333333333334e-2)*((v(a)-v(out))*1.3333333333333334e-2))*6.25e2))))*(((v(a)-v(out))*1.3333333333333334e-2)/sqrt((1e0+((((v(a)-v(out))*1.3333333333333334e-2)*((v(a)-v(out))*1.3333333333333334e-2))*6.25e2)))))+1.6000000000000003e-9))+(((v(a)-v(out))*1.3333333333333334e-2)/sqrt((1e0+((((v(a)-v(out))*1.3333333333333334e-2)*((v(a)-v(out))*1.3333333333333334e-2))*6.25e2))))))
+Bsnk out vn I=(5e-1*(sqrt((((((v(a)-v(out))*1.3333333333333334e-2)/sqrt((1e0+((((v(a)-v(out))*1.3333333333333334e-2)*((v(a)-v(out))*1.3333333333333334e-2))*6.25e2))))*(((v(a)-v(out))*1.3333333333333334e-2)/sqrt((1e0+((((v(a)-v(out))*1.3333333333333334e-2)*((v(a)-v(out))*1.3333333333333334e-2))*6.25e2)))))+1.6000000000000003e-9))-(((v(a)-v(out))*1.3333333333333334e-2)/sqrt((1e0+((((v(a)-v(out))*1.3333333333333334e-2)*((v(a)-v(out))*1.3333333333333334e-2))*6.25e2))))))
+Biq vp vn I=(1.38e-3*tanh(v(vp,vn)))
+.ends tl072
+.ac dec 20 10 100k
+.end

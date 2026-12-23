@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 27] = [
+pub const NAMES: [&str; 28] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -29,6 +29,7 @@ pub const NAMES: [&str; 27] = [
     "opamp_slew",
     "noise_preamp",
     "tolerance_filter",
+    "sheet_filter",
     "param_lowpass",
     "am_modulator",
     "soft_limiter",
@@ -63,7 +64,7 @@ pub fn topic(name: &str) -> &'static str {
         "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel"
         | "mos_model_card" => "transistors",
         "opamp_inverting" | "opamp_bandwidth" | "opamp_slew" | "noise_preamp"
-        | "tolerance_filter" | "am_modulator" | "soft_limiter" => "analog",
+        | "tolerance_filter" | "sheet_filter" | "am_modulator" | "soft_limiter" => "analog",
         "relay_lamp" | "live_panel" => "electromech",
         "uno_panel" => "mcu",
         _ => "basics",
@@ -231,6 +232,11 @@ pub fn info(name: &str) -> Option<Info> {
                 ],
                 "curves": 20
             }),
+        ),
+        "sheet_filter" => (
+            "Hierarchical sheets: one low-pass stage drawn once and placed twice in series (AC)",
+            "sim.run_ac",
+            json!({ "sweep": "dec", "points": 20, "fstart": 10.0, "fstop": 1e5 }),
         ),
         "param_lowpass" => (
             "Parametrised subcircuit: two RC low-pass blocks, fc = 1 kHz and 10 kHz (AC)",
@@ -834,6 +840,57 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("V1.2", "GND2.1", None)?
                 .wire("C2.2", "GND3.1", None)?
                 .wire("RL.2", "GND4.1", None)?;
+        }
+        "sheet_filter" => {
+            // The Sallen-Key stage of `tolerance_filter` on a sheet of its
+            // own, opened by two blocks. The supplies reach the op-amps
+            // through power ports, which are the same net on every sheet
+            // (`sheet_filter_parts.cir`).
+            let signal = Some(SourceWave::Dc { value: 0.0 });
+            let stage = Some("stage");
+            b.rails(12.0, (-14.0, 0.0))?
+                .part(K::VoltageSource, "V1", None, signal, (-3.0, 6.0), 0)?
+                .param("V1", "ac_mag", 1.0)?
+                .part(K::Ground, "GND2", None, None, (-3.0, 11.0), 0)?
+                .part(K::Resistor, "RL", Some("10k"), None, (38.0, 6.0), 0)?
+                .part(K::Ground, "GND3", None, None, (38.0, 11.0), 0)?;
+            let ports = cc_doc::Sheet::with_ports(&["IN"], &["OUT"])?;
+            let name = b.doc.schematic.add_sheet("stage", ports)?;
+            let mut s = Builder {
+                doc: Document::new(""),
+            };
+            s.doc.schematic = b.doc.schematic.open_sheet(&name)?;
+            s.doc.schematic.move_component("PORT1", (6.0, 13.0))?;
+            s.doc.schematic.move_component("PORT2", (46.0, 12.0))?;
+            s.part(K::Resistor, "R1", Some("10k"), None, (12.0, 13.0), 270)?
+                .part(K::Resistor, "R2", Some("10k"), None, (21.0, 13.0), 270)?
+                .part(K::Capacitor, "C1", Some("22n"), None, (20.0, 0.0), 270)?
+                .part(K::Capacitor, "C2", Some("10n"), None, (26.0, 18.0), 0)?
+                .part(K::OpAmpReal, "U1", Some("TL072"), None, (33.0, 12.0), 0)?
+                .part(K::PowerPort, "PWR1", Some("+12V"), None, (33.0, 6.0), 0)?
+                .part(K::PowerPort, "PWR2", Some("-12V"), None, (33.0, 18.0), 0)?
+                .part(K::Ground, "GND1", None, None, (26.0, 23.0), 0)?
+                .wire("PORT1.1", "R1.1", None)?
+                .wire("R1.2", "R2.1", None)?
+                .wire("R1.2", "C1.1", None)?
+                .wire("R2.2", "U1.1", None)?
+                .wire("R2.2", "C2.1", None)?
+                .wire("C2.2", "GND1.1", None)?
+                .wire("U1.V+", "PWR1.1", None)?
+                .wire("U1.V-", "PWR2.1", None)?
+                .wire("U1.3", "PORT2.1", None)?
+                .wire("C1.2", "U1.3", None)?
+                .bend("C1.2", "U1.3", &[(39.0, 0.0)])?
+                .wire("U1.2", "U1.3", None)?
+                .bend("U1.2", "U1.3", &[(29.0, 4.0), (39.0, 4.0)])?;
+            b.doc.schematic.close_sheet(&name, s.doc.schematic)?;
+            b.part(K::Sheet, "SH1", stage, None, (8.0, 2.0), 0)?
+                .part(K::Sheet, "SH2", stage, None, (26.0, 2.0), 0)?
+                .wire("V1.1", "SH1.IN", Some("in"))?
+                .wire("V1.2", "GND2.1", None)?
+                .wire("SH1.OUT", "SH2.IN", Some("mid"))?
+                .wire("SH2.OUT", "RL.1", Some("out"))?
+                .wire("RL.2", "GND3.1", None)?;
         }
         "param_lowpass" => {
             // One model, two blocks: X1 keeps the default fc = 1 kHz, X2
