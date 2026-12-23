@@ -1778,6 +1778,84 @@ tek bir bağlantıyı çizer, `pcb.add_via {"x": 20, "y": 10}` bir via koyar,
 `pcb.delete {"traces": [0]}` bir yolu siler, `pcb.rules {}` kartın
 kurallarını gösterir, `verify.drc {}` her ihlali konumuyla listeler.
 
+### Alıştırma 24: Toprak alanı ve üretim dosyaları
+
+Kartın boş kalan bakırını bir nete, çoğunlukla toprağa bağlamak yaygın
+bir alışkanlıktır: buna **bakır dolgu** ya da **toprak alanı** denir
+(İngilizce *copper pour*, *ground plane*). Toprak yolları kısalır,
+gürültü azalır, aşındırma sırasında daha az bakır eritilir. Kart bitince
+üreticiye **Gerber** dosyaları (her katmanın çizimi) ve bir **delik
+dosyası** (Excellon) gönderilir.
+
+1. Alıştırma 23'teki kartla devam edin: ortak emetörlü yükselteç,
+   **Otomatik yönlendir** ile 11 bağlantısı çizilmiş. **Katman** **Alt**
+   olsun.
+2. İkinci araç satırında **Bakır dolgu**'ya tıklayın, listeden **Toprak
+   (0)**'ı seçin. Kartın alt yüzü mavi bakırla dolar. Çıktı panelinde
+   "Bakır dolgu, Toprak (0): 1 parçada 2195.31 mm²" yazar.
+3. Dolguya yakından bakın (fare tekerleği): öbür netlerin yollarının ve
+   pedlerinin çevresinde 0,3 mm'lik bir boşluk kalır; kart kenarından da
+   uzak durulur. Toprak pedleri dolguya dört kısa kolla bağlanır: buna
+   **ısıl bağlantı** (*thermal relief*) denir. Kollar lehimlerken ısının
+   dolguya kaçmasını azaltır. RC ile V2 arasında aynı netin iki yolunun
+   kapattığı küçük alan boş kalır: oraya toprak ulaşamaz, bağlantısız
+   bakır adacığı bırakılmaz.
+4. RE'yi biraz yukarı sürükleyin: dolgu yeni yerlere göre kendiliğinden
+   yeniden hesaplanır. **Ctrl+Z** eski hâline döndürür. **Kuralları
+   denetle**: "0 ihlal, 0 bağlantı henüz çizilmedi".
+5. **Dosya → Üretim dosyaları (Gerber)…** ile bir ZIP dosyası kaydedin
+   (tarayıcıda indirilir). İçinde 9 dosya vardır:
+
+   | Dosya | İçerik |
+   |---|---|
+   | `copper_top.gbr`, `copper_bottom.gbr` | üst ve alt bakır: pedler, yollar, dolgu |
+   | `soldermask_top.gbr`, `soldermask_bottom.gbr` | lehim maskesindeki açıklıklar (pedlerin 0,05 mm fazlası; vialar kapalı) |
+   | `silkscreen_top.gbr`, `silkscreen_bottom.gbr` | beyaz baskı: parça çizimleri ve R1, Q1 gibi adlar |
+   | `outline.gbr` | kart kenarı |
+   | `drill_plated.drl` | kaplamalı deliklerin yerleri ve çapları |
+   | `README.txt` | kart ölçüsü ve dosyaların listesi |
+
+   Çizilmemiş bağlantı ya da kural ihlali varsa çıktı paneli uyarır;
+   dosyalar yine de yazılır.
+6. ZIP'i bir kart üreticisinin sitesine yükleyebilir ya da herhangi bir
+   Gerber görüntüleyiciyle açabilirsiniz. Konsoldan:
+   `pcb.export_fab {"path": "kart.zip"}`.
+
+![Toprak alanı dolgusu](../screenshots/desktop-tr-pcb-pour.png)
+
+![Üretim dosyalarını kaydetmek](../screenshots/desktop-tr-pcb-gerber.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| Toprak dolgusu (alt katman) | 1 parça, 2195,31 mm², 0 ihlal |
+| Delikler | 17 delik, 3 çap: 0,7 mm × 3 (Q1), 0,8 mm × 10 (dirençler, C1), 1,3 mm × 4 (V1, V2 klemensleri) |
+| Yollar kaldırılınca (dolgu varken) | 8 bağlantı kalır; otomatik yönlendirme 8'ini de çizer, 0 ihlal |
+| Üretim paketi | 9 dosya; aynı kart her seferinde aynı dosyaları verir |
+
+**Sorular:**
+
+1. Dolgu neden öbür netlerin bakırından 0,3 mm uzak durur? (Kartın yol
+   aralığı kuralıdır; daha yakın bakır üretimde kısa devre yapabilir.
+   `pcb.add_pour {"net": "0", "clearance": 0.5}` daha geniş bir boşluk
+   bırakır.)
+2. Toprak pedleri neden dolguya tam değil de dört kolla bağlanır? (Geniş
+   bakır ısıyı hızla çeker; lehim pedi ısıtamaz ve soğuk lehim olur.)
+3. Dolgu varken toprak yolları gerekli mi? (Hayır: dolgu toprak
+   pedlerini birbirine bağlar. **Yolları kaldır**'a tıklayın: dolgu
+   kendiliğinden yeniden hesaplanır ve durum çubuğu 11 değil **8
+   bağlantı** yapılacak der; toprağın 3 bağlantısını dolgu yapmıştır.
+   **Otomatik yönlendir** kalan 8 bağlantıyı çizer, dolgu yeni yollardan
+   uzaklaşır ve ihlal kalmaz.)
+
+**İpuçları:** Üst katmana dolgu için önce **Katman**'ı **Üst** yapın.
+**Bakır dolgu → Bütün dolguları kaldır** dolguları siler;
+`pcb.remove_pour {"pour": 0}` yalnızca birini siler. `pcb.inspect {}`
+dolguların netini, katmanını ve alanını listeler. Dolgu kartın tamamını
+değil yalnızca bir bölgesini kaplasın isterseniz köşelerini verin:
+`pcb.add_pour {"net": "0", "points": [[5, 5], [30, 5], [30, 20], [5, 20]]}`.
+
 ## 10. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
@@ -1873,9 +1951,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * Yazdırma sistemin PDF görüntüleyicisi üzerinden yapılır (Linux'ta
   `xdg-open`); program yazıcıyı doğrudan seçmez. Malzeme listesinde henüz
   üretici ve parça numarası sütunları yok.
-* PCB'de parçalar yerleştirilir ve yollar elle ya da otomatik çizilir
-  (Alıştırma 22, 23). Bakır dolgu (toprak alanı), Gerber ve delik
-  dosyaları sonraki turda gelecek. Kart şimdilik dikdörtgendir; parçalar
+* PCB'de parçalar yerleştirilir, yollar elle ya da otomatik çizilir,
+  bakır dolgu eklenir ve Gerber / delik dosyaları yazılır (Alıştırma
+  22–24). Kart iki katmanlıdır; iç katmanlar, kaplamasız delikler, freze
+  yuvaları ve pick-and-place dosyası henüz yok. Kart şimdilik dikdörtgendir; parçalar
   90°'nin katlarıyla döner. Elle çizimde yol tıklanan noktalardan geçer,
   engelin etrafından kendisi dolaşmaz (bunu çift tıkla yönlendirme
   yapar). Bir yolu sürükleyerek değiştirmek, net sınıfları ve fark
@@ -1935,6 +2014,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Otomatik yönlendirme | autoroute (`pcb.autoroute`) |
 | Tasarım kuralı denetimi | design rule check, DRC (`verify.drc`) |
 | Kısa devre / aralık ihlali | short / clearance |
+| Bakır dolgu (toprak alanı) | copper pour, ground plane (`pcb.add_pour`) |
+| Isıl bağlantı (termal kollar) | thermal relief |
+| Lehim maskesi | solder mask |
+| Gerber dosyaları, delik dosyası | Gerber (RS-274X), Excellon drill (`pcb.export_fab`) |
 | Antet (başlık bloğu) | title block |
 | Güç sembolü | power port (`kind`: `power_port`, değer = net adı) |
 | Net etiketi | net label (`kind`: `net_label`, değer = net adı) |

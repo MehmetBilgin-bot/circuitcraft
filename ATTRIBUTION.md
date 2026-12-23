@@ -14,7 +14,17 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
 ## Public formats and standards implemented from their specifications
 * Berkeley SPICE netlist syntax (subset) — `crates/spice-core/src/netlist.rs`
 * Intel HEX — `crates/mcu-vsm/src/hex.rs`
-* Gerber RS-274X — `crates/pcb-geom/src/export.rs`
+* Gerber X2 / RS-274X (The Gerber Layer Format Specification, Ucamco,
+  revision 2023.08, published free of charge) — `crates/pcb-geom/src/export.rs`
+* Excellon drill format (the publicly documented NC drill subset: M48
+  header, METRIC, tool table, G05, decimal coordinates) —
+  `crates/pcb-geom/src/export.rs`
+* ZIP archive (PKWARE APPNOTE.TXT, stored/deflate entries, CRC-32) —
+  `crates/engine/src/zip.rs`; deflate itself comes from `miniz_oxide`.
+* The stroke font for silkscreen references (`crates/pcb-geom/src/font.rs`)
+  is CircuitCraft's own 4×6 grid design.
+* Polygon boolean operations for copper pours use the `i_overlay` crate
+  (MIT OR Apache-2.0), see the dependency list.
 * JSON-RPC 2.0 and the Model Context Protocol — `crates/mcp`
 * PDF (ISO 32000-1:2008, the PDF 1.7 specification Adobe publishes free of
   charge; PDF 1.4 subset with the standard Type 1 fonts, no embedded font

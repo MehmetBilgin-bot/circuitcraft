@@ -1080,6 +1080,51 @@ are reversible; anything that changes the product's goal goes to the owner.
   and marks each located violation (a crossed ring, message on hover); the
   status bar counts violations, traces and vias.
 * Not done: push-and-shove or walk-around while drawing, dragging
-  traces, net classes and differential pairs, copper pours, Gerber and
-  drill output (round 36), inner layers in the UI.
+  traces, net classes and differential pairs, inner layers in the UI.
+  Copper pours, Gerber and drill output came in round 36 (D43).
 
+## D43. Copper pours and fabrication output (round 36)
+
+* A pour (`Board::pours`) is a net, a layer, an outline (empty = the whole
+  board) and a clearance. Its fill is computed exactly in integer
+  nanometres with the `i_overlay` crate (MIT OR Apache-2.0, integer
+  boolean operations, fill rule non-zero): the outline cut to the board,
+  minus the edge capsules (edge rule) and every other net's copper on the
+  layer grown by max(pour clearance, DRC minimum), plus a 100 nm margin.
+  Circles are circumscribed polygons with a 5 µm chord tolerance, so the
+  fill never comes closer than the rule. The net's own pads get a relief
+  ring with four spokes (trace width, ≥ the DRC minimum); pieces that
+  touch none of the net's copper and pieces under 0.25 mm² are dropped.
+* Fills are derived data: the registry refills every pour after any
+  command that changed the board, the autorouter refills after each
+  trace, and a document refills on load instead of trusting the file. The
+  router ignores pours (they give way to new traces). Pour pieces are
+  copper (`Shape::Region`), so connectivity, the ratsnest and the DRC see
+  them; later pours keep clear of earlier ones of other nets.
+* Gerber X2 (RS-274X, Ucamco specification 2023.08): format 4.6 in mm, so
+  one coordinate unit is one nanometre and the board is written exactly.
+  Copper has pads as flashes (C/R/O apertures; turned rectangles and other
+  shapes as regions), traces as strokes with round apertures, vias, and
+  pours as G36/G37 regions with holes as clear (LPC) regions in nesting
+  order. Solder mask: pad openings 0.05 mm larger, vias tented. Silkscreen:
+  footprint lines and circles plus references in a built-in stroke font
+  (`pcb_geom::font`, our own 4×6 glyphs), mirrored on the bottom. Outline:
+  0.1 mm profile line. File attributes (`.FileFunction`, `.FilePolarity`)
+  name each layer.
+* Excellon drill file: metric, decimal coordinates (no zero suppression
+  ambiguity), one tool per diameter, plated holes only.
+* The package (`pcb.export_fab`) is a deflate ZIP (PKWARE APPNOTE, our own
+  writer over `miniz_oxide`, fixed 1980-01-01 timestamps so the bytes are
+  deterministic) with seven Gerber files, the drill file and a README. It
+  warns about unrouted connections and rule violations but still writes.
+* Commands (65 in all): `pcb.add_pour`, `pcb.remove_pour`,
+  `pcb.export_fab`; `pcb.inspect` lists pours with area and pieces.
+* UI: a Copper pour menu (nets, ground first; remove all) on the PCB
+  toolbar; pours drawn as screen-row spans under the traces (display
+  only); File → Fabrication files (Gerber)… through the Save window, the
+  path prompt or a browser download.
+* Checked: the Gerber output renders as expected in an independent reader
+  (pygerber, MIT), run as a black box; every example board takes a ground
+  pour with no violations and exports (test).
+* Not done: hatched pours, pour priorities, inner layers, non-plated holes
+  and slots, pick-and-place and IPC-2581/ODB++ output, panelisation.

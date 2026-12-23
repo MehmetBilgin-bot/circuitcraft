@@ -4529,10 +4529,21 @@ fn the_pour_and_fab_exercise_matches_the_guide() {
     let holes = cc_pcb_geom::export::holes(&s.doc.board);
     assert_eq!(holes.values().map(Vec::len).sum::<usize>(), 17);
     assert_eq!(holes.len(), 3);
-    // Removing the pour leaves the board as it was routed.
+    // Question 3: without traces the pour still makes the 3 ground
+    // connections, and the router lays the other 8 through it.
+    reg.call(&mut s, "pcb.unroute", &json!({})).unwrap();
+    assert_eq!(cc_pcb_geom::ratsnest::ratsnest(&s.doc.board).len(), 8);
+    let out = reg.call(&mut s, "pcb.autoroute", &json!({})).unwrap();
+    assert_eq!(out["routed"].as_array().unwrap().len(), 8);
+    assert_eq!(out["failed"], json!([]));
+    let drc = reg.call(&mut s, "verify.drc", &json!({})).unwrap();
+    assert_eq!(drc["violations"], json!([]));
+    assert_eq!(drc["unrouted"], 0);
+    // Removing the pour brings the ground airwires back.
     let out = reg.call(&mut s, "pcb.remove_pour", &json!({})).unwrap();
     assert_eq!(out["removed"], 1);
     assert!(s.doc.board.pours.is_empty());
+    assert_eq!(out["unrouted"], 3);
     // A board without an outline cannot be exported.
     let mut empty = Session::new();
     let err = reg

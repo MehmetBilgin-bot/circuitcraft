@@ -102,3 +102,13 @@ is refused). `pcb.add_via`, `pcb.delete {"traces": [i], "vias": [j]}` and
 and the defaults for new copper (`trace_width`, `route_clearance`,
 `via_drill`, `via_diameter`), all in mm. A board is done when
 `verify.drc` gives `"passed": true` and `"unrouted": 0`.
+
+Pours and manufacture: `pcb.add_pour {"net": "0"}` fills the free area of
+the bottom layer (`"layer": "top"`, `"clearance"` mm, `"points"` for a
+region) with ground copper, keeping clear of other nets and joining the
+net's pads with thermal spokes; it is refilled after every board change,
+and its connections leave the ratsnest. `pcb.remove_pour {"pour"?}`
+removes them. `pcb.export_fab {"path": "board.zip"}` writes the Gerber
+files, the Excellon drill file and a README as one ZIP (without `path`
+it returns `data_base64`); it lists `warnings` for unrouted connections
+or rule violations.

@@ -169,6 +169,14 @@ else here.
   T-junctions; 8 new commands (62); every example board autoroutes cleanly;
   guide exercise 23.
 
+## Done (round 36)
+* Copper pours with exact fills, clearances and thermal reliefs, refilled
+  after every board change (D43).
+* Fabrication output: Gerber X2 copper, solder mask, silkscreen (with
+  references) and outline, Excellon drill file, all in one ZIP from
+  `pcb.export_fab` or File → Fabrication files (Gerber)…; 3 new commands
+  (65); guide exercise 24.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -184,7 +192,7 @@ round 33 is provisional. Large rounds may be split.
 | 33 | Live simulation: glowing LED, clickable switch (done) |
 | 34 | PCB: footprint assignment and part placement (done) |
 | 35 | PCB: interactive routing and exact DRC (done) |
-| 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output |
+| 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output (done) |
 | 37–39 | Arduino Uno: AVR instruction set, pins and timers, schematic link |
 | 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise |
 
