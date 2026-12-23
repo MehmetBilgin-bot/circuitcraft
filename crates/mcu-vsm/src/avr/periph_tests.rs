@@ -507,7 +507,11 @@ fn lazy_steps_behave_like_full_steps() {
             // slowly rising voltage.
             k += 1;
             if k.is_multiple_of(3571) {
-                let level = if k % 2 == 0 { Logic::Low } else { Logic::High };
+                let level = if k.is_multiple_of(2) {
+                    Logic::Low
+                } else {
+                    Logic::High
+                };
                 pins.set_input(PinId(18), level);
                 pins.set_voltage(PinId(8), k as f64 * 1e-5);
             }
@@ -528,8 +532,8 @@ fn lazy_steps_behave_like_full_steps() {
     };
     let (full, lazy) = (run(false), run(true));
     // Every interrupt ran.
-    for r in 10..=14 {
-        assert!(full.1[r] > 0, "r{r}");
+    for (r, count) in full.1.iter().enumerate().take(15).skip(10) {
+        assert!(*count > 0, "r{r}");
     }
     assert!(full.2.len() > 100 && full.3.len() > 1000);
     assert_eq!(full.0, lazy.0);
