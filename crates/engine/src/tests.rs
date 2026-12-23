@@ -5310,3 +5310,91 @@ fn uno_faults_and_limits_are_reported() {
         .to_string();
     assert!(e.contains("U1.GND"), "{e}");
 }
+
+/// Exercise 27 of the guide: the `uno_panel` example's voltages, PWM,
+/// serial text, the button and a new program.
+#[test]
+fn the_uno_exercise_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "uno_panel" }),
+    )
+    .unwrap();
+    let out = reg
+        .call(
+            &mut s,
+            "sim.run_tran",
+            &json!({ "tstop": 0.01, "tstep": 1e-5, "max_points": 100_000 }),
+        )
+        .unwrap();
+    assert_eq!(out["mcu"]["U1"]["serial"], "512\r\n");
+    let t = floats(&out["time"]);
+    let pwm = floats(&out["signals"]["v(pwm)"]);
+    let edges = |up: bool| -> Vec<f64> {
+        t.windows(2)
+            .zip(pwm.windows(2))
+            .filter(|(t, v)| t[0] > 1e-4 && ((v[0] < 2.5) == up) && ((v[1] >= 2.5) == up))
+            .map(|(t, _)| t[1])
+            .collect()
+    };
+    let (rise, fall) = (edges(true), edges(false));
+    let period = rise[2] - rise[1];
+    assert!((1.0 / period - 976.56).abs() < 0.5, "{period}");
+    let duty = (fall[1] - rise[1]) / period;
+    assert!((duty - 129.0 / 256.0).abs() < 1e-3, "{duty}");
+    let mid = |name: &str| interp(&t, &floats(&out["signals"][name]), rise[1] + 0.2e-3);
+    assert!((mid("v(pwm)") - 4.78).abs() < 0.01, "{}", mid("v(pwm)"));
+    assert!(
+        (mid("i(led3)") - 8.7e-3).abs() < 0.1e-3,
+        "{}",
+        mid("i(led3)")
+    );
+
+    // Live: D13 changes every 0.5 s; the button lights LED2.
+    reg.call(&mut s, "sim.live_start", &json!({})).unwrap();
+    let advance = |s: &mut Session, n: usize| {
+        let mut last = Value::Null;
+        for _ in 0..n {
+            last = reg
+                .call(s, "sim.live_advance", &json!({ "dt": 0.05 }))
+                .unwrap();
+        }
+        last
+    };
+    let level = |out: &Value, r: &str| indicator(out, r)["level"].as_f64().unwrap();
+    let at = advance(&mut s, 5);
+    assert!(level(&at, "U1") < 1e-6 && level(&at, "LED1") < 1e-3);
+    assert!(level(&at, "LED2") < 1e-3);
+    let press = |s: &mut Session, on: u8| {
+        reg.call(s, "schematic.toggle", &json!({ "ref": "S1", "state": on }))
+            .unwrap();
+    };
+    press(&mut s, 1);
+    let at = advance(&mut s, 10);
+    assert!((level(&at, "U1") - 1.0).abs() < 1e-6, "{at}");
+    assert!((0.42..0.45).contains(&level(&at, "LED1")), "{at}");
+    assert!((0.42..0.45).contains(&level(&at, "LED2")), "{at}");
+    press(&mut s, 0);
+    let at = advance(&mut s, 1);
+    assert!(level(&at, "LED2") < 1e-3, "{at}");
+    // At 1 s the sine on A0 peaks at 4.9 V: nearly full brightness.
+    let at = advance(&mut s, 4);
+    let bright = level(&at, "LED3");
+    assert!((0.40..0.44).contains(&bright), "{bright}");
+
+    // A new program: the run starts again and only D13 blinks.
+    let out = reg
+        .call(
+            &mut s,
+            "mcu.flash",
+            &json!({ "ref": "U1", "source": crate::BLINK_ASM }),
+        )
+        .unwrap();
+    assert_eq!(out["words"], 14);
+    let at = advance(&mut s, 1);
+    assert_eq!(at["restarted"], true);
+    assert!((level(&at, "U1") - 1.0).abs() < 0.01, "{at}");
+}

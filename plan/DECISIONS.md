@@ -1224,3 +1224,37 @@ are reversible; anything that changes the product's goal goes to the owner.
   SPI, TWI, the analog comparator, CLKPR and SPM still fault.
 * Next (round 39): the Uno part on the schematic, with its pins stamped
   into transient and live simulation.
+
+## D46. Arduino Uno on the schematic — solver and processor side by side (round 39)
+* Kind `arduino_uno` (prefix U). Pins: 5V, 3V3, GND, A0–A5, D0–D13; only
+  GND must be wired. The program is part of the component
+  (`Component::program`, assembly text or Intel HEX, size-bounded), so it
+  is saved, undone and copied with the drawing. VIN, RESET, AREF and
+  IOREF are left out.
+* No rollback: `spice-core` takes one step, then hands it to the devices
+  (`CoDevices::run`), which see the node voltages interpolated linearly
+  over it. If a pin's drive changes inside the step, the step is solved
+  again up to that instant, the resistances change, and a 10 ns backward
+  Euler step carries the circuit across the edge. The processor never
+  reads a voltage the solver has not reached, and an edge lands on its
+  cycle. The solver knows nothing of processors: a device only changes
+  resistances.
+* Electrical model per wired pin: one resistor to 5 V and one to GND,
+  25 ohm on (datasheet output curves near 20 mA), 35 kohm pull-up
+  (datasheet 20–50 kohm), 1 Gohm off. The 5 V rail is a source behind
+  0.1 ohm, 3.3 V behind 0.5 ohm. Inputs read with a Schmitt trigger at
+  0.3 / 0.6 Vcc. Not modelled: pin current limits, clamp diodes, pin
+  capacitance, USB supply limits.
+* `.op`, `.dc` and `.ac` hold the chip in reset (pins are inputs), so
+  their meaning does not depend on when a program is looked at. The
+  transient starts from that point.
+* Speed: peripherals advance only when something can happen
+  (`step_lazy`), checked against full stepping. The `uno_panel` example
+  runs 2 s of circuit in about 0.33 s (release build, cloud machine). One
+  board's transient is limited to 100 s.
+* An LED's live `level` is its mean over the frame, each step counted
+  with its end value, so PWM dims it.
+* Refused with "not yet supported": SPICE export of a circuit with an Uno.
+  Serial text to the board comes from `mcu.serial_send`; a bit stream on
+  D0 from the circuit is not read.
+* Still not verified: a HEX compiled by the Arduino IDE (see D45).

@@ -244,6 +244,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Ayrık ±12 V besleme (güç sembolleri ve net etiketleri) | Çalışma noktası | Şema (mavi kutucuklar), bölüm 8 |
 | Röle ve iki lamba (sigorta, ani akım) | Geçici durum, 200 ms | Osiloskop (Akımlar), Alıştırma 20 |
 | Canlı panel (anahtarlar, buton, röle, lamba, motor) | Çalışma noktası; sonra canlı simülasyon (F6) | Şema, Alıştırma 21 |
+| Arduino Uno (yanıp sönen LED, buton, analog giriş, PWM) | Geçici durum, 10 ms; sonra canlı simülasyon (F6) | Osiloskop ve Şema, Alıştırma 27 |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -1862,8 +1863,10 @@ Arduino Uno kartının beyni **ATmega328P** mikrodenetleyicisidir: 16 MHz'te
 çalışan 8 bitlik bir işlemci, 32 KB program belleği (flash), 2 KB veri
 belleği (SRAM) ve dışarıya açılan **pinler**. **Mikrodenetleyici**
 sekmesinde bu işlemciyi AVR **assembly** diliyle programlar, komut komut
-çalıştırır, kayıtlarını ve pinlerini izlersiniz. Program bir devreye
-bağlanmadan çalışır: pinler yalnızca dijital (0 / 1) olarak görünür.
+çalıştırır, kayıtlarını ve pinlerini izlersiniz. Bu sekmede
+program bir devreye bağlanmadan çalışır; aynı programı şemadaki bir
+Arduino Uno'ya yükleyip devreyle birlikte çalıştırmayı Alıştırma 27'de
+göreceksiniz.
 
 Temel kavramlar:
 
@@ -2021,6 +2024,67 @@ gönderir. Yanıtta `serial` (gelen metin), `pwm`, `timers`, `adc` ve
 `usart` alanları vardır. `mcu.serial_send {"text": "..."}` çalışan
 programa metin gönderir.
 
+### Alıştırma 27: Şemada Arduino Uno
+
+Şimdiye kadar program tek başına çalıştı. Bu alıştırmada Arduino Uno
+kartı **şemada bir parçadır**: pinleri dirençlere, LED'lere ve
+butonlara kablolanır, program devreyle birlikte çalışır.
+
+1. **Dosya → Örnekler → Arduino Uno** altındaki devreyi açın. U1
+   kartının programı üç iş yapar:
+   * **LED1** (D13) saniyede bir yanıp söner,
+   * **S1** butonu (D2, iç pull-up ile) basılıyken **LED2** (D8) yanar,
+   * **A0**'daki gerilim ölçülür, seri porta yazılır ve **LED3**'ün
+     (D6) parlaklığını PWM ile ayarlar. V1 kaynağı A0'a yavaşça değişen
+     bir gerilim verir (2,5 V ± 2,4 V, 4 saniyede bir tur).
+2. Devre açılınca 10 ms'lik geçici durum analizi çalışır. **Osiloskop**
+   sekmesinde `v(pwm)` kare dalgasını görürsünüz: 0 ile **4,78 V**
+   arasında, frekansı **976,6 Hz**. Pin 5 V değil 4,78 V verir, çünkü
+   pinin iç direnci (yaklaşık 25 Ω) üzerinden 8,7 mA akar.
+3. **Şema** sekmesine dönün ve **F6** ile canlı simülasyonu başlatın.
+   Kartın üzerindeki küçük LED, D13 ile birlikte yanıp söner. S1'i
+   basılı tutun: LED2 yanar. LED3 yavaşça parlayıp söner.
+4. U1'e tıklayın. **Özellikler** panelindeki **Seri monitör**'de ADC
+   değerleri akar: V1 yükselince 1000'e yaklaşır, düşünce 20'lere iner.
+5. Kendi programınızı yükleyin: **Mikrodenetleyici** sekmesini açın
+   (solda yanıp sönen LED programı hazırdır) ve **U1 kartına yükle**'ye
+   tıklayın. "Program U1 kartına yüklendi: 14 sözcük." yazar ve canlı
+   simülasyon baştan başlar. Artık yalnızca D13 yanıp söner. **Ctrl+Z**
+   eski programı geri getirir.
+
+![Canlı simülasyon: S1 basılı, LED'ler yanık, seri monitörde ADC değerleri](../screenshots/desktop-tr-uno-live.png)
+
+![Osiloskopta D6'daki PWM](../screenshots/desktop-tr-uno-scope.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| İlk seri satır (A0 = 2,5 V) | 512 |
+| D6 PWM frekansı ve görev oranı (A0 = 2,5 V) | 976,6 Hz, %50,4 |
+| Pin yüksekken gerilim / LED akımı (330 Ω) | 4,78 V / 8,7 mA |
+| D13'ün iki değişimi arası | 0,5 s |
+
+**Sorular:**
+
+1. LED3 neden sönük görünür ama osiloskopta hep aynı 4,78 V darbeleri
+   vardır? (PWM gerilimi değil **süreyi** değiştirir. Göz saniyede 976
+   darbeyi ayırt edemez, ortalama akımı görür.)
+2. Buton basılı değilken D2 neden 5 V'tur? (Pinin içindeki yaklaşık
+   35 kΩ'luk pull-up direnci pini 5 V'a çeker; buton basılınca pin GND'ye
+   bağlanır.)
+3. R1'i 330 Ω yerine 33 Ω yapsaydınız ne olurdu? (Akım pinin 40 mA'lik
+   üst sınırını aşardı; gerçek kartta pin bozulabilir. Simülasyon bu
+   sınırı denetlemez, akımı `i(led1)`'den siz kontrol edin.)
+
+**Kendi devrenizde:** Kartı parça kütüphanesinde **Mikrodenetleyiciler**
+altında bulursunuz (arama: `arduino`). **GND** pinini mutlaka toprağa
+bağlayın; kart USB'den beslenir, **5V** ve **3V3** pinleri çıkıştır.
+Programı olmayan kartın bütün pinleri giriştir. Bir şemada birden çok
+Uno olabilir. HEX dosyası yüklemek için Mikrodenetleyici sekmesinde **HEX
+aç…**, sonra **U1 kartına yükle**. Konsoldan: `mcu.flash {"ref": "U1",
+"source": "..."}` ve `mcu.read_program {"ref": "U1"}`.
+
 ## 11. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
@@ -2138,8 +2202,13 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   Seri porta gelen metin bayt bayt verilir; RX pinine bit bit sinyal
   vermek henüz yok. Boşta bırakılan analog giriş besleme geriliminin
   yarısını (2,5 V, ADC'de 512) okur; gerçek kartta boşta pin rastgele
-  değerler okur. İşlemci henüz şemadaki devreye bağlanmaz: pinlere
-  gerilim sağ paneldeki kutular ve sürgülerle verilir.
+  değerler okur.
+* Şemadaki Arduino Uno (Alıştırma 27) geçici durum ve canlı
+  simülasyonda programını çalıştırır; çalışma noktası, DC tarama ve AC
+  analizinde sıfırlama (reset) hâlindedir, yani pinleri giriştir. VIN,
+  RESET ve AREF pinleri yoktur; pinlerin 40 mA sınırı denetlenmez.
+  D0'a (RXD) devreden gelen seri sinyal okunmaz: metin seri monitörden
+  gönderilir. Uno içeren bir devre SPICE dosyasına aktarılamaz.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
   ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.

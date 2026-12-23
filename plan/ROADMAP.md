@@ -193,6 +193,13 @@ else here.
   Open HEX… in the Microcontroller tab; guide exercise 26. A HEX built
   by the Arduino IDE (avr-gcc) is not tested yet: the toolchain is GPL.
 
+## Done (round 39)
+* Arduino Uno part on the schematic (D46): the solver and the processor
+  run side by side in transient and live simulation; `mcu.flash` and
+  `mcu.read_program` (76 commands), `uno_panel` example (23), board LED,
+  program and serial monitor in the inspector, shield footprint; guide
+  exercise 27.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -211,7 +218,7 @@ round 33 is provisional. Large rounds may be split.
 | 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output (done) |
 | 37 | Arduino Uno: AVR instruction set, GPIO and interrupts, MCU tab (done) |
 | 38 | Arduino Uno: timers, USART, ADC, EEPROM, watchdog, serial monitor, HEX files (done) |
-| 39 | Arduino Uno part on the schematic, pins in transient and live simulation |
+| 39 | Arduino Uno part on the schematic, pins in transient and live simulation (done) |
 | 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise |
 
 Later:

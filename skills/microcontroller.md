@@ -1,8 +1,21 @@
 # CircuitCraft: programming the Arduino Uno's chip (ATmega328P)
 
-The `mcu.*` commands run an ATmega328P from AVR assembly or Intel HEX,
-without a circuit: pins are digital (driven high/low, pull-up or input,
-and levels applied from outside).
+The `mcu.*` commands run an ATmega328P from AVR assembly or Intel HEX.
+Alone (`mcu.run`, `mcu.load`) its pins are digital: driven high/low,
+pull-up or input, with levels applied from outside. As a part on the
+schematic (kind `arduino_uno`) it runs together with the circuit.
+
+* In a circuit: `schematic.add_component {"kind": "arduino_uno"}`, wire
+  pins by name (`U1.D13`, `U1.A0`, `U1.5V`, `U1.3V3`; `U1.GND` must be
+  connected), then `mcu.flash {"ref": "U1", "source": "..."}` (or
+  `"hex"`, or `"erase": true`). `mcu.read_program {"ref": "U1"}` returns
+  it. `sim.run_tran` answers with `mcu.U1` (`serial`, `level` of the D13
+  LED, `pins`, `cycles`, `sleeping`) and pin currents `i(u1.d13)`,
+  positive out of the pin. `sim.live_start`/`live_advance` report the
+  same as an indicator; `mcu.serial_send {"ref": "U1", "text": "..."}`
+  sends to the live board. In `sim.run_op`, `run_dc` and `run_ac` the
+  chip is held in reset (pins are inputs). An output pin is 25 ohm to
+  5 V or GND, a pull-up 35 kohm. Example: `uno_panel`.
 
 * `mcu.assemble {"source": "..."}` — returns `ok`, `errors` (each with
   `line` and `message`), `hex` (Intel HEX for a real board), `listing`
