@@ -1172,3 +1172,55 @@ are reversible; anything that changes the product's goal goes to the owner.
   the schematic: pins stamped through `bridge::DriveModel` and read
   through `bridge::Thresholds` during transient and live simulation.
 
+## D45. ATmega328P peripherals, serial monitor and HEX files (round 38)
+
+* `mcu_vsm::avr` now models Timer0/1/2, the USART, the ADC, the EEPROM,
+  the watchdog and every sleep mode from the ATmega328P datasheet
+  (DS40002061) chapters, in separate modules (`timer`, `usart`, `adc`,
+  `eeprom`, `wdt`). Each instruction runs, then `advance` ticks the
+  peripherals by its cycles, so a peripheral event lands at the end of
+  the instruction that crossed it (at most 4 cycles late; interrupts are
+  only taken between instructions anyway). Prescalers run freely from
+  reset; a counter event happens on the timer clock that leaves the
+  matching value; double-buffered OCRs update at BOTTOM or TOP as the
+  datasheet tables say; Timer1's 16-bit registers go through TEMP.
+* Clock domains follow the sleep mode table: power-down and power-save
+  stop the timers (their prescaler bases shift), only the EEPROM and the
+  watchdog keep running, and INT0/INT1 wake there only on a low level.
+  Wake-up takes 16K cycles from power-down/power-save, 6 from standby.
+* USART: transmit frames are driven bit by bit on TXD (PD1) so the pin
+  record shows them; receive takes whole bytes from outside, back to
+  back at the set baud rate, and holds them until RXEN (a two-byte FIFO
+  with data overrun). A bit-level RXD input is not modelled yet.
+* ADC: result floor(V·1024/Vref) from the pin voltage (`pins::Input::
+  Volts`), AVCC = 5 V, 1.1 V bandgap, temperature sensor 0.314 V; the
+  first conversion takes 25 ADC clocks, then 13 (13.5 when
+  auto-triggered); triggers fire on the rising edge of their flag. A
+  floating input reads VCC/2. AREF, ADC6/7 (TQFP only) and the
+  comparator trigger are "not yet supported".
+* The watchdog runs from its 128 kHz oscillator (16 ms = 256 000 cycles
+  at 16 MHz) with the timed WDCE sequence; a watchdog reset keeps SRAM,
+  registers, EEPROM and the cycle count, as on the chip.
+* Cross-check: avr8js 0.21.1 (MIT) is run as a black box by
+  `scripts/avr8js-crosscheck` on the same programs. Timer intervals,
+  CTC, phase-correct PWM, Timer2 and serial bytes agree; avr8js's fast
+  PWM high time is one timer clock shorter (504/1544 vs 512/1536 cycles
+  for OCR0A = 63 at /8). We keep the datasheet's OCR+1 clocks, which the
+  datasheet's own formula and the known "OCR = 0 gives a narrow spike"
+  behaviour confirm. avr8js does not drive the TXD pin.
+* Engine: `mcu.run` inputs take `volts` and `serial`; `mcu.serial_send`
+  (74 commands); results add `serial`, `usart`, `adc`, `pwm`, `timers`,
+  `sleep_mode`, `resets` and an optional EEPROM window. A sleeping chip
+  keeps idling while a peripheral is busy.
+* UI: the Microcontroller tab gains a serial monitor (baud, send line
+  with an optional newline, clear), A0–A5 voltage sliders, a PWM list
+  with glowing pin cells, a timer list, Open HEX… (native dialog, path
+  prompt, browser upload) and four new examples. An opened HEX file is
+  shown disassembled; the listing is used only when it assembles back to
+  the same words, otherwise the HEX is loaded directly.
+* Not verified: a sketch compiled by avr-gcc in the Arduino IDE. avr-gcc
+  is GPL and is not run in this project, so no such HEX is available as
+  a test fixture; the reference programs are written in assembly here.
+  SPI, TWI, the analog comparator, CLKPR and SPM still fault.
+* Next (round 39): the Uno part on the schematic, with its pins stamped
+  into transient and live simulation.

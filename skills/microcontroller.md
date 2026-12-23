@@ -13,25 +13,47 @@ and levels applied from outside).
   `.equ NAME = v`, `.def name = r16`, `.db`, `.dw`. Register and bit names
   are built in: `PORTB`, `DDRB`, `PINB` (I/O addresses), `EICRA`,
   `PCMSK0` (data addresses, use `sts`/`lds`), `PB5`, `DDB5`, `ISC01`,
-  `INT0`, `PCIE0`, `SE`, `RAMEND`, vectors `INT0addr`, `PCI0addr`.
+  `INT0`, `PCIE0`, `SE`, `RAMEND`, `E2END`, every peripheral bit
+  (`WGM12`, `CS10`, `OCIE1A`, `TXEN0`, `UDRE0`, `REFS0`, `ADSC`, `EEMPE`,
+  `WDIE` …), 16-bit names (`TCNT1`, `OCR1A`, `ICR1`, `UBRR0`, `ADC`,
+  `EEAR`) and vectors (`INT0addr`, `PCI0addr`, `OC1Aaddr`, `OVF0addr`,
+  `URXCaddr`, `ADCCaddr`, `WDTaddr` …).
 * `mcu.run {"source": "...", "max_cycles": 1000000, "inputs": [{"pin":
-  "PD2", "at_us": 100, "level": "low"}]}` — runs from reset until a
+  "PD2", "at_us": 100, "level": "low"}, {"pin": "PC0", "at_us": 0,
+  "volts": 2.5}, {"at_us": 500, "serial": "hi\n"}]}` — runs from reset until a
   `break` instruction, the cycle budget, a sleep nothing can wake, or a
   fault (`stop`: `break`/`limit`/`sleep`/`fault`). Returns `registers`,
   `flags` (`ITHSVNZC`, `-` when clear), `sp`, `pc`, `ports`, `pins`
   (drives), `levels` and `changes` (every pin change with `cycle` and
-  `t_us`). End test programs with `break` to stop them where you want.
+  `t_us`), plus `serial` (text the USART sent), `usart` (`baud`, `tx`,
+  `rx`, `sent`, `waiting`), `adc` (last result), `pwm` (`pin`, `hz`,
+  `duty`), `timers` (`name`, `mode`, `divisor`, `external_clock`, `tcnt`,
+  `top`), `sleep_mode`, `resets` (watchdog resets) and `inputs`. Add
+  `"eeprom": {"from": 0, "count": 16}` for an EEPROM window. End test
+  programs with `break` to stop them where you want.
 * Session chip for step-by-step work: `mcu.load`, `mcu.step
   {"instructions": n}` or `{"cycles": n}`, `mcu.set_input {"pin": "PD2",
-  "level": "low"|"high"|"float"}`, `mcu.state {"memory": {"from": 256,
-  "count": 16}}`, `mcu.reset`. A sleeping chip with interrupts enabled
-  sleeps out a `cycles` step so a later input can wake it.
+  "level": "low"|"high"|"float"}` or `{"pin": "PC0", "volts": 3.3}`,
+  `mcu.serial_send {"text": "..."}` (bytes wait until the program
+  enables the receiver; they arrive back to back at the set baud rate),
+  `mcu.state {"memory": {"from": 256, "count": 16}}`, `mcu.reset`. A
+  sleeping chip with interrupts enabled sleeps out a `cycles` step so a
+  later input can wake it; while a timer, the USART, the ADC or the
+  watchdog is busy, time passes in sleep and their events wake it.
 * Pins: PB0..PB5 (Uno D8..D13, the LED is PB5), PC0..PC5 (A0..A5),
   PD0..PD7 (D0..D7). Modelled: every instruction with datasheet cycle
   counts, GPIO with pull-ups and PINx toggle, INT0/INT1, pin change
-  interrupts, sleep. Timers, USART, ADC, EEPROM and the watchdog are not
-  modelled yet: writing anything but their reset value is a
-  "not yet supported" fault (so Arduino IDE sketches do not run yet).
+  interrupts, Timer0/1/2 (normal, CTC, fast/phase-correct PWM, input
+  capture, external clock), USART (asynchronous, 5–8 bits, parity, 1–2
+  stop bits), ADC (AVCC and 1.1 V references, free running and
+  auto-trigger), EEPROM, watchdog, every sleep mode with its wake-up
+  delay. SPI, TWI (I2C), the analog comparator, CLKPR and SPM are not
+  modelled: writing anything but their reset value is a "not yet
+  supported" fault. A floating analog input reads VCC/2 (512).
+* Check peripheral timing with the datasheet formulas: timer period
+  (OCR+1)·prescaler cycles in CTC; fast PWM frequency 16 MHz / prescaler
+  / 256 and duty (OCR+1)/256; baud 16 MHz / (16·(UBRR+1)); ADC result
+  floor(V·1024/Vref), a conversion 13 ADC clocks (25 for the first).
 * Check timing by counting: `dec` 1, taken branch 2, `rcall` 3, `ret` 4,
   `lds`/`sts`/`ld`/`st`/`push`/`pop` 2, `lpm` 3 cycles; at 16 MHz one
   cycle is 62.5 ns. Compare `changes` times with your count.

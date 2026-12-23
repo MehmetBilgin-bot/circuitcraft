@@ -184,6 +184,15 @@ else here.
 * 8 `mcu.*` commands (73); a Microcontroller tab to write, step and run
   programs with the registers and Uno pins in view; guide exercise 25.
 
+## Done (round 38)
+* ATmega328P peripherals: Timer0/1/2 with PWM and input capture, USART,
+  ADC, EEPROM, watchdog, every sleep mode (D45); timing cross-checked
+  against avr8js run as a black box.
+* `mcu.serial_send` (74 commands); analog pin voltages and serial text as
+  run inputs; serial monitor, A0–A5 sliders, PWM and timer lists and
+  Open HEX… in the Microcontroller tab; guide exercise 26. A HEX built
+  by the Arduino IDE (avr-gcc) is not tested yet: the toolchain is GPL.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -201,7 +210,7 @@ round 33 is provisional. Large rounds may be split.
 | 35 | PCB: interactive routing and exact DRC (done) |
 | 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output (done) |
 | 37 | Arduino Uno: AVR instruction set, GPIO and interrupts, MCU tab (done) |
-| 38 | Arduino Uno: timers, USART, ADC, EEPROM, watchdog; Arduino IDE HEX files run |
+| 38 | Arduino Uno: timers, USART, ADC, EEPROM, watchdog, serial monitor, HEX files (done) |
 | 39 | Arduino Uno part on the schematic, pins in transient and live simulation |
 | 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise |
 

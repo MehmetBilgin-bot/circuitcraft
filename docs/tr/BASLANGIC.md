@@ -1951,6 +1951,76 @@ etiketi 2 ile çarpın: `ldi ZL, lo8(tablo*2)`). Konsoldan:
 çalıştırıp her pin değişimini zamanıyla listeler; `mcu.assemble` Intel
 HEX'i verir.
 
+### Alıştırma 26: Zamanlayıcı, seri port, ADC ve PWM
+
+Gerçek programlar beklemeyi döngüyle değil **zamanlayıcıyla** yapar,
+sonuçlarını **seri porttan** bilgisayara yazar ve **analog girişlerden**
+gerilim okur. Bu alıştırmada üçünü de görürsünüz. Sağ paneldeki
+**Analog girişler**, **PWM çıkışları** ve **Zamanlayıcılar** bölümlerini
+görmek için paneli aşağı kaydırın.
+
+1. **Örnekler → Zamanlayıcı kesmesiyle yanıp sönme (1 Hz)**'yi seçin,
+   **Derle ve yükle**, sonra **Çalıştır**. LED 0,5 s yanık, 0,5 s sönük
+   kalır. **Zamanlayıcılar** bölümünde "Timer1: CTC, saat / 256, TCNT …"
+   yazar. Hesap: 16 MHz / 256 = 62 500 sayım/s; sayaç 0'dan OCR1A =
+   31 249'a kadar 31 250 sayım yapıp kesme verir: 31 250 / 62 500 =
+   **0,5 s = 8 000 000 çevrim**. İşlemci kesmeler arasında `sleep` ile
+   uyur; bekleme süresi artık komutların çevrim sayısına bağlı değildir.
+2. **Örnekler → Potansiyometre (ADC): seri port ve PWM**'yi seçin, **Derle
+   ve yükle** ve **Çalıştır**. Program yaklaşık her 100 ms'de A0'ı
+   okur, değeri **Seri monitör**'e yazar ve D6'daki PWM'in görev oranını
+   ona göre ayarlar. Seri monitörün başlığında **9615 baud** yazar.
+3. **A0** sürgüsünün yanındaki kutuya tıklayın, `2.5` yazıp Enter'a
+   basın. Seri monitörde **512** görünür: 2,5 V × 1024 / 5 V = 512. D6
+   kutusunda `~` işareti belirir ve **PWM çıkışları** bölümünde "PD6
+   (D6): 976.6 Hz, görev oranı %50.4" yazar.
+4. A0'ı `1` V yapın: **204** okunur (1 × 1024 / 5 = 204,8; ADC aşağı
+   yuvarlar) ve görev oranı %20.3 olur.
+5. **Örnekler → Seri port: selam ve yankı**'yı seçin, **Derle ve yükle**
+   ve **Çalıştır**. Seri monitörde "CircuitCraft Uno >" yazar. Alttaki
+   kutuya `merhaba uno` yazıp Enter'a (ya da **Gönder**'e) basın:
+   program her harfi alma kesmesinde okur, büyük harfe çevirip geri
+   gönderir: **MERHABA UNO**.
+6. **HEX kaydet…** ile programı kaydedin, sonra **HEX aç…** ile aynı
+   dosyayı açın. Program komutlarına çözülmüş olarak görünür (ilk satır
+   `rjmp PC+52`) ve aynı şekilde çalışır. Arduino IDE'de **Sketch →
+   Export Compiled Binary** ile kaydedilen `.hex` dosyaları da böyle
+   açılır.
+
+![Potansiyometre örneği: A0 = 1,20 V, seri monitörde 245, D6'da PWM](../screenshots/desktop-tr-mcu-adc.png)
+
+![Seri port örneği: selam ve büyük harfle yankı](../screenshots/desktop-tr-mcu-serial.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| Zamanlayıcıyla yanıp sönme: iki değişim arası | 8 000 000 çevrim = 0,5 s |
+| Seri port hızı (UBRR0 = 103) | 16 000 000 / (16 × 104) = 9615 baud |
+| Bir karakterin süresi (10 bit) | 10 × 1664 = 16 640 çevrim ≈ 1,04 ms |
+| A0 = 2,5 V | ADC 512, PWM görev oranı 129 / 256 = %50,4 |
+| A0 = 1,0 V | ADC 204, PWM görev oranı 52 / 256 = %20,3 |
+| D6'daki PWM frekansı | 16 MHz / 64 / 256 = 976,6 Hz |
+
+**Sorular:**
+
+1. 9600 baud istenirken neden 9615 baud çıkıyor? (Bölen tamsayıdır:
+   16 000 000 / (16 × 9600) − 1 = 103,2 yerine 103 yazılır. Fark
+   %0,16'dır; seri port %2'ye kadar sapmayı tolere eder.)
+2. Görev oranı neden 128 / 256 değil de 129 / 256? (Hızlı PWM'de pin,
+   sayaç 0'dan OCR0A'ya kadar, yani OCR0A + 1 sayım boyunca yüksek
+   kalır. Bu yüzden OCR0A = 0 bile tek sayımlık kısa bir darbe verir.)
+3. Program ADC sonucunu PWM'e yazarken neden iki kez sağa kaydırıyor?
+   (ADC 10 bitlik, 0–1023; OCR0A 8 bitlik, 0–255. 4'e bölmek aralığı
+   eşler.)
+
+**İpuçları:** Konsoldan `mcu.run {"source": "...", "max_cycles": 2000000,
+"inputs": [{"at_us": 0, "pin": "PC0", "volts": 2.5}]}` analog
+gerilim verir; `{"at_us": 1000, "serial": "ok"}` seri porta metin
+gönderir. Yanıtta `serial` (gelen metin), `pwm`, `timers`, `adc` ve
+`usart` alanları vardır. `mcu.serial_send {"text": "..."}` çalışan
+programa metin gönderir.
+
 ## 11. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
@@ -2056,13 +2126,20 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   çiftleri henüz yok. Kütüphanede olmayan bir kılıf (örneğin QFN) henüz
   tanımlanamaz.
 * Mikrodenetleyici sekmesinde ATmega328P'nin bütün komutları, G/Ç
-  portları, dış kesmeler (INT0/INT1) ve pin değişim kesmeleri çalışır.
-  Zamanlayıcılar (Timer0/1/2), seri port (USART), ADC, EEPROM ve
-  watchdog henüz yok: bunlara bir değer yazan program "not yet
-  supported" hatasıyla durur. Bu yüzden Arduino IDE'den gelen HEX
-  dosyaları (millis() zamanlayıcı kullanır) henüz çalışmaz. İşlemci
-  henüz şemadaki devreye bağlanmaz; pinler yalnız dijital görünür.
-  Uyku kipleri hep "idle" gibi davranır.
+  portları, dış ve pin değişim kesmeleri, üç zamanlayıcı (PWM ve giriş
+  yakalama dâhil), seri port (USART, asenkron), ADC, EEPROM, watchdog
+  ve uyku kipleri çalışır (Alıştırma 25–26). SPI, I2C (TWI), analog
+  karşılaştırıcı, saat bölücü (CLKPR) ve programın kendi flash'ını
+  yazması (SPM) henüz yok: bunlara bir değer yazan program "not yet
+  supported" hatasıyla durur. Timer2'nin dış 32 kHz kristali, senkron
+  USART ve AREF referansı da henüz yok. Arduino IDE'den gelen HEX
+  dosyaları açılır, ama avr-gcc ile derlenmiş bir program henüz
+  denenmedi (avr-gcc GPL lisanslı olduğu için projede çalıştırılmıyor).
+  Seri porta gelen metin bayt bayt verilir; RX pinine bit bit sinyal
+  vermek henüz yok. Boşta bırakılan analog giriş besleme geriliminin
+  yarısını (2,5 V, ADC'de 512) okur; gerçek kartta boşta pin rastgele
+  değerler okur. İşlemci henüz şemadaki devreye bağlanmaz: pinlere
+  gerilim sağ paneldeki kutular ve sürgülerle verilir.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
   ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.

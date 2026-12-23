@@ -4723,14 +4723,14 @@ fn mcu_commands_assemble_run_and_step() {
     reg.call(
         &mut s,
         "mcu.load",
-        &json!({ "source": "ldi r16, 1\nout TCCR0B, r16\n" }),
+        &json!({ "source": "ldi r16, 0x50\nout SPCR, r16\n" }),
     )
     .unwrap();
     let st = reg
         .call(&mut s, "mcu.step", &json!({ "instructions": 5 }))
         .unwrap();
     assert_eq!(st["stop"], "fault");
-    assert!(st["fault"].as_str().unwrap().contains("TCCR0B"));
+    assert!(st["fault"].as_str().unwrap().contains("SPCR"));
     assert!(
         reg.call(&mut Session::new(), "mcu.step", &json!({}))
             .is_err()
@@ -4762,4 +4762,102 @@ fn mcu_commands_assemble_run_and_step() {
         .call(&mut s, "mcu.step", &json!({ "instructions": 1 }))
         .unwrap();
     assert_eq!(st["stop"], "sleep");
+}
+
+/// The numbers quoted in Exercise 26 of `docs/tr/BASLANGIC.md`.
+#[test]
+fn mcu_peripherals_over_commands() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    // Timer1 blink: toggles every 31 250 · 256 cycles while the CPU
+    // sleeps between interrupts.
+    let out = reg
+        .call(
+            &mut s,
+            "mcu.run",
+            &json!({ "source": crate::TIMER_BLINK_ASM, "max_cycles": 26_000_000 }),
+        )
+        .unwrap();
+    assert_eq!(out["stop"], "limit");
+    let toggles: Vec<u64> = out["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["pin"] == "PB5")
+        .map(|c| c["cycle"].as_u64().unwrap())
+        .collect();
+    assert_eq!(toggles.len(), 4, "{toggles:?}");
+    assert!(toggles.windows(2).skip(1).all(|w| w[1] - w[0] == 8_000_000));
+    assert_eq!(out["timers"][1]["mode"], "ctc");
+    assert_eq!(out["timers"][1]["divisor"], 256);
+    assert_eq!(out["timers"][1]["top"], 31_249);
+
+    // Potentiometer on A0: 2.5 V, then 1.0 V after 50 ms.
+    let out = reg
+        .call(
+            &mut s,
+            "mcu.run",
+            &json!({
+                "source": crate::ADC_SERIAL_ASM,
+                "max_cycles": 2_000_000,
+                "inputs": [
+                    { "pin": "PC0", "at_us": 0, "volts": 2.5 },
+                    { "pin": "PC0", "at_us": 50_000, "volts": 1.0 }
+                ]
+            }),
+        )
+        .unwrap();
+    assert_eq!(out["serial"], "512\r\n204\r\n");
+    assert_eq!(out["adc"], 204);
+    assert_eq!(out["usart"]["tx"], true);
+    assert!((out["usart"]["baud"].as_f64().unwrap() - 16e6 / 1664.0).abs() < 1e-9);
+    let pwm = &out["pwm"][0];
+    assert_eq!(pwm["pin"], "PD6");
+    assert!((pwm["hz"].as_f64().unwrap() - 976.5625).abs() < 1e-9);
+    assert!((pwm["duty"].as_f64().unwrap() - 52.0 / 256.0).abs() < 1e-12);
+    assert_eq!(out["inputs"]["PC0"], 1.0);
+
+    // Serial input in the session: an echo program.
+    let echo = ".org 0\n rjmp main\n.org URXCaddr\n lds r16, UDR0\n sts UDR0, r16\n reti\n.org 0x34\nmain:\n ldi r16, 103\n sts UBRR0L, r16\n ldi r16, (1<<RXCIE0)|(1<<RXEN0)|(1<<TXEN0)\n sts UCSR0B, r16\n ldi r16, 1<<SE\n out SMCR, r16\n sei\nloop: sleep\n rjmp loop\n";
+    reg.call(&mut s, "mcu.load", &json!({ "source": echo }))
+        .unwrap();
+    reg.call(&mut s, "mcu.step", &json!({ "cycles": 100 }))
+        .unwrap();
+    let w = reg
+        .call(&mut s, "mcu.serial_send", &json!({ "text": "ok" }))
+        .unwrap();
+    assert_eq!(w["waiting"], 2);
+    // Two frames in, the echo out: about 4 frames of 16 640 cycles.
+    let st = reg
+        .call(&mut s, "mcu.step", &json!({ "cycles": 70_000 }))
+        .unwrap();
+    assert_eq!(st["serial"], "ok");
+    let st = reg.call(&mut s, "mcu.state", &json!({})).unwrap();
+    assert_eq!(st["serial"], "");
+    assert_eq!(st["usart"]["waiting"], 0);
+    // Analog input in the session and the EEPROM window.
+    let st = reg
+        .call(
+            &mut s,
+            "mcu.set_input",
+            &json!({ "pin": "PC3", "volts": 3.3 }),
+        )
+        .unwrap();
+    assert_eq!(st["level"], "high");
+    assert!(
+        reg.call(
+            &mut s,
+            "mcu.set_input",
+            &json!({ "pin": "PC3", "volts": 3.3, "level": "low" })
+        )
+        .is_err()
+    );
+    let st = reg
+        .call(
+            &mut s,
+            "mcu.state",
+            &json!({ "eeprom": { "from": 1020, "count": 10 } }),
+        )
+        .unwrap();
+    assert_eq!(st["eeprom"]["bytes"], json!([255, 255, 255, 255]));
 }

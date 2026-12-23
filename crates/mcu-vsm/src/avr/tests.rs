@@ -32,6 +32,21 @@ fn run(c: &mut Atmega328p, pins: &mut DigitalPins, limit: usize) {
     panic!("no break after {limit} instructions, pc {:#x}", c.pc());
 }
 
+/// Runs until an error containing `text`.
+fn run_err(c: &mut Atmega328p, pins: &mut DigitalPins, text: &str) {
+    for _ in 0..100 {
+        if let Err(e) = c.step(pins) {
+            let e = e.to_string();
+            assert!(
+                e.starts_with("not yet supported: ") && e.contains(text),
+                "{e}"
+            );
+            return;
+        }
+    }
+    panic!("no error after 100 instructions");
+}
+
 fn pins() -> DigitalPins {
     DigitalPins::new(5.0, 10_000)
 }
@@ -332,14 +347,26 @@ fn pin_change_interrupt_on_port_b() {
 
 #[test]
 fn faults_and_unmodelled_peripherals_are_errors() {
-    let mut c = cpu("ldi r16, 3\nout TCCR0B, r16\n");
+    let mut c = cpu("ldi r16, 0x50\nout SPCR, r16\n");
     let mut p = pins();
     c.step(&mut p).unwrap();
     let e = c.step(&mut p).unwrap_err().to_string();
-    assert!(e.starts_with("not yet supported: TCCR0B = 0x03"), "{e}");
+    assert!(e.starts_with("not yet supported: SPCR = 0x50"), "{e}");
 
-    let mut c = cpu("ldi r16, 0\nout TCCR0B, r16\nldi r16, 0xFF\nout TIFR0, r16\nbreak");
+    let mut c = cpu("ldi r16, 0\nout SPCR, r16\nldi r16, 0xFF\nout TIFR0, r16\nbreak");
     run(&mut c, &mut p, 10);
+
+    // Reserved modes are refused.
+    let mut c = cpu("ldi r16, 0x02\nout TCCR0A, r16\nldi r16, 0x09\nout TCCR0B, r16\n");
+    run_err(&mut c, &mut p, "waveform generation mode 6 is reserved");
+    let mut c = cpu("ldi r16, 0xC6\nsts UCSR0C, r16\n");
+    run_err(&mut c, &mut p, "synchronous USART");
+    let mut c = cpu("ldi r16, 0x05\nsts ADMUX, r16\nldi r16, 0xC7\nsts ADCSRA, r16\n");
+    run_err(&mut c, &mut p, "AREF");
+    let mut c = cpu("ldi r16, 0x47\nsts ADMUX, r16\n");
+    run_err(&mut c, &mut p, "ADC6 and ADC7");
+    let mut c = cpu("ldi r16, 0x09\nout SMCR, r16\nsleep\n");
+    run_err(&mut c, &mut p, "SMCR.SM = 4");
 
     let mut c = cpu("ldi ZL, 0\nldi ZH, 0x09\nld r0, Z\n");
     c.step(&mut p).unwrap();
