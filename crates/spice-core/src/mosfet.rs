@@ -124,6 +124,9 @@ pub struct MosModel {
     /// Level 3: substrate doping (cm⁻³, `NSUB`); 0: none (no short-channel
     /// or channel-length modulation terms).
     pub nsub: f64,
+    /// Flicker noise coefficient and drain-current exponent (`KF`, `AF`).
+    pub kf: f64,
+    pub af: f64,
 }
 
 impl MosModel {
@@ -159,6 +162,8 @@ impl MosModel {
         nfs: 0.0,
         xj: 0.0,
         nsub: 0.0,
+        kf: 0.0,
+        af: 1.0,
     };
 
     /// The oxide thickness in use (m): `TOX`, or for level 3 its default.
@@ -170,6 +175,12 @@ impl MosModel {
     /// level 3 assumes [`LEVEL3_TOX`]).
     pub fn cox(&self) -> f64 {
         self.tox_in_use().map_or(0.0, |t| EPS_OX / t)
+    }
+
+    /// Oxide capacitance per area (F/m²) of the flicker noise law: like
+    /// [`MosModel::cox`], with a 100 nm oxide where no `TOX` is given.
+    pub fn noise_cox(&self) -> f64 {
+        EPS_OX / self.tox.unwrap_or(LEVEL3_TOX)
     }
 
     /// The transconductance parameter actually used (A/V²).
@@ -237,6 +248,7 @@ impl MosModel {
         if self.nsub != 0.0 {
             within(self.nsub, 1e10, 1e22, "substrate doping NSUB (cm⁻³)")?;
         }
+        crate::circuit::validate_flicker(self.kf, self.af)?;
         within(self.kp(), 1e-15, 1e3, "transconductance KP (A/V²)")
     }
 

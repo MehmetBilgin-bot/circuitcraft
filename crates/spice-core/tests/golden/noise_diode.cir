@@ -1,0 +1,13 @@
+Noise of a biased diode with flicker noise
+* golden-tol: 1e-6
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-noise: r1 r2 d1
+* For .noise decks golden-tol is relative.
+V1 in 0 DC 1 AC 1
+R1 in a 10k
+D1 a k DM
+R2 k 0 470
+C1 a 0 1n
+.model DM D(IS=1e-14 N=1.1 RS=25 CJO=4p TT=5n KF=1e-14 AF=1.2)
+.noise v(a) V1 dec 10 1 10meg 1
+.end

@@ -90,6 +90,9 @@ pub struct BjtModel {
     pub xtb: f64,
     pub eg: f64,
     pub xti: f64,
+    /// Flicker noise coefficient and base-current exponent (`KF`, `AF`).
+    pub kf: f64,
+    pub af: f64,
 }
 
 impl BjtModel {
@@ -123,6 +126,8 @@ impl BjtModel {
         xtb: 0.0,
         eg: 1.11,
         xti: 3.0,
+        kf: 0.0,
+        af: 1.0,
     };
 
     /// Whether the transistor stores charge (needs transient companions).
@@ -171,7 +176,8 @@ impl BjtModel {
         within(self.tr, 0.0, 1.0, "transit time TR (s)")?;
         within(self.xtb, -50.0, 50.0, "beta temperature exponent XTB")?;
         within(self.eg, 0.1, 10.0, "activation energy EG (eV)")?;
-        within(self.xti, -50.0, 50.0, "temperature exponent XTI")
+        within(self.xti, -50.0, 50.0, "temperature exponent XTI")?;
+        crate::circuit::validate_flicker(self.kf, self.af)
     }
 
     /// Parameters at `temp_c` for values given at `tnom_c`: `IS` with the

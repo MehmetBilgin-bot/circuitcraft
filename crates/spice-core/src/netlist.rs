@@ -27,6 +27,7 @@ use crate::error::{Result, SpiceError};
 use crate::expr::{Expr, Probe};
 use crate::include::{self, NoFiles, Source};
 use crate::mosfet::{Channel, MosGeometry, MosModel};
+use crate::noise::NoiseSpec;
 use crate::params::{
     self, Budget, FuncDef, ParamDef, Params, assignments, func_def, resolve, substitute,
 };
@@ -42,6 +43,7 @@ pub enum Directive {
     Tran(TranSpec),
     Dc(DcSweepSpec),
     Ac(AcSpec),
+    Noise(NoiseSpec),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -181,6 +183,7 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
                 ".tran" => analyses.push(Directive::Tran(parse_tran(ln, &tokens)?)),
                 ".dc" => analyses.push(Directive::Dc(parse_dc(ln, &tokens)?)),
                 ".ac" => analyses.push(Directive::Ac(parse_ac(ln, &tokens)?)),
+                ".noise" => analyses.push(Directive::Noise(parse_noise(ln, &lower)?)),
                 ".ic" => parse_ic(ln, &lower, &mut node_ic)?,
                 ".options" | ".option" | ".opt" => parse_options(ln, &tokens, &mut options)?,
                 ".temp" => match tokens.get(1..).unwrap_or(&[]) {
@@ -1788,8 +1791,9 @@ fn mos_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<MosModel> {
             "nsub" if three => m.nsub = v,
             "cjsw" | "mjsw" | "nss" | "tpg" if v.is_finite() => {}
             // Defaults that change nothing are accepted.
-            "js" | "kf" if v == 0.0 => {}
-            "af" if v == 1.0 => {}
+            "js" if v == 0.0 => {}
+            "kf" => m.kf = v,
+            "af" => m.af = v,
             "theta" | "eta" | "kappa" | "vmax" | "delta" | "nfs" | "xj" | "nsub" => {
                 return Err(perr(
                     ln,
@@ -1861,11 +1865,13 @@ fn bjt_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<BjtModel> {
             "xtb" => m.xtb = v,
             "eg" => m.eg = v,
             "xti" => m.xti = v,
+            "kf" => m.kf = v,
+            "af" => m.af = v,
             // Defaults that change nothing are accepted.
             "xcjc" if v == 1.0 => {}
             "cjs" | "ccs" if v == 0.0 => {}
             "irb" | "rbm" | "xtf" | "vtf" | "itf" | "ptf" | "xcjc" | "cjs" | "ccs" | "vjs"
-            | "mjs" | "kf" | "af" => {
+            | "mjs" => {
                 return Err(perr(
                     ln,
                     format!("not yet supported: transistor parameter {k}"),
@@ -1899,6 +1905,8 @@ fn diode_model(ln: usize, pairs: &[(&str, f64)]) -> Result<DiodeModel> {
             "tt" => model.tt = v,
             "bv" => model.bv = Some(v),
             "ibv" => model.ibv = v,
+            "kf" => model.kf = v,
+            "af" => model.af = v,
             other => {
                 return Err(perr(
                     ln,
@@ -1927,6 +1935,46 @@ fn parse_ac(ln: usize, t: &[String]) -> Result<AcSpec> {
         points: points as usize,
         fstart: v.get(1).copied().unwrap_or(0.0),
         fstop: v.get(2).copied().unwrap_or(0.0),
+    })
+}
+
+/// `.noise v(out[,ref]) source DEC|OCT|LIN points fstart fstop`. ngspice's
+/// optional summary interval (a seventh number) is accepted and ignored:
+/// the summary always covers every point.
+fn parse_noise(ln: usize, card: &str) -> Result<NoiseSpec> {
+    let bad = || {
+        perr(
+            ln,
+            ".noise needs V(node) or V(node,ref), then a source and a sweep",
+        )
+    };
+    let rest = card.trim().strip_prefix(".noise").ok_or_else(bad)?;
+    let rest = rest.trim_start().strip_prefix('v').ok_or_else(bad)?;
+    let rest = rest.trim_start().strip_prefix('(').ok_or_else(bad)?;
+    let (nodes, tail) = rest.split_once(')').ok_or_else(bad)?;
+    let mut nodes = nodes
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|n| !n.is_empty());
+    let output = nodes.next().ok_or_else(bad)?.to_owned();
+    let reference = nodes.next().map(str::to_owned);
+    if nodes.next().is_some() {
+        return Err(bad());
+    }
+    let tail = tokenize(tail);
+    let input = tail.first().ok_or_else(bad)?.clone();
+    // The sweep has the shape of an `.ac` card, after the source.
+    let sweep = tail.get(..tail.len().min(5)).unwrap_or(&[]);
+    if let Some(summary) = tail.get(5) {
+        value(ln, summary)?;
+    }
+    if tail.len() > 6 {
+        return Err(perr(ln, ".noise takes at most one number after the sweep"));
+    }
+    Ok(NoiseSpec {
+        output,
+        reference,
+        input,
+        sweep: parse_ac(ln, sweep)?,
     })
 }
 
@@ -2737,6 +2785,8 @@ fn bjt_model_card(m: &BjtModel) -> String {
         ("XTB", m.xtb, d.xtb),
         ("EG", m.eg, d.eg),
         ("XTI", m.xti, d.xti),
+        ("KF", m.kf, d.kf),
+        ("AF", m.af, d.af),
     ] {
         if v != default {
             let _ = write!(params, " {key}={v:e}");
@@ -2812,6 +2862,8 @@ fn mos_model_card(m: &MosModel) -> String {
         ("NFS", l3(m.nfs, d.nfs), d.nfs),
         ("XJ", l3(m.xj, d.xj), d.xj),
         ("NSUB", l3(m.nsub, d.nsub), d.nsub),
+        ("KF", m.kf, d.kf),
+        ("AF", m.af, d.af),
     ] {
         if v != default {
             let _ = write!(params, " {key}={v:e}");
@@ -2911,6 +2963,21 @@ pub fn write(title: &str, circuit: &Circuit, analyses: &[Directive]) -> String {
     write_with(title, circuit, "", analyses)
 }
 
+/// `dec 10 1e0 1e6`: the sweep of an `.ac` or `.noise` card.
+fn sweep_text(a: &AcSpec) -> String {
+    format!(
+        "{} {} {:e} {:e}",
+        match a.sweep {
+            AcSweep::Dec => "dec",
+            AcSweep::Oct => "oct",
+            AcSweep::Lin => "lin",
+        },
+        a.points,
+        a.fstart,
+        a.fstop
+    )
+}
+
 /// [`write`] with extra cards (e.g. `X` instances and the `.subckt`
 /// definitions they use) after the elements and their models.
 pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Directive]) -> String {
@@ -2991,6 +3058,8 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                     ("FC", model.fc, d.fc),
                     ("TT", model.tt, d.tt),
                     ("IBV", model.ibv, d.ibv),
+                    ("KF", model.kf, d.kf),
+                    ("AF", model.af, d.af),
                 ] {
                     if v != default {
                         let _ = write!(params, " {key}={v:e}");
@@ -3164,17 +3233,19 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                 d.stop,
                 d.step
             ),
-            Directive::Ac(a) => writeln!(
+            Directive::Ac(a) => writeln!(out, ".ac {}", sweep_text(a)),
+            Directive::Noise(n) => writeln!(
                 out,
-                ".ac {} {} {:e} {:e}",
-                match a.sweep {
-                    AcSweep::Dec => "dec",
-                    AcSweep::Oct => "oct",
-                    AcSweep::Lin => "lin",
-                },
-                a.points,
-                a.fstart,
-                a.fstop
+                ".noise v({}{}) {} {}",
+                n.output,
+                n.reference
+                    .as_ref()
+                    .map_or_else(String::new, |r| format!(",{r}")),
+                names
+                    .get(n.input.as_str())
+                    .cloned()
+                    .unwrap_or_else(|| n.input.clone()),
+                sweep_text(&n.sweep)
             ),
         };
     }

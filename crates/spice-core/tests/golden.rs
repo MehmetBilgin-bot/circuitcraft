@@ -6,7 +6,8 @@
 //! Tolerance is the absolute voltage error given by `* golden-tol:` in the
 //! netlist; device-current columns (`i(x)`, from `* golden-currents:`) use the
 //! absolute current error `* golden-itol:` (`.tran` and `.dc`), beyond an
-//! optional relative allowance `* golden-irel:`. Our samples are linearly interpolated onto ngspice's time points.
+//! optional relative allowance `* golden-irel:`; for `.noise` decks
+//! `* golden-tol:` is a relative error. Our samples are linearly interpolated onto ngspice's time points.
 
 // Integration-test file: helpers outside #[test] fns may panic on bad fixtures.
 #![allow(
@@ -18,7 +19,7 @@
 
 use circuitcraft_spice_core::include::Source;
 use circuitcraft_spice_core::netlist::{Directive, parse_with};
-use circuitcraft_spice_core::{run_ac, run_dc_sweep, run_op, run_tran};
+use circuitcraft_spice_core::{run_ac, run_dc_sweep, run_noise, run_op, run_tran};
 use std::path::{Path, PathBuf};
 
 /// `.include`/`.lib` files of the golden decks, relative to the including
@@ -236,6 +237,52 @@ fn matches_ngspice_goldens() {
                             worst = (err, format!("{col} @ f={f:e}"));
                         }
                     }
+                }
+            }
+            Some(Directive::Noise(spec)) => {
+                // Densities span decades: the tolerance is relative here.
+                let noise = run_noise(&netlist.circuit, spec).unwrap();
+                assert_eq!(noise.freq.len(), reference.rows.len(), "{name}: points");
+                let raw = std::fs::read_to_string(cir.with_extension("ngspice.txt")).unwrap();
+                let total = |key: &str| -> f64 {
+                    raw.split_whitespace()
+                        .find_map(|w| w.strip_prefix(&format!("{key}=")))
+                        .unwrap()
+                        .parse()
+                        .unwrap()
+                };
+                let mut check = |what: String, got: f64, expected: f64| {
+                    let err = ((got - expected) / expected).abs();
+                    if err > worst.0 || err.is_nan() {
+                        worst = (if err.is_nan() { f64::INFINITY } else { err }, what);
+                    }
+                };
+                for (k, row) in reference.rows.iter().enumerate() {
+                    for (col, expected) in reference.columns.iter().zip(row).skip(1) {
+                        let got = match col.as_str() {
+                            "onoise_spectrum" => noise.onoise[k],
+                            "inoise_spectrum" => noise.inoise[k],
+                            device => {
+                                let device = device.strip_prefix("onoise_").unwrap();
+                                noise
+                                    .contributions
+                                    .iter()
+                                    .find(|c| c.element == device)
+                                    .unwrap_or_else(|| panic!("{name}: {device}"))
+                                    .density[k]
+                            }
+                        };
+                        check(format!("{col} @ f={:e}", row[0]), got, *expected);
+                    }
+                }
+                // The totals integrate our coarser sweep.
+                for (key, got) in [
+                    ("onoise_total", noise.onoise_total),
+                    ("inoise_total", noise.inoise_total),
+                ] {
+                    let err = (got / total(key) - 1.0).abs();
+                    println!("{name}: {key} relative error {err:.1e}");
+                    assert!(err < 0.01, "{name}: {key} {got:e} vs {:e}", total(key));
                 }
             }
             other => panic!("{name}: unsupported golden analysis {other:?}"),

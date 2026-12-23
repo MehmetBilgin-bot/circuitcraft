@@ -9,6 +9,8 @@
 //!   controlled sources and junction diodes (Newton-Raphson with junction
 //!   limiting, gmin and source stepping); `.ac` small-signal. Linear systems
 //!   above 100 unknowns use a sparse LU.
+//! * `.noise`: thermal, shot and flicker noise at the operating point, with
+//!   each device's share.
 //! * Temperature: one circuit temperature (`.temp`) and nominal temperature
 //!   (`tnom`); resistor `TC1`/`TC2`, diode `IS(T)` with `XTI`/`EG` and the
 //!   thermal voltage follow it, and `.dc temp` sweeps it.
@@ -26,6 +28,7 @@ mod mna;
 pub mod mos3;
 pub mod mosfet;
 pub mod netlist;
+pub mod noise;
 pub mod params;
 pub mod waveform;
 
@@ -37,10 +40,11 @@ pub use analysis::{
 pub use bjt::{BjtModel, Polarity};
 pub use circuit::{
     AcExcitation, Circuit, DEFAULT_TEMP_C, DiodeModel, Element, ElementKind, FUSE_OPEN_OHMS,
-    FuseModel, NodeId, Quantity, SwitchControl, SwitchModel, TEMP_RANGE_C, TempCoeffs,
-    thermal_voltage,
+    FuseModel, NodeId, NoiseDensity, Quantity, SwitchControl, SwitchModel, TEMP_RANGE_C,
+    TempCoeffs, thermal_voltage,
 };
 pub use cosim::{CoDevices, CoStep, Resistance};
 pub use error::SpiceError;
 pub use mosfet::{Channel, MosGeometry, MosModel};
+pub use noise::{NoiseContribution, NoiseResult, NoiseSpec, run_noise};
 pub use waveform::Waveform;

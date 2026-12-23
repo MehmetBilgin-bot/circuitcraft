@@ -151,7 +151,7 @@ fn solve_system(c: &Circuit, layout: &Layout, sys: mna::System) -> Result<Vec<f6
     x.map_err(|e| singular_to_error(c, layout, e))
 }
 
-fn singular_to_error(c: &Circuit, layout: &Layout, e: cc_math::MathError) -> SpiceError {
+pub(crate) fn singular_to_error(c: &Circuit, layout: &Layout, e: cc_math::MathError) -> SpiceError {
     match e {
         cc_math::MathError::Singular { column } => SpiceError::Singular {
             unknown: unknown_name(c, layout, column),
@@ -332,7 +332,7 @@ fn unknown_name(c: &Circuit, layout: &Layout, col: usize) -> String {
         .map_or_else(|| format!("#{col}"), |(e, _)| format!("i({})", e.name))
 }
 
-fn check_nonempty(c: &Circuit) -> Result<()> {
+pub(crate) fn check_nonempty(c: &Circuit) -> Result<()> {
     if c.elements().is_empty() {
         return Err(SpiceError::InvalidCircuit("circuit has no elements".into()));
     }
@@ -592,6 +592,24 @@ pub fn ac_frequencies(spec: &AcSpec) -> Result<Vec<f64>> {
     Ok(f)
 }
 
+/// The operating point a small-signal analysis linearises at: the solution
+/// vector and the junction voltages (for switches and fuses their state,
+/// 1 = on / blown), of a circuit from [`Circuit::for_analysis`].
+pub(crate) fn small_signal_point(
+    c: &Circuit,
+    layout: &Layout,
+) -> Result<(Vec<f64>, Vec<mna::Junction>)> {
+    let op = dc_solve(c, layout, &[], &[], &[], &[])?;
+    let mut junction = junctions(c, &op);
+    // Switches and fuses are linear in the state of the operating point.
+    for (slot, s) in junction.iter_mut().zip(settle(c, layout, &op, &[])) {
+        if s.flag {
+            slot[0] = 1.0;
+        }
+    }
+    Ok((op, junction))
+}
+
 /// `.ac` — small-signal frequency response linearised at the operating point.
 /// Sources without an AC excitation contribute nothing.
 pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
@@ -604,14 +622,7 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     let freqs = ac_frequencies(spec)?;
     let c = &c.for_analysis()?;
     let layout = Layout::new(c);
-    let op = dc_solve(c, &layout, &[], &[], &[], &[])?;
-    let mut junction = junctions(c, &op);
-    // Switches and fuses are linear in the state of the operating point.
-    for (slot, s) in junction.iter_mut().zip(settle(c, &layout, &op, &[])) {
-        if s.flag {
-            slot[0] = 1.0;
-        }
-    }
+    let (op, junction) = small_signal_point(c, &layout)?;
     // Small-signal device currents are not reported yet: unknowns only.
     let names: Vec<(String, usize)> = signal_names(c, &layout)
         .into_iter()

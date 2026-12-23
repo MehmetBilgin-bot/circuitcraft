@@ -18,7 +18,7 @@ pub const TEMP_RANGE_C: std::ops::RangeInclusive<f64> = -200.0..=600.0;
 
 pub(crate) const ZERO_CELSIUS_K: f64 = 273.15;
 /// Boltzmann constant (J/K) and elementary charge (C), exact SI 2019 values.
-const BOLTZMANN: f64 = 1.380_649e-23;
+pub(crate) const BOLTZMANN: f64 = 1.380_649e-23;
 pub(crate) const CHARGE: f64 = 1.602_176_634e-19;
 
 /// Whether a node or element name was made by the simulator (internal
@@ -296,6 +296,32 @@ pub struct DiodeModel {
     /// Reverse current at `-BV` (A, SPICE `IBV`).
     #[serde(default = "default_ibv")]
     pub ibv: f64,
+    /// Flicker (1/f) noise coefficient (SPICE `KF`); 0 means none.
+    #[serde(default)]
+    pub kf: f64,
+    /// Exponent of the current in the flicker noise (SPICE `AF`).
+    #[serde(default = "default_af")]
+    pub af: f64,
+}
+
+/// The default `AF` of every device.
+pub(crate) fn default_af() -> f64 {
+    1.0
+}
+
+/// Checks a device's flicker noise parameters.
+pub(crate) fn validate_flicker(kf: f64, af: f64) -> std::result::Result<(), String> {
+    if !(kf.is_finite() && (0.0..=1.0).contains(&kf)) {
+        return Err(format!(
+            "flicker noise coefficient KF must be in 0..=1, got {kf}"
+        ));
+    }
+    if !(af.is_finite() && (0.1..=10.0).contains(&af)) {
+        return Err(format!(
+            "flicker noise exponent AF must be in 0.1..=10, got {af}"
+        ));
+    }
+    Ok(())
 }
 
 fn default_ibv() -> f64 {
@@ -337,6 +363,8 @@ impl DiodeModel {
         tt: 0.0,
         bv: None,
         ibv: 1e-3,
+        kf: 0.0,
+        af: 1.0,
     };
 
     /// Whether the junction stores charge (needs a transient companion).
@@ -506,6 +534,7 @@ impl ElementKind {
                 within(model.fc, 0.0, 0.95, "capacitance coefficient FC")?;
                 within(model.tt, 0.0, 1.0, "transit time TT (s)")?;
                 within(model.ibv, 1e-18, 100.0, "breakdown current IBV (A)")?;
+                validate_flicker(model.kf, model.af)?;
                 match model.bv {
                     Some(bv) => within(bv, 0.5, 1e5, "breakdown voltage BV (V)"),
                     None => Ok(()),
@@ -604,6 +633,20 @@ pub struct Element {
     /// Temperature coefficients (resistors only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tc: Option<TempCoeffs>,
+    /// Noise the element adds beyond its physical noise, for macro models
+    /// (see [`NoiseDensity`]); the netlist format cannot carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise: Option<NoiseDensity>,
+}
+
+/// A noise current between an element's terminals with the spectral
+/// density `white · √(1 + corner / f)`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NoiseDensity {
+    /// White level (A/√Hz).
+    pub white: f64,
+    /// Frequency (Hz) where the 1/f part equals the white part; 0: none.
+    pub corner: f64,
 }
 
 /// A flat circuit: named nodes and two-terminal elements, simulated at one
@@ -718,6 +761,7 @@ impl Circuit {
             ac: None,
             ic: None,
             tc: None,
+            noise: None,
         });
         Ok(())
     }
@@ -898,6 +942,7 @@ impl Circuit {
             ac: None,
             ic: None,
             tc: None,
+            noise: None,
         });
         Ok(())
     }
@@ -991,6 +1036,7 @@ impl Circuit {
             ac: None,
             ic: None,
             tc: None,
+            noise: None,
         });
         Ok(internal)
     }
@@ -1098,6 +1144,21 @@ impl Circuit {
             )));
         }
         e.ic = Some(value);
+        Ok(())
+    }
+
+    /// Adds macro-model noise to an element (see [`NoiseDensity`]).
+    pub fn set_noise(&mut self, name: &str, noise: NoiseDensity) -> Result<()> {
+        let ok = |v: f64, max: f64| v.is_finite() && (0.0..=max).contains(&v);
+        if !(ok(noise.white, 1.0) && ok(noise.corner, 1e12)) {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "{name}: noise density must be in 0..=1 A/√Hz and its corner in 0..=1e12 Hz"
+            )));
+        }
+        let e = self
+            .element_mut(name)
+            .ok_or_else(|| SpiceError::InvalidCircuit(format!("no element named {name}")))?;
+        e.noise = (noise.white > 0.0).then_some(noise);
         Ok(())
     }
 

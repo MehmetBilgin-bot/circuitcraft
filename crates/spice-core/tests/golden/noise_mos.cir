@@ -1,0 +1,19 @@
+Noise of level-1 and level-3 MOSFET stages
+* golden-tol: 1e-5
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+* golden-noise: rg m1 m3 mp
+VDD vdd 0 5
+VG g 0 DC 1.5 AC 1
+RG g gg 1k
+RD vdd d 10k
+M1 d gg s 0 MN W=10u L=2u
+RS s 0 1k
+M3 out d s3 0 M3N W=20u L=2u
+RD3 vdd out 10k
+RS3 s3 0 4.7k
+MP d d vdd vdd MPD W=20u L=2u
+.model MN NMOS(VTO=0.8 KP=100u GAMMA=0.4 LAMBDA=0.02 TOX=20n KF=1e-24 AF=1.1 LD=0.1u RD=50 RS=20 CGSO=0.3n)
+.model M3N NMOS(LEVEL=3 VTO=0.8 KP=100u GAMMA=0.4 PHI=0.7 KF=3e-25 AF=1 LD=0.1u THETA=0.1)
+.model MPD PMOS(VTO=-0.9 KP=40u GAMMA=0.5 LAMBDA=0.04 KF=1e-24)
+.noise v(out,s3) VG dec 5 1 100meg 1
+.end

@@ -1,0 +1,12 @@
+Noise of an RC network with a hot resistor, driven by a current source
+* golden-tol: 1e-6
+* golden-noise: r1 r2 r3
+I1 0 in DC 1m AC 1
+R1 in 0 10k
+R2 in out 1k
+C1 out 0 1n
+L1 out x 1m
+R3 x 0 2.2k TC1=2m
+.temp 85
+.noise v(out) I1 dec 10 100 1meg 1
+.end
