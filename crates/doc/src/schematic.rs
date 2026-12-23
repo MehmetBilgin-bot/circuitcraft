@@ -5,7 +5,9 @@ use crate::{DocError, Result};
 use serde::{Deserialize, Serialize};
 
 mod edit;
+mod sheets;
 pub use edit::{CLIP_FORMAT, Fragment};
+pub use sheets::{MAX_PATH_LEN, MAX_SHEET_DEPTH, MAX_SHEET_INSTANCES, MAX_SHEETS, Sheet, SheetPin};
 use std::collections::BTreeMap;
 
 pub const MAX_COMPONENTS: usize = 50_000;
@@ -106,10 +108,18 @@ pub enum ComponentKind {
     /// inverting input, `3` = output, `V+` / `V-` = supplies. The value
     /// may name a type the engine knows (`LM358`), which sets the defaults.
     OpAmpReal,
+    /// A block that opens as its own schematic sheet: value = the name of
+    /// a sheet in [`Schematic::sheets`], pins = that sheet's ports.
+    Sheet,
+    /// Port of a sheet: names the net it is wired to and brings it out as
+    /// a pin of every block of that sheet. Turned by 180° (its tip to the
+    /// left) the pin is on the block's right side, else on its left. On
+    /// the top sheet it is an ordinary net label.
+    SheetPort,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 33] = [
+    pub const ALL: [ComponentKind; 35] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -143,6 +153,8 @@ impl ComponentKind {
         Self::DcMotor,
         Self::ArduinoUno,
         Self::OpAmpReal,
+        Self::Sheet,
+        Self::SheetPort,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -180,6 +192,8 @@ impl ComponentKind {
             Self::DcMotor => "dc_motor",
             Self::ArduinoUno => "arduino_uno",
             Self::OpAmpReal => "opamp_real",
+            Self::Sheet => "sheet",
+            Self::SheetPort => "sheet_port",
         }
     }
 
@@ -208,6 +222,8 @@ impl ComponentKind {
             Self::BehaviouralVoltage | Self::BehaviouralCurrent => "B",
             Self::PowerPort => "PWR",
             Self::NetLabel => "LBL",
+            Self::Sheet => "SH",
+            Self::SheetPort => "PORT",
             Self::Switch | Self::SwitchSpdt | Self::PushButton | Self::Vswitch => "S",
             Self::Relay => "K",
             Self::Fuse => "F",
@@ -217,12 +233,12 @@ impl ComponentKind {
     }
 
     /// Pin names. For two-terminal parts pin `1` is the positive terminal.
-    /// A subcircuit block has the ports of its definition instead (none
-    /// here; see [`Schematic::pins_of`]).
+    /// A subcircuit or sheet block has the ports of its definition instead
+    /// (none here; see [`Schematic::pins_of`]).
     pub fn pins(self) -> &'static [&'static str] {
         match self {
-            Self::Subcircuit => &[],
-            Self::Ground | Self::PowerPort | Self::NetLabel => &["1"],
+            Self::Subcircuit | Self::Sheet => &[],
+            Self::Ground | Self::PowerPort | Self::NetLabel | Self::SheetPort => &["1"],
             Self::OpAmp => &["1", "2", "3"],
             Self::OpAmpReal => &["1", "2", "3", "V+", "V-"],
             Self::Npn | Self::Pnp => &["C", "B", "E"],
@@ -249,6 +265,8 @@ impl ComponentKind {
                 | Self::BehaviouralCurrent
                 | Self::PowerPort
                 | Self::NetLabel
+                | Self::Sheet
+                | Self::SheetPort
                 | Self::Relay
                 | Self::Fuse
                 | Self::Lamp
@@ -267,10 +285,11 @@ impl ComponentKind {
         }
     }
 
-    /// Symbols that only name a net (ground, power ports, net labels):
-    /// no circuit element, no current, not a part of the bill of materials.
+    /// Symbols that only name a net (ground, power ports, net labels,
+    /// sheet ports): no circuit element, no current, not a part of the
+    /// bill of materials.
     pub fn is_net_symbol(self) -> bool {
-        matches!(self, Self::Ground | Self::PowerPort | Self::NetLabel)
+        self == Self::Ground || self.names_net()
     }
 
     /// Kinds whose value names a type (`LM358`) and is not a number.
@@ -278,9 +297,10 @@ impl ComponentKind {
         self == Self::OpAmpReal
     }
 
-    /// Symbols whose value is a net name (power ports, net labels).
+    /// Symbols whose value is a net name (power ports, net labels, sheet
+    /// ports).
     pub fn names_net(self) -> bool {
-        matches!(self, Self::PowerPort | Self::NetLabel)
+        matches!(self, Self::PowerPort | Self::NetLabel | Self::SheetPort)
     }
 
     /// MOSFET parts, with or without a bulk pin.
@@ -449,6 +469,11 @@ pub fn check_value_text(kind: ComponentKind, value: Option<&str>) -> Result<()> 
             v.chars().take(40).collect::<String>()
         )));
     }
+    if kind == ComponentKind::SheetPort && is_ground_name(v) {
+        return Err(DocError::Invalid(
+            "ground needs no port: ground symbols are the same net on every sheet".into(),
+        ));
+    }
     let max = kind.max_value_len();
     if v.len() > max {
         return Err(DocError::Invalid(format!(
@@ -600,6 +625,11 @@ pub struct Schematic {
     /// `subcircuits`, the user's own text.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mos_models: BTreeMap<String, MosModelDef>,
+    /// The other sheets of a hierarchical schematic, by lower-case name:
+    /// [`ComponentKind::Sheet`] blocks, on this top sheet or on another
+    /// one, open them. `subcircuits` and `mos_models` serve every sheet.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sheets: BTreeMap<String, Sheet>,
 }
 
 /// A stored MOSFET model.
@@ -813,6 +843,15 @@ fn check_corners(corners: &[(f32, f32)]) -> Result<()> {
     corners.iter().try_for_each(|&p| check_coord(p))
 }
 
+fn no_such_pin(p: &PinRef, pins: &[&str]) -> DocError {
+    DocError::Invalid(format!(
+        "{} has no pin {:?} (pins: {})",
+        p.component,
+        p.pin,
+        pins.join(", ")
+    ))
+}
+
 fn valid_ident(s: &str) -> bool {
     !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -855,6 +894,7 @@ impl Schematic {
         check_value_text(kind, value.as_deref())?;
         let value = match (kind, value) {
             (ComponentKind::Subcircuit, Some(v)) => Some(self.definition_name(&v)?),
+            (ComponentKind::Sheet, Some(v)) => Some(self.sheet_name(&v)?),
             (k, Some(v)) if k.is_mosfet() => self.mos_model_value(k, &v)?,
             (_, v) => v,
         };
@@ -1078,20 +1118,17 @@ impl Schematic {
             .ok_or_else(|| DocError::NotFound(format!("component {}", p.component)))?;
         let pins = self.pins_of(c);
         if !pins.contains(&p.pin.as_str()) {
-            return Err(DocError::Invalid(format!(
-                "{} has no pin {:?} (pins: {})",
-                p.component,
-                p.pin,
-                pins.join(", ")
-            )));
+            return Err(no_such_pin(p, &pins));
         }
         Ok(())
     }
 
-    /// Pin names of a component: its kind's pins, or for a subcircuit
-    /// block the ports of its definition.
+    /// Pin names of a component: its kind's pins, or for a subcircuit or
+    /// sheet block the ports of its definition.
     pub fn pins_of<'a>(&'a self, c: &'a Component) -> Vec<&'a str> {
-        if c.kind == ComponentKind::Subcircuit {
+        if c.kind == ComponentKind::Sheet {
+            self.sheet_pins(c).into_iter().map(|p| p.name).collect()
+        } else if c.kind == ComponentKind::Subcircuit {
             c.value
                 .as_ref()
                 .and_then(|v| self.subcircuits.get(v))
@@ -1132,13 +1169,14 @@ impl Schematic {
                         def.pins.join(" ")
                     )));
                 }
-                for u in &users {
-                    let Some(c) = self.components.get(u) else {
-                        continue;
-                    };
-                    if let Some(p) = c.params.keys().find(|p| !def.has_param(p)) {
+                for (u, c) in self.every_component() {
+                    if c.kind == ComponentKind::Subcircuit
+                        && c.value.as_deref() == Some(name.as_str())
+                        && let Some(p) = c.params.keys().find(|p| !def.has_param(p))
+                    {
                         return Err(DocError::Invalid(format!(
-                            "{u} sets parameter {p}, which the new definition of {name} does not have"
+                            "{} sets parameter {p}, which the new definition of {name} does not have",
+                            sheets::located(u, c)
                         )));
                     }
                 }
@@ -1238,12 +1276,12 @@ impl Schematic {
         })
     }
 
-    /// References of the MOSFET parts that use model `name`.
+    /// References of the MOSFET parts that use model `name`, on every
+    /// sheet (`stage/M1` for a part of sheet `stage`).
     pub fn mos_model_users(&self, name: &str) -> Vec<String> {
-        self.components
-            .values()
-            .filter(|c| c.kind.is_mosfet() && c.value.as_deref() == Some(name))
-            .map(|c| c.reference.clone())
+        self.every_component()
+            .filter(|(_, c)| c.kind.is_mosfet() && c.value.as_deref() == Some(name))
+            .map(|(sheet, c)| sheets::located(sheet, c))
             .collect()
     }
 
@@ -1255,12 +1293,14 @@ impl Schematic {
             .and_then(|v| self.mos_models.get(v))
     }
 
-    /// References of the blocks that use definition `name`.
+    /// References of the blocks that use definition `name`, on every sheet
+    /// (`stage/X1` for a block on sheet `stage`).
     pub fn subcircuit_users(&self, name: &str) -> Vec<String> {
-        self.components
-            .values()
-            .filter(|c| c.kind == ComponentKind::Subcircuit && c.value.as_deref() == Some(name))
-            .map(|c| c.reference.clone())
+        self.every_component()
+            .filter(|(_, c)| {
+                c.kind == ComponentKind::Subcircuit && c.value.as_deref() == Some(name)
+            })
+            .map(|(sheet, c)| sheets::located(sheet, c))
             .collect()
     }
 
@@ -1305,7 +1345,17 @@ impl Schematic {
         for (name, def) in &self.mos_models {
             def.check(name)?;
         }
-        for (k, c) in &self.components {
+        self.check_level(&self.components, &self.connections)?;
+        self.check_sheets()
+    }
+
+    /// Checks the parts and wires of one sheet.
+    fn check_level(
+        &self,
+        components: &BTreeMap<String, Component>,
+        connections: &[Connection],
+    ) -> Result<()> {
+        for (k, c) in components {
             if c.kind == ComponentKind::Subcircuit
                 && !c
                     .value
@@ -1314,6 +1364,13 @@ impl Schematic {
             {
                 return Err(DocError::Invalid(format!(
                     "{k}: subcircuit block without a stored definition"
+                )));
+            }
+            if c.kind == ComponentKind::Sheet
+                && !c.value.as_ref().is_some_and(|v| self.sheets.contains_key(v))
+            {
+                return Err(DocError::Invalid(format!(
+                    "{k}: sheet block without a stored sheet"
                 )));
             }
             if *k != c.reference || !valid_ident(k) {
@@ -1357,9 +1414,20 @@ impl Schematic {
                 }
             }
         }
-        for c in &self.connections {
-            self.check_pin(&c.a)?;
-            self.check_pin(&c.b)?;
+        // Each part's pins, once: a block's come from its whole sheet.
+        let pins: BTreeMap<&str, Vec<&str>> = components
+            .iter()
+            .map(|(k, c)| (k.as_str(), self.pins_of(c)))
+            .collect();
+        for c in connections {
+            for p in [&c.a, &c.b] {
+                let known = pins
+                    .get(p.component.as_str())
+                    .ok_or_else(|| DocError::NotFound(format!("component {}", p.component)))?;
+                if !known.contains(&p.pin.as_str()) {
+                    return Err(no_such_pin(p, known));
+                }
+            }
             check_corners(&c.corners)?;
         }
         Ok(())
@@ -1400,8 +1468,10 @@ impl Schematic {
     /// `0`; power ports, net labels and wire labels with the same name
     /// (ASCII case ignored, as in SPICE) join their nets. A net is called
     /// by its power port name, else its net label name (alphabetically
-    /// first of each), else its first wire label, else `N<k>` in
-    /// deterministic order, skipping names in use. Pins that touch no
+    /// first of each), else its first wire label, else its sheet port
+    /// name, else `N<k>` in deterministic order, skipping names in use. In
+    /// a flattened schematic ([`Self::flat`]) a name given on a sheet
+    /// (`SH1.MID`) counts after every name given on the sheets around it. Pins that touch no
     /// connection (and are no net symbol) are omitted.
     pub fn nets(&self) -> Vec<Net> {
         let pins = self.all_pins();
@@ -1442,9 +1512,13 @@ impl Schematic {
             union(&mut parent, a, b);
         }
         // Net symbols, and wire labels, by name: (priority, name, pin).
-        // Priority 0 = power port, 1 = net label, 2 = wire label.
+        // Priority = (sheet depth, kind); kind 0 = power port, 1 = net
+        // label, 2 = wire label, 3 = sheet port. A port alone names its
+        // net only if nothing else does, on any sheet.
+        type Priority = (usize, u8);
+        let depth = |n: &str| n.bytes().filter(|b| *b == b'.').count();
         let mut grounds: Vec<usize> = Vec::new();
-        let mut named: Vec<(u8, &str, usize)> = Vec::new();
+        let mut named: Vec<(Priority, &str, usize)> = Vec::new();
         for (i, p) in pins.iter().enumerate() {
             let Some(c) = self.components.get(&p.component) else {
                 continue;
@@ -1456,12 +1530,20 @@ impl Schematic {
                 }
                 ComponentKind::PowerPort => 0,
                 ComponentKind::NetLabel => 1,
+                ComponentKind::SheetPort => 3,
                 _ => continue,
             };
             mark(&mut connected, i);
             match c.value.as_deref() {
                 Some(n) if is_ground_name(n) => grounds.push(i),
-                Some(n) if !n.is_empty() => named.push((priority, n, i)),
+                Some(n) if !n.is_empty() => {
+                    let level = match priority {
+                        0 => 0,
+                        3 => usize::MAX / 2 + depth(n),
+                        _ => depth(n),
+                    };
+                    named.push(((level, priority), n, i));
+                }
                 _ => {}
             }
         }
@@ -1470,7 +1552,7 @@ impl Schematic {
                 if is_ground_name(n) {
                     grounds.push(a);
                 } else {
-                    named.push((2, n, a));
+                    named.push(((depth(n), 2), n, a));
                 }
             }
         }
@@ -1500,11 +1582,11 @@ impl Schematic {
         }
         // Ports and labels: the alphabetically first name of the best
         // kind; wire labels: the first in connection order.
-        let mut labels: BTreeMap<usize, (u8, String)> = BTreeMap::new();
+        let mut labels: BTreeMap<usize, (Priority, String)> = BTreeMap::new();
         for &(priority, n, i) in &named {
             let root = find(&mut parent, i);
             let better = labels.get(&root).is_none_or(|(p, old)| {
-                priority < *p || (priority == *p && priority < 2 && n < old.as_str())
+                priority < *p || (priority == *p && priority.1 != 2 && n < old.as_str())
             });
             if better {
                 labels.insert(root, (priority, n.to_owned()));

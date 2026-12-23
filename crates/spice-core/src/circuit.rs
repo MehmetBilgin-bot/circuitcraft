@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 /// Hard limits that keep hostile input from exhausting memory.
 pub const MAX_ELEMENTS: usize = 100_000;
 pub const MAX_NODES: usize = 100_000;
-pub const MAX_NAME_LEN: usize = 64;
+/// Longest element or node name: a part inside nested sheets is called by
+/// its whole path (`sh1.sh2.r1`).
+pub const MAX_NAME_LEN: usize = 200;
 
 /// Circuit and nominal (model-measurement) temperature when none is given,
 /// in °C, as in SPICE.

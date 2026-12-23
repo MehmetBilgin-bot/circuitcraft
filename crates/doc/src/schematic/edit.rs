@@ -2,8 +2,8 @@
 //! points, and the fragments that copy and paste move between documents.
 
 use super::{
-    Component, Connection, MAX_COMPONENTS, MAX_CONNECTIONS, MAX_SUBCIRCUITS, MosModelDef, PinRef,
-    Schematic, SubcircuitDef, check_coord, check_corners, check_mos_models, rotate_local,
+    Component, ComponentKind, Connection, MAX_COMPONENTS, MAX_CONNECTIONS, MAX_SUBCIRCUITS, MosModelDef, PinRef,
+    MAX_SHEETS, Schematic, Sheet, SubcircuitDef, check_coord, check_corners, check_mos_models, rotate_local,
 };
 use crate::{DocError, Result};
 use serde::{Deserialize, Serialize};
@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Marker of a copied fragment, also when it travels as clipboard text.
 pub const CLIP_FORMAT: &str = "circuitcraft.clip";
 
-/// Components with the wires between them and the subcircuit definitions
-/// and MOSFET models they use, as [`Schematic::copy`] makes them.
+/// Components with the wires between them and the subcircuit definitions,
+/// MOSFET models and sheets they use, as [`Schematic::copy`] makes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fragment {
     /// Always [`CLIP_FORMAT`].
@@ -25,6 +25,9 @@ pub struct Fragment {
     pub subcircuits: BTreeMap<String, SubcircuitDef>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mos_models: BTreeMap<String, MosModelDef>,
+    /// The sheets the copied sheet blocks open, with those inside them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sheets: BTreeMap<String, Sheet>,
 }
 
 fn check_delta((dx, dy): (f32, f32)) -> Result<()> {
@@ -215,21 +218,26 @@ impl Schematic {
             .filter(|k| group.contains(&k.a.component) && group.contains(&k.b.component))
             .cloned()
             .collect();
-        let subcircuits = components
-            .iter()
+        let sheets = self.sheets_within(
+            components
+                .iter()
+                .filter(|c| c.kind == ComponentKind::Sheet)
+                .filter_map(|c| c.value.as_deref()),
+        );
+        // What the copied parts use, and the parts on their sheets.
+        let all = || {
+            components
+                .iter()
+                .chain(sheets.values().flat_map(|s: &Sheet| s.components.values()))
+        };
+        let subcircuits = all()
+            .filter(|c| c.kind == ComponentKind::Subcircuit)
             .filter_map(|c| {
                 let name = c.value.as_ref()?;
-                (c.kind == super::ComponentKind::Subcircuit)
-                    .then(|| {
-                        self.subcircuits
-                            .get(name)
-                            .map(|d| (name.clone(), d.clone()))
-                    })
-                    .flatten()
+                Some((name.clone(), self.subcircuits.get(name)?.clone()))
             })
             .collect();
-        let mos_models = components
-            .iter()
+        let mos_models = all()
             .filter_map(|c| Some((c.value.clone()?, self.mos_model_of(c)?.clone())))
             .collect();
         Ok(Fragment {
@@ -238,6 +246,7 @@ impl Schematic {
             connections,
             subcircuits,
             mos_models,
+            sheets,
         })
     }
 
@@ -245,7 +254,7 @@ impl Schematic {
     /// free here is kept, any other gets the next free designator of its
     /// kind. Net labels this document already uses are dropped, so a
     /// pasted copy never joins the original by name. A definition must
-    /// match one of the same name here, or is added. Returns each pasted
+    /// or a sheet must match one of the same name here, or is added. Returns each pasted
     /// reference's new name.
     pub fn paste(
         &mut self,
@@ -280,6 +289,7 @@ impl Schematic {
             connections: fragment.connections.clone(),
             subcircuits: fragment.subcircuits.clone(),
             mos_models: fragment.mos_models.clone(),
+            sheets: fragment.sheets.clone(),
         };
         for c in &fragment.components {
             if alone
@@ -328,6 +338,21 @@ impl Schematic {
                 .values()
                 .chain(new_models.iter().map(|(_, d)| d)),
         )?;
+        let mut new_sheets = Vec::new();
+        for (name, sheet) in &alone.sheets {
+            match self.sheets.get(name) {
+                Some(here) if here == sheet => {}
+                Some(_) => {
+                    return Err(DocError::Invalid(format!(
+                        "sheet {name} differs from the one in this document"
+                    )));
+                }
+                None => new_sheets.push((name.clone(), sheet.clone())),
+            }
+        }
+        if self.sheets.len() + new_sheets.len() > MAX_SHEETS {
+            return Err(DocError::Limit(format!("more than {MAX_SHEETS} sheets")));
+        }
         let mut taken: BTreeSet<String> = self
             .components
             .keys()
@@ -390,6 +415,7 @@ impl Schematic {
         }
         self.subcircuits.extend(new_defs);
         self.mos_models.extend(new_models);
+        self.sheets.extend(new_sheets);
         for c in components {
             self.components.insert(c.reference.clone(), c);
         }
@@ -400,7 +426,6 @@ impl Schematic {
 
 #[cfg(test)]
 mod tests {
-    use super::super::ComponentKind;
     use super::*;
 
     fn pr(s: &str) -> PinRef {

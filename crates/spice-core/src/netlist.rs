@@ -1181,13 +1181,26 @@ pub fn behavioural_element(
     current: bool,
     text: &str,
 ) -> std::result::Result<ElementKind, String> {
+    behavioural_element_in(circuit, current, text, &str::to_owned, &str::to_owned)
+}
+
+/// [`behavioural_element`] where `net` and `element` give the full names
+/// behind the (lower-case) ones in the expression, e.g. those local to a
+/// sheet.
+pub fn behavioural_element_in(
+    circuit: &mut Circuit,
+    current: bool,
+    text: &str,
+    net: &dyn Fn(&str) -> String,
+    element: &dyn Fn(&str) -> String,
+) -> std::result::Result<ElementKind, String> {
     behavioural_kind(
         current,
         &text.to_ascii_lowercase(),
         &|_| None,
         &|_| None,
-        &mut |n| circuit.node(n).map_err(|e| e.to_string()),
-        &|c| c.trim().to_ascii_lowercase(),
+        &mut |n| circuit.node(&net(n.trim())).map_err(|e| e.to_string()),
+        &|c| element(c.trim()).to_ascii_lowercase(),
         &mut Budget::default(),
     )
     .map_err(|e| match e {
