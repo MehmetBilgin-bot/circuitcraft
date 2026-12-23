@@ -10,6 +10,7 @@ use cc_pcb_geom::symbol::{self, SymShape, Symbol};
 use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
+mod mcu;
 mod pcb;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,7 @@ enum Tab {
     Bode,
     Dc,
     Pcb,
+    Mcu,
 }
 
 /// Result of the in-process MCP self-check performed at start-up.
@@ -802,6 +804,7 @@ pub struct CircuitCraftApp {
     clipboard: Option<Value>,
     /// Board editor state.
     pcb: pcb::PcbState,
+    mcu: mcu::McuState,
     /// View transform kept fixed while a drag is in progress.
     frozen_view: Option<View>,
     /// View chosen by zooming/panning; `None` means auto-fit.
@@ -1075,6 +1078,7 @@ impl CircuitCraftApp {
             drag: Drag::None,
             routing: None,
             clipboard: None,
+            mcu: mcu::McuState::new(),
             pcb: pcb::PcbState {
                 grid: pcb::DEFAULT_GRID,
                 ..Default::default()
@@ -1193,7 +1197,7 @@ impl CircuitCraftApp {
         let mut live = LiveView::default();
         live.absorb(&out, 0.0);
         self.live = Some(live);
-        if matches!(self.tab, Tab::Bode | Tab::Dc | Tab::Pcb) {
+        if matches!(self.tab, Tab::Bode | Tab::Dc | Tab::Pcb | Tab::Mcu) {
             self.tab = Tab::Schematic;
         }
     }
@@ -3699,6 +3703,7 @@ impl eframe::App for CircuitCraftApp {
         self.take_upload();
         self.shortcuts(ui.ctx());
         self.live_tick(ui.ctx());
+        self.mcu_tick(ui.ctx());
         self.file_window(ui.ctx());
         self.bom_window(ui.ctx());
         self.dc_window(ui.ctx());
@@ -3759,6 +3764,7 @@ impl eframe::App for CircuitCraftApp {
                     Tab::Bode => self.bode(ui),
                     Tab::Dc => self.dc(ui),
                     Tab::Pcb => self.pcb(ui),
+                    Tab::Mcu => self.mcu(ui),
                 }
             });
     }
@@ -4926,6 +4932,7 @@ impl CircuitCraftApp {
                     }
                 }
                 let pcb_hint = self.pcb_hint();
+                let mcu_hint = self.mcu_hint();
                 if self.tab == Tab::Pcb {
                     ui.separator();
                     ui.label(small(self.pcb_summary()));
@@ -4949,6 +4956,7 @@ impl CircuitCraftApp {
                 let hint = match self.tab {
                     Tab::Schematic => hint.as_str(),
                     Tab::Pcb => pcb_hint.as_str(),
+                    Tab::Mcu => mcu_hint.as_str(),
                     _ => "",
                 };
                 let color = if *active { pal.accent } else { pal.text_dim };
@@ -5044,6 +5052,7 @@ impl CircuitCraftApp {
             (Tab::Scope, Icon::Scope, self.t("tab.scope")),
             (Tab::Bode, Icon::Bode, self.t("tab.bode")),
             (Tab::Dc, Icon::Sweep, self.t("tab.dc")),
+            (Tab::Mcu, Icon::Chip, self.t("tab.mcu")),
         ];
         let top = ui.cursor().min;
         ui.horizontal(|ui| {
@@ -5506,6 +5515,7 @@ mod tests {
         let src = concat!(
             include_str!("app.rs"),
             include_str!("app/pcb.rs"),
+            include_str!("app/mcu.rs"),
             include_str!("lib.rs")
         );
         let mut keys = Vec::new();
@@ -5539,6 +5549,12 @@ mod tests {
                 dynamic.extend(k.param_names().iter().map(|p| format!("field.{p}")));
             }
             dynamic.push("field.ic_current".to_owned());
+            for f in ["i", "t", "h", "s", "v", "n", "z", "c"] {
+                dynamic.push(format!("mcu.flag.{f}"));
+            }
+            for d in ["high", "low", "pullup", "input"] {
+                dynamic.push(format!("mcu.drive.{d}"));
+            }
             dynamic.extend(
                 cc_pcb_geom::drc::RULES
                     .iter()

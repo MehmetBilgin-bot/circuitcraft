@@ -133,7 +133,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.step",
             category: "mcu",
-            summary: "Run the session's microcontroller for `instructions` (default 1) or `cycles`, stopping early at a BREAK, a sleep nothing can wake or a fault. Returns its state and the pin changes since the last step.",
+            summary: "Run the session's microcontroller for `instructions` (default 1) or `cycles`, stopping early at a BREAK, a fault, or a sleep that nothing can end (interrupts disabled; with `instructions`, any sleep). A sleeping chip with interrupts enabled sleeps out `cycles`, since mcu.set_input may wake it later. Returns its state and the pin changes since the last step.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
@@ -441,13 +441,16 @@ impl Ended {
 
 /// Runs until `cycles` / `instructions` are used up, a BREAK (when
 /// `until_break`), a sleep nothing can wake, or a fault. `inputs` are
-/// (cycle, pin, level), sorted.
+/// (cycle, pin, level), sorted. With `wait_inputs` a sleeping chip with
+/// interrupts enabled sleeps out the cycle budget (levels may still
+/// come from outside, between calls) instead of stopping.
 fn execute(
     run: &mut McuRun,
     max_cycles: u64,
     max_instructions: u64,
     until_break: bool,
     inputs: &[(u64, PinId, Logic)],
+    wait_inputs: bool,
 ) -> Ended {
     if run.fault.is_some() {
         return Ended::Fault;
@@ -483,10 +486,14 @@ fn execute(
         if was_sleeping && run.cpu.is_sleeping() {
             // Nothing woke it: sleep on to the next input, if any.
             let end = start_cycles.saturating_add(max_cycles);
+            let wakeable = run.cpu.sreg() >> avr::I & 1 != 0;
             match inputs.get(next_input) {
                 Some((at, _, _)) => {
                     let to = (*at).min(end);
                     run.cpu.idle(to.saturating_sub(run.cpu.cycles()));
+                }
+                None if wait_inputs && wakeable && max_instructions == u64::MAX => {
+                    run.cpu.idle(end.saturating_sub(run.cpu.cycles()));
                 }
                 None => return Ended::Sleep,
             }
@@ -558,7 +565,7 @@ fn run(_: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let mut r = McuRun::new(cpu, lines);
-    let ended = execute(&mut r, max_cycles, u64::MAX, until_break, &inputs);
+    let ended = execute(&mut r, max_cycles, u64::MAX, until_break, &inputs, false);
     finish(&mut r, ended, p.get("memory"))
 }
 
@@ -596,7 +603,7 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
         (None, Some(i)) => (MAX_CYCLES, i.min(MAX_CYCLES)),
         (None, None) => (MAX_CYCLES, 1),
     };
-    let ended = execute(run, max_cycles, max_instr, true, &[]);
+    let ended = execute(run, max_cycles, max_instr, true, &[], true);
     finish(run, ended, p.get("memory"))
 }
 

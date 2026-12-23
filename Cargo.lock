@@ -361,6 +361,7 @@ dependencies = [
  "circuitcraft-doc",
  "circuitcraft-i18n",
  "circuitcraft-math",
+ "circuitcraft-mcu-vsm",
  "circuitcraft-pcb-geom",
  "circuitcraft-spice-core",
  "miniz_oxide 0.9.1",

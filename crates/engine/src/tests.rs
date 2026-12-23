@@ -4747,4 +4747,31 @@ fn mcu_commands_assemble_run_and_step() {
         reg.call(&mut Session::new(), "mcu.step", &json!({}))
             .is_err()
     );
+    // In the session a sleeping chip waits for levels from outside.
+    reg.call(&mut s, "mcu.load", &json!({ "source": counter }))
+        .unwrap();
+    let st = reg
+        .call(&mut s, "mcu.step", &json!({ "cycles": 16_000 }))
+        .unwrap();
+    assert_eq!(st["stop"], "limit");
+    assert_eq!(st["sleeping"], true);
+    assert_eq!(st["cycles"], 16_000);
+    for level in ["low", "high", "low"] {
+        reg.call(
+            &mut s,
+            "mcu.set_input",
+            &json!({ "pin": "PD2", "level": level }),
+        )
+        .unwrap();
+        reg.call(&mut s, "mcu.step", &json!({ "cycles": 1000 }))
+            .unwrap();
+    }
+    let st = reg.call(&mut s, "mcu.state", &json!({})).unwrap();
+    assert_eq!(st["registers"][20], 2);
+    assert_eq!(st["pins"]["PB1"], "pullup");
+    assert_eq!(st["cycles"], 19_000);
+    let st = reg
+        .call(&mut s, "mcu.step", &json!({ "instructions": 1 }))
+        .unwrap();
+    assert_eq!(st["stop"], "sleep");
 }
