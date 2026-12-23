@@ -1660,8 +1660,8 @@ izleri paket ölçülerinden program içinde hesaplanır.
    güncelle** düğmesi vurgulanır. Tıklayınca Q1 küçük SMD kılıfına geçer,
    yeri değişmez.
 6. **Kart** kutularına 40 × 30 yazın. Kartın dışında kalan parçalar
-   kırmızı çerçeveyle işaretlenir, araç çubuğunda yerleşim sorunlarının
-   sayısı görünür. **Yerleştir** parçaları yeniden dizer ve kartı onlara
+   kırmızı çerçeveyle işaretlenir, durum çubuğunda kural ihlallerinin
+   sayısı kırmızıyla görünür. **Yerleştir** parçaları yeniden dizer ve kartı onlara
    göre büyütür.
 
 ![Kart ve ratsnest](../screenshots/desktop-tr-pcb-board.png)
@@ -1699,6 +1699,84 @@ ayrı satırlarda listelenir. Bir parçayı kartın dışında tutmak için ayak
 listesinden **Kartta yok**'u seçin. Konsoldan: `pcb.update_from_schematic {}`
 kartı günceller, `pcb.inspect {}` parçaları, pedleri, netleri ve yapılacak
 bağlantıları verir, `verify.drc {}` yerleşim sorunlarını listeler.
+
+### Alıştırma 23: Bakır yollar ve kural denetimi
+
+Ratsnest'teki her bağlantı kartta bir **bakır yol** (iz, İngilizce
+*trace*) olmalıdır. Yollar alt (mavi) ya da üst (kırmızı) bakır katmanda
+çizilir; iki katmanı **via** denen kaplamalı küçük bir delik birleştirir.
+Bacaklı parçaların pedleri iki katmanda da bakırdır.
+
+1. Ortak emetörlü yükselteç örneğini açın, **PCB** sekmesinde **Şemadan
+   güncelle**'ye tıklayın (Alıştırma 22'deki gibi; Q1 TO-92 kalsın).
+2. İkinci araç satırında **Yol çiz**'i seçin (ya da **W**). **Katman**:
+   **Alt**, **Genişlik**: 0,5 mm (kartın varsayılanı). C1'in kare pedine
+   (1, + ucu) tıklayın: durum çubuğunda "in neti çiziliyor" yazar. Biraz
+   sola tıklayıp bir köşe ekleyin, sonra V1'in 1 numaralı pedine
+   tıklayın. Yol düz gider, son kısmı 45° kırılır; aynı netin pedine
+   tıklayınca yol biter ve o bağlantının ince beyaz çizgisi kaybolur:
+   **10 bağlantı** kalır. İmleç aynı netin bir pedinin üstündeyken yol
+   pedin ortasına yapışır.
+3. Çizerken **Backspace** son köşeyi geri alır, **Esc** yoldan vazgeçer,
+   çift tık yolu olduğu yerde bitirir. **L** katmanı değiştirir: o ana
+   kadar çizilen kısım bırakılır, ucuna bir via konur ve yol öbür
+   katmanda devam eder.
+4. Bilerek hata yapın: V1'in 2 numaralı pedinden aşağı inip R2'nin
+   sağdaki (2) pedine giden düz bir yol çizin. Yol R2'nin öbür pedinin
+   üstünden geçer. O noktada kırmızı ⊗ işareti belirir, durum çubuğu
+   **1 kural ihlali** der; işaretin üstüne gelince **Kısa devre: R2.1
+   (b) touches trace…** yazar. **Ctrl+Z** yolu geri alır.
+5. **Seç** aracında (W) bir hava teline (ince beyaz çizgi) çift tıklayın:
+   o bağlantı öbür netlerin pedlerinden ve kart kenarından uzak durarak
+   kendiliğinden çizilir. Bir yola tıklayıp **Del** ile silebilirsiniz.
+6. **Yolları kaldır**, sonra **Otomatik yönlendir**: bütün bağlantılar en
+   kısadan başlayarak çizilir. Çıktı panelinde "11 bağlantı çizildi, 0
+   bağlantıya yol bulunamadı" yazar. Aynı netin ikinci yolu ilkine
+   T biçiminde bağlanabilir. **Kuralları denetle** (DRC) "0 ihlal, 0
+   bağlantı henüz çizilmedi" der.
+7. Evde aşındırılacak tek yüzlü bir kartta bakır yalnızca alttadır.
+   Konsolda `pcb.unroute {}` ve sonra
+   `pcb.autoroute {"layers": ["bottom"]}` yazın: bu kartın 11 bağlantısı
+   da yalnızca alt katmanda çizilebilir.
+8. Üreticinin kuralları daha sıkı olabilir. Konsolda
+   `pcb.set_rules {"min_clearance": 0.5}` yazıp **Kuralları denetle**'ye
+   tıklayın: bu kez **7 ihlal** bulunur ve hepsi kartta işaretlenir.
+
+![Otomatik yönlendirilmiş kart](../screenshots/desktop-tr-pcb-routed.png)
+
+![Elle yol çizimi: yol pedin ortasına yapışır](../screenshots/desktop-tr-pcb-route-draft.png)
+
+![Kısa devre işareti](../screenshots/desktop-tr-pcb-drc.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| Elle çizilen ilk yoldan sonra | 10 bağlantı kalır, ihlal yok |
+| R2.1'in üstünden geçen yol | 1 ihlal: kısa devre |
+| Otomatik yönlendirme | 11 bağlantı çizildi, 0 başarısız, 0 ihlal |
+| Yalnızca alt katman | 11 bağlantının hepsi altta |
+| En az aralık 0,5 mm | 7 ihlal; 2'si Q1'in kendi pedleri arasında (0,22 mm) |
+
+**Sorular:**
+
+1. Yollar neden 90° değil de 45° köşelerle döner? (Yol kısalır; dar açılı
+   köşeler üretimde ve yüksek frekansta sorun çıkarabilir. Bu yaygın bir
+   kart tasarımı alışkanlığıdır.)
+2. Otomatik yönlendirici neden önce alt katmanı dener? (Bacaklı parçalar
+   üst yüzde durur, alt yüz lehim yüzüdür; tek yüzlü kartta bakır yalnızca
+   alttadır.)
+3. 0,5 mm kuralında Q1'in kendi pedleri neden ihlal sayılır, yollar
+   değişmeden? (TO-92 pedleri 1,27 mm aralıklı ve 1,05 mm geniştir; aradaki
+   bakır boşluğu 0,22 mm'dir. Böyle bir üreticiyle çalışacaksanız Q1 için
+   pedleri daha seyrek bir kılıf seçmeniz gerekir.)
+
+**İpuçları:** Yol genişliği akıma göre seçilir: birkaç yüz mA için 0,5 mm
+yeterlidir; motor ve lamba gibi amper düzeyindeki yükler için 1–1,5 mm
+seçin. Konsoldan: `pcb.route_connection {"from": "R1.2", "to": "Q1.2"}`
+tek bir bağlantıyı çizer, `pcb.add_via {"x": 20, "y": 10}` bir via koyar,
+`pcb.delete {"traces": [0]}` bir yolu siler, `pcb.rules {}` kartın
+kurallarını gösterir, `verify.drc {}` her ihlali konumuyla listeler.
 
 ## 10. Komut konsolunu kullanmak
 
@@ -1795,10 +1873,14 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * Yazdırma sistemin PDF görüntüleyicisi üzerinden yapılır (Linux'ta
   `xdg-open`); program yazıcıyı doğrudan seçmez. Malzeme listesinde henüz
   üretici ve parça numarası sütunları yok.
-* PCB'de parçalar yerleştirilir (Alıştırma 22); bakır yolların çizimi,
-  bakır dolgu, Gerber ve delik dosyaları sonraki turlarda gelecek. Kart
-  şimdilik dikdörtgendir; parçalar 90°'nin katlarıyla döner. Kütüphanede
-  olmayan bir kılıf (örneğin QFN) henüz tanımlanamaz.
+* PCB'de parçalar yerleştirilir ve yollar elle ya da otomatik çizilir
+  (Alıştırma 22, 23). Bakır dolgu (toprak alanı), Gerber ve delik
+  dosyaları sonraki turda gelecek. Kart şimdilik dikdörtgendir; parçalar
+  90°'nin katlarıyla döner. Elle çizimde yol tıklanan noktalardan geçer,
+  engelin etrafından kendisi dolaşmaz (bunu çift tıkla yönlendirme
+  yapar). Bir yolu sürükleyerek değiştirmek, net sınıfları ve fark
+  çiftleri henüz yok. Kütüphanede olmayan bir kılıf (örneğin QFN) henüz
+  tanımlanamaz.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
   ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.
@@ -1848,6 +1930,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Ayak izi (kılıf) | footprint (`schematic.set_footprint`) |
 | Bağlantı çizgileri | ratsnest |
 | Serigrafi (beyaz baskı) | silkscreen |
+| Bakır yol (iz) | trace (`pcb.route_trace`) |
+| Via (katmanlar arası kaplamalı delik) | via (`pcb.add_via`) |
+| Otomatik yönlendirme | autoroute (`pcb.autoroute`) |
+| Tasarım kuralı denetimi | design rule check, DRC (`verify.drc`) |
+| Kısa devre / aralık ihlali | short / clearance |
 | Antet (başlık bloğu) | title block |
 | Güç sembolü | power port (`kind`: `power_port`, değer = net adı) |
 | Net etiketi | net label (`kind`: `net_label`, değer = net adı) |

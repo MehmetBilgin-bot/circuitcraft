@@ -160,6 +160,15 @@ else here.
   nudge parts; board size; ratsnest; overlap and off-board DRC; footprint
   column in the BOM; guide exercise 22.
 
+## Done (round 35)
+* Exact copper geometry, connectivity-aware ratsnest and a full DRC
+  (shorts, clearance, board edge, annular ring, trace width) with located
+  markers (D42); board design rules and trace/via defaults.
+* Traces and vias: drawing by hand (45° corners, layer change with a via),
+  deleting, routing one connection, and a deterministic A* autorouter with
+  T-junctions; 8 new commands (62); every example board autoroutes cleanly;
+  guide exercise 23.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -174,7 +183,7 @@ round 33 is provisional. Large rounds may be split.
 | 32 | Switch, relay, fuse, lamp and motor parts (done) |
 | 33 | Live simulation: glowing LED, clickable switch (done) |
 | 34 | PCB: footprint assignment and part placement (done) |
-| 35 | PCB: interactive routing and exact DRC |
+| 35 | PCB: interactive routing and exact DRC (done) |
 | 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output |
 | 37–39 | Arduino Uno: AVR instruction set, pins and timers, schematic link |
 | 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise |

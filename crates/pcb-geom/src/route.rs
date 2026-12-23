@@ -6,7 +6,7 @@
 //! same traces.
 
 use crate::board::{Board, Trace, polygon_contains};
-use crate::copper::{Shape, copper, gap_to_segment, layer_bit};
+use crate::copper::{Part, Shape, connectivity, copper, gap_to_segment, layer_bit};
 use crate::ratsnest::ratsnest;
 use crate::stackup::Layer;
 use cc_math::geom::{Point, Vec2};
@@ -57,6 +57,46 @@ pub struct RouteSpec {
     pub edge_clearance: Nm,
     /// Grid step of the search.
     pub grid: Nm,
+    /// Trace segments `(a, b, width)` on this layer already joined to
+    /// `from`: the new trace may start on them as well.
+    pub from_traces: Vec<Segment>,
+    /// Likewise for `to`: the new trace may end on them (a T-junction).
+    pub to_traces: Vec<Segment>,
+}
+
+/// A straight piece of trace: its ends and width.
+pub type Segment = (Point, Point, Nm);
+
+/// Trace segments on `layer` joined through copper to the pad `pad` of
+/// part `reference`.
+pub fn joined_traces(board: &Board, reference: &str, pad: &str, layer: Layer) -> Vec<Segment> {
+    let items = copper(board);
+    let groups = connectivity(board, &items);
+    let Some(group) = items.iter().zip(&groups).find_map(|(c, g)| match c.part {
+        Part::Pad { placement, pad: k } => {
+            let part = board.placements.get(placement)?;
+            let name = part.footprint.pads.get(k).map(|p| p.name.as_str());
+            (part.reference == reference && name == Some(pad)).then_some(*g)
+        }
+        _ => None,
+    }) else {
+        return Vec::new();
+    };
+    let bit = layer_bit(layer);
+    items
+        .iter()
+        .zip(&groups)
+        .filter(|(c, g)| **g == group && c.layers & bit != 0)
+        .filter_map(|(c, _)| match c.part {
+            Part::Trace { trace, segment } => {
+                let t = board.traces.get(trace)?;
+                let a = *t.points.get(segment)?;
+                let b = t.points.get(segment + 1).copied().unwrap_or(a);
+                Some((a, b, t.width))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The eight directions, counter-clockwise from +x.
@@ -305,29 +345,69 @@ pub fn route(board: &Board, spec: &RouteSpec) -> Option<Vec<Point>> {
     let grid = grid_for(board, spec)?;
     let start = grid.cell_of(spec.from.to_f64());
     let goal = grid.cell_of(spec.to.to_f64());
-    if grid.state(start.0, start.1) == BLOCKED || grid.state(goal.0, goal.1) == BLOCKED {
-        return None;
-    }
-    // The last step runs from the goal node into the pad centre.
-    if !grid.clear(grid.at(goal.0, goal.1), spec.to.to_f64()) {
-        return None;
-    }
     let cells = (grid.nx * grid.ny) as usize;
+    // The pad goal counts if a step from its node into the pad centre is
+    // clear; nodes on traces joined to `to` count too.
+    let pad_goal = grid.state(goal.0, goal.1) != BLOCKED
+        && grid.clear(grid.at(goal.0, goal.1), spec.to.to_f64());
+    let to_nodes = nodes_on(&grid, &spec.to_traces);
+    let mut is_goal = vec![false; cells];
+    for &k in &to_nodes {
+        if let Some(slot) = is_goal.get_mut(k) {
+            *slot = true;
+        }
+    }
+    if pad_goal && let Some(slot) = grid.index(goal.0, goal.1).and_then(|k| is_goal.get_mut(k)) {
+        *slot = true;
+    }
+    // Lower bound of the cost to the nearest goal: octile distance to the
+    // goal node or to the box of a joined trace.
+    let mut boxes: Vec<(i64, i64, i64, i64)> = Vec::new();
+    if pad_goal {
+        boxes.push((goal.0, goal.1, goal.0, goal.1));
+    }
+    for (a, b, _) in &spec.to_traces {
+        let (p, q) = (grid.cell_of(a.to_f64()), grid.cell_of(b.to_f64()));
+        boxes.push((
+            p.0.min(q.0) - 1,
+            p.1.min(q.1) - 1,
+            p.0.max(q.0) + 1,
+            p.1.max(q.1) + 1,
+        ));
+    }
+    if boxes.is_empty() {
+        return None;
+    }
     let h = |i: i64, j: i64| {
-        let (dx, dy) = ((i - goal.0).abs(), (j - goal.1).abs());
-        100 * (dx.max(dy) - dx.min(dy)) + 141 * dx.min(dy)
+        boxes
+            .iter()
+            .map(|&(x0, y0, x1, y1)| {
+                let dx = (x0 - i).max(i - x1).max(0);
+                let dy = (y0 - j).max(j - y1).max(0);
+                100 * (dx.max(dy) - dx.min(dy)) + 141 * dx.min(dy)
+            })
+            .min()
+            .unwrap_or(0)
     };
     // State = cell * 8 + direction of arrival.
     let mut best: Vec<i64> = vec![i64::MAX; cells * 8];
     let mut from: Vec<usize> = vec![usize::MAX; cells * 8];
     let mut heap: BinaryHeap<Reverse<(i64, i64, usize)>> = BinaryHeap::new();
-    let s0 = grid.index(start.0, start.1)?;
-    for d in 0..8 {
-        let s = s0 * 8 + d;
-        if let Some(slot) = best.get_mut(s) {
-            *slot = 0;
+    let mut sources = nodes_on(&grid, &spec.from_traces);
+    if grid.state(start.0, start.1) != BLOCKED
+        && let Some(k) = grid.index(start.0, start.1)
+    {
+        sources.push(k);
+    }
+    for k in sources {
+        let (i, j) = ((k as i64) % grid.nx, (k as i64) / grid.nx);
+        for d in 0..8 {
+            let s = k * 8 + d;
+            if let Some(slot) = best.get_mut(s) {
+                *slot = 0;
+            }
+            heap.push(Reverse((h(i, j), 0, s)));
         }
-        heap.push(Reverse((h(start.0, start.1), 0, s)));
     }
     let mut end = None;
     while let Some(Reverse((_, g, s))) = heap.pop() {
@@ -336,7 +416,7 @@ pub fn route(board: &Board, spec: &RouteSpec) -> Option<Vec<Point>> {
         }
         let (cell, dir) = (s / 8, s % 8);
         let (i, j) = ((cell as i64) % grid.nx, (cell as i64) / grid.nx);
-        if (i, j) == goal {
+        if is_goal.get(cell).copied().unwrap_or(false) {
             end = Some(s);
             break;
         }
@@ -393,20 +473,64 @@ pub fn route(board: &Board, spec: &RouteSpec) -> Option<Vec<Point>> {
         corners.push(c);
     }
     let to_point = |v: Vec2| Point::new(Nm(v.x.round() as i64), Nm(v.y.round() as i64));
-    let mut pts: Vec<Point> = vec![spec.from];
+    let first = corners.first().copied();
+    let last = corners.last().copied();
+    let mut pts: Vec<Point> = Vec::new();
+    if first == Some(start) {
+        pts.push(spec.from);
+    }
     for (i, j) in corners {
         let p = to_point(grid.at(i, j));
         if pts.last() != Some(&p) {
             pts.push(p);
         }
     }
-    if pts.last() != Some(&spec.to) {
-        pts.push(spec.to);
+    let on_trace = last
+        .and_then(|(i, j)| grid.index(i, j))
+        .is_some_and(|k| to_nodes.contains(&k));
+    if last == Some(goal) && pad_goal && !on_trace && pts.last() != Some(&spec.to) {
+        // Off-grid pad centre: bend the last segment onto it when that is
+        // clear, rather than add a tiny jog.
+        let prev = pts.len().checked_sub(2).and_then(|k| pts.get(k)).copied();
+        match prev {
+            Some(q) if grid.clear(q.to_f64(), spec.to.to_f64()) => {
+                pts.pop();
+                pts.push(spec.to);
+            }
+            _ => pts.push(spec.to),
+        }
     }
     if pts.len() < 2 {
-        pts.push(spec.to);
+        let p = pts.first().copied().unwrap_or(spec.from);
+        pts = vec![p, spec.to];
     }
     Some(pts)
+}
+
+/// Grid nodes not blocked that lie on the centre line of these trace
+/// segments (within half a grid step and inside the trace).
+fn nodes_on(grid: &Grid, segments: &[Segment]) -> Vec<usize> {
+    let mut out = BTreeSet::new();
+    for (a, b, w) in segments {
+        let tol = (grid.step * 0.5).min(w.0 as f64 * 0.45);
+        let (av, bv) = (a.to_f64(), b.to_f64());
+        let (p, q) = (grid.cell_of(av), grid.cell_of(bv));
+        for j in p.1.min(q.1) - 1..=p.1.max(q.1) + 1 {
+            for i in p.0.min(q.0) - 1..=p.0.max(q.0) + 1 {
+                if grid.state(i, j) == BLOCKED {
+                    continue;
+                }
+                let c = grid.at(i, j);
+                let dot = Shape::Capsule { a: c, b: c, r: 0.0 };
+                if gap_to_segment(&dot, av, bv).0 <= tol
+                    && let Some(k) = grid.index(i, j)
+                {
+                    out.insert(k);
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// Settings of [`autoroute`].
@@ -479,6 +603,8 @@ pub fn autoroute(board: &mut Board, spec: &AutorouteSpec) -> AutorouteReport {
                 clearance: spec.clearance,
                 edge_clearance: spec.edge_clearance,
                 grid: spec.grid,
+                from_traces: joined_traces(board, &w.from.0, &w.from.1, *layer),
+                to_traces: joined_traces(board, &w.to.0, &w.to.1, *layer),
             };
             if let Some(points) = route(board, &rs) {
                 board.traces.push(Trace {
@@ -560,6 +686,8 @@ mod tests {
             clearance: Nm(250_000),
             edge_clearance: Nm(500_000),
             grid: Nm(317_500),
+            from_traces: Vec::new(),
+            to_traces: Vec::new(),
         };
         let pts = route(&board, &rs).unwrap();
         assert_eq!(pts.first(), Some(&rs.from));
@@ -609,6 +737,42 @@ mod tests {
         };
         autoroute(&mut again, &spec());
         assert_eq!(again.traces, board.traces);
+    }
+
+    #[test]
+    fn a_third_pad_joins_the_trace_with_a_tee() {
+        // R1.2 and R2.1 face each other; R3.1 sits below the middle.
+        let mut board = Board {
+            outline: Board::rect_outline(
+                Point::default(),
+                Point::new(Nm(60_000_000), Nm(40_000_000)),
+            ),
+            placements: vec![
+                part("R1", "AXIAL-10.16", 6, 20, 0, &[("1", "a"), ("2", "n")]),
+                part("R2", "AXIAL-10.16", 30, 20, 0, &[("1", "n"), ("2", "b")]),
+                part("R3", "AXIAL-10.16", 22, 8, 90, &[("1", "c"), ("2", "n")]),
+            ],
+            ..Board::default()
+        };
+        let report = autoroute(
+            &mut board,
+            &AutorouteSpec {
+                layers: vec![Layer::BottomCopper],
+                ..spec()
+            },
+        );
+        assert_eq!(report.routed.len(), 2, "{report:?}");
+        assert!(ratsnest(&board).is_empty());
+        assert!(run_drc(&board, &DrcRules::default()).is_empty());
+        let centres: Vec<Point> = board.pads().iter().map(|p| p.at).collect();
+        let ends_off_pads = board
+            .traces
+            .iter()
+            .flat_map(|t| [t.points.first(), t.points.last()])
+            .flatten()
+            .filter(|p| !centres.contains(p))
+            .count();
+        assert_eq!(ends_off_pads, 1, "{:?}", board.traces);
     }
 
     #[test]

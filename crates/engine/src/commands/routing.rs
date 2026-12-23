@@ -12,7 +12,7 @@ use cc_pcb_geom::board::{Board, MAX_ITEMS, MAX_POINTS, MAX_RULE, PlacedPad, Trac
 use cc_pcb_geom::copper::{layer_bit, nets_at};
 use cc_pcb_geom::drc::{Violation, run_drc};
 use cc_pcb_geom::ratsnest::ratsnest;
-use cc_pcb_geom::route::{AutorouteSpec, RouteSpec, autoroute, route};
+use cc_pcb_geom::route::{AutorouteSpec, RouteSpec, autoroute, joined_traces, route};
 use cc_pcb_geom::stackup::Layer;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -503,6 +503,8 @@ fn route_connection(s: &mut Session, p: &Value) -> Result<Value> {
             clearance,
             edge_clearance: b.rules.edge_clearance,
             grid: b.routing.grid,
+            from_traces: joined_traces(b, &pa.reference, &pa.name, *layer),
+            to_traces: joined_traces(b, &pb.reference, &pb.name, *layer),
         };
         if let Some(points) = route(b, &spec) {
             let pts: Vec<[f64; 2]> = points.iter().map(|q| [mm(q.x), mm(q.y)]).collect();

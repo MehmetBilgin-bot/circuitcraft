@@ -88,4 +88,17 @@ their place) and fits the outline the first time; `pcb.arrange` lays every
 part out again. Move parts with `pcb.place {"ref", "x", "y", "rotation",
 "side"}` (mm, y up) or `pcb.move`, size the board with `pcb.set_outline`,
 then read `pcb.inspect` (pads with nets, `airwires` still to route,
-`violations`) or `verify.drc`. Board-only commands keep simulation results.
+`traces`, `vias`, `violations`) or `verify.drc`. Board-only commands keep
+simulation results.
+
+Copper: `pcb.autoroute {}` routes every airwire (bottom, then top; pass
+`"layers": ["bottom"]` for a single-sided board) and lists `failed`
+connections; `pcb.route_connection {"from": "R1.2", "to": "Q1.3"}` routes
+one; `pcb.route_trace {"points": [[x, y], ...], "layer": "top"}` draws one
+exactly (its net comes from the pads at its ends; a trace joining two nets
+is refused). `pcb.add_via`, `pcb.delete {"traces": [i], "vias": [j]}` and
+`pcb.unroute {"net"?}` edit copper. `pcb.set_rules` sets the fab's limits
+(`min_clearance`, `min_trace_width`, `edge_clearance`, `min_annular_ring`)
+and the defaults for new copper (`trace_width`, `route_clearance`,
+`via_drill`, `via_diameter`), all in mm. A board is done when
+`verify.drc` gives `"passed": true` and `"unrouted": 0`.

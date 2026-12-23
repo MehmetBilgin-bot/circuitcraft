@@ -4805,10 +4805,13 @@ impl CircuitCraftApp {
                         );
                     }
                 }
-                let pcb_hint = self.t("pcb.hint");
+                let pcb_hint = self.pcb_hint();
                 if self.tab == Tab::Pcb {
                     ui.separator();
                     ui.label(small(self.pcb_summary()));
+                    if let Some(v) = self.pcb_violations() {
+                        ui.label(small(v).color(self.pal().error));
+                    }
                 }
                 if self.tab == Tab::Pcb
                     && let Some((x, y)) = self.pcb.cursor
@@ -5416,6 +5419,11 @@ mod tests {
                 dynamic.extend(k.param_names().iter().map(|p| format!("field.{p}")));
             }
             dynamic.push("field.ic_current".to_owned());
+            dynamic.extend(
+                cc_pcb_geom::drc::RULES
+                    .iter()
+                    .map(|r| format!("drc.rule.{r}")),
+            );
             dynamic.extend(
                 crate::theme::ThemeKind::ALL
                     .iter()

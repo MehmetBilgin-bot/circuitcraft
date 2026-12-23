@@ -10,6 +10,17 @@ use cc_math::units::Nm;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// Every rule a [`Violation`] can name.
+pub const RULES: [&str; 7] = [
+    "short",
+    "clearance",
+    "edge_clearance",
+    "annular_ring",
+    "min_trace_width",
+    "courtyard_overlap",
+    "outside_board",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DrcRules {

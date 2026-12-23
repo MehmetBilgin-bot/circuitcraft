@@ -4325,3 +4325,98 @@ fn traces_vias_and_routing_commands() {
     });
     assert!(cc_doc::Document::from_json(&bad.to_json().unwrap()).is_err());
 }
+
+#[test]
+fn the_routing_exercise_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "ce_amplifier" }),
+    )
+    .unwrap();
+    reg.call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    let at = |s: &Session, r: &str, n: &str| {
+        let p = s
+            .doc
+            .board
+            .placement(r)
+            .unwrap()
+            .pads()
+            .into_iter()
+            .find(|p| p.name == n)
+            .unwrap()
+            .at;
+        [p.x.to_mm(), p.y.to_mm()]
+    };
+    // Step 2: C1.1 (+) to V1.1 by hand, straight then 45°.
+    let (c, v) = (at(&s, "C1", "1"), at(&s, "V1", "1"));
+    let corner = [v[0] + (c[1] - v[1]).abs(), c[1]];
+    let out = reg
+        .call(
+            &mut s,
+            "pcb.route_trace",
+            &json!({ "points": [c, corner, v], "layer": "bottom" }),
+        )
+        .unwrap();
+    assert_eq!(out["net"], "in");
+    assert_eq!(out["unrouted"], 10);
+    assert_eq!(out["violations"], json!([]));
+    // Step 4: V1.2 down and across to R2.2 runs over R2.1: a short.
+    let (v2, r22) = (at(&s, "V1", "2"), at(&s, "R2", "2"));
+    let out = reg
+        .call(
+            &mut s,
+            "pcb.route_trace",
+            &json!({ "points": [v2, [v2[0], r22[1]], r22], "layer": "bottom", "net": "0" }),
+        )
+        .unwrap();
+    let found = out["violations"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["rule"], "short");
+    assert!(
+        found[0]["items"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("R2.1"))
+    );
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    // Step 6: everything by the autorouter.
+    reg.call(&mut s, "pcb.unroute", &json!({})).unwrap();
+    let out = reg.call(&mut s, "pcb.autoroute", &json!({})).unwrap();
+    assert_eq!(out["routed"].as_array().unwrap().len(), 11);
+    assert_eq!(out["failed"], json!([]));
+    assert_eq!(out["violations"], 0);
+    let drc = reg.call(&mut s, "verify.drc", &json!({})).unwrap();
+    assert_eq!(drc["passed"], true);
+    assert_eq!(drc["unrouted"], 0);
+    // Step 7: on the bottom layer only.
+    reg.call(&mut s, "pcb.unroute", &json!({})).unwrap();
+    let out = reg
+        .call(&mut s, "pcb.autoroute", &json!({ "layers": ["bottom"] }))
+        .unwrap();
+    assert_eq!(out["routed"].as_array().unwrap().len(), 11);
+    assert!(
+        s.doc
+            .board
+            .traces
+            .iter()
+            .all(|t| t.layer == cc_pcb_geom::stackup::Layer::BottomCopper)
+    );
+    // Step 8: a 0.5 mm clearance rule.
+    reg.call(&mut s, "pcb.set_rules", &json!({ "min_clearance": 0.5 }))
+        .unwrap();
+    let drc = reg.call(&mut s, "verify.drc", &json!({})).unwrap();
+    let found = drc["violations"].as_array().unwrap();
+    assert_eq!(found.len(), 7, "{found:?}");
+    let own = found
+        .iter()
+        .filter(|v| {
+            let m = v["message"].as_str().unwrap();
+            m.contains("0.220 mm") && m.matches("Q1.").count() == 2
+        })
+        .count();
+    assert_eq!(own, 2);
+}

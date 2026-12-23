@@ -1022,3 +1022,64 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Not done: traces and routing (round 35), pours, Gerber of pads, drill
   files (round 36), non-rectangular outlines from the UI, free rotation,
   user-defined footprints, 3D view.
+
+## D42. Copper, routing and the full DRC (round 35)
+
+* Copper is exact shapes (`pcb_geom::copper`): round and oval pads, trace
+  segments and vias are capsules (a segment swept by a disc), rectangular
+  pads convex polygons. Gaps are closed-form distances in `f64`
+  nanometres (exact for board coordinates). A sweep along x finds near
+  pairs; touching copper (gap ≤ 0) and same-named pads of one part form
+  connected groups (union-find).
+* The ratsnest joins connected groups, not pads: a trace (or a chain of
+  traces and vias) removes its airwire.
+* DRC (`run_drc`) checks, against the board's own rules
+  (`Board::rules`, default 0.15 mm clearance and trace width, 0.3 mm to
+  the edge, 0.15 mm annular ring): `short`, `clearance`, `edge_clearance`,
+  `annular_ring`, `min_trace_width`, `courtyard_overlap`, `outside_board`.
+  Every violation names its items and, where it has one, a location (half
+  way between the closest points). Copper of one net, of one pin and of
+  one trace never conflicts with itself. `pcb_geom::drc::RULES` lists the
+  rule ids (translated in the UI as `drc.rule.<id>`; messages stay
+  English like other engine details).
+* Router (`pcb_geom::route`): A* on a grid (default 0.3175 mm, coarser
+  only past 1.5 M cells) with 8 directions, a cost of 60 per 45° and 200
+  per 90° turn, no sharper turns, integer costs and a fixed heap order,
+  so the same board always gives the same traces. Grid nodes are free,
+  near (moves checked exactly against the obstacles of their bin) or
+  blocked; the obstacles are other nets' copper on the layer
+  (trace half-width + clearance) and the outline (half-width + edge
+  clearance). A route may start on traces already joined to its first pad
+  and end on traces joined to its last (T-junctions); an off-grid pad
+  centre is reached by bending the last segment when that is clear. Only
+  corners are kept.
+* `autoroute` routes the ratsnest shortest airwire first (ties by net and
+  pad names), trying the given layers in order (default bottom, then top;
+  SMD pads only on their own layer), and reports what it could not route.
+  Every example board routes completely with no violations (test).
+* `Board::routing` holds the defaults for new copper: 0.5 mm traces, 0.3 mm
+  router clearance (never below the DRC minimum), 0.4/0.8 mm vias, the
+  router grid. `Board::validate` bounds counts (20 000 items, 4 096 points,
+  1 024 pads per footprint), coordinates (±1 m) and rule values (≤ 10 mm)
+  when a document is read.
+* Commands (62 in all): `pcb.route_trace` (net from the copper at its ends;
+  two nets is an error that names the short), `pcb.add_via`, `pcb.delete`,
+  `pcb.unroute`, `pcb.route_connection`, `pcb.autoroute`, `pcb.set_rules`,
+  `pcb.rules`; `verify.drc` uses the board's rules, takes edge and ring
+  overrides and counts unrouted connections; `pcb.inspect` lists traces
+  and vias.
+* UI: a second PCB toolbar row with Select / Draw trace (W), layer, width,
+  Autoroute and Remove traces; Check rules in the first row. Drawing: a
+  click on copper with a net starts a trace at the pad centre, clicks add
+  corners (straight, then 45°), a click on copper of the same net ends it,
+  a click on another net's pad is refused with a message; Backspace takes
+  back a corner, Esc drops it, a double click ends it, L lays it down,
+  adds a via and goes on on the other layer. In Select, a click picks a
+  trace or via (Del deletes it); a double click on an airwire routes it.
+  The inactive layer is dimmed. The DRC runs whenever the board changed
+  and marks each located violation (a crossed ring, message on hover); the
+  status bar counts violations, traces and vias.
+* Not done: push-and-shove or walk-around while drawing, dragging
+  traces, net classes and differential pairs, copper pours, Gerber and
+  drill output (round 36), inner layers in the UI.
+

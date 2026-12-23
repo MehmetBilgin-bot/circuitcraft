@@ -1,17 +1,21 @@
-//! The board editor: the outline, parts with pads and silkscreen, the
-//! ratsnest, and moving, turning and flipping parts. Every change is an
-//! engine command (`pcb.*`); what is drawn comes from the document's
-//! exact board model.
+//! The board editor: the outline, parts with pads and silkscreen, traces
+//! and vias, the ratsnest and design-rule markers; moving, turning and
+//! flipping parts, drawing traces and routing connections. Every change
+//! is an engine command (`pcb.*`); what is drawn and every check comes
+//! from the document's exact board model.
 
 use super::{CircuitCraftApp, Selection, field};
 use crate::editor::View;
 use crate::theme::PcbPalette;
 use cc_math::geom::{Point, Rect as BoardRect};
+use cc_math::units::Nm;
 use cc_pcb_geom::board::{Board, Placement};
-use cc_pcb_geom::drc::placement_checks;
+use cc_pcb_geom::copper::{Copper, Part, Shape, copper, gap, layer_bit};
+use cc_pcb_geom::drc::{Violation, placement_checks, run_drc};
 use cc_pcb_geom::footprint::{PadShape, Silk};
-use cc_pcb_geom::ratsnest::ratsnest;
-use egui::{Align2, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, vec2};
+use cc_pcb_geom::ratsnest::{Airwire, ratsnest};
+use cc_pcb_geom::stackup::Layer;
+use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, vec2};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -30,6 +34,33 @@ pub(super) struct PcbDrag {
     moved: bool,
 }
 
+/// Trace widths offered, in millimetres.
+pub(super) const TRACE_WIDTHS: [f64; 7] = [0.25, 0.3, 0.4, 0.5, 0.8, 1.0, 1.5];
+
+/// What a click on the board does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum PcbTool {
+    /// Select and move parts, select traces and vias.
+    #[default]
+    Select,
+    /// Draw traces.
+    Route,
+}
+
+/// A trace or via picked on the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PcbPick {
+    Trace(usize),
+    Via(usize),
+}
+
+/// A trace being drawn: its net and its corners so far (mm).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct RouteDraft {
+    net: String,
+    points: Vec<(f64, f64)>,
+}
+
 /// Board editor state kept between frames.
 #[derive(Debug, Clone, Default)]
 pub(super) struct PcbState {
@@ -39,6 +70,15 @@ pub(super) struct PcbState {
     pub grid: usize,
     /// Board size being typed or dragged, committed when done.
     pub size_edit: Option<(f64, f64)>,
+    pub tool: PcbTool,
+    /// Copper layer traces are drawn on: top when set, else bottom.
+    pub top: bool,
+    /// Width of new traces (mm); `None` for the board's.
+    pub width: Option<f64>,
+    pub draft: Option<RouteDraft>,
+    pub pick: Option<PcbPick>,
+    /// The design-rule check of the board it was run on.
+    pub drc: Option<(Board, Vec<Violation>)>,
 }
 
 fn mm(v: cc_math::units::Nm) -> f32 {
@@ -85,6 +125,146 @@ fn snap(v: f64, grid: f64) -> f64 {
         (v / grid).round() * grid
     } else {
         v
+    }
+}
+
+fn nm_point((x, y): (f64, f64)) -> Option<Point> {
+    Some(Point::new(Nm::from_mm(x).ok()?, Nm::from_mm(y).ok()?))
+}
+
+/// Corners from `a` to `c` along the board's usual directions: straight
+/// first, then 45°.
+fn elbow(a: (f64, f64), c: (f64, f64)) -> Vec<(f64, f64)> {
+    let (dx, dy) = (c.0 - a.0, c.1 - a.1);
+    let (ax, ay) = (dx.abs(), dy.abs());
+    if ax < 1e-9 || ay < 1e-9 || (ax - ay).abs() < 1e-9 {
+        return vec![c];
+    }
+    let corner = if ax > ay {
+        (a.0 + dx.signum() * (ax - ay), a.1)
+    } else {
+        (a.0, a.1 + dy.signum() * (ay - ax))
+    };
+    vec![corner, c]
+}
+
+/// Copper on `layers` under the board point `at` (mm), within `tol` mm:
+/// pads first, then vias, then traces.
+fn copper_at(board: &Board, at: (f64, f64), layers: u64, tol: f64) -> Option<Copper> {
+    let p = nm_point(at)?.to_f64();
+    let dot = Shape::Capsule { a: p, b: p, r: 0.0 };
+    let rank = |c: &Copper| match c.part {
+        Part::Pad { .. } => 0,
+        Part::Via(_) => 1,
+        Part::Trace { .. } => 2,
+    };
+    copper(board)
+        .into_iter()
+        .filter(|c| c.layers & layers != 0 && gap(&c.shape, &dot).0 <= tol * 1e6)
+        .min_by_key(rank)
+}
+
+/// Centre of a pad copper item (mm).
+fn pad_centre(board: &Board, c: &Copper) -> Option<(f64, f64)> {
+    let Part::Pad { placement, pad } = c.part else {
+        return None;
+    };
+    let pad = board
+        .placements
+        .get(placement)?
+        .pads()
+        .into_iter()
+        .nth(pad)?;
+    Some((pad.at.x.to_mm(), pad.at.y.to_mm()))
+}
+
+/// The airwire passing within `px` screen pixels of `at`.
+fn airwire_at(wires: &[Airwire], view: &View, at: Pos2, px: f32) -> Option<Airwire> {
+    wires
+        .iter()
+        .map(|w| {
+            let (a, b) = (screen(view, w.a), screen(view, w.b));
+            let ab = b - a;
+            let t = ((at - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+            ((a + ab * t).distance(at), w)
+        })
+        .filter(|(d, _)| *d <= px)
+        .min_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, w)| w.clone())
+}
+
+fn layer_colour(pcb: &PcbPalette, l: Layer) -> Color32 {
+    if l == Layer::BottomCopper {
+        pcb.bottom
+    } else {
+        pcb.top
+    }
+}
+
+/// A polyline `width` mm wide with round ends and corners.
+fn paint_track(p: &egui::Painter, view: &View, pts: &[Pos2], width: f32, colour: Color32) {
+    let w = (width * view.scale).max(1.0);
+    if pts.len() >= 2 {
+        p.add(egui::Shape::line(pts.to_vec(), Stroke::new(w, colour)));
+    }
+    for q in pts {
+        p.circle_filled(*q, w / 2.0, colour);
+    }
+}
+
+/// Traces of the inactive layer dimmed, then the active layer's.
+fn paint_traces(
+    p: &egui::Painter,
+    pcb: &PcbPalette,
+    view: &View,
+    board: &Board,
+    active: Layer,
+    pick: Option<PcbPick>,
+) {
+    for on_top in [false, true] {
+        for (i, t) in board.traces.iter().enumerate() {
+            if (t.layer == active) != on_top {
+                continue;
+            }
+            let pts: Vec<Pos2> = t.points.iter().map(|q| screen(view, *q)).collect();
+            let mut colour = layer_colour(pcb, t.layer);
+            if !on_top {
+                colour = colour.gamma_multiply(0.45);
+            }
+            paint_track(p, view, &pts, mm(t.width), colour);
+            if pick == Some(PcbPick::Trace(i)) {
+                let w = (mm(t.width) * view.scale * 0.35).max(1.5);
+                p.add(egui::Shape::line(pts, Stroke::new(w, pcb.select)));
+            }
+        }
+    }
+    for (i, v) in board.vias.iter().enumerate() {
+        let c = screen(view, v.at);
+        let k = view.scale;
+        p.circle_filled(c, mm(v.diameter) * k / 2.0, pcb.pad);
+        p.circle_filled(c, mm(v.drill) * k / 2.0, pcb.hole);
+        if pick == Some(PcbPick::Via(i)) {
+            p.circle_stroke(
+                c,
+                mm(v.diameter) * k / 2.0 + 2.0,
+                Stroke::new(1.5, pcb.select),
+            );
+        }
+    }
+}
+
+/// A cross in a ring at every located violation.
+fn paint_markers(p: &egui::Painter, pcb: &PcbPalette, view: &View, found: &[Violation]) {
+    for v in found {
+        let Some(at) = v.at else {
+            continue;
+        };
+        let c = screen(view, at);
+        let r = 6.0;
+        let s = Stroke::new(2.0, pcb.problem);
+        p.circle_stroke(c, r, s);
+        p.line_segment([c - vec2(r, r) * 0.6, c + vec2(r, r) * 0.6], s);
+        p.line_segment([c + vec2(-r, r) * 0.6, c + vec2(r, -r) * 0.6], s);
     }
 }
 
@@ -307,20 +487,221 @@ impl CircuitCraftApp {
             if ui.button(self.t("pcb.fit")).clicked() {
                 self.pcb.view = None;
             }
-            let board = &self.session.doc.board;
-            let problems = placement_checks(board).len();
-            if problems > 0 {
-                ui.separator();
-                ui.label(
-                    egui::RichText::new(
-                        self.tr
-                            .tf("pcb.problems", &[("count", &problems.to_string())]),
-                    )
-                    .small()
-                    .color(self.pal().error),
-                );
+            ui.separator();
+            if ui
+                .add_enabled(!empty, egui::Button::new(self.t("pcb.drc")))
+                .on_hover_text(self.t("pcb.drc_hint"))
+                .clicked()
+            {
+                self.pcb_check();
             }
         });
+        self.pcb_route_bar(ui, empty);
+    }
+
+    fn route_layer(&self) -> Layer {
+        if self.pcb.top {
+            Layer::TopCopper
+        } else {
+            Layer::BottomCopper
+        }
+    }
+
+    fn route_width(&self) -> f64 {
+        self.pcb
+            .width
+            .unwrap_or_else(|| self.session.doc.board.routing.width.to_mm())
+    }
+
+    /// The design-rule check of the board as it is now (run again only
+    /// when the board changed).
+    fn pcb_drc(&mut self) -> Vec<Violation> {
+        let board = &self.session.doc.board;
+        if let Some((b, found)) = &self.pcb.drc
+            && b == board
+        {
+            return found.clone();
+        }
+        let found = run_drc(board, &board.rules);
+        self.pcb.drc = Some((board.clone(), found.clone()));
+        found
+    }
+
+    /// Tools, layer and width for traces, routing and the rule check.
+    fn pcb_route_bar(&mut self, ui: &mut egui::Ui, empty: bool) {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(6.0);
+            let tools = [
+                (PcbTool::Select, "pcb.tool.select", "pcb.tool.select_hint"),
+                (PcbTool::Route, "pcb.tool.route", "pcb.tool.route_hint"),
+            ];
+            for (tool, key, hint) in tools {
+                let b = egui::Button::new(self.t(key)).selected(self.pcb.tool == tool);
+                if ui
+                    .add_enabled(!empty, b)
+                    .on_hover_text(self.t(hint))
+                    .clicked()
+                {
+                    self.set_pcb_tool(tool);
+                }
+            }
+            ui.separator();
+            ui.label(self.t("pcb.layer"));
+            let mut top = self.pcb.top;
+            let name = |t: bool| {
+                if t {
+                    "pcb.layer.top"
+                } else {
+                    "pcb.layer.bottom"
+                }
+            };
+            egui::ComboBox::from_id_salt("pcb_layer")
+                .selected_text(self.t(name(top)))
+                .width(70.0)
+                .show_ui(ui, |ui| {
+                    for t in [false, true] {
+                        ui.selectable_value(&mut top, t, self.tr.t(name(t)));
+                    }
+                });
+            if top != self.pcb.top {
+                self.switch_route_layer();
+            }
+            ui.label(self.t("pcb.width"));
+            let board_w = self.session.doc.board.routing.width.to_mm();
+            let shown = format!("{} mm", self.pcb.width.unwrap_or(board_w));
+            let mut width = self.pcb.width;
+            egui::ComboBox::from_id_salt("pcb_width")
+                .selected_text(shown)
+                .width(70.0)
+                .show_ui(ui, |ui| {
+                    let label = self
+                        .tr
+                        .tf("pcb.width_board", &[("mm", &format!("{board_w}"))]);
+                    ui.selectable_value(&mut width, None, label);
+                    for w in TRACE_WIDTHS {
+                        ui.selectable_value(&mut width, Some(w), format!("{w} mm"));
+                    }
+                });
+            self.pcb.width = width;
+            ui.separator();
+            let board = &self.session.doc.board;
+            let open = !ratsnest(board).is_empty();
+            let copper = !board.traces.is_empty() || !board.vias.is_empty();
+            if ui
+                .add_enabled(!empty && open, egui::Button::new(self.t("pcb.autoroute")))
+                .on_hover_text(self.t("pcb.autoroute_hint"))
+                .clicked()
+            {
+                self.pcb_autoroute();
+            }
+            if ui
+                .add_enabled(copper, egui::Button::new(self.t("pcb.unroute")))
+                .on_hover_text(self.t("pcb.unroute_hint"))
+                .clicked()
+            {
+                self.pcb.pick = None;
+                self.exec("pcb.unroute", json!({}));
+            }
+        });
+    }
+
+    fn set_pcb_tool(&mut self, tool: PcbTool) {
+        self.pcb.tool = tool;
+        self.pcb.draft = None;
+        self.pcb.pick = None;
+        self.pcb.drag = None;
+    }
+
+    /// Changes the routing layer. A trace being drawn is laid down so far,
+    /// a via joins it to the other layer, and it goes on from there.
+    fn switch_route_layer(&mut self) {
+        if let Some(d) = self.pcb.draft.clone()
+            && d.points.len() >= 2
+            && let Some(&last) = d.points.last()
+        {
+            if !self.finish_route(&d) {
+                return;
+            }
+            let via = self.exec(
+                "pcb.add_via",
+                json!({ "x": last.0, "y": last.1, "net": d.net }),
+            );
+            self.pcb.draft = via.map(|_| RouteDraft {
+                net: d.net,
+                points: vec![last],
+            });
+        }
+        self.pcb.top = !self.pcb.top;
+    }
+
+    /// Lays down a drawn trace; `false` if the command refused it.
+    fn finish_route(&mut self, d: &RouteDraft) -> bool {
+        let mut params = json!({
+            "points": d.points.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(),
+            "layer": if self.pcb.top { "top" } else { "bottom" },
+            "net": d.net,
+        });
+        if let (Some(w), Some(obj)) = (self.pcb.width, params.as_object_mut()) {
+            obj.insert("width".into(), json!(w));
+        }
+        let done = self.exec("pcb.route_trace", params).is_some();
+        self.pcb.draft = None;
+        done
+    }
+
+    fn pcb_autoroute(&mut self) {
+        let mut params = json!({});
+        if let (Some(w), Some(obj)) = (self.pcb.width, params.as_object_mut()) {
+            obj.insert("width".into(), json!(w));
+        }
+        if let Some(out) = self.exec("pcb.autoroute", params) {
+            let count = |k: &str| field(&out, k).as_array().map_or(0, Vec::len);
+            let text = self.tr.tf(
+                "pcb.autoroute_done",
+                &[
+                    ("routed", &count("routed").to_string()),
+                    ("failed", &count("failed").to_string()),
+                ],
+            );
+            self.log_line(count("failed") == 0, text);
+            for f in field(&out, "failed").as_array().into_iter().flatten() {
+                let s = |k: &str| field(f, k).as_str().unwrap_or_default().to_owned();
+                let text = self.tr.tf(
+                    "pcb.autoroute_failed",
+                    &[("net", &s("net")), ("from", &s("from")), ("to", &s("to"))],
+                );
+                self.log_line(false, text);
+            }
+        }
+    }
+
+    /// Runs the design-rule check and lists what it found in the console.
+    fn pcb_check(&mut self) {
+        let Some(out) = self.exec("verify.drc", json!({})) else {
+            return;
+        };
+        let found = field(&out, "violations")
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let unrouted = field(&out, "unrouted").as_u64().unwrap_or(0);
+        let text = self.tr.tf(
+            "pcb.drc_done",
+            &[
+                ("count", &found.len().to_string()),
+                ("open", &unrouted.to_string()),
+            ],
+        );
+        self.log_line(found.is_empty() && unrouted == 0, text);
+        for v in found.iter().take(50) {
+            let rule = field(v, "rule").as_str().unwrap_or_default();
+            let text = format!(
+                "{}: {}",
+                self.tr.t(&format!("drc.rule.{rule}")),
+                field(v, "message").as_str().unwrap_or_default()
+            );
+            self.log_line(false, text);
+        }
     }
 
     fn pcb_update(&mut self) {
@@ -392,7 +773,15 @@ impl CircuitCraftApp {
 
         // --- interaction: every change is a `pcb.*` command ---
         let typing = ui.ctx().egui_wants_keyboard_input();
-        if resp.drag_started_by(egui::PointerButton::Primary)
+        let tool = self.pcb.tool;
+        let active = self.route_layer();
+        if tool == PcbTool::Route {
+            self.route_clicks(&resp, &view, grid);
+        } else if resp.double_clicked() {
+            self.route_airwire(&resp, &view, None);
+        }
+        if tool == PcbTool::Select
+            && resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(at) = ui
                 .input(|i| i.pointer.press_origin())
                 .or(resp.interact_pointer_pos())
@@ -426,15 +815,29 @@ impl CircuitCraftApp {
                 json!({ "ref": d.reference, "x": d.target.0, "y": d.target.1 }),
             );
         }
-        if resp.clicked() {
-            self.selection = resp
-                .interact_pointer_pos()
-                .and_then(|at| hit(&self.session.doc.board, &view, at))
-                .and_then(|r| Selection::of([r]));
+        if tool == PcbTool::Select
+            && resp.clicked()
+            && !resp.double_clicked()
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            let xy = board_at(&view, at);
+            let tol = 3.0 / f64::from(view.scale.max(1e-3));
+            self.pcb.pick = pick_at(&self.session.doc.board, xy, active, tol);
+            self.selection = if self.pcb.pick.is_some() {
+                None
+            } else {
+                hit(&self.session.doc.board, &view, at).and_then(|r| Selection::of([r]))
+            };
         }
         if resp.hovered() && !typing {
             self.pcb_keys(ui, grid);
         }
+        // A pick whose trace or via is gone (undo, delete) is dropped.
+        let b = &self.session.doc.board;
+        self.pcb.pick = self.pcb.pick.filter(|k| match *k {
+            PcbPick::Trace(i) => i < b.traces.len(),
+            PcbPick::Via(i) => i < b.vias.len(),
+        });
 
         // --- painting ---
         let board = {
@@ -464,6 +867,7 @@ impl CircuitCraftApp {
             p.add(egui::Shape::line(closed, Stroke::new(2.0, pcb.edge)));
         }
         self.paint_pcb_grid(&p, &pcb, &view, rect, grid);
+        paint_traces(&p, &pcb, &view, &board, active, self.pcb.pick);
         let checks = placement_checks(&board);
         let flagged: BTreeSet<&str> = checks
             .iter()
@@ -489,14 +893,223 @@ impl CircuitCraftApp {
                 Stroke::new(1.0, pcb.ratsnest),
             );
         }
+        if self.pcb.drag.is_none() {
+            let found = self.pcb_drc();
+            paint_markers(&p, &pcb, &view, &found);
+            if let Some(at) = resp.hover_pos()
+                && let Some(v) = found
+                    .iter()
+                    .find(|v| v.at.is_some_and(|q| screen(&view, q).distance(at) <= 8.0))
+            {
+                let text = format!(
+                    "{}: {}",
+                    self.tr.t(&format!("drc.rule.{}", v.rule)),
+                    v.message
+                );
+                let _ = resp.clone().on_hover_text_at_pointer(text);
+            }
+        }
+        self.paint_draft(&p, &pcb, &view, resp.hover_pos(), grid);
     }
 
-    /// R turns the selected part, F flips it to the other side, arrows
-    /// move it by one grid step, Esc lets go.
+    /// The trace being drawn, up to the cursor.
+    fn paint_draft(
+        &self,
+        p: &egui::Painter,
+        pcb: &PcbPalette,
+        view: &View,
+        hover: Option<Pos2>,
+        grid: f64,
+    ) {
+        let Some(d) = &self.pcb.draft else {
+            return;
+        };
+        let mut pts = d.points.clone();
+        if let (Some(at), Some(&last)) = (hover, d.points.last()) {
+            let target = self.route_target(d, view, at, grid);
+            pts.extend(elbow(last, target));
+        }
+        let screen_pts: Vec<Pos2> = pts
+            .iter()
+            .filter_map(|q| nm_point(*q).map(|q| screen(view, q)))
+            .collect();
+        let colour = layer_colour(pcb, self.route_layer()).gamma_multiply(0.8);
+        paint_track(p, view, &screen_pts, self.route_width() as f32, colour);
+        if screen_pts.len() >= 2 {
+            p.add(egui::Shape::line(screen_pts, Stroke::new(1.0, pcb.select)));
+        }
+    }
+
+    /// Where a click at `at` would put the next corner: the centre of a
+    /// pad of the trace's net under the cursor, else the grid point.
+    fn route_target(&self, d: &RouteDraft, view: &View, at: Pos2, grid: f64) -> (f64, f64) {
+        let raw = board_at(view, at);
+        let board = &self.session.doc.board;
+        copper_at(board, raw, layer_bit(self.route_layer()), 0.0)
+            .filter(|c| c.net.as_deref() == Some(d.net.as_str()))
+            .and_then(|c| pad_centre(board, &c))
+            .unwrap_or((snap(raw.0, grid), snap(raw.1, grid)))
+    }
+
+    /// Clicks of the route tool: the first on copper with a net starts a
+    /// trace, the next ones add corners, one on copper of the same net
+    /// ends it; a double click ends it where it is.
+    fn route_clicks(&mut self, resp: &egui::Response, view: &View, grid: f64) {
+        if resp.double_clicked() {
+            match self.pcb.draft.clone() {
+                Some(d) if d.points.len() >= 2 => {
+                    self.finish_route(&d);
+                }
+                Some(_) => {}
+                None => self.route_airwire(resp, view, Some(self.route_layer())),
+            }
+            return;
+        }
+        if !resp.clicked() {
+            return;
+        }
+        let Some(at) = resp.interact_pointer_pos() else {
+            return;
+        };
+        let raw = board_at(view, at);
+        let snapped = (snap(raw.0, grid), snap(raw.1, grid));
+        let board = &self.session.doc.board;
+        let under = copper_at(board, raw, layer_bit(self.route_layer()), 0.0);
+        let centre = under.as_ref().and_then(|c| pad_centre(board, c));
+        match (self.pcb.draft.clone(), under) {
+            (None, Some(c)) => match c.net {
+                Some(net) => {
+                    self.pcb.draft = Some(RouteDraft {
+                        net,
+                        points: vec![centre.unwrap_or(snapped)],
+                    });
+                }
+                None => self.log_line(false, self.t("pcb.route_no_net")),
+            },
+            (None, None) => self.log_line(false, self.t("pcb.route_start")),
+            (Some(mut d), under) => {
+                let Some(&last) = d.points.last() else {
+                    self.pcb.draft = None;
+                    return;
+                };
+                let net = under.as_ref().and_then(|c| c.net.clone());
+                if let Some(n) = net.as_ref().filter(|n| **n != d.net) {
+                    let text = self.tr.tf("pcb.route_other_net", &[("net", n)]);
+                    self.log_line(false, text);
+                    return;
+                }
+                let end = centre.unwrap_or(snapped);
+                if end == last {
+                    return;
+                }
+                d.points.extend(elbow(last, end));
+                if net.is_some()
+                    && !(d.points.len() == 2 && centre.is_some() && Some(&end) == d.points.first())
+                {
+                    self.finish_route(&d);
+                } else {
+                    self.pcb.draft = Some(d);
+                }
+            }
+        }
+    }
+
+    /// A double click on an airwire routes that connection.
+    fn route_airwire(&mut self, resp: &egui::Response, view: &View, layer: Option<Layer>) {
+        let Some(at) = resp.interact_pointer_pos() else {
+            return;
+        };
+        let wires = ratsnest(&self.session.doc.board);
+        let Some(w) = airwire_at(&wires, view, at, 6.0) else {
+            return;
+        };
+        let mut params = json!({
+            "from": format!("{}.{}", w.from.0, w.from.1),
+            "to": format!("{}.{}", w.to.0, w.to.1),
+        });
+        if let Some(obj) = params.as_object_mut() {
+            if let Some(l) = layer {
+                let name = if l == Layer::TopCopper {
+                    "top"
+                } else {
+                    "bottom"
+                };
+                obj.insert("layer".into(), json!(name));
+            }
+            if let Some(wd) = self.pcb.width {
+                obj.insert("width".into(), json!(wd));
+            }
+        }
+        self.exec("pcb.route_connection", params);
+    }
+
+    /// Design-rule violations on the board, for the status bar.
+    pub(super) fn pcb_violations(&self) -> Option<String> {
+        let (_, found) = self.pcb.drc.as_ref()?;
+        (!found.is_empty()).then(|| {
+            self.tr
+                .tf("pcb.violations", &[("count", &found.len().to_string())])
+        })
+    }
+
+    /// The status-bar hint for the tool in use.
+    pub(super) fn pcb_hint(&self) -> String {
+        match (&self.pcb.tool, &self.pcb.draft) {
+            (PcbTool::Route, Some(d)) => self.tr.tf("pcb.route_drawing", &[("net", &d.net)]),
+            (PcbTool::Route, None) => self.t("pcb.route_hint"),
+            (PcbTool::Select, _) => self.t("pcb.hint"),
+        }
+    }
+
+    /// W switches between selecting and drawing traces, L changes the
+    /// layer; while drawing, Backspace takes back a corner and Esc drops
+    /// the trace. Delete removes the picked trace or via. R turns the
+    /// selected part, F flips it to the other side, arrows move it by one
+    /// grid step, Esc lets go.
     fn pcb_keys(&mut self, ui: &egui::Ui, grid: f64) {
         use egui::Key;
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        let pressed = |k: Key| ui.input(|i| i.key_pressed(k));
+        if pressed(Key::W) {
+            let next = match self.pcb.tool {
+                PcbTool::Select => PcbTool::Route,
+                PcbTool::Route => PcbTool::Select,
+            };
+            self.set_pcb_tool(next);
+            return;
+        }
+        if pressed(Key::L) {
+            self.switch_route_layer();
+            return;
+        }
+        if self.pcb.tool == PcbTool::Route {
+            if pressed(Key::Escape) {
+                if self.pcb.draft.take().is_none() {
+                    self.set_pcb_tool(PcbTool::Select);
+                }
+            } else if pressed(Key::Backspace)
+                && let Some(d) = &mut self.pcb.draft
+            {
+                d.points.pop();
+                if d.points.is_empty() {
+                    self.pcb.draft = None;
+                }
+            }
+            return;
+        }
+        if let Some(k) = self.pcb.pick
+            && (pressed(Key::Delete) || pressed(Key::Backspace))
+        {
+            let params = match k {
+                PcbPick::Trace(i) => json!({ "traces": [i] }),
+                PcbPick::Via(i) => json!({ "vias": [i] }),
+            };
+            self.pcb.pick = None;
+            self.exec("pcb.delete", params);
+            return;
+        }
+        if pressed(Key::Escape) {
             self.pcb.drag = None;
+            self.pcb.pick = None;
             self.selection = None;
             return;
         }
@@ -597,8 +1210,9 @@ impl CircuitCraftApp {
             .iter()
             .flat_map(|p| p.nets.values())
             .collect();
-        let length: f64 = wires.iter().map(|w| w.length()).sum::<f64>() / 1e6;
-        self.tr.tf(
+        // `+ 0.0` turns the empty sum's −0 into 0.
+        let length: f64 = wires.iter().map(|w| w.length()).sum::<f64>() / 1e6 + 0.0;
+        let mut text = self.tr.tf(
             "pcb.status",
             &[
                 ("parts", &board.placements.len().to_string()),
@@ -606,7 +1220,18 @@ impl CircuitCraftApp {
                 ("open", &wires.len().to_string()),
                 ("length", &format!("{length:.0}")),
             ],
-        )
+        );
+        if !board.traces.is_empty() || !board.vias.is_empty() {
+            text.push_str(" · ");
+            text.push_str(&self.tr.tf(
+                "pcb.status_copper",
+                &[
+                    ("traces", &board.traces.len().to_string()),
+                    ("vias", &board.vias.len().to_string()),
+                ],
+            ));
+        }
+        text
     }
 
     /// The selected part's place on the board, for the inspector.
@@ -625,6 +1250,30 @@ impl CircuitCraftApp {
             side
         ))
     }
+}
+
+/// The via or trace under `at` (mm) within `tol` mm: vias first, then
+/// traces of the active layer, then of the other.
+fn pick_at(board: &Board, at: (f64, f64), active: Layer, tol: f64) -> Option<PcbPick> {
+    let p = nm_point(at)?.to_f64();
+    let dot = Shape::Capsule { a: p, b: p, r: 0.0 };
+    let near = |c: &&Copper| gap(&c.shape, &dot).0 <= tol * 1e6;
+    let items = copper(board);
+    let rank = |c: &Copper| match c.part {
+        Part::Via(_) => 0,
+        Part::Trace { .. } if c.layers & layer_bit(active) != 0 => 1,
+        _ => 2,
+    };
+    items
+        .iter()
+        .filter(near)
+        .filter(|c| !matches!(c.part, Part::Pad { .. }))
+        .min_by_key(|c| rank(c))
+        .and_then(|c| match c.part {
+            Part::Via(i) => Some(PcbPick::Via(i)),
+            Part::Trace { trace, .. } => Some(PcbPick::Trace(trace)),
+            Part::Pad { .. } => None,
+        })
 }
 
 /// A part's footprint choices for the inspector: `(value, label)` with
