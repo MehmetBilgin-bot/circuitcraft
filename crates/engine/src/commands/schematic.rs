@@ -25,7 +25,7 @@ pub fn source_schema() -> Value {
 
 /// Every numeric component parameter with its JSON-schema bounds:
 /// (name, minimum, maximum, minimum is exclusive).
-pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 99] = [
+pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 115] = [
     ("is", Some(0.0), None, true),
     ("n", Some(0.1), Some(100.0), false),
     ("xti", Some(-50.0), Some(50.0), false),
@@ -125,6 +125,22 @@ pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 99] = [
     ("j", Some(0.0), None, true),
     ("b", Some(0.0), None, false),
     ("tl", None, None, false),
+    ("kf", Some(0.0), Some(1.0), false),
+    ("af", Some(0.1), Some(10.0), false),
+    ("tol", Some(0.0), Some(99.0), false),
+    ("gbw", Some(0.0), Some(1e12), true),
+    ("sr", Some(0.0), Some(1e12), true),
+    ("vos", Some(-1.0), Some(1.0), false),
+    ("ib", Some(-1.0), Some(1.0), false),
+    ("rin", Some(1.0), Some(1e15), false),
+    ("rout", Some(1e-3), Some(1e6), false),
+    ("voh", Some(0.0), Some(100.0), false),
+    ("vol", Some(0.0), Some(100.0), false),
+    ("isc", Some(1e-9), Some(1e3), false),
+    ("iq", Some(0.0), Some(10.0), false),
+    ("en", Some(0.0), Some(1e-3), false),
+    ("enc", Some(0.0), Some(1e9), false),
+    ("in", Some(0.0), Some(1e-3), false),
 ];
 
 pub fn params_schema() -> Value {
@@ -147,7 +163,7 @@ pub fn params_schema() -> Value {
     }
     json!({
         "type": "object",
-        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; nmos/pmos (bulk tied to source; nmos4/pmos4 bring it out on pin B): {level (1 or 3, default 1), vto (V), kp (A/V², 0 = u0·Cox), lambda (level 1 only), gamma, phi, tox (m, 0 = no gate-oxide capacitance at level 1, 100 nm at level 3), cgso, cgdo, cgbo (F/m), rd, rs (Ω), rsh (Ω/square, times nrd/nrs where rd/rs are 0), cbd, cbs (F), is, pb, cj (F/m²), mj, fc, u0 (cm²/V·s), ld (m); level 3 only: theta (1/V), eta, kappa (default 0.2), vmax (m/s, 0 = none), delta, nfs (cm⁻²), xj (m), nsub (cm⁻³); geometry: w, l (m), ad, as (m²), nrd, nrs (squares, default 1)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic; switch {closed (0/1), ron, roff (Ω)}, push_button {pressed (0/1), ron, roff}, switch_spdt {position (1: COM-1, 2: COM-2), ron, roff}: hand-operated, default ron 0.01 Ω, roff 1 GΩ; vswitch (SPICE S, pins 1/2 switch, 3/4 control) {vt, vh (V; on above vt+vh, off below vt-vh), ron (default 1 Ω), roff (default 1 TΩ), on (0/1: state inside the band at the operating point)}; relay (value = nominal coil voltage, pins A1/A2 coil, COM/NO/NC) {rcoil (Ω, default V²/0.36 W), lcoil (H, default rcoil·2 ms), von (V pick-up, default 75 % of the value), voff (V drop-out, default 10 %), ron (default 0.05 Ω), roff (default 1 GΩ)}; fuse (value = rated current In) {r (Ω cold resistance, default 0.1/In), imin (A minimum fusing current, default 2·In), i2t (A²s melting integral, default In²·1 s), blown (0/1)}: dE/dt = i² − E·imin²/i2t, opens for good when E reaches i2t; lamp (value = rating, e.g. 12V 5W) {ratio (hot/cold resistance, default 10), tau (s thermal time constant, default 0.05)}; dc_motor {ra (Ω, default 2), la (H, default 1 mH), kt (N·m/A, default 0.005), j (kg·m², default 1e-6), b (N·m·s/rad viscous friction, default 4e-7), tl (N·m load torque, default 0)}, its speed is node <ref>.rpm (1 V = 1 rpm); subcircuit block: the parameters of its definition (`.subckt ... PARAMS: name=default`, see schematic.list_subcircuits), absent = the default",
+        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; nmos/pmos (bulk tied to source; nmos4/pmos4 bring it out on pin B): {level (1 or 3, default 1), vto (V), kp (A/V², 0 = u0·Cox), lambda (level 1 only), gamma, phi, tox (m, 0 = no gate-oxide capacitance at level 1, 100 nm at level 3), cgso, cgdo, cgbo (F/m), rd, rs (Ω), rsh (Ω/square, times nrd/nrs where rd/rs are 0), cbd, cbs (F), is, pb, cj (F/m²), mj, fc, u0 (cm²/V·s), ld (m); level 3 only: theta (1/V), eta, kappa (default 0.2), vmax (m/s, 0 = none), delta, nfs (cm⁻²), xj (m), nsub (cm⁻³); geometry: w, l (m), ad, as (m²), nrd, nrs (squares, default 1)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; opamp_real (pins 1 +in, 2 -in, 3 out, V+, V-; its value may name a type whose typical datasheet figures become the defaults: LM741, LM358, TL072, NE5532, MCP6002; without one a general-purpose 1 MHz op-amp) {gain (V/V), gbw (Hz), sr (V/s: 0.5 V/µs = 5e5), vos (V input offset, default 0), ib (A into each input), rin, rout (Ω), voh, vol (V the output stays away from V+ / V-), isc (A output current limit), iq (A supply current), en (V/√Hz input noise) with 1/f corner enc (Hz), in (A/√Hz)}; resistor, capacitor and inductor {tol (% tolerance, used by sim.monte_carlo)}; diodes and transistors also take kf, af (flicker noise, SPICE KF/AF, for sim.run_noise); sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic; switch {closed (0/1), ron, roff (Ω)}, push_button {pressed (0/1), ron, roff}, switch_spdt {position (1: COM-1, 2: COM-2), ron, roff}: hand-operated, default ron 0.01 Ω, roff 1 GΩ; vswitch (SPICE S, pins 1/2 switch, 3/4 control) {vt, vh (V; on above vt+vh, off below vt-vh), ron (default 1 Ω), roff (default 1 TΩ), on (0/1: state inside the band at the operating point)}; relay (value = nominal coil voltage, pins A1/A2 coil, COM/NO/NC) {rcoil (Ω, default V²/0.36 W), lcoil (H, default rcoil·2 ms), von (V pick-up, default 75 % of the value), voff (V drop-out, default 10 %), ron (default 0.05 Ω), roff (default 1 GΩ)}; fuse (value = rated current In) {r (Ω cold resistance, default 0.1/In), imin (A minimum fusing current, default 2·In), i2t (A²s melting integral, default In²·1 s), blown (0/1)}: dE/dt = i² − E·imin²/i2t, opens for good when E reaches i2t; lamp (value = rating, e.g. 12V 5W) {ratio (hot/cold resistance, default 10), tau (s thermal time constant, default 0.05)}; dc_motor {ra (Ω, default 2), la (H, default 1 mH), kt (N·m/A, default 0.005), j (kg·m², default 1e-6), b (N·m·s/rad viscous friction, default 4e-7), tl (N·m load torque, default 0)}, its speed is node <ref>.rpm (1 V = 1 rpm); subcircuit block: the parameters of its definition (`.subckt ... PARAMS: name=default`, see schematic.list_subcircuits), absent = the default",
         "properties": props,
         "additionalProperties": { "type": "number" },
         "maxProperties": 256

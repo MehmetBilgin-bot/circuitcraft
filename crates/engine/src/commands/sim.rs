@@ -13,13 +13,13 @@ use std::collections::BTreeMap;
 pub const DEFAULT_MAX_POINTS: usize = 2_000;
 
 /// Schema of the `temp` parameter shared by every analysis.
-fn temp_schema() -> Value {
+pub(super) fn temp_schema() -> Value {
     json!({ "type": "number", "minimum": TEMP_RANGE_C.start(), "maximum": TEMP_RANGE_C.end(),
             "description": "Circuit temperature in °C (default 27, as SPICE .temp). Resistor tc1/tc2, diode/LED is with xti/eg and the junction thermal voltage follow it; parameters are given at 27 °C" })
 }
 
 /// The document's circuit at the `temp` parameter (°C, default 27).
-fn circuit_at_temp(s: &Session, p: &Value) -> Result<Circuit> {
+pub(super) fn circuit_at_temp(s: &Session, p: &Value) -> Result<Circuit> {
     let mut c = convert::to_circuit(&s.doc)?;
     match p.get("temp") {
         None | Some(Value::Null) => {}
@@ -359,7 +359,8 @@ fn run_dc_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(out)
 }
 
-fn run_ac_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+/// The frequency sweep of an AC or noise analysis.
+pub(super) fn sweep_spec(p: &Value) -> Result<AcSpec> {
     let sweep = match p.get("sweep").and_then(Value::as_str) {
         Some("lin") => AcSweep::Lin,
         Some("oct") => AcSweep::Oct,
@@ -370,12 +371,16 @@ fn run_ac_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_u64)
         .and_then(|v| usize::try_from(v).ok())
         .unwrap_or(20);
-    let spec = AcSpec {
+    Ok(AcSpec {
         sweep,
         points,
         fstart: f64_param(p, "fstart")?,
         fstop: f64_param(p, "fstop")?,
-    };
+    })
+}
+
+fn run_ac_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+    let spec = sweep_spec(p)?;
     let circuit = circuit_at_temp(s, p)?;
     let mut r = run_ac(&circuit, &spec)?;
     crate::uno::hide_inside(&s.doc.schematic, &mut r.signals, false);

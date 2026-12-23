@@ -542,8 +542,8 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
             }
             (s, pins2())
         }
-        "opamp" => (
-            vec![
+        "opamp" | "opamp_real" => {
+            let mut s = vec![
                 Polyline(vec![
                     p(-2.0, -2.5),
                     p(2.5, 0.0),
@@ -557,22 +557,25 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
                 Polyline(vec![p(-1.6, -1.0), p(-0.9, -1.0)]),
                 Polyline(vec![p(-1.6, 1.0), p(-0.9, 1.0)]),
                 Polyline(vec![p(-1.25, 0.65), p(-1.25, 1.35)]),
-            ],
-            vec![
-                SymbolPin {
-                    name: "1".into(),
-                    at: p(-4.0, 1.0),
-                },
-                SymbolPin {
-                    name: "2".into(),
-                    at: p(-4.0, -1.0),
-                },
-                SymbolPin {
-                    name: "3".into(),
-                    at: p(4.0, 0.0),
-                },
-            ],
-        ),
+            ];
+            let mut pins = vec![
+                pin("1", -4.0, 1.0),
+                pin("2", -4.0, -1.0),
+                pin("3", 4.0, 0.0),
+            ];
+            if kind == "opamp_real" {
+                // Supply leads from the triangle's edges, marked + and -.
+                let edge = 2.5 * 2.5 / 4.5;
+                s.push(Polyline(vec![p(0.0, -4.0), p(0.0, -edge)]));
+                s.push(Polyline(vec![p(0.0, edge), p(0.0, 4.0)]));
+                s.push(Polyline(vec![p(0.35, -3.0), p(0.85, -3.0)]));
+                s.push(Polyline(vec![p(0.6, -3.25), p(0.6, -2.75)]));
+                s.push(Polyline(vec![p(-0.85, 3.0), p(-0.35, 3.0)]));
+                pins.push(pin("V+", 0.0, -4.0));
+                pins.push(pin("V-", 0.0, 4.0));
+            }
+            (s, pins)
+        }
         // A diamond (a dependent source) marked "B", with polarity
         // marks or the current arrow (pin 1 through the source to pin 2).
         "behavioural_voltage" | "behavioural_current" => {
@@ -864,6 +867,7 @@ mod tests {
             "lamp",
             "dc_motor",
             "arduino_uno",
+            "opamp_real",
         ] {
             let s = builtin(kind).unwrap();
             for pin in &s.pins {

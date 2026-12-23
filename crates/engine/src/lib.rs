@@ -10,6 +10,7 @@ pub mod capture;
 mod commands;
 mod convert;
 pub mod layout;
+pub mod opamp;
 pub mod parts;
 pub mod pcb;
 pub mod pdf;
@@ -167,6 +168,9 @@ pub struct Session {
     pub last_tran: Option<TranResult>,
     pub last_dc: Option<DcSweepResult>,
     pub last_ac: Option<AcResult>,
+    pub last_noise: Option<cc_spice_core::NoiseResult>,
+    /// The last `sim.monte_carlo` result, as the command returned it.
+    pub last_monte_carlo: Option<serde_json::Value>,
     /// Incremented on every successful mutating command.
     pub revision: u64,
     /// The live simulation, while one runs (`sim.live_start`). Document
@@ -199,6 +203,8 @@ impl Session {
         self.last_tran = None;
         self.last_dc = None;
         self.last_ac = None;
+        self.last_noise = None;
+        self.last_monte_carlo = None;
     }
 
     pub fn new() -> Self {
@@ -209,6 +215,8 @@ impl Session {
             last_tran: None,
             last_dc: None,
             last_ac: None,
+            last_noise: None,
+            last_monte_carlo: None,
             revision: 0,
             live: None,
             mcu: None,

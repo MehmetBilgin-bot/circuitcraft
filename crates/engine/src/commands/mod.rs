@@ -4,6 +4,8 @@ mod document;
 mod fab;
 pub mod live;
 pub mod mcu;
+pub mod monte_carlo;
+mod noise;
 mod pcb;
 pub mod routing;
 mod schematic;
@@ -20,7 +22,9 @@ pub fn all() -> Vec<CommandSpec> {
     v.extend(sim::specs());
     v.extend(live::specs());
     v.extend(mcu::specs());
+    v.extend(noise::specs());
     v.extend(step::specs());
+    v.extend(monte_carlo::specs());
     v.extend(design::specs());
     v.extend(pcb::specs());
     v.extend(routing::specs());

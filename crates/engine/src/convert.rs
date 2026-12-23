@@ -156,6 +156,8 @@ pub(crate) fn bjt_field<'a>(m: &'a mut BjtModel, name: &str) -> Option<BjtField<
         "xtb" => Value(&mut m.xtb),
         "eg" => Value(&mut m.eg),
         "xti" => Value(&mut m.xti),
+        "kf" => Value(&mut m.kf),
+        "af" => Value(&mut m.af),
         _ => return None,
     })
 }
@@ -194,6 +196,8 @@ pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
             "tt" => Some(d.tt),
             "bv" => d.bv,
             "ibv" => Some(d.ibv),
+            "kf" => Some(d.kf),
+            "af" => Some(d.af),
             _ => None,
         },
         (ComponentKind::Npn | ComponentKind::Pnp, _) => {
@@ -291,6 +295,8 @@ pub(crate) fn mos_field<'a>(
         "nfs" => Value(&mut m.nfs),
         "xj" => Value(&mut m.xj),
         "nsub" => Value(&mut m.nsub),
+        "kf" => Value(&mut m.kf),
+        "af" => Value(&mut m.af),
         "w" => Value(&mut g.w),
         "l" => Value(&mut g.l),
         "ad" => Value(&mut g.ad),
@@ -684,6 +690,8 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                         tt: param("tt", d.tt),
                         bv: comp.params.get("bv").copied().or(d.bv),
                         ibv: param("ibv", d.ibv),
+                        kf: param("kf", d.kf),
+                        af: param("af", d.af),
                     },
                 }
             }
@@ -731,7 +739,8 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             | ComponentKind::Fuse
             | ComponentKind::Lamp
             | ComponentKind::DcMotor
-            | ComponentKind::ArduinoUno => continue,
+            | ComponentKind::ArduinoUno
+            | ComponentKind::OpAmpReal => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;
         if let Some(mag) = comp.params.get("ac_mag") {

@@ -64,7 +64,7 @@ pub fn default_footprint(c: &Component) -> Option<&'static str> {
         K::Zener => "DO-35",
         K::Led => "LED-5MM",
         K::Npn | K::Pnp | K::Nmos | K::Pmos => "TO-92",
-        K::OpAmp => "DIP-8",
+        K::OpAmp | K::OpAmpReal => "DIP-8",
         K::Switch => "HEADER-1X2",
         K::SwitchSpdt => "HEADER-1X3",
         K::PushButton => "TACT-6X6",
@@ -121,6 +121,9 @@ fn family_map(kind: ComponentKind, fp: &str) -> Option<&'static [(&'static str, 
         }
         K::Nmos | K::Pmos if fam("SOT-23") => &[("G", "1"), ("S", "2"), ("D", "3")],
         K::OpAmp if fp == "DIP-8" || fp == "SOIC-8" => &[("1", "3"), ("2", "2"), ("3", "6")],
+        K::OpAmpReal if fp == "DIP-8" || fp == "SOIC-8" => {
+            &[("1", "3"), ("2", "2"), ("3", "6"), ("V+", "7"), ("V-", "4")]
+        }
         _ => return None,
     })
 }

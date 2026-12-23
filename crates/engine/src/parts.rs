@@ -48,7 +48,7 @@ pub const MOTOR_B: f64 = 4e-7;
 /// rad/s per rpm: the motor's speed node is in rpm.
 pub const RAD_PER_RPM: f64 = std::f64::consts::TAU / 60.0;
 
-fn bad(c: &Component, message: String) -> EngineError {
+pub(crate) fn bad(c: &Component, message: String) -> EngineError {
     EngineError::Diagnosed {
         kind: Diagnosis::BadValue,
         subject: c.reference.clone(),
@@ -101,6 +101,7 @@ pub fn default_of(c: &Component, name: &str) -> Option<f64> {
             "blown" => 0.0,
             _ => return None,
         },
+        (ComponentKind::OpAmpReal, n) => crate::opamp::default_of(c, n)?,
         (ComponentKind::Lamp, "ratio") => LAMP_RATIO,
         (ComponentKind::Lamp, "tau") => LAMP_TAU,
         (ComponentKind::DcMotor, n) => match n {
@@ -117,7 +118,7 @@ pub fn default_of(c: &Component, name: &str) -> Option<f64> {
 }
 
 /// Parameter `name`: set, or its default.
-fn param(c: &Component, name: &str) -> f64 {
+pub(crate) fn param(c: &Component, name: &str) -> f64 {
     c.params
         .get(name)
         .copied()
@@ -125,7 +126,7 @@ fn param(c: &Component, name: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-fn positive(c: &Component, name: &str) -> Result<f64> {
+pub(crate) fn positive(c: &Component, name: &str) -> Result<f64> {
     let v = param(c, name);
     if v.is_finite() && v > 0.0 {
         Ok(v)
@@ -267,6 +268,7 @@ pub(crate) fn add(
         ComponentKind::Lamp => lamp(circuit, c, &net("1")?, &net("2")?)?,
         ComponentKind::DcMotor => motor(circuit, c, &net("1")?, &net("2")?)?,
         ComponentKind::ArduinoUno => crate::uno::add(circuit, c, net, optional)?,
+        ComponentKind::OpAmpReal => crate::opamp::add(circuit, c, net)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -524,6 +526,8 @@ mod tests {
             (ComponentKind::Fuse, Some("1A")),
             (ComponentKind::Lamp, Some("12V 5W")),
             (ComponentKind::DcMotor, None),
+            (ComponentKind::OpAmpReal, None),
+            (ComponentKind::OpAmpReal, Some("LM358")),
         ];
         for (kind, value) in kinds {
             let c = part(kind, value);

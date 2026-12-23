@@ -1975,6 +1975,7 @@ fn parse_noise(ln: usize, card: &str) -> Result<NoiseSpec> {
         reference,
         input,
         sweep: parse_ac(ln, sweep)?,
+        by_part: false,
     })
 }
 
@@ -3179,6 +3180,13 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
             }
             _ => format!("{p} {n}"),
         };
+        if let Some(n) = e.noise {
+            let _ = writeln!(
+                out,
+                "* {name}: adds {:e} A/rtHz of noise (1/f corner {:e} Hz), which a deck cannot carry",
+                n.white, n.corner
+            );
+        }
         let _ = writeln!(out, "{name} {terminals} {body}");
     }
     out.push_str(&models);

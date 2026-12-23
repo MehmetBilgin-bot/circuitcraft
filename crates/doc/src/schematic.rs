@@ -100,10 +100,16 @@ pub enum ComponentKind {
     /// [`Component::program`]. Pins as printed on the board; the board is
     /// powered over USB, so `5V` and `3V3` supply the circuit.
     ArduinoUno,
+    /// Operational amplifier with supply pins and the limits of a real
+    /// one: gain-bandwidth, slew rate, output swing and current, offset,
+    /// bias currents and noise. Pins `1` = non-inverting input, `2` =
+    /// inverting input, `3` = output, `V+` / `V-` = supplies. The value
+    /// may name a type the engine knows (`LM358`), which sets the defaults.
+    OpAmpReal,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 32] = [
+    pub const ALL: [ComponentKind; 33] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -136,6 +142,7 @@ impl ComponentKind {
         Self::Lamp,
         Self::DcMotor,
         Self::ArduinoUno,
+        Self::OpAmpReal,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -172,6 +179,7 @@ impl ComponentKind {
             Self::Lamp => "lamp",
             Self::DcMotor => "dc_motor",
             Self::ArduinoUno => "arduino_uno",
+            Self::OpAmpReal => "opamp_real",
         }
     }
 
@@ -193,7 +201,7 @@ impl ComponentKind {
             Self::Zener => "D",
             Self::Npn | Self::Pnp => "Q",
             Self::Nmos | Self::Pmos | Self::Nmos4 | Self::Pmos4 => "M",
-            Self::OpAmp | Self::ArduinoUno => "U",
+            Self::OpAmp | Self::OpAmpReal | Self::ArduinoUno => "U",
             Self::Vcvs => "E",
             Self::Vccs => "G",
             Self::Subcircuit => "X",
@@ -216,6 +224,7 @@ impl ComponentKind {
             Self::Subcircuit => &[],
             Self::Ground | Self::PowerPort | Self::NetLabel => &["1"],
             Self::OpAmp => &["1", "2", "3"],
+            Self::OpAmpReal => &["1", "2", "3", "V+", "V-"],
             Self::Npn | Self::Pnp => &["C", "B", "E"],
             Self::Nmos | Self::Pmos => &["D", "G", "S"],
             Self::Nmos4 | Self::Pmos4 => &["D", "G", "S", "B"],
@@ -307,14 +316,14 @@ impl ComponentKind {
             // depletion capacitance (cjo, vj, m, fc), transit time and
             // reverse breakdown (bv, ibv; no bv means no breakdown).
             Self::Diode | Self::Led | Self::Zener => &[
-                "is", "n", "xti", "eg", "rs", "cjo", "vj", "m", "fc", "tt", "bv", "ibv",
+                "is", "n", "xti", "eg", "rs", "cjo", "vj", "m", "fc", "tt", "bv", "ibv", "kf", "af",
             ],
             // Gummel-Poon parameters with their SPICE names. A `0` Early
             // voltage (vaf, var) or knee current (ikf, ikr) means infinite.
             Self::Npn | Self::Pnp => &[
                 "is", "bf", "nf", "vaf", "ikf", "ise", "ne", "br", "nr", "var", "ikr", "isc", "nc",
                 "rb", "rc", "re", "cje", "vje", "mje", "cjc", "vjc", "mjc", "fc", "tf", "tr",
-                "xtb", "eg", "xti",
+                "xtb", "eg", "xti", "kf", "af",
             ],
             // The model level (1 or 3), its parameters with their SPICE
             // names (`theta` … `nsub` only act at level 3, `lambda` only at
@@ -325,14 +334,25 @@ impl ComponentKind {
                 "level", "vto", "kp", "lambda", "gamma", "phi", "tox", "cgso", "cgdo", "cgbo",
                 "rd", "rs", "rsh", "cbd", "cbs", "is", "pb", "cj", "mj", "fc", "u0", "ld", "theta",
                 "eta", "kappa", "vmax", "delta", "nfs", "xj", "nsub", "w", "l", "ad", "as", "nrd",
-                "nrs",
+                "nrs", "kf", "af",
             ],
-            // Temperature coefficients (1/°C, 1/°C²) around 27 °C.
-            Self::Resistor => &["tc1", "tc2"],
+            // Temperature coefficients (1/°C, 1/°C²) around 27 °C; `tol` is
+            // the tolerance in percent (for Monte Carlo runs).
+            Self::Resistor => &["tc1", "tc2", "tol"],
             Self::OpAmp => &["gain"],
+            // Open-loop gain (V/V), gain-bandwidth (Hz), slew rate (V/s),
+            // input offset (V), bias current (A, into the pin), input and
+            // output resistance (Ω), headroom to V+ and V- (V), output
+            // current limit (A), supply current (A), input noise voltage
+            // (V/√Hz) with its 1/f corner (Hz) and current (A/√Hz).
+            Self::OpAmpReal => &[
+                "gain", "gbw", "sr", "vos", "ib", "rin", "rout", "voh", "vol", "isc", "iq", "en",
+                "enc", "in",
+            ],
             Self::VoltageSource | Self::CurrentSource => &["ac_mag", "ac_phase"],
-            // Initial voltage (V) / current (A) for a `uic` transient.
-            Self::Capacitor | Self::Inductor => &["ic"],
+            // Initial voltage (V) / current (A) for a `uic` transient;
+            // tolerance in percent.
+            Self::Capacitor | Self::Inductor => &["ic", "tol"],
             // State (0/1), contact and open resistance (Ω).
             Self::Switch => &["closed", "ron", "roff"],
             Self::SwitchSpdt => &["position", "ron", "roff"],

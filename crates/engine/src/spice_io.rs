@@ -200,6 +200,13 @@ fn capacitor_ic(c: &Circuit, ic: &BTreeMap<String, f64>, nodes: (NodeId, NodeId)
     (p.is_some() || n.is_some()).then(|| p.unwrap_or(0.0) - n.unwrap_or(0.0))
 }
 
+fn sweep_params(a: &cc_spice_core::AcSpec) -> Value {
+    json!({
+        "sweep": match a.sweep { AcSweep::Dec => "dec", AcSweep::Oct => "oct", AcSweep::Lin => "lin" },
+        "points": a.points, "fstart": a.fstart, "fstop": a.fstop
+    })
+}
+
 fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
     match d {
         Directive::Op => json!({ "command": "sim.run_op", "params": {} }),
@@ -228,13 +235,22 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
                 "start": d.start, "stop": d.stop, "step": d.step
             }
         }),
-        Directive::Ac(a) => json!({
-            "command": "sim.run_ac",
-            "params": {
-                "sweep": match a.sweep { AcSweep::Dec => "dec", AcSweep::Oct => "oct", AcSweep::Lin => "lin" },
-                "points": a.points, "fstart": a.fstart, "fstop": a.fstop
+        Directive::Ac(a) => json!({ "command": "sim.run_ac", "params": sweep_params(a) }),
+        Directive::Noise(n) => {
+            let mut params = sweep_params(&n.sweep);
+            if let Some(o) = params.as_object_mut() {
+                o.insert("output".into(), json!(ident(&n.output)));
+                if let Some(r) = &n.reference {
+                    o.insert("reference".into(), json!(ident(r)));
+                }
+                let input = refs.get(&n.input).cloned();
+                o.insert(
+                    "input".into(),
+                    json!(input.unwrap_or_else(|| n.input.clone())),
+                );
             }
-        }),
+            json!({ "command": "sim.run_noise", "params": params })
+        }
     }
 }
 
@@ -514,6 +530,8 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                     ("fc", model.fc, d.fc),
                     ("tt", model.tt, d.tt),
                     ("ibv", model.ibv, d.ibv),
+                    ("kf", model.kf, d.kf),
+                    ("af", model.af, d.af),
                 ] {
                     sch.set_param(&r, key, (v != default).then_some(v))?;
                 }

@@ -272,7 +272,7 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Sets `key` of a JSON object (nothing for other values).
-fn put(v: &mut Value, key: &str, x: Value) {
+pub(super) fn put(v: &mut Value, key: &str, x: Value) {
     if let Some(map) = v.as_object_mut() {
         map.insert(key.to_owned(), x);
     }
@@ -280,7 +280,7 @@ fn put(v: &mut Value, key: &str, x: Value) {
 
 /// A signal of an operating point by its analysis name (`v(out)`,
 /// `i(r1)`, `ic(q1)`).
-fn op_signal(op: &cc_spice_core::OpResult, sig: &str) -> Option<f64> {
+pub(super) fn op_signal(op: &cc_spice_core::OpResult, sig: &str) -> Option<f64> {
     if let Some(node) = sig.strip_prefix("v(").and_then(|n| n.strip_suffix(')')) {
         return op.node_voltages.get(node).copied();
     }
