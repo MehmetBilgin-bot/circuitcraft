@@ -16,9 +16,9 @@ pub fn specs() -> Vec<CommandSpec> {
             "type": "object",
             "required": ["output", "input", "fstart", "fstop"],
             "properties": {
-                "output": { "type": "string", "maxLength": 80, "description": "Output net" },
-                "reference": { "type": "string", "maxLength": 80, "description": "Measure the output against this net (default ground)" },
-                "input": { "type": "string", "maxLength": 32, "description": "Voltage or current source the input-referred noise is given at" },
+                "output": { "type": "string", "maxLength": 200, "description": "Output net" },
+                "reference": { "type": "string", "maxLength": 200, "description": "Measure the output against this net (default ground)" },
+                "input": { "type": "string", "maxLength": 200, "description": "Voltage or current source the input-referred noise is given at" },
                 "sweep": { "type": "string", "enum": ["dec", "oct", "lin"], "description": "Default dec" },
                 "points": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Per decade/octave, or total for lin (default 20)" },
                 "fstart": { "type": "number", "exclusiveMinimum": 0 },
@@ -49,8 +49,8 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// Names each contribution by the reference of its part (`U1`).
-fn name_parts(s: &Session, r: &mut NoiseResult) {
-    let parts = &s.doc.schematic.components;
+fn name_parts(sch: &cc_doc::Schematic, r: &mut NoiseResult) {
+    let parts = &sch.components;
     for c in &mut r.contributions {
         if let Some(name) = parts.keys().find(|k| k.eq_ignore_ascii_case(&c.element)) {
             c.element.clone_from(name);
@@ -66,7 +66,8 @@ fn node(text: &str) -> String {
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    if let Some(c) = crate::uno::parts(&s.doc.schematic).next() {
+    let sch = s.doc.schematic.flat()?;
+    if let Some(c) = crate::uno::parts(&sch).next() {
         return Err(EngineError::Unsupported(format!(
             "noise analysis with an Arduino Uno ({})",
             c.reference
@@ -81,7 +82,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let circuit = sim::circuit_at_temp(s, p)?;
     let mut r = run_noise(&circuit, &spec)?;
-    name_parts(s, &mut r);
+    name_parts(&sch, &mut r);
     let power = r.onoise_total * r.onoise_total;
     let contributions: Vec<Value> = r
         .contributions

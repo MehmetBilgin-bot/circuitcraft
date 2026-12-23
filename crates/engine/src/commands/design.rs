@@ -11,7 +11,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "design.inspect",
             category: "design",
-            summary: "Summarise the document: components, nets, revision, undo history and cached results.",
+            summary: "Summarise the document: components of the top sheet (or of `sheet` on its own), nets, the other sheets, revision, undo history and cached results.",
             mutates: false,
             input_schema: no_params(),
             output_schema: json!({ "type": "object" }),
@@ -20,11 +20,11 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "design.net_topology",
             category: "design",
-            summary: "List nets with their member pins (exact connectivity), optionally for one net.",
+            summary: "List nets with their member pins (exact connectivity through every sheet; a part inside sheet block SH1 is SH1.R1), optionally for one net.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
-                "properties": { "net": { "type": "string", "maxLength": 32 } },
+                "properties": { "net": { "type": "string", "maxLength": 200 } },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object", "properties": { "nets": { "type": "array" }, "unconnected": { "type": "array" } } }),
@@ -95,6 +95,7 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
     let nets: Vec<Value> = s
         .doc
         .schematic
+        .flat()?
         .nets()
         .iter()
         .map(|n| json!({ "name": n.name, "pins": n.pins.iter().map(ToString::to_string).collect::<Vec<_>>() }))
@@ -104,6 +105,7 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         "revision": s.revision,
         "components": comps,
         "nets": nets,
+        "sheets": super::sheets::summary(&s.doc.schematic),
         "board": { "traces": s.doc.board.traces.len(), "placements": s.doc.board.placements.len() },
         "undo": s.history.undo_labels(),
         "can_redo": s.history.can_redo(),
@@ -113,9 +115,8 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
 
 fn net_topology(s: &mut Session, p: &Value) -> Result<Value> {
     let want = p.get("net").and_then(Value::as_str);
-    let nets: Vec<Value> = s
-        .doc
-        .schematic
+    let flat = s.doc.schematic.flat()?;
+    let nets: Vec<Value> = flat
         .nets()
         .into_iter()
         .filter(|n| want.is_none_or(|w| w.eq_ignore_ascii_case(&n.name)))
@@ -124,18 +125,18 @@ fn net_topology(s: &mut Session, p: &Value) -> Result<Value> {
     if let (Some(w), true) = (want, nets.is_empty()) {
         return Err(EngineError::InvalidParams(format!("no net named {w:?}")));
     }
-    let unconnected: Vec<String> = s
-        .doc
-        .schematic
+    let unconnected: Vec<String> = flat
         .unconnected_pins()
         .iter()
+        .chain(&s.doc.schematic.unwired_sheet_pins())
         .map(ToString::to_string)
         .collect();
     Ok(json!({ "nets": nets, "unconnected": unconnected }))
 }
 
 fn erc(s: &mut Session, _p: &Value) -> Result<Value> {
-    let sch = &s.doc.schematic;
+    let flat = s.doc.schematic.flat()?;
+    let sch = &*flat;
     let nets: Vec<ErcNet> = sch
         .nets()
         .into_iter()
@@ -178,6 +179,13 @@ fn erc(s: &mut Session, _p: &Value) -> Result<Value> {
                 .is_some_and(|c| c.kind.optional_pins().contains(&p.pin.as_str()))
         })
         .map(ToString::to_string)
+        .chain(
+            s.doc
+                .schematic
+                .unwired_sheet_pins()
+                .iter()
+                .map(ToString::to_string),
+        )
         .collect();
     let findings = run_erc(&nets, &unconnected);
     Ok(
@@ -254,7 +262,7 @@ fn bom(s: &mut Session, p: &Value) -> Result<Value> {
             )));
         }
     };
-    let lines = crate::bom::lines(&s.doc.schematic, include);
+    let lines = crate::bom::lines(&*s.doc.schematic.flat()?, include);
     let describe = |k: ComponentKind| crate::print::describe(&cat, k);
     let captions = crate::bom::Captions {
         item: cat.t("bom.item"),

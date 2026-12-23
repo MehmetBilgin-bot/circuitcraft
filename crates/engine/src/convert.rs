@@ -369,6 +369,17 @@ pub fn component_symbol(sch: &Schematic, c: &Component) -> Option<Symbol> {
             let pins = sch.pins_of(c);
             (!pins.is_empty()).then(|| symbol::block(&pins))
         }
+        ComponentKind::Sheet => {
+            let pins = sch.sheet_pins(c);
+            let side = |right| -> Vec<&str> {
+                pins.iter()
+                    .filter(|p| p.right == right)
+                    .map(|p| p.name)
+                    .collect()
+            };
+            Some(symbol::sheet_block(&side(false), &side(true)))
+        }
+        ComponentKind::SheetPort => Some(symbol::sheet_port(name)),
         ComponentKind::PowerPort => Some(symbol::power_port(name)),
         ComponentKind::NetLabel => Some(symbol::net_label(name)),
         // Hand switches are drawn in their state.
@@ -423,6 +434,79 @@ pub struct Block {
     pub params: Vec<(String, f64)>,
 }
 
+/// What the names in a behavioural expression stand for. Names are local
+/// to the sheet the source is on; one that sheet does not have is looked
+/// up on the sheets around it, up to the top sheet.
+struct Names {
+    /// Lower-case name (`sh1.mid`) → net.
+    nets: BTreeMap<String, String>,
+    parts: std::collections::BTreeSet<String>,
+}
+
+impl Names {
+    fn of(flat: &Schematic, pin_net: &BTreeMap<String, String>) -> Self {
+        Self {
+            nets: flat
+                .net_aliases()
+                .into_iter()
+                .filter_map(|(n, pin)| Some((n, pin_net.get(&pin.to_string())?.clone())))
+                .collect(),
+            parts: flat
+                .components
+                .keys()
+                .map(|k| k.to_ascii_lowercase())
+                .collect(),
+        }
+    }
+
+    /// `name` as written on the sheet of part `at`, then on each sheet
+    /// around it.
+    fn scopes<'a>(at: &str, name: &'a str) -> impl Iterator<Item = String> + use<'a> {
+        let mut path = at.to_ascii_lowercase();
+        let mut done = false;
+        std::iter::from_fn(move || {
+            if done {
+                return None;
+            }
+            match path.rfind('.') {
+                Some(i) => {
+                    path.truncate(i);
+                    Some(format!("{path}.{name}"))
+                }
+                None => {
+                    done = true;
+                    Some(name.to_owned())
+                }
+            }
+        })
+    }
+
+    fn net(&self, at: &str, name: &str) -> String {
+        Self::scopes(at, name)
+            .find_map(|n| self.nets.get(&n).cloned())
+            .unwrap_or_else(|| name.to_owned())
+    }
+
+    /// An element: a part (`v1`) or one inside a part (`k1.lcoil`).
+    fn element(&self, at: &str, name: &str) -> String {
+        let known = |n: &String| {
+            let mut n = n.as_str();
+            loop {
+                if self.parts.contains(n) {
+                    return true;
+                }
+                match n.rfind('.').and_then(|i| n.get(..i)) {
+                    Some(outer) => n = outer,
+                    None => return false,
+                }
+            }
+        };
+        Self::scopes(at, name)
+            .find(known)
+            .unwrap_or_else(|| name.to_owned())
+    }
+}
+
 pub fn to_circuit(doc: &Document) -> Result<Circuit> {
     convert(doc, true).map(|(c, _)| c)
 }
@@ -435,7 +519,9 @@ pub fn to_circuit_and_blocks(doc: &Document) -> Result<(Circuit, Vec<Block>)> {
 
 fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
     let mut blocks = Vec::new();
-    let sch = &doc.schematic;
+    // Every sheet's parts, called by their path (`SH1.R1`).
+    let flat = doc.schematic.flat()?;
+    let sch = &*flat;
     let mut pin_net: BTreeMap<String, String> = BTreeMap::new();
     // Pins whose net reaches no other part's pin (only power ports or
     // labels): as good as unconnected, with the net's name.
@@ -489,6 +575,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
     // Model libraries of the subcircuit definitions, parsed once.
     let mut libraries: BTreeMap<&str, cc_spice_core::netlist::Library> = BTreeMap::new();
     let mut mos_libraries: BTreeMap<&str, cc_spice_core::netlist::Library> = BTreeMap::new();
+    let names = Names::of(sch, &pin_net);
     for comp in sch.components.values() {
         if comp.kind.is_net_symbol() {
             continue;
@@ -757,10 +844,12 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             }
             ComponentKind::BehaviouralVoltage | ComponentKind::BehaviouralCurrent => {
                 let text = comp.value.as_deref().unwrap_or("");
-                cc_spice_core::netlist::behavioural_element(
+                cc_spice_core::netlist::behavioural_element_in(
                     &mut c,
                     comp.kind == ComponentKind::BehaviouralCurrent,
                     text,
+                    &|n| names.net(&comp.reference, n),
+                    &|n| names.element(&comp.reference, n),
                 )
                 .map_err(|e| {
                     diagnosed(
@@ -780,6 +869,8 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             | ComponentKind::Ground
             | ComponentKind::PowerPort
             | ComponentKind::NetLabel
+            | ComponentKind::Sheet
+            | ComponentKind::SheetPort
             | ComponentKind::Switch
             | ComponentKind::SwitchSpdt
             | ComponentKind::PushButton

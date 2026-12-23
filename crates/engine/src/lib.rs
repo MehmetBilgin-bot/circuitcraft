@@ -17,6 +17,7 @@ pub mod pdf;
 pub mod print;
 pub mod registry;
 pub mod schema;
+pub mod sheets;
 pub mod spice_io;
 pub mod uno;
 pub mod zip;
@@ -197,6 +198,18 @@ impl Default for Session {
 }
 
 impl Session {
+    /// The document with its schematic flattened ([`cc_doc::Schematic::flat`])
+    /// and without a board: what an analysis that changes parts works on.
+    pub(crate) fn flat_doc(&self) -> Result<Document> {
+        Ok(Document {
+            format_version: self.doc.format_version,
+            title: self.doc.title.clone(),
+            schematic: self.doc.schematic.flat()?.into_owned(),
+            board: Default::default(),
+            parameters: self.doc.parameters.clone(),
+        })
+    }
+
     /// Drops cached simulation results (after any document change).
     pub fn clear_results(&mut self) {
         self.last_op = None;

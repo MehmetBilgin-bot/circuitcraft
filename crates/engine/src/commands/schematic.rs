@@ -201,7 +201,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.add_component",
             category: "schematic",
-            summary: "Place a component (passive, source, diode/LED/zener, NPN/PNP transistor, NMOS/PMOS MOSFET, op-amp, controlled source, ground, or a subcircuit block whose value names a definition from schematic.define_subcircuit) on the schematic, optionally at a position and rotation.",
+            summary: "Place a component (passive, source, diode/LED/zener, NPN/PNP transistor, NMOS/PMOS MOSFET, op-amp, controlled source, ground, a subcircuit block whose value names a definition from schematic.define_subcircuit, or a sheet block whose value names a sheet from schematic.add_sheet) on the schematic, optionally at a position and rotation.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -209,7 +209,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "kind": { "type": "string", "enum": kinds },
                     "ref": { "type": "string", "maxLength": 32, "description": "Reference designator; auto-assigned if omitted." },
-                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a behavioural source takes an expression such as \"2*v(in)\"; a power_port or net_label takes its net name (letters, digits, _, + and -, at most 32 characters; GND or 0 is ground); an opamp_real takes a type name (LM741, LM358, TL072, NE5532, MCP6002; any other name keeps the LM741's figures where no parameter is given); a MOSFET takes the name of a stored model (schematic.define_mosfet_model) or none (at most 64 characters for other parts)." },
+                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a sheet block takes its sheet's name, and a sheet_port (on a sheet; rotation 180 puts the pin on the right side of the sheet's blocks) its pin name; a behavioural source takes an expression such as \"2*v(in)\"; a power_port or net_label takes its net name (letters, digits, _, + and -, at most 32 characters; GND or 0 is ground); an opamp_real takes a type name (LM741, LM358, TL072, NE5532, MCP6002; any other name keeps the LM741's figures where no parameter is given); a MOSFET takes the name of a stored model (schematic.define_mosfet_model) or none (at most 64 characters for other parts)." },
                     "source": source_schema(),
                     "params": params_schema(),
                     "x": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Grid position; automatic if omitted." },
@@ -531,7 +531,7 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
                 subject: v.chars().take(64).collect(),
                 message: e,
             })?;
-        } else if kind != ComponentKind::Subcircuit
+        } else if !matches!(kind, ComponentKind::Subcircuit | ComponentKind::Sheet)
             && !kind.names_net()
             && !kind.names_type()
             && !kind.is_mosfet()
@@ -783,6 +783,31 @@ fn same_pin_definition(s: &Session, r: &str, name: &str) -> Result<String> {
     Ok(key)
 }
 
+/// A sheet block may open another sheet that has every pin its wires
+/// use; returns the stored name.
+fn sheet_with_pins(s: &Session, r: &str, name: &str) -> Result<String> {
+    let sch = &s.doc.schematic;
+    let key = sch.sheet_name(name)?;
+    let pins: Vec<&str> = sch
+        .sheets
+        .get(&key)
+        .map(|s| s.pins().into_iter().map(|p| p.name).collect())
+        .unwrap_or_default();
+    let used = sch
+        .connections
+        .iter()
+        .flat_map(|k| [&k.a, &k.b])
+        .find(|p| p.component == r && !pins.contains(&p.pin.as_str()));
+    match used {
+        Some(p) => Err(EngineError::InvalidParams(format!(
+            "{r} has a wire at pin {}, which sheet {key} does not have (its pins: {})",
+            p.pin,
+            pins.join(", ")
+        ))),
+        None => Ok(key),
+    }
+}
+
 /// `.subckt` model text in, a stored definition out (see
 /// `schematic.define_subcircuit`).
 fn define_subcircuit(s: &mut Session, p: &Value) -> Result<Value> {
@@ -876,6 +901,8 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
         cc_doc::schematic::check_value_text(kind, Some(v))?;
         let v = if kind == ComponentKind::Subcircuit {
             Some(same_pin_definition(s, &r, v)?)
+        } else if kind == ComponentKind::Sheet {
+            Some(sheet_with_pins(s, &r, v)?)
         } else if kind.is_mosfet() {
             s.doc.schematic.mos_model_value(kind, v)?
         } else if kind.has_expression() {

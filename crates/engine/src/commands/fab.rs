@@ -28,7 +28,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object",
                 "required": ["net"],
                 "properties": {
-                    "net": { "type": "string", "maxLength": 64 },
+                    "net": { "type": "string", "maxLength": 200 },
                     "layer": { "type": "string", "enum": ["top", "bottom"] },
                     "clearance": { "type": "number", "exclusiveMinimum": 0, "maximum": MAX_RULE.to_mm() },
                     "points": {

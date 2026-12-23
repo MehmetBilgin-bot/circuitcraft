@@ -104,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object",
                 "required": ["ref"],
                 "properties": {
-                    "ref": { "type": "string", "maxLength": 32 },
+                    "ref": { "type": "string", "maxLength": 200 },
                     "state": { "type": "integer", "minimum": 0, "maximum": 2,
                                "description": "Set this state instead of flipping (0/1, or position 1/2)" }
                 },
@@ -140,11 +140,12 @@ fn circuit(s: &Session, temp: Option<f64>) -> Result<cc_spice_core::Circuit> {
 
 fn live_start(s: &mut Session, p: &Value) -> Result<Value> {
     let temp = temp_of(p)?;
+    let sch = s.doc.schematic.flat()?;
     let c = circuit(s, temp)?;
     let mut op = run_op(&c)?;
-    crate::uno::hide_inside(&s.doc.schematic, &mut op.branch_currents, true);
-    crate::uno::hide_nodes(&s.doc.schematic, &mut op.node_voltages);
-    let mut boards = crate::uno::Boards::new(&s.doc.schematic)?;
+    crate::uno::hide_inside(&sch, &mut op.branch_currents, true);
+    crate::uno::hide_nodes(&sch, &mut op.node_voltages);
+    let mut boards = crate::uno::Boards::new(&sch)?;
     let value = |name: &str| -> Option<f64> {
         let (kind, inner) = name.split_once('(')?;
         let inner = inner.strip_suffix(')')?;
@@ -153,7 +154,7 @@ fn live_start(s: &mut Session, p: &Value) -> Result<Value> {
             _ => op.branch_currents.get(inner).copied(),
         }
     };
-    let mut indicators = indicators(s, &value, &value, &|_| None);
+    let mut indicators = indicators(&sch, &value, &value, &|_| None);
     indicators.extend(board_indicators(&mut boards));
     let mut values = serde_json::Map::new();
     for (k, v) in &op.node_voltages {
@@ -188,9 +189,10 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
         ));
     };
     let temp = run.temp;
+    let sch = s.doc.schematic.flat()?;
     let c = circuit(s, temp)?;
     // A changed structure or program cannot continue the old state.
-    let same_boards = run.boards.fits(&s.doc.schematic);
+    let same_boards = run.boards.fits(&sch);
     let from = run
         .checkpoint
         .as_ref()
@@ -199,7 +201,7 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
     let mut boards = if from.is_some() || (same_boards && run.checkpoint.is_none()) {
         run.boards.clone()
     } else {
-        crate::uno::Boards::new(&s.doc.schematic)?
+        crate::uno::Boards::new(&sch)?
     };
     let restarted = run.checkpoint.is_some() && from.is_none();
     let t0 = from.map_or(0.0, |k| k.time());
@@ -209,11 +211,11 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
         ..TranSpec::default()
     };
     let (mut result, checkpoint) = run_tran_with(&c, &spec, from, boards.devices())?;
-    crate::uno::tidy(&s.doc.schematic, &mut result.signals);
+    crate::uno::tidy(&sch, &mut result.signals);
     let value = |name: &str| result.signals.get(name).and_then(|v| v.last().copied());
     let flag = |name: &str| checkpoint.flag(name);
     let mean = |name: &str| mean(&result.time, result.signals.get(name)?);
-    let mut indicators = indicators(s, &value, &mean, &flag);
+    let mut indicators = indicators(&sch, &value, &mean, &flag);
     indicators.extend(board_indicators(&mut boards));
     let values: serde_json::Map<String, Value> = result
         .signals
@@ -293,13 +295,13 @@ fn param(c: &Component, name: &str) -> f64 {
 /// averaged over the segment (what the eye sees of an LED), and the
 /// discrete state of an element (switch energised, fuse melted).
 fn indicators(
-    s: &Session,
+    sch: &cc_doc::Schematic,
     value: &dyn Fn(&str) -> Option<f64>,
     mean: &dyn Fn(&str) -> Option<f64>,
     flag: &dyn Fn(&str) -> Option<bool>,
 ) -> Vec<Value> {
     let mut out = Vec::new();
-    for (r, c) in &s.doc.schematic.components {
+    for (r, c) in &sch.components {
         let low = r.to_ascii_lowercase();
         let entry = match c.kind {
             ComponentKind::Led => value(&format!("i({low})")).map(|i| {
@@ -344,16 +346,15 @@ pub fn toggle_param(kind: ComponentKind) -> Option<(&'static str, [f64; 2])> {
 }
 
 fn toggle(s: &mut Session, p: &Value) -> Result<Value> {
-    let r = super::str_param(p, "ref")?.to_owned();
+    let path = super::str_param(p, "ref")?;
     let c = s
         .doc
         .schematic
-        .components
-        .get(&r)
-        .ok_or_else(|| EngineError::InvalidParams(format!("no component {r:?}")))?;
+        .component_at(path)
+        .ok_or_else(|| EngineError::InvalidParams(format!("no component {path:?}")))?;
     let Some((name, [a, b])) = toggle_param(c.kind) else {
         return Err(EngineError::InvalidParams(format!(
-            "{r} is a {}: only switches, push buttons and changeover switches toggle",
+            "{path} is a {}: only switches, push buttons and changeover switches toggle",
             c.kind.as_str()
         )));
     };
@@ -362,12 +363,14 @@ fn toggle(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) if v == a || v == b => v,
         Some(v) => {
             return Err(EngineError::InvalidParams(format!(
-                "{r}: {name} is {a} or {b}, got {v}"
+                "{path}: {name} is {a} or {b}, got {v}"
             )));
         }
         None if now == a => b,
         None => a,
     };
-    s.doc.schematic.set_param(&r, name, Some(next))?;
-    Ok(json!({ "ref": r, "param": name, "state": next as i64 }))
+    s.doc
+        .schematic
+        .edit_part(path, |sch, r| sch.set_param(r, name, Some(next)))?;
+    Ok(json!({ "ref": path, "param": name, "state": next as i64 }))
 }

@@ -25,14 +25,14 @@ pub fn specs() -> Vec<CommandSpec> {
             "type": "object",
             "required": ["ref", "values", "analysis", "signals"],
             "properties": {
-                "ref": { "type": "string", "maxLength": 32,
+                "ref": { "type": "string", "maxLength": 200,
                          "description": "Part whose value steps (\"C1\"), or \"temp\" for the temperature in °C" },
                 "param": { "type": "string", "maxLength": 32,
                            "description": "Step this parameter of the part instead of its value (\"bf\" of Q1, \"fc\" of block X1)" },
                 "values": { "type": "array", "items": { "type": "number" }, "minItems": 1, "maxItems": MAX_STEPS },
                 "analysis": { "type": "string", "enum": ["sim.run_op", "sim.run_tran", "sim.run_ac", "sim.run_dc"] },
                 "params": { "type": "object", "description": "Parameters of the analysis, as for the command itself (no signals)" },
-                "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 },
+                "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 },
                              "minItems": 1, "maxItems": MAX_STEP_SIGNALS }
             },
             "additionalProperties": false
@@ -67,7 +67,7 @@ impl Target {
     }
 }
 
-fn target(s: &Session, p: &Value) -> Result<Target> {
+fn target(doc: &cc_doc::Document, p: &Value) -> Result<Target> {
     let r = str_param(p, "ref")?;
     let param = p.get("param").and_then(Value::as_str);
     if r.eq_ignore_ascii_case("temp") {
@@ -78,8 +78,7 @@ fn target(s: &Session, p: &Value) -> Result<Target> {
         }
         return Ok(Target::Temperature);
     }
-    let c = s
-        .doc
+    let c = doc
         .schematic
         .components
         .get(r)
@@ -114,7 +113,9 @@ fn wanted(p: &Value) -> Vec<String> {
 }
 
 fn step(s: &mut Session, p: &Value) -> Result<Value> {
-    let target = target(s, p)?;
+    // A part on a sheet is stepped in one place of that sheet.
+    let base = s.flat_doc()?;
+    let target = target(&base, p)?;
     let values: Vec<f64> = p
         .get("values")
         .and_then(Value::as_array)
@@ -164,7 +165,7 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
     let mut runs: Vec<(f64, String, Session)> = Vec::new();
     for &v in &values {
         let mut trial = Session::new();
-        trial.doc = s.doc.clone();
+        trial.doc = base.clone();
         let mut params = inner.clone();
         match &target {
             Target::Value(r) => {

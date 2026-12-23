@@ -8,7 +8,7 @@ use crate::bom::{self, BomLine};
 use crate::layout::{self, HAlign, MM_PER_UNIT, VAlign};
 use crate::pdf::{self, Font, Page, Rgb};
 use crate::{Result, component_symbol};
-use cc_doc::{ComponentKind, Document};
+use cc_doc::{ComponentKind, Document, Schematic};
 use cc_i18n::{Catalog, Lang};
 use cc_pcb_geom::symbol::SymShape;
 
@@ -83,15 +83,31 @@ pub struct Printed {
     pub lines: usize,
 }
 
-/// Prints `doc`: its schematic sheet, then (if asked) its parts list.
+/// Prints `doc`: its schematic, each sheet on a page of its own, then (if
+/// asked) its parts list.
 pub fn print(doc: &Document, opts: &PrintOptions) -> Result<Printed> {
     let cat = Catalog::new(opts.lang);
     let inks = Inks::new(opts.monochrome);
     let sheet = layout::sheet_for(&doc.schematic);
-    let mut pages = vec![sheet_page(doc, &cat, &inks, &sheet)];
-    let lines = bom::lines(&doc.schematic, opts.include_sources);
+    // The top sheet, then every sheet it opens, each once.
+    let placed = doc.schematic.placed_sheets();
+    let count = placed.len() + 1;
+    let page = |title: &str, sch: &Schematic, number| {
+        let part = SheetInfo {
+            title,
+            number,
+            count,
+        };
+        sheet_page(sch, &part, &cat, &inks, &layout::sheet_for(sch))
+    };
+    let mut pages = vec![page(&doc.title, &doc.schematic, 1)];
+    for (k, (name, at)) in placed.iter().enumerate() {
+        let title = format!("{} · {name} ({})", doc.title, places(at));
+        pages.push(page(&title, &doc.schematic.open_sheet(name)?, k + 2));
+    }
+    let lines = bom::lines(&*doc.schematic.flat()?, opts.include_sources);
     if opts.parts_list && !lines.is_empty() {
-        pages.extend(list_pages(doc, &cat, &inks, &lines));
+        pages.extend(list_pages(doc, &cat, &inks, &lines, count));
     }
     let pdf = pdf::write(&doc.title, &pages)?;
     Ok(Printed {
@@ -107,8 +123,30 @@ pub fn describe(cat: &Catalog, kind: ComponentKind) -> String {
     cat.t(&format!("kind.{}", kind.as_str())).to_owned()
 }
 
-fn sheet_page(doc: &Document, cat: &Catalog, inks: &Inks, sheet: &layout::Sheet) -> Page {
-    let sch = &doc.schematic;
+/// What the title block says about a sheet.
+struct SheetInfo<'a> {
+    title: &'a str,
+    /// 1-based, of `count` schematic sheets.
+    number: usize,
+    count: usize,
+}
+
+/// `SH1, SH2, SH3 +4`: where a sheet is placed.
+fn places(paths: &[String]) -> String {
+    let shown = paths.get(..3).unwrap_or(paths).join(", ");
+    match paths.len().saturating_sub(3) {
+        0 => shown,
+        more => format!("{shown} +{more}"),
+    }
+}
+
+fn sheet_page(
+    sch: &Schematic,
+    info: &SheetInfo<'_>,
+    cat: &Catalog,
+    inks: &Inks,
+    sheet: &layout::Sheet,
+) -> Page {
     let (w, h) = sheet.size.mm();
     let mut p = Page::new(w, h);
     let o = sheet.rect.min;
@@ -290,7 +328,7 @@ fn sheet_page(doc: &Document, cat: &Catalog, inks: &Inks, sheet: &layout::Sheet)
     );
     p.fill_colour(inks.ink);
     let (title, size) = fit(
-        &doc.title,
+        info.title,
         Font::SansBold,
         (u(2.4), u(1.2)),
         u(tb.width() - 2.0 * pad),
@@ -309,7 +347,10 @@ fn sheet_page(doc: &Document, cat: &Catalog, inks: &Inks, sheet: &layout::Sheet)
         .count();
     let fields = [
         (cat.t("sheet.size"), sheet.size.name().to_owned()),
-        (cat.t("sheet.sheet"), "1 / 1".to_owned()),
+        (
+            cat.t("sheet.sheet"),
+            format!("{} / {}", info.number, info.count),
+        ),
         (cat.t("sheet.parts"), parts.to_string()),
         (cat.t("sheet.software"), "CircuitCraft".to_owned()),
     ];
@@ -439,7 +480,13 @@ fn capped(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
-fn list_pages(doc: &Document, cat: &Catalog, inks: &Inks, lines: &[BomLine]) -> Vec<Page> {
+fn list_pages(
+    doc: &Document,
+    cat: &Catalog,
+    inks: &Inks,
+    lines: &[BomLine],
+    sheets: usize,
+) -> Vec<Page> {
     let rows: Vec<(usize, usize, Row)> = lines
         .iter()
         .map(|l| {
@@ -476,7 +523,7 @@ fn list_pages(doc: &Document, cat: &Catalog, inks: &Inks, lines: &[BomLine]) -> 
         }
         y += h;
     }
-    let total_pages = chunks.len() + 1;
+    let total_pages = chunks.len() + sheets;
     let parts: usize = lines.iter().map(BomLine::quantity).sum();
     let headers = [
         cat.t("bom.item"),
@@ -588,7 +635,7 @@ fn list_pages(doc: &Document, cat: &Catalog, inks: &Inks, lines: &[BomLine]) -> 
             &cat.tf(
                 "bom.page",
                 &[
-                    ("page", &(k + 2).to_string()),
+                    ("page", &(k + 1 + sheets).to_string()),
                     ("pages", &total_pages.to_string()),
                 ],
             ),

@@ -74,7 +74,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     "ic": { "type": "object", "maxProperties": MAX_IC_NETS,
                             "additionalProperties": { "type": "number" },
                             "description": "Initial net voltages (SPICE .ic), net name → volts. Without uic they hold the nets during the operating point and are released at t = 0" },
-                    "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256,
+                    "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 }, "maxItems": 256,
                                  "description": "Subset of signals to return (default all)" },
                     "max_points": { "type": "integer", "minimum": 2, "maximum": 1000000,
                                     "description": "Decimate output to at most this many points (default 2000)" }
@@ -101,12 +101,12 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object",
                 "required": ["source", "start", "stop", "step"],
                 "properties": {
-                    "source": { "type": "string", "maxLength": 32, "description": "Reference of a voltage or current source, of a resistor (its resistance in Ω is swept, as ngspice .dc R1), or \"temp\" to sweep the circuit temperature in °C (as SPICE .dc temp)" },
+                    "source": { "type": "string", "maxLength": 200, "description": "Reference of a voltage or current source, of a resistor (its resistance in Ω is swept, as ngspice .dc R1), or \"temp\" to sweep the circuit temperature in °C (as SPICE .dc temp)" },
                     "start": { "type": "number" },
                     "stop": { "type": "number" },
                     "step": { "type": "number" },
                     "temp": temp_schema(),
-                    "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256 }
+                    "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 }, "maxItems": 256 }
                 },
                 "additionalProperties": false
             }),
@@ -133,7 +133,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     "fstart": { "type": "number", "exclusiveMinimum": 0 },
                     "fstop": { "type": "number", "exclusiveMinimum": 0 },
                     "temp": temp_schema(),
-                    "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 256 }
+                    "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 }, "maxItems": 256 }
                 },
                 "additionalProperties": false
             }),
@@ -151,10 +151,11 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 fn run_op_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+    let sch = s.doc.schematic.flat()?;
     let circuit = circuit_at_temp(s, p)?;
     let mut op = run_op(&circuit)?;
-    crate::uno::hide_inside(&s.doc.schematic, &mut op.branch_currents, true);
-    crate::uno::hide_nodes(&s.doc.schematic, &mut op.node_voltages);
+    crate::uno::hide_inside(&sch, &mut op.branch_currents, true);
+    crate::uno::hide_nodes(&sch, &mut op.node_voltages);
     let out = to_json(&op)?;
     s.last_op = Some(op);
     Ok(out)
@@ -189,8 +190,9 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_u64)
         .and_then(|v| usize::try_from(v).ok())
         .unwrap_or(DEFAULT_MAX_POINTS);
+    let sch = s.doc.schematic.flat()?;
     let circuit = circuit_at_temp(s, p)?;
-    let mut boards = crate::uno::Boards::new(&s.doc.schematic)?;
+    let mut boards = crate::uno::Boards::new(&sch)?;
     boards.check_length(tstop)?;
     let (mut result, _) = run_tran_with(
         &circuit,
@@ -205,7 +207,7 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         None,
         boards.devices(),
     )?;
-    crate::uno::tidy(&s.doc.schematic, &mut result.signals);
+    crate::uno::tidy(&sch, &mut result.signals);
     let wanted: Option<Vec<String>> = p.get("signals").and_then(Value::as_array).map(|a| {
         a.iter()
             .filter_map(Value::as_str)
@@ -252,9 +254,9 @@ fn ic_param(p: &Value) -> Result<BTreeMap<String, f64>> {
     }
     let mut out = BTreeMap::new();
     for (net, v) in map {
-        if net.is_empty() || net.len() > 80 {
+        if net.is_empty() || net.len() > 200 {
             return Err(EngineError::InvalidParams(format!(
-                "ic: net name {net:?} must be 1–80 characters"
+                "ic: net name {net:?} must be 1–200 characters"
             )));
         }
         let volts = v
@@ -343,9 +345,10 @@ fn run_dc_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         stop: f64_param(p, "stop")?,
         step: f64_param(p, "step")?,
     };
+    let sch = s.doc.schematic.flat()?;
     let circuit = circuit_at_temp(s, p)?;
     let mut r = run_dc_sweep(&circuit, &spec)?;
-    crate::uno::hide_inside(&s.doc.schematic, &mut r.signals, false);
+    crate::uno::hide_inside(&sch, &mut r.signals, false);
     let wanted = wanted_signals(p);
     check_known(wanted.as_deref(), r.signals.keys())?;
     let mut signals = serde_json::Map::new();
@@ -381,9 +384,10 @@ pub(super) fn sweep_spec(p: &Value) -> Result<AcSpec> {
 
 fn run_ac_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let spec = sweep_spec(p)?;
+    let sch = s.doc.schematic.flat()?;
     let circuit = circuit_at_temp(s, p)?;
     let mut r = run_ac(&circuit, &spec)?;
-    crate::uno::hide_inside(&s.doc.schematic, &mut r.signals, false);
+    crate::uno::hide_inside(&sch, &mut r.signals, false);
     let wanted = wanted_signals(p);
     check_known(wanted.as_deref(), r.signals.keys())?;
     let mut signals = serde_json::Map::new();

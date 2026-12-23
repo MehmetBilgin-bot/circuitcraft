@@ -1367,7 +1367,10 @@ impl Schematic {
                 )));
             }
             if c.kind == ComponentKind::Sheet
-                && !c.value.as_ref().is_some_and(|v| self.sheets.contains_key(v))
+                && !c
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| self.sheets.contains_key(v))
             {
                 return Err(DocError::Invalid(format!(
                     "{k}: sheet block without a stored sheet"

@@ -47,7 +47,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object",
                 "required": ["ref", "footprint"],
                 "properties": {
-                    "ref": { "type": "string", "maxLength": 32 },
+                    "ref": { "type": "string", "maxLength": 200 },
                     "footprint": { "type": "string", "maxLength": footprint::MAX_NAME },
                     "pins": {
                         "type": "object",
@@ -91,7 +91,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object",
                 "required": ["ref"],
                 "properties": {
-                    "ref": { "type": "string", "maxLength": 32 },
+                    "ref": { "type": "string", "maxLength": 200 },
                     "x": mm_schema("Origin x in mm."),
                     "y": mm_schema("Origin y in mm (up)."),
                     "rotation": { "type": "integer", "enum": [0, 90, 180, 270] },
@@ -111,7 +111,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object",
                 "required": ["refs", "dx", "dy"],
                 "properties": {
-                    "refs": { "type": "array", "maxItems": 4096, "minItems": 1, "items": { "type": "string", "maxLength": 32 } },
+                    "refs": { "type": "array", "maxItems": 4096, "minItems": 1, "items": { "type": "string", "maxLength": 200 } },
                     "dx": mm_schema("Shift right in mm."),
                     "dy": mm_schema("Shift up in mm.")
                 },
@@ -213,8 +213,7 @@ fn set_footprint(s: &mut Session, p: &Value) -> Result<Value> {
         .unwrap_or_default();
     let sch = &s.doc.schematic;
     let c = sch
-        .components
-        .get(r)
+        .component_at(r)
         .ok_or_else(|| EngineError::InvalidParams(format!("no component {r:?}")))?;
     if !pcb::can_have_footprint(c.kind) {
         return Err(EngineError::InvalidParams(format!(
@@ -244,9 +243,13 @@ fn set_footprint(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => BTreeMap::new(),
     };
-    if let Some(slot) = s.doc.schematic.components.get_mut(r) {
-        *slot = next;
-    }
+    // Every place of a sheet has the same footprints.
+    s.doc.schematic.edit_part(r, |sch, r| {
+        if let Some(slot) = sch.components.get_mut(r) {
+            *slot = next;
+        }
+        Ok::<_, EngineError>(())
+    })?;
     Ok(json!({ "ref": r, "footprint": resolved, "pins": map }))
 }
 

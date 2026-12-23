@@ -249,11 +249,28 @@ pub const LABEL_CHAR_WIDTH: f32 = 0.6;
 /// two grid units apart, each with a short lead and its name inside the
 /// box. Pins sit on whole grid points.
 pub fn block(pins: &[&str]) -> Symbol {
+    let (l, r) = pins.split_at(pins.len().div_ceil(2));
+    box_with_pins("subcircuit", l, r)
+}
+
+/// Block that opens as its own sheet: a box with a second line inside its
+/// edge, and the sheet's ports as pins on the sides they are drawn on.
+pub fn sheet_block(left: &[&str], right: &[&str]) -> Symbol {
+    let mut s = box_with_pins("sheet", left, right);
+    if let Some(SymShape::Polyline(edge)) = s.shapes.first() {
+        let inner = edge
+            .iter()
+            .map(|q| p(q.x - 0.2 * q.x.signum(), q.y - 0.2 * q.y.signum()))
+            .collect();
+        s.shapes.insert(1, SymShape::Polyline(inner));
+    }
+    s
+}
+
+fn box_with_pins(name: &str, l: &[&str], r: &[&str]) -> Symbol {
     use SymShape::*;
-    let left = pins.len().div_ceil(2);
-    let rows = left.max(1);
+    let rows = l.len().max(r.len()).max(1);
     let widest = |side: &[&str]| side.iter().map(|n| n.chars().count()).max().unwrap_or(0);
-    let (l, r) = pins.split_at(left.min(pins.len()));
     let label = (widest(l) + widest(r)) as f32 * LABEL_CHAR_WIDTH + 1.5;
     let half_w = (label / 2.0).ceil().max(2.0);
     let top = -(rows as f32 - 1.0);
@@ -265,7 +282,7 @@ pub fn block(pins: &[&str]) -> Symbol {
         p(-half_w, half_h),
         p(-half_w, -half_h),
     ])];
-    let mut out = Vec::with_capacity(pins.len());
+    let mut out = Vec::with_capacity(l.len() + r.len());
     for (side, names) in [(-1.0_f32, l), (1.0, r)] {
         for (k, name) in names.iter().enumerate() {
             let y = top + 2.0 * k as f32;
@@ -284,7 +301,7 @@ pub fn block(pins: &[&str]) -> Symbol {
         }
     }
     Symbol {
-        name: "subcircuit".into(),
+        name: name.into(),
         shapes,
         pins: out,
     }
@@ -334,6 +351,36 @@ pub fn net_label(name: &str) -> Symbol {
                 at: p(0.9, 0.0),
                 text: name.to_owned(),
                 align: -1,
+            },
+        ],
+        pins: vec![SymbolPin {
+            name: "1".into(),
+            at: p(0.0, 0.0),
+        }],
+    }
+}
+
+/// Port of a sheet named `name`: a flag pointed at both ends, its pin at
+/// the right tip and the name inside.
+pub fn sheet_port(name: &str) -> Symbol {
+    use SymShape::*;
+    let end = 1.8 + name.chars().count() as f32 * LABEL_CHAR_WIDTH;
+    Symbol {
+        name: "sheet_port".into(),
+        shapes: vec![
+            Polyline(vec![
+                p(0.0, 0.0),
+                p(-0.7, -0.6),
+                p(0.7 - end, -0.6),
+                p(-end, 0.0),
+                p(0.7 - end, 0.6),
+                p(-0.7, 0.6),
+                p(0.0, 0.0),
+            ]),
+            Text {
+                at: p(-0.9, 0.0),
+                text: name.to_owned(),
+                align: 1,
             },
         ],
         pins: vec![SymbolPin {

@@ -79,18 +79,18 @@ pub fn default_footprint(c: &Component) -> Option<&'static str> {
         | K::Vcvs
         | K::Vccs
         | K::Subcircuit
+        | K::Sheet
+        | K::SheetPort
         | K::BehaviouralVoltage
         | K::BehaviouralCurrent
         | K::Vswitch => return None,
     })
 }
 
-/// Whether a kind can be put on the board at all (net symbols cannot).
+/// Whether a kind can be put on the board at all (net symbols cannot, and
+/// of a sheet block only the parts on its sheet).
 pub fn can_have_footprint(kind: ComponentKind) -> bool {
-    !matches!(
-        kind,
-        ComponentKind::Ground | ComponentKind::PowerPort | ComponentKind::NetLabel
-    )
+    !kind.is_net_symbol() && kind != ComponentKind::Sheet
 }
 
 /// The footprint name in effect for `c`: its own, else the default; `None`
@@ -241,6 +241,13 @@ pub struct Assigned {
 
 /// Every part with a footprint, and the parts whose footprint is wrong.
 pub fn assignments(sch: &Schematic) -> (Vec<Assigned>, Vec<(String, String)>) {
+    // Parts on sheets are on the board once per place, called by their
+    // path (`SH1.R1`).
+    let flat = match sch.flat() {
+        Ok(f) => f,
+        Err(e) => return (Vec::new(), vec![(String::new(), e.to_string())]),
+    };
+    let sch = &*flat;
     let mut net_of: BTreeMap<(String, String), String> = BTreeMap::new();
     for net in sch.nets() {
         for p in &net.pins {
@@ -331,6 +338,13 @@ fn shift_to(parts: &mut [Placement], corner: Point) {
 /// other.
 pub fn update_board(doc: &mut Document) -> UpdateReport {
     let (assigned, problems) = assignments(&doc.schematic);
+    if let Err(e) = doc.schematic.flat() {
+        // No parts known: leave the board as it is.
+        return UpdateReport {
+            problems: vec![(String::new(), e.to_string())],
+            ..UpdateReport::default()
+        };
+    }
     let board = &mut doc.board;
     let mut report = UpdateReport {
         problems,

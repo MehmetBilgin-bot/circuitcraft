@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     },
                     "layer": layer_schema(),
                     "width": rule_schema("Trace width in mm."),
-                    "net": { "type": "string", "maxLength": 64 }
+                    "net": { "type": "string", "maxLength": 200 }
                 },
                 "additionalProperties": false
             }),
@@ -64,7 +64,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "x": { "type": "number", "minimum": -MAX_COORD_MM, "maximum": MAX_COORD_MM },
                     "y": { "type": "number", "minimum": -MAX_COORD_MM, "maximum": MAX_COORD_MM },
-                    "net": { "type": "string", "maxLength": 64 },
+                    "net": { "type": "string", "maxLength": 200 },
                     "drill": rule_schema("Drill diameter in mm."),
                     "diameter": rule_schema("Copper ring diameter in mm.")
                 },
@@ -96,7 +96,7 @@ pub fn specs() -> Vec<CommandSpec> {
             mutates: true,
             input_schema: json!({
                 "type": "object",
-                "properties": { "net": { "type": "string", "maxLength": 64 } },
+                "properties": { "net": { "type": "string", "maxLength": 200 } },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object", "properties": { "traces": { "type": "integer" }, "vias": { "type": "integer" } } }),
@@ -111,8 +111,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object",
                 "required": ["from", "to"],
                 "properties": {
-                    "from": { "type": "string", "maxLength": 64 },
-                    "to": { "type": "string", "maxLength": 64 },
+                    "from": { "type": "string", "maxLength": 200 },
+                    "to": { "type": "string", "maxLength": 200 },
                     "layer": layer_schema(),
                     "width": rule_schema("Trace width in mm.")
                 },

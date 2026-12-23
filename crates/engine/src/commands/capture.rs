@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "view": { "type": "string", "enum": ["schematic", "scope", "bode"] },
                 "width": { "type": "integer", "minimum": 16, "maximum": 4096 },
                 "height": { "type": "integer", "minimum": 16, "maximum": 4096 },
-                "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 }, "maxItems": 16 }
+                "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 }, "maxItems": 16 }
             },
             "additionalProperties": false
         }),

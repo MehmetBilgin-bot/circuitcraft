@@ -39,7 +39,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "properties": {
                 "analysis": { "type": "string", "enum": ["sim.run_op", "sim.run_tran", "sim.run_ac", "sim.run_dc"] },
                 "params": { "type": "object", "description": "Parameters of the analysis, as for the command itself (no signals)" },
-                "signals": { "type": "array", "items": { "type": "string", "maxLength": 80 },
+                "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 },
                              "minItems": 1, "maxItems": MAX_SIGNALS },
                 "runs": { "type": "integer", "minimum": 2, "maximum": MAX_RUNS, "description": "Random circuits (default 200)" },
                 "seed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991u64, "description": "Default 1" },
@@ -50,7 +50,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     "additionalProperties": false },
                 "vary": { "type": "array", "maxItems": 256, "description": "More quantities to draw: a part's value or, with param, one of its parameters, within tol (%) or within ± abs in its own unit (U1 vos ± 5e-3)",
                     "items": { "type": "object", "required": ["ref"], "properties": {
-                        "ref": { "type": "string", "maxLength": 32 },
+                        "ref": { "type": "string", "maxLength": 200 },
                         "param": { "type": "string", "maxLength": 32 },
                         "tol": tol_schema(),
                         "abs": { "type": "number", "exclusiveMinimum": 0 } },
@@ -58,7 +58,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "measures": { "type": "array", "maxItems": MAX_MEASURES,
                     "description": "What to collect from every run. Default: op value; tran and dc final; ac peak and bandwidth, of each signal",
                     "items": { "type": "object", "required": ["signal", "what"], "properties": {
-                        "signal": { "type": "string", "maxLength": 80 },
+                        "signal": { "type": "string", "maxLength": 200 },
                         "what": { "type": "string", "enum": ["value", "final", "min", "max", "pp", "mean", "rms", "at", "cross", "bandwidth"],
                             "description": "value (op); final, min, max, pp (max - min), mean, rms; at: the value at time, sweep value or frequency x; cross: the first time or sweep value where the signal crosses level; bandwidth (ac): upper -3 dB frequency. AC levels are in dB, and max is the peak gain" },
                         "x": { "type": "number" },
@@ -822,11 +822,14 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let runs = usize::try_from(whole("runs", 200))
         .unwrap_or(MAX_RUNS)
         .clamp(2, MAX_RUNS);
-    let varied = varied(s, p)?;
+    // Parts on sheets vary in every place on their own.
+    let mut base = Session::new();
+    base.doc = s.flat_doc()?;
+    let varied = varied(&base, p)?;
     let measures = measures(p, analysis, &signals)?;
 
     let mut job = Job {
-        base: s,
+        base: &base,
         handler: spec.handler,
         params: &params,
         analysis,

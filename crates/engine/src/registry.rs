@@ -40,6 +40,56 @@ impl std::fmt::Debug for CommandSpec {
 /// Maximum number of steps accepted by [`Registry::batch`].
 pub const MAX_BATCH: usize = 10_000;
 
+/// Commands that take a `sheet` parameter: they see that sheet as the
+/// document's schematic (see [`on_sheet`]).
+const ON_SHEET: [&str; 20] = [
+    "capture.render",
+    "design.inspect",
+    "mcu.flash",
+    "mcu.read_program",
+    "pcb.set_footprint",
+    "schematic.add_component",
+    "schematic.connect",
+    "schematic.copy",
+    "schematic.disconnect",
+    "schematic.label_wire",
+    "schematic.make_sheet",
+    "schematic.move_component",
+    "schematic.move_components",
+    "schematic.paste",
+    "schematic.remove_component",
+    "schematic.remove_components",
+    "schematic.rotate_component",
+    "schematic.rotate_components",
+    "schematic.set_value",
+    "schematic.set_wire_corners",
+];
+
+/// Whether command `id` takes a `sheet` parameter.
+pub fn works_on_sheet(id: &str) -> bool {
+    ON_SHEET.contains(&id) || id == "schematic.toggle"
+}
+
+/// Runs `handler` with sheet `name` in the place of the document's
+/// schematic, and puts the edited sheet back if it `mutates`.
+fn on_sheet(
+    handler: Handler,
+    mutates: bool,
+    name: &str,
+    session: &mut Session,
+    params: &Value,
+) -> Result<Value> {
+    let open = session.doc.schematic.open_sheet(name)?;
+    let top = std::mem::replace(&mut session.doc.schematic, open);
+    let out = handler(session, params);
+    let edited = std::mem::replace(&mut session.doc.schematic, top);
+    let out = out?;
+    if mutates {
+        session.doc.schematic.close_sheet(name, edited)?;
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone)]
 pub struct Registry {
     commands: Vec<CommandSpec>,
@@ -49,6 +99,19 @@ impl Registry {
     /// Registry with every built-in command, sorted by id.
     pub fn builtin() -> Self {
         let mut commands = crate::commands::all();
+        for c in &mut commands {
+            if works_on_sheet(c.id)
+                && let Some(Value::Object(props)) = c.input_schema.get_mut("properties")
+            {
+                props.insert(
+                    "sheet".into(),
+                    json!({
+                        "type": ["string", "null"], "maxLength": 64,
+                        "description": "Work on this sheet (schematic.list_sheets) instead of the top sheet; references and positions are those on the sheet, and an edit shows in every block of it."
+                    }),
+                );
+            }
+        }
         commands.sort_by_key(|c| c.id);
         Self { commands }
     }
@@ -89,11 +152,25 @@ impl Registry {
             params
         };
         schema::validate(&spec.input_schema, params).map_err(EngineError::InvalidParams)?;
+        let sheet = params
+            .get("sheet")
+            .and_then(Value::as_str)
+            .filter(|n| works_on_sheet(id) && !n.trim().is_empty());
+        let run = |session: &mut Session| match sheet {
+            Some(name) => on_sheet(spec.handler, spec.mutates, name, session, params),
+            None => (spec.handler)(session, params),
+        };
         if !spec.mutates {
-            return (spec.handler)(session, params);
+            return run(session);
         }
         let before = session.doc.clone();
-        match (spec.handler)(session, params) {
+        let done = run(session).and_then(|v| {
+            // A sheet never holds itself, and all sheets together stay
+            // within the document's limits.
+            session.doc.schematic.check_hierarchy()?;
+            Ok(v)
+        });
+        match done {
             Ok(v) => {
                 // Pours are filled again around whatever changed.
                 if !session.doc.board.pours.is_empty() && before.board != session.doc.board {

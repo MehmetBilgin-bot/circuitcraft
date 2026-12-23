@@ -6,6 +6,7 @@
 use super::to_json;
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
+use cc_doc::ComponentKind;
 use cc_mcu_vsm::avr::asm::{self, AsmError, Program};
 use cc_mcu_vsm::avr::timer::Wave;
 use cc_mcu_vsm::avr::usart::MAX_INCOMING;
@@ -480,7 +481,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "type": "object", "required": ["text"],
                 "properties": {
                     "text": { "type": "string", "maxLength": MAX_SERIAL_TEXT },
-                    "ref": { "type": "string", "maxLength": 32 }
+                    "ref": { "type": "string", "maxLength": 200 }
                 },
                 "additionalProperties": false
             }),
@@ -495,7 +496,7 @@ pub fn specs() -> Vec<CommandSpec> {
             input_schema: json!({
                 "type": "object", "required": ["ref"],
                 "properties": {
-                    "ref": { "type": "string", "maxLength": 32 },
+                    "ref": { "type": "string", "maxLength": 200 },
                     "source": source_schema(),
                     "hex": hex_schema(),
                     "erase": { "type": "boolean" }
@@ -512,7 +513,7 @@ pub fn specs() -> Vec<CommandSpec> {
             mutates: false,
             input_schema: json!({
                 "type": "object", "required": ["ref"],
-                "properties": { "ref": { "type": "string", "maxLength": 32 } },
+                "properties": { "ref": { "type": "string", "maxLength": 200 } },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object", "properties": { "format": { "type": "string" }, "text": { "type": "string" } } }),
@@ -1138,7 +1139,9 @@ fn flash(s: &mut Session, p: &Value) -> Result<Value> {
         if given {
             return Err(EngineError::InvalidParams("erase takes no program".into()));
         }
-        s.doc.schematic.set_program(r, None)?;
+        s.doc
+            .schematic
+            .edit_part(r, |sch, r| sch.set_program(r, None))?;
         return Ok(json!({ "ref": r, "words": 0 }));
     }
     let program = given_program(p)?;
@@ -1146,14 +1149,19 @@ fn flash(s: &mut Session, p: &Value) -> Result<Value> {
         Loaded::Program(w, _) => w.len(),
         Loaded::Errors(e) => return Err(EngineError::InvalidParams(errors_text(&e))),
     };
-    s.doc.schematic.set_program(r, Some(program))?;
+    s.doc
+        .schematic
+        .edit_part(r, |sch, r| sch.set_program(r, Some(program)))?;
     Ok(json!({ "ref": r, "words": words }))
 }
 
 fn read_program(s: &mut Session, p: &Value) -> Result<Value> {
     let r = super::str_param(p, "ref")?;
-    let c = crate::uno::parts(&s.doc.schematic)
-        .find(|c| c.reference == r)
+    let c = s
+        .doc
+        .schematic
+        .component_at(r)
+        .filter(|c| c.kind == ComponentKind::ArduinoUno)
         .ok_or_else(|| {
             EngineError::InvalidParams(format!("no Arduino Uno {r:?} on the schematic"))
         })?;

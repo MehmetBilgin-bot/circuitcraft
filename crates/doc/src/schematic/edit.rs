@@ -2,8 +2,9 @@
 //! points, and the fragments that copy and paste move between documents.
 
 use super::{
-    Component, ComponentKind, Connection, MAX_COMPONENTS, MAX_CONNECTIONS, MAX_SUBCIRCUITS, MosModelDef, PinRef,
-    MAX_SHEETS, Schematic, Sheet, SubcircuitDef, check_coord, check_corners, check_mos_models, rotate_local,
+    Component, ComponentKind, Connection, MAX_COMPONENTS, MAX_CONNECTIONS, MAX_SHEETS,
+    MAX_SUBCIRCUITS, MosModelDef, PinRef, Schematic, Sheet, SubcircuitDef, check_coord,
+    check_corners, check_mos_models, rotate_local,
 };
 use crate::{DocError, Result};
 use serde::{Deserialize, Serialize};

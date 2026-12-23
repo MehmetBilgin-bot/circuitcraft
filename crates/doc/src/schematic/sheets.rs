@@ -159,9 +159,14 @@ impl Schematic {
             if visited > MAX_SHEET_INSTANCES || out.len() >= limit || depth > MAX_SHEET_DEPTH {
                 break;
             }
-            for c in components.values().filter(|c| c.kind == ComponentKind::Sheet) {
-                let Some((key, sheet)) =
-                    c.value.as_deref().and_then(|v| self.sheets.get_key_value(v))
+            for c in components
+                .values()
+                .filter(|c| c.kind == ComponentKind::Sheet)
+            {
+                let Some((key, sheet)) = c
+                    .value
+                    .as_deref()
+                    .and_then(|v| self.sheets.get_key_value(v))
                 else {
                     continue;
                 };
@@ -173,6 +178,20 @@ impl Schematic {
             }
         }
         out.sort();
+        out
+    }
+
+    /// Every sheet a block opens, with its places ([`Self::sheet_instances`]),
+    /// in the order of the first one: outer sheets before inner ones.
+    pub fn placed_sheets(&self) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = self
+            .sheets
+            .keys()
+            .map(|n| (n.clone(), self.sheet_instances(n, MAX_SHEET_INSTANCES)))
+            .filter(|(_, at)| !at.is_empty())
+            .collect();
+        let first = |at: &[String]| at.iter().map(|p| (p.matches('.').count(), p.clone())).min();
+        out.sort_by_cached_key(|(_, at)| first(at));
         out
     }
 
@@ -571,9 +590,16 @@ impl Schematic {
                 "the sheets together hold too many parts".into(),
             ));
         }
-        // Names of a sheet's own nets.
+        // Names of a sheet's own nets. A label called like a power port on
+        // the sheet is on that supply.
+        let supplies: BTreeSet<String> = components
+            .values()
+            .filter(|c| c.kind == ComponentKind::PowerPort)
+            .filter_map(|c| c.value.as_deref())
+            .map(str::to_ascii_lowercase)
+            .collect();
         let local = |n: &str| {
-            if is_ground_name(n) {
+            if is_ground_name(n) || supplies.contains(&n.to_ascii_lowercase()) {
                 n.to_owned()
             } else {
                 format!("{path}{n}")
@@ -613,9 +639,7 @@ impl Schematic {
             }
             let reference = format!("{path}{}", c.reference);
             let value = match c.kind {
-                ComponentKind::NetLabel | ComponentKind::SheetPort => {
-                    c.value.as_deref().map(local)
-                }
+                ComponentKind::NetLabel | ComponentKind::SheetPort => c.value.as_deref().map(local),
                 _ => c.value.clone(),
             };
             flat.out.components.insert(
@@ -711,7 +735,10 @@ impl Schematic {
                 .flat_map(|k| [&k.a, &k.b])
                 .map(|p| (p.component.as_str(), p.pin.as_str()))
                 .collect();
-            for c in components.values().filter(|c| c.kind == ComponentKind::Sheet) {
+            for c in components
+                .values()
+                .filter(|c| c.kind == ComponentKind::Sheet)
+            {
                 for p in self.sheet_pins(c) {
                     if !wired.contains(&(c.reference.as_str(), p.name)) {
                         out.push(PinRef {
@@ -768,25 +795,28 @@ fn port_changes(old: &Sheet, new: &Sheet) -> BTreeMap<String, Option<String>> {
         .collect();
     let mut out = BTreeMap::new();
     for pin in old.pins() {
-        let to = now.get(&pin.name.to_ascii_lowercase()).copied().or_else(|| {
-            // The same port under a new name.
-            old.components
-                .values()
-                .filter(|c| {
-                    c.kind == ComponentKind::SheetPort
-                        && c.value
+        let to = now
+            .get(&pin.name.to_ascii_lowercase())
+            .copied()
+            .or_else(|| {
+                // The same port under a new name.
+                old.components
+                    .values()
+                    .filter(|c| {
+                        c.kind == ComponentKind::SheetPort
+                            && c.value
+                                .as_deref()
+                                .is_some_and(|v| v.eq_ignore_ascii_case(pin.name))
+                    })
+                    .find_map(|c| {
+                        let c = new.components.get(&c.reference)?;
+                        let v = c
+                            .value
                             .as_deref()
-                            .is_some_and(|v| v.eq_ignore_ascii_case(pin.name))
-                })
-                .find_map(|c| {
-                    let c = new.components.get(&c.reference)?;
-                    let v = c
-                        .value
-                        .as_deref()
-                        .filter(|_| c.kind == ComponentKind::SheetPort)?;
-                    now.get(&v.to_ascii_lowercase()).copied()
-                })
-        });
+                            .filter(|_| c.kind == ComponentKind::SheetPort)?;
+                        now.get(&v.to_ascii_lowercase()).copied()
+                    })
+            });
         if to != Some(pin.name) {
             out.insert(pin.name.to_owned(), to.map(str::to_owned));
         }
@@ -795,7 +825,7 @@ fn port_changes(old: &Sheet, new: &Sheet) -> BTreeMap<String, Option<String>> {
 }
 
 /// A port component named `name` for a new sheet.
-pub(super) fn port(reference: &str, name: &str, right: bool, at: (f32, f32)) -> Result<Component> {
+fn port(reference: &str, name: &str, right: bool, at: (f32, f32)) -> Result<Component> {
     check_value_text(ComponentKind::SheetPort, Some(name))?;
     Ok(Component {
         reference: reference.to_owned(),
@@ -823,14 +853,17 @@ impl Sheet {
             .chain(right.iter().enumerate().map(|(i, n)| (i, *n, true)));
         for (k, (row, name, is_right)) in sides.enumerate() {
             if k >= MAX_SHEET_PORTS {
-                return Err(DocError::Limit(format!("more than {MAX_SHEET_PORTS} ports")));
+                return Err(DocError::Limit(format!(
+                    "more than {MAX_SHEET_PORTS} ports"
+                )));
             }
             if s.port_references().contains_key(&name.to_ascii_lowercase()) {
                 return Err(DocError::Invalid(format!("port {name} is given twice")));
             }
             let r = format!("PORT{}", k + 1);
             let at = (if is_right { 40.0 } else { 8.0 }, 8.0 + 4.0 * row as f32);
-            s.components.insert(r.clone(), port(&r, name, is_right, at)?);
+            s.components
+                .insert(r.clone(), port(&r, name, is_right, at)?);
         }
         Ok(s)
     }

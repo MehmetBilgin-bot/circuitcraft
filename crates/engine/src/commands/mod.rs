@@ -10,6 +10,7 @@ mod noise;
 mod pcb;
 pub mod routing;
 mod schematic;
+mod sheets;
 mod sim;
 mod step;
 
@@ -20,6 +21,7 @@ use serde_json::{Value, json};
 pub fn all() -> Vec<CommandSpec> {
     let mut v = Vec::new();
     v.extend(schematic::specs());
+    v.extend(sheets::specs());
     v.extend(mos_models::specs());
     v.extend(sim::specs());
     v.extend(live::specs());

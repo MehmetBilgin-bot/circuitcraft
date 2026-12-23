@@ -80,21 +80,25 @@ fn parameters_of(c: &Component) -> String {
         .join(", ")
 }
 
-/// Sort key that puts `R2` before `R10`.
-fn natural(reference: &str) -> (String, u64, String) {
-    let digits_at = reference
-        .find(|c: char| c.is_ascii_digit())
-        .unwrap_or(reference.len());
-    let (prefix, rest) = reference.split_at(digits_at);
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    let (digits, tail) = rest.split_at(end);
-    (
-        prefix.to_ascii_uppercase(),
-        digits.parse().unwrap_or(u64::MAX),
-        tail.to_owned(),
-    )
+/// Sort key that puts `R2` before `R10`, `R10` before `SH1.R1` and
+/// `SH1.R2` before `SH1.R10`: how deep in sheets the part is, then the
+/// letters and numbers of each path step in turn.
+pub fn natural(reference: &str) -> (usize, Vec<(String, u64, String)>) {
+    let step = |s: &str| {
+        let digits_at = s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len());
+        let (prefix, rest) = s.split_at(digits_at);
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let (digits, tail) = rest.split_at(end);
+        (
+            prefix.to_ascii_uppercase(),
+            digits.parse().unwrap_or(u64::MAX),
+            tail.to_owned(),
+        )
+    };
+    let steps: Vec<_> = reference.split('.').map(step).collect();
+    (steps.len(), steps)
 }
 
 /// The design's order lines, sorted by the first reference of each line.
@@ -282,6 +286,6 @@ mod tests {
              1;2;R1, R2;\"'=HYPERLINK(\"\"x\"\")\";CHIP-0805;resistor;\"tc1=1m; tc2=0\"\r\n"
         );
         assert!(natural("R10") > natural("R9"));
-        assert_eq!(natural("Q1A"), ("Q".into(), 1, "A".into()));
+        assert_eq!(natural("Q1A"), (1, vec![("Q".into(), 1, "A".into())]));
     }
 }
