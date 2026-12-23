@@ -204,6 +204,9 @@ pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
             // Infinite (no default value to show) stays `None`.
             bjt_param(bjt_model(kind), name).filter(|v| *v != 0.0 || !is_infinite_param(name))
         }
+        // Of a MOSFET with a stored model.
+        (k, "pd" | "ps") if k.is_mosfet() => Some(0.0),
+        (k, "m") if k.is_mosfet() => Some(1.0),
         (k, _) if k.is_mosfet() => mos_param(mos_model(kind), mos_geometry(kind), name),
         (ComponentKind::OpAmp, "gain") => Some(OPAMP_GAIN),
         _ => None,
@@ -485,6 +488,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
     let mut c = Circuit::new();
     // Model libraries of the subcircuit definitions, parsed once.
     let mut libraries: BTreeMap<&str, cc_spice_core::netlist::Library> = BTreeMap::new();
+    let mut mos_libraries: BTreeMap<&str, cc_spice_core::netlist::Library> = BTreeMap::new();
     for comp in sch.components.values() {
         if comp.kind.is_net_symbol() {
             continue;
@@ -588,8 +592,10 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
         }
         if comp.kind.is_mosfet() {
             let (mut model, mut geometry) = (mos_model(comp.kind), mos_geometry(comp.kind));
-            for (k, v) in &comp.params {
-                set_mos_param(&mut model, &mut geometry, k, *v);
+            if comp.value.is_none() {
+                for (k, v) in &comp.params {
+                    set_mos_param(&mut model, &mut geometry, k, *v);
+                }
             }
             // Discrete-style part: the bulk is tied to the source; the
             // four-pin parts bring it out.
@@ -600,17 +606,59 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             } else {
                 source
             };
-            c.add_between(
-                &comp.reference,
+            let element = if let Some(name) = comp.value.as_deref() {
+                let def = sch.mos_models.get(name).ok_or_else(|| {
+                    diagnosed(
+                        Diagnosis::MissingValue,
+                        &comp.reference,
+                        format!(
+                            "{}: no MOSFET model {name:?} in this document",
+                            comp.reference
+                        ),
+                    )
+                })?;
+                let wrong = |message: String| {
+                    diagnosed(
+                        Diagnosis::BadValue,
+                        &comp.reference,
+                        format!("{} (model {name}): {message}", comp.reference),
+                    )
+                };
+                if def.p_channel != comp.kind.is_p_channel() {
+                    return Err(wrong("the model is of the other channel".into()));
+                }
+                let lib = match mos_libraries.entry(name) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert(cc_spice_core::netlist::parse_library(&def.text)?)
+                    }
+                };
+                // The part's own default size, then what it sets.
+                let mut size = comp.params.clone();
+                size.entry("w".into()).or_insert(geometry.w);
+                size.entry("l".into()).or_insert(geometry.l);
+                let size: Vec<(String, f64)> = size.into_iter().collect();
+                let element = lib
+                    .mosfet(name, &size, gate, bulk)
+                    .map_err(|e| wrong(e.to_string()))?;
+                let p_channel = match &element {
+                    ElementKind::Mosfet { model, .. } => model.channel == Channel::P,
+                    ElementKind::Bsim3 { card, .. } => card.channel == Channel::P,
+                    _ => def.p_channel,
+                };
+                if p_channel != def.p_channel {
+                    return Err(wrong("the stored text is of the other channel".into()));
+                }
+                element
+            } else {
                 ElementKind::Mosfet {
                     model,
                     geometry,
                     gate,
                     bulk,
-                },
-                &net("D")?,
-                &net("S")?,
-            )?;
+                }
+            };
+            c.add_between(&comp.reference, element, &net("D")?, &net("S")?)?;
             continue;
         }
         if matches!(comp.kind, ComponentKind::Npn | ComponentKind::Pnp) {
@@ -692,6 +740,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                         ibv: param("ibv", d.ibv),
                         kf: param("kf", d.kf),
                         af: param("af", d.af),
+                        ..d
                     },
                 }
             }

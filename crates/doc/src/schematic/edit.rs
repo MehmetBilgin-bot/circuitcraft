@@ -2,8 +2,8 @@
 //! points, and the fragments that copy and paste move between documents.
 
 use super::{
-    Component, Connection, MAX_COMPONENTS, MAX_CONNECTIONS, MAX_SUBCIRCUITS, PinRef, Schematic,
-    SubcircuitDef, check_coord, check_corners, rotate_local,
+    Component, Connection, MAX_COMPONENTS, MAX_CONNECTIONS, MAX_SUBCIRCUITS, MosModelDef, PinRef,
+    Schematic, SubcircuitDef, check_coord, check_corners, check_mos_models, rotate_local,
 };
 use crate::{DocError, Result};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const CLIP_FORMAT: &str = "circuitcraft.clip";
 
 /// Components with the wires between them and the subcircuit definitions
-/// their blocks use, as [`Schematic::copy`] makes them.
+/// and MOSFET models they use, as [`Schematic::copy`] makes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fragment {
     /// Always [`CLIP_FORMAT`].
@@ -23,6 +23,8 @@ pub struct Fragment {
     pub connections: Vec<Connection>,
     #[serde(default)]
     pub subcircuits: BTreeMap<String, SubcircuitDef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mos_models: BTreeMap<String, MosModelDef>,
 }
 
 fn check_delta((dx, dy): (f32, f32)) -> Result<()> {
@@ -200,7 +202,7 @@ impl Schematic {
     }
 
     /// The components in `refs`, the wires between them and the
-    /// definitions their subcircuit blocks use.
+    /// definitions and models they use.
     pub fn copy(&self, refs: &[String]) -> Result<Fragment> {
         let group = self.group(refs)?;
         let components: Vec<Component> = group
@@ -226,11 +228,16 @@ impl Schematic {
                     .flatten()
             })
             .collect();
+        let mos_models = components
+            .iter()
+            .filter_map(|c| Some((c.value.clone()?, self.mos_model_of(c)?.clone())))
+            .collect();
         Ok(Fragment {
             format: CLIP_FORMAT.to_owned(),
             components,
             connections,
             subcircuits,
+            mos_models,
         })
     }
 
@@ -272,6 +279,7 @@ impl Schematic {
             components: BTreeMap::new(),
             connections: fragment.connections.clone(),
             subcircuits: fragment.subcircuits.clone(),
+            mos_models: fragment.mos_models.clone(),
         };
         for c in &fragment.components {
             if alone
@@ -303,6 +311,23 @@ impl Schematic {
                 "more than {MAX_SUBCIRCUITS} subcircuit definitions"
             )));
         }
+        let mut new_models = Vec::new();
+        for (name, def) in &alone.mos_models {
+            match self.mos_models.get(name) {
+                Some(here) if here == def => {}
+                Some(_) => {
+                    return Err(DocError::Invalid(format!(
+                        "MOSFET model {name} differs from the one in this document"
+                    )));
+                }
+                None => new_models.push((name.clone(), def.clone())),
+            }
+        }
+        check_mos_models(
+            self.mos_models
+                .values()
+                .chain(new_models.iter().map(|(_, d)| d)),
+        )?;
         let mut taken: BTreeSet<String> = self
             .components
             .keys()
@@ -364,6 +389,7 @@ impl Schematic {
             });
         }
         self.subcircuits.extend(new_defs);
+        self.mos_models.extend(new_models);
         for c in components {
             self.components.insert(c.reference.clone(), c);
         }
@@ -605,5 +631,55 @@ mod tests {
             )
             .unwrap();
         assert!(clash.paste(&clip, (0.0, 0.0)).is_err());
+    }
+
+    #[test]
+    fn mosfet_models_are_checked_used_and_pasted() {
+        let def = |text: &str| MosModelDef {
+            p_channel: false,
+            text: text.to_owned(),
+        };
+        let mut s = Schematic::default();
+        let n = ComponentKind::Nmos4;
+        assert!(s.add_component(n, None, Some("nch".into()), None).is_err());
+        assert!(!s.define_mos_model("NCH", def("a")).unwrap());
+        assert!(s.define_mos_model("nch", def("b")).unwrap());
+        s.add_component(n, None, Some("NCH".into()), None).unwrap();
+        assert_eq!(s.components["M1"].value.as_deref(), Some("nch"));
+        assert!(
+            s.add_component(ComponentKind::Pmos, None, Some("nch".into()), None)
+                .is_err()
+        );
+        // The size belongs to the part, everything else to the model.
+        s.set_param("M1", "pd", Some(2e-6)).unwrap();
+        let e = s.set_param("M1", "vto", Some(1.0)).unwrap_err();
+        assert!(e.to_string().contains("nmos4 of model nch"), "{e}");
+        assert!(s.remove_mos_model("nch").is_err());
+        let p_channel = MosModelDef {
+            p_channel: true,
+            ..def("b")
+        };
+        assert!(s.define_mos_model("nch", p_channel.clone()).is_err());
+        s.validate().unwrap();
+
+        let clip = s.copy(&refs(&["M1"])).unwrap();
+        let mut other = Schematic::default();
+        other.paste(&clip, (0.0, 0.0)).unwrap();
+        assert_eq!(other.mos_models["nch"], def("b"));
+        other.validate().unwrap();
+        let mut clash = Schematic::default();
+        clash.define_mos_model("nch", def("c")).unwrap();
+        assert!(clash.paste(&clip, (0.0, 0.0)).is_err());
+
+        for name in ["", "a b", &"x".repeat(65)] {
+            assert!(s.define_mos_model(name, def("a")).is_err(), "{name}");
+        }
+        let big = "*".repeat(super::super::MAX_SUBCIRCUIT_TEXT);
+        assert!(s.define_mos_model("big", def(&format!("{big}*"))).is_err());
+        for i in 0..7 {
+            s.define_mos_model(&format!("m{i}"), def(&big)).unwrap();
+        }
+        assert!(s.define_mos_model("m7", def(&big)).is_err());
+        s.validate().unwrap();
     }
 }

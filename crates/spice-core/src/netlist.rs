@@ -23,7 +23,9 @@
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
 use crate::bjt::{BjtModel, Polarity};
 use crate::bsim3::{Bsim3Card, Bsim3Geometry};
-use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, Quantity, TempCoeffs};
+use crate::circuit::{
+    Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Quantity, TempCoeffs,
+};
 use crate::error::{Result, SpiceError};
 use crate::expr::{Expr, Probe};
 use crate::include::{self, NoFiles, Source};
@@ -59,6 +61,9 @@ pub struct Netlist {
     pub subcircuits: BTreeMap<String, Subcircuit>,
     /// Top-level `X` cards, in deck order.
     pub instances: Vec<Instance>,
+    /// Model names of the top-level BSIM3 transistors, by element name
+    /// (without the bin number of a binned model).
+    pub bsim3_models: BTreeMap<String, String>,
     /// The deck's top-level `.param` and `.model` cards and `.subckt`
     /// definitions as one model library (see [`parse_library`]).
     pub library: String,
@@ -163,6 +168,7 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
     let mut temp: Option<f64> = None;
     let mut node_ic: BTreeMap<String, f64> = BTreeMap::new();
     let mut instances = Vec::new();
+    let mut bsim3_models = BTreeMap::new();
     for (ln, card) in top {
         let raw = card.to_ascii_lowercase();
         let head = head_word(&raw);
@@ -203,6 +209,14 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
             continue;
         }
         parse_element(ln, &tokens, &scope, &mut circuit)?;
+        if let Some(m) = tokens.get(5)
+            && matches!(
+                circuit.elements().last(),
+                Some(e) if matches!(e.kind, ElementKind::Bsim3 { .. })
+            )
+        {
+            bsim3_models.insert(head.clone(), m.clone());
+        }
     }
     // `.temp` wins over `.options temp=`; both apply wherever they stand.
     if let Some(t) = temp.or(options.temp) {
@@ -226,6 +240,7 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
         analyses,
         subcircuits,
         instances,
+        bsim3_models,
         library,
     })
 }
@@ -326,6 +341,100 @@ pub fn library_for(text: &str, name: &str) -> Result<String> {
         }
     }
     Ok(out)
+}
+
+/// An `NMOS`/`PMOS` model of a library (see [`mos_models`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MosModelCards {
+    /// Lower-case name; for a binned model (`nch.1`, `nch.2` …) without
+    /// the bin number.
+    pub name: String,
+    pub channel: Channel,
+    /// SPICE `LEVEL`: 1, 3, or 49 for BSIM3v3 (written as 8 or 49).
+    pub level: u8,
+    /// Number of size bins, 0 for a model of one card.
+    pub bins: usize,
+    /// The model's cards with every `.param` and `.func` card: a model
+    /// library of its own.
+    pub text: String,
+}
+
+/// The top-level `NMOS` and `PMOS` models of model library `text`, by name.
+pub fn mos_models(text: &str) -> Result<Vec<MosModelCards>> {
+    let models = parse_library(text)?.models;
+    let mut found: BTreeMap<&str, MosModelCards> = BTreeMap::new();
+    for (key, model) in &models {
+        let (channel, level) = match model {
+            Model::Mos(m) => (m.channel, m.level),
+            Model::Bsim3(card) => (card.channel, 49),
+            _ => continue,
+        };
+        // Only BSIM3 cards select themselves by size.
+        let base = bin_of(key).filter(|_| level == 49);
+        let name = base.unwrap_or(key);
+        let entry = found.entry(name).or_insert_with(|| MosModelCards {
+            name: name.to_owned(),
+            channel,
+            level,
+            bins: 0,
+            text: String::new(),
+        });
+        if (entry.channel, entry.level) != (channel, level) || (base.is_none() && entry.bins > 0) {
+            return Err(SpiceError::InvalidCircuit(format!(
+                "the bins of MOSFET model {name} are not all of one channel and level"
+            )));
+        }
+        entry.bins += usize::from(base.is_some());
+    }
+    let (top, _) = split_subcircuits(join_cards(text.lines().enumerate())?)?;
+    let mut size = 0;
+    for (_, card) in &top {
+        // Every model gets the shared cards, which must not multiply a
+        // hostile text without limit.
+        if size > MAX_NETLIST_BYTES {
+            return Err(SpiceError::Limit(format!(
+                "MOSFET models of more than {MAX_NETLIST_BYTES} bytes in total"
+            )));
+        }
+        let lower = card.to_ascii_lowercase();
+        let wrapped = wrap_card(card);
+        if head_word(&lower) == ".model" {
+            let tokens = tokenize(&lower);
+            let Some(key) = tokens.get(1) else { continue };
+            let base = bin_of(key).filter(|b| found.contains_key(b));
+            if let Some(m) = found.get_mut(base.unwrap_or(key.as_str())) {
+                size += wrapped.len();
+                m.text.push_str(&wrapped);
+            }
+        } else {
+            size += wrapped.len() * found.len();
+            for m in found.values_mut() {
+                m.text.push_str(&wrapped);
+            }
+        }
+    }
+    Ok(found.into_values().collect())
+}
+
+/// `card` with `+` continuation lines, broken between words, and a final
+/// line break.
+fn wrap_card(card: &str) -> String {
+    let mut out = String::new();
+    let mut width = 0;
+    for word in card.split_whitespace() {
+        if width == 0 {
+            width = word.len();
+        } else if width + word.len() > 78 {
+            out.push_str("\n+ ");
+            width = word.len() + 2;
+        } else {
+            out.push(' ');
+            width += word.len() + 1;
+        }
+        out.push_str(word);
+    }
+    out.push('\n');
+    out
 }
 
 /// Lower-case first word of a card.
@@ -479,6 +588,26 @@ impl Library {
         expansion
             .place(0, &instance, &nodes, &subcircuit, params, &scope, circuit)
             .map(|_| ())
+    }
+
+    /// The transistor of `NMOS`/`PMOS` model `model` with the instance
+    /// parameters `params` (`w`, `l`, `ad` …, as on an `M` card). A binned
+    /// model picks the bin that holds the size.
+    pub fn mosfet(
+        &self,
+        model: &str,
+        params: &[(String, f64)],
+        gate: NodeId,
+        bulk: NodeId,
+    ) -> Result<ElementKind> {
+        let params: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v:e}")).collect();
+        let scope = Scope::top(&self.models, &self.params);
+        let model = model.trim().to_ascii_lowercase();
+        mosfet(0, &scope, &model, &params, gate, bulk).map_err(|e| match e {
+            // There is no deck whose line the message could name.
+            SpiceError::Parse { message, .. } => SpiceError::InvalidCircuit(message),
+            other => other,
+        })
     }
 }
 
@@ -712,6 +841,21 @@ impl<'a> Scope<'a> {
             .find(|(_, model)| matches!(model, Model::Bsim3(card) if card.fits(g.l, g.w)))
             .map(|(_, model)| model)
     }
+
+    /// Whether `m` names a binned model.
+    fn has_bins(&self, m: &str) -> bool {
+        [self.local, Some(self.global)]
+            .into_iter()
+            .flatten()
+            .flat_map(BTreeMap::keys)
+            .any(|name| bin_of(name).is_some_and(|base| base == m))
+    }
+}
+
+/// The model a bin belongs to: `nch` for `nch.12`.
+fn bin_of(name: &str) -> Option<&str> {
+    let (base, bin) = name.rsplit_once('.')?;
+    (!base.is_empty() && !bin.is_empty() && bin.chars().all(|c| c.is_ascii_digit())).then_some(base)
 }
 
 /// Flattens `X` instances into the circuit.
@@ -1315,34 +1459,8 @@ fn parse_element(
             let bulk = circuit
                 .node(&scope.node(bulk))
                 .map_err(|e| perr(ln, e.to_string()))?;
-            let sized = match scope.model(m) {
-                // Only a binned model needs the size here; other errors in
-                // the parameters are reported below.
-                None => bsim3_geometry(ln, params)
-                    .ok()
-                    .and_then(|g| scope.binned(m, g)),
-                found => found,
-            };
             neg = source;
-            match sized {
-                Some(Model::Mos(model)) => ElementKind::Mosfet {
-                    model: *model,
-                    geometry: mos_geometry(ln, params)?,
-                    gate,
-                    bulk,
-                },
-                Some(Model::Bsim3(card)) => ElementKind::Bsim3 {
-                    card: Arc::clone(card),
-                    geometry: bsim3_geometry(ln, params)?,
-                    gate,
-                    bulk,
-                    device: None,
-                },
-                Some(_) => {
-                    return Err(perr(ln, format!("model {m:?} is not an NMOS/PMOS model")));
-                }
-                None => return Err(perr(ln, format!("unknown MOSFET model {m:?}"))),
-            }
+            mosfet(ln, scope, m, params, gate, bulk)?
         }
         // `S n+ n- nc+ nc- model [ON|OFF]`, `W n+ n- vctrl model [ON|OFF]`.
         Some(c @ ('s' | 'w')) => {
@@ -1411,6 +1529,51 @@ fn parse_element(
             .map_err(|e| perr(ln, e.to_string()))?;
     }
     Ok(())
+}
+
+/// The transistor of model `m` with the instance parameters `params`.
+fn mosfet(
+    ln: usize,
+    scope: &Scope<'_>,
+    m: &str,
+    params: &[String],
+    gate: NodeId,
+    bulk: NodeId,
+) -> Result<ElementKind> {
+    let sized = match scope.model(m) {
+        // Only a binned model needs the size here; other errors in
+        // the parameters are reported below.
+        None => bsim3_geometry(ln, params)
+            .ok()
+            .and_then(|g| scope.binned(m, g)),
+        found => found,
+    };
+    Ok(match sized {
+        Some(Model::Mos(model)) => ElementKind::Mosfet {
+            model: *model,
+            geometry: mos_geometry(ln, params)?,
+            gate,
+            bulk,
+        },
+        Some(Model::Bsim3(card)) => ElementKind::Bsim3 {
+            card: Arc::clone(card),
+            geometry: bsim3_geometry(ln, params)?,
+            gate,
+            bulk,
+            device: None,
+        },
+        Some(_) => {
+            return Err(perr(ln, format!("model {m:?} is not an NMOS/PMOS model")));
+        }
+        None if scope.has_bins(m) => {
+            bsim3_geometry(ln, params)?;
+            return Err(perr(
+                ln,
+                format!("no size range of the binned MOSFET model {m:?} holds this L and W"),
+            ));
+        }
+        None => return Err(perr(ln, format!("unknown MOSFET model {m:?}"))),
+    })
 }
 
 /// Supported `.options` keys; the last value of each wins.
@@ -2228,6 +2391,48 @@ mod tests {
             "t\nM1 d g s b nm\n.model nm NMOS(KP=-1)\n.end",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_library_lists_its_mos_models_and_builds_their_transistors() {
+        let text = "\
+.param vt = 0.5
+.model nch.1 nmos level=49 version=3.2.4 tox=7n vth0={vt} lmin=0.3u lmax=1u wmin=0.5u wmax=100u
+.model nch.2 nmos level=49 version=3.2.4 tox=7n vth0={vt+0.1} lmin=1u lmax=10u wmin=0.5u wmax=100u
+.model old pmos (level=1 vto=-1)
+.model d1 d is=1f
+";
+        let models = mos_models(text).unwrap();
+        let brief: Vec<_> = models
+            .iter()
+            .map(|m| (m.name.as_str(), m.channel, m.level, m.bins))
+            .collect();
+        assert_eq!(
+            brief,
+            [("nch", Channel::N, 49, 2), ("old", Channel::P, 1, 0)]
+        );
+        // Each text stands alone and lists the same model again.
+        for m in &models {
+            assert!(m.text.starts_with(".param vt = 0.5\n"), "{}", m.text);
+            assert!(m.text.lines().all(|l| l.len() <= 80), "{}", m.text);
+            assert_eq!(mos_models(&m.text).unwrap(), std::slice::from_ref(m));
+        }
+        let lib = parse_library(&models[0].text).unwrap();
+        let size = |l: f64| [("w".to_owned(), 5e-6), ("l".to_owned(), l)];
+        let g = NodeId::GROUND;
+        let vth0 = |l: f64| match lib.mosfet("NCH", &size(l), g, g).unwrap() {
+            ElementKind::Bsim3 { card, .. } => card.params["vth0"],
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((vth0(0.5e-6), vth0(2e-6)), (0.5, 0.6));
+        for (model, params, message) in [
+            ("nch", size(20e-6).to_vec(), "no size range"),
+            ("pch", size(1e-6).to_vec(), "unknown MOSFET model"),
+            ("nch", vec![("vto".to_owned(), 1.0)], "not yet supported"),
+        ] {
+            let e = lib.mosfet(model, &params, g, g).unwrap_err().to_string();
+            assert!(e.contains(message) && !e.contains("line"), "{e}");
         }
     }
 
@@ -3188,6 +3393,7 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
         }
     );
     let mut models = String::new();
+    let mut bsim3_cards: Vec<(Arc<Bsim3Card>, String)> = Vec::new();
     let names: BTreeMap<&str, String> = circuit
         .elements()
         .iter()
@@ -3291,8 +3497,18 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                 card
             }
             ElementKind::Bsim3 { card, geometry, .. } => {
-                let m = format!("mm_{}", e.name);
-                let _ = writeln!(models, ".model {m} {}", bsim3_model_card(card));
+                // Transistors of one model share its card.
+                let known = bsim3_cards
+                    .iter()
+                    .find(|(c, _)| Arc::ptr_eq(c, card) || c == card);
+                let m = if let Some((_, m)) = known {
+                    m.clone()
+                } else {
+                    let m = format!("mm_{}", e.name);
+                    let _ = writeln!(models, ".model {m} {}", bsim3_model_card(card));
+                    bsim3_cards.push((Arc::clone(card), m.clone()));
+                    m
+                };
                 let g = geometry;
                 let mut text = format!("{m} L={:e} W={:e}", g.l, g.w);
                 for (key, v, default) in [

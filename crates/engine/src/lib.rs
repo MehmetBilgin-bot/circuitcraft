@@ -227,4 +227,6 @@ impl Session {
 #[cfg(test)]
 mod analog_tests;
 #[cfg(test)]
+mod mos_model_tests;
+#[cfg(test)]
 mod tests;

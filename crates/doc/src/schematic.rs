@@ -595,6 +595,71 @@ pub struct Schematic {
     /// (e.g. pasted from a vendor file) and stays in their document.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub subcircuits: BTreeMap<String, SubcircuitDef>,
+    /// SPICE `NMOS`/`PMOS` models, by lower-case name: a MOSFET part whose
+    /// value is such a name is a transistor of that model. Like
+    /// `subcircuits`, the user's own text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mos_models: BTreeMap<String, MosModelDef>,
+}
+
+/// A stored MOSFET model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MosModelDef {
+    /// `PMOS` rather than `NMOS`.
+    pub p_channel: bool,
+    /// Its `.model` card, or the cards of its size bins, with the
+    /// `.param` and `.func` cards they need (checked by the engine).
+    pub text: String,
+}
+
+impl MosModelDef {
+    /// Checks the limits and the name (`name` is the model's key).
+    pub fn check(&self, name: &str) -> Result<()> {
+        if !valid_mos_model_name(name) {
+            return Err(DocError::Invalid(format!(
+                "MOSFET model name {:?} must be 1-{MAX_VALUE_LEN} lower-case ASCII letters, digits, _ - + # .",
+                name.chars().take(80).collect::<String>()
+            )));
+        }
+        if self.text.len() > MAX_SUBCIRCUIT_TEXT {
+            return Err(DocError::Limit(format!(
+                "MOSFET model {name}: text longer than {MAX_SUBCIRCUIT_TEXT} bytes"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Most stored MOSFET models in one schematic.
+pub const MAX_MOS_MODELS: usize = 256;
+/// Largest text of all stored MOSFET models together (bytes).
+pub const MAX_MOS_MODELS_TEXT: usize = 8 * 1024 * 1024;
+
+/// Checks the number and total size of a set of MOSFET models.
+fn check_mos_models<'a>(models: impl Iterator<Item = &'a MosModelDef>) -> Result<()> {
+    let (mut count, mut bytes) = (0, 0usize);
+    for m in models {
+        count += 1;
+        bytes = bytes.saturating_add(m.text.len());
+    }
+    if count > MAX_MOS_MODELS || bytes > MAX_MOS_MODELS_TEXT {
+        return Err(DocError::Limit(format!(
+            "more than {MAX_MOS_MODELS} MOSFET models or {MAX_MOS_MODELS_TEXT} bytes of model text"
+        )));
+    }
+    Ok(())
+}
+
+/// Parameters of a MOSFET part whose value names a stored model: the
+/// size of the transistor (m, m², squares) and how many are in parallel.
+pub const MOS_SIZE_PARAMS: [&str; 9] = ["w", "l", "ad", "as", "pd", "ps", "nrd", "nrs", "m"];
+
+fn valid_mos_model_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_VALUE_LEN
+        && s.chars().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '+' | '#' | '.')
+        })
 }
 
 /// A SPICE model library holding the definition a block expands.
@@ -790,6 +855,7 @@ impl Schematic {
         check_value_text(kind, value.as_deref())?;
         let value = match (kind, value) {
             (ComponentKind::Subcircuit, Some(v)) => Some(self.definition_name(&v)?),
+            (k, Some(v)) if k.is_mosfet() => self.mos_model_value(k, &v)?,
             (_, v) => v,
         };
         let n = self.components.len() as f32;
@@ -847,9 +913,14 @@ impl Schematic {
             .components
             .get_mut(reference)
             .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
+        // One set before the part took another model can always go.
+        if value.is_none() && c.params.remove(name).is_some() {
+            return Ok(());
+        }
         if !accepted.iter().any(|a| a == name) {
             let what = match (c.kind, &c.value) {
                 (ComponentKind::Subcircuit, Some(v)) => format!("subcircuit {v}"),
+                (k, Some(v)) if k.is_mosfet() => format!("{} of model {v}", k.as_str()),
                 _ => c.kind.as_str().to_owned(),
             };
             return Err(DocError::Invalid(if accepted.is_empty() {
@@ -1101,6 +1172,89 @@ impl Schematic {
             .ok_or_else(|| DocError::NotFound(format!("subcircuit definition {name}")))
     }
 
+    /// The value of a MOSFET part of `kind` that uses stored model `name`
+    /// (`None` for an empty name: the part's own parameters). The model
+    /// must exist and be of the part's channel.
+    pub fn mos_model_value(&self, kind: ComponentKind, name: &str) -> Result<Option<String>> {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        let Some(def) = self.mos_models.get(&key) else {
+            return Err(DocError::NotFound(format!(
+                "MOSFET model {:?} (define it first)",
+                key.chars().take(64).collect::<String>()
+            )));
+        };
+        if def.p_channel != kind.is_p_channel() {
+            return Err(DocError::Invalid(format!(
+                "MOSFET model {key} is {}, which a {} part cannot use",
+                if def.p_channel { "PMOS" } else { "NMOS" },
+                kind.as_str()
+            )));
+        }
+        Ok(Some(key))
+    }
+
+    /// Adds or replaces MOSFET model `name` (lower case). Returns whether
+    /// an older one was replaced; a model in use keeps its channel.
+    pub fn define_mos_model(&mut self, name: &str, def: MosModelDef) -> Result<bool> {
+        let name = name.trim().to_ascii_lowercase();
+        def.check(&name)?;
+        let replaced = match self.mos_models.get(&name) {
+            Some(old) => {
+                let users = self.mos_model_users(&name);
+                if !users.is_empty() && old.p_channel != def.p_channel {
+                    return Err(DocError::Invalid(format!(
+                        "MOSFET model {name} is used by {}, which need the other channel",
+                        users.join(", ")
+                    )));
+                }
+                true
+            }
+            None => false,
+        };
+        let others = self.mos_models.iter().filter(|(n, _)| **n != name);
+        check_mos_models(others.map(|(_, d)| d).chain([&def]))?;
+        self.mos_models.insert(name, def);
+        Ok(replaced)
+    }
+
+    /// Removes an unused MOSFET model.
+    pub fn remove_mos_model(&mut self, name: &str) -> Result<MosModelDef> {
+        let name = name.trim().to_ascii_lowercase();
+        let users = self.mos_model_users(&name);
+        if !users.is_empty() {
+            return Err(DocError::Invalid(format!(
+                "MOSFET model {name} is still used by {}",
+                users.join(", ")
+            )));
+        }
+        self.mos_models.remove(&name).ok_or_else(|| {
+            DocError::NotFound(format!(
+                "MOSFET model {:?}",
+                name.chars().take(64).collect::<String>()
+            ))
+        })
+    }
+
+    /// References of the MOSFET parts that use model `name`.
+    pub fn mos_model_users(&self, name: &str) -> Vec<String> {
+        self.components
+            .values()
+            .filter(|c| c.kind.is_mosfet() && c.value.as_deref() == Some(name))
+            .map(|c| c.reference.clone())
+            .collect()
+    }
+
+    /// The stored model a MOSFET part uses, if any.
+    pub fn mos_model_of(&self, c: &Component) -> Option<&MosModelDef> {
+        c.value
+            .as_ref()
+            .filter(|_| c.kind.is_mosfet())
+            .and_then(|v| self.mos_models.get(v))
+    }
+
     /// References of the blocks that use definition `name`.
     pub fn subcircuit_users(&self, name: &str) -> Vec<String> {
         self.components
@@ -1145,6 +1299,10 @@ impl Schematic {
             )));
         }
         for (name, def) in &self.subcircuits {
+            def.check(name)?;
+        }
+        check_mos_models(self.mos_models.values())?;
+        for (name, def) in &self.mos_models {
             def.check(name)?;
         }
         for (k, c) in &self.components {
@@ -1207,8 +1365,9 @@ impl Schematic {
         Ok(())
     }
 
-    /// Parameter names a component accepts: its kind's, or for a
-    /// subcircuit block its definition's.
+    /// Parameter names a component accepts: its kind's, for a subcircuit
+    /// block its definition's, for a MOSFET of a stored model its size
+    /// ([`MOS_SIZE_PARAMS`]).
     pub fn param_names_of<'s>(&'s self, c: &Component) -> Vec<&'s str> {
         if c.kind == ComponentKind::Subcircuit {
             c.value
@@ -1216,6 +1375,8 @@ impl Schematic {
                 .and_then(|v| self.subcircuits.get(v))
                 .map(|d| d.params.iter().map(|p| p.name.as_str()).collect())
                 .unwrap_or_default()
+        } else if self.mos_model_of(c).is_some() {
+            MOS_SIZE_PARAMS.to_vec()
         } else {
             c.kind.param_names().to_vec()
         }

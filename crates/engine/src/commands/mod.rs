@@ -5,6 +5,7 @@ mod fab;
 pub mod live;
 pub mod mcu;
 pub mod monte_carlo;
+mod mos_models;
 mod noise;
 mod pcb;
 pub mod routing;
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 pub fn all() -> Vec<CommandSpec> {
     let mut v = Vec::new();
     v.extend(schematic::specs());
+    v.extend(mos_models::specs());
     v.extend(sim::specs());
     v.extend(live::specs());
     v.extend(mcu::specs());

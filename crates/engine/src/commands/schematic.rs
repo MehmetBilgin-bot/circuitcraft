@@ -25,7 +25,7 @@ pub fn source_schema() -> Value {
 
 /// Every numeric component parameter with its JSON-schema bounds:
 /// (name, minimum, maximum, minimum is exclusive).
-pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 115] = [
+pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 117] = [
     ("is", Some(0.0), None, true),
     ("n", Some(0.1), Some(100.0), false),
     ("xti", Some(-50.0), Some(50.0), false),
@@ -33,7 +33,7 @@ pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 115] = [
     ("rs", Some(0.0), Some(1e9), false),
     ("cjo", Some(0.0), Some(1.0), false),
     ("vj", Some(0.01), Some(10.0), false),
-    ("m", Some(0.01), Some(0.99), false),
+    ("m", Some(0.01), Some(1e6), false),
     ("fc", Some(0.0), Some(0.95), false),
     ("tt", Some(0.0), Some(1.0), false),
     ("bv", Some(0.5), Some(1e5), false),
@@ -95,6 +95,8 @@ pub const PARAM_BOUNDS: [(&str, Option<f64>, Option<f64>, bool); 115] = [
     ("as", Some(0.0), Some(1.0), false),
     ("nrd", Some(0.0), Some(1e6), false),
     ("nrs", Some(0.0), Some(1e6), false),
+    ("pd", Some(0.0), Some(1e3), false),
+    ("ps", Some(0.0), Some(1e3), false),
     ("tc1", Some(-1.0), Some(1.0), false),
     ("tc2", Some(-1.0), Some(1.0), false),
     ("gain", None, None, false),
@@ -163,7 +165,7 @@ pub fn params_schema() -> Value {
     }
     json!({
         "type": "object",
-        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; nmos/pmos (bulk tied to source; nmos4/pmos4 bring it out on pin B): {level (1 or 3, default 1), vto (V), kp (A/V², 0 = u0·Cox), lambda (level 1 only), gamma, phi, tox (m, 0 = no gate-oxide capacitance at level 1, 100 nm at level 3), cgso, cgdo, cgbo (F/m), rd, rs (Ω), rsh (Ω/square, times nrd/nrs where rd/rs are 0), cbd, cbs (F), is, pb, cj (F/m²), mj, fc, u0 (cm²/V·s), ld (m); level 3 only: theta (1/V), eta, kappa (default 0.2), vmax (m/s, 0 = none), delta, nfs (cm⁻²), xj (m), nsub (cm⁻³); geometry: w, l (m), ad, as (m²), nrd, nrs (squares, default 1)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; opamp_real (pins 1 +in, 2 -in, 3 out, V+, V-; its value may name a type whose typical datasheet figures become the defaults: LM741, LM358, TL072, NE5532, MCP6002; without one a general-purpose 1 MHz op-amp) {gain (V/V), gbw (Hz), sr (V/s: 0.5 V/µs = 5e5), vos (V input offset, default 0), ib (A into each input), rin, rout (Ω), voh, vol (V the output stays away from V+ / V-), isc (A output current limit), iq (A supply current), en (V/√Hz input noise) with 1/f corner enc (Hz), in (A/√Hz)}; resistor, capacitor and inductor {tol (% tolerance, used by sim.monte_carlo)}; diodes and transistors also take kf, af (flicker noise, SPICE KF/AF, for sim.run_noise); sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic; switch {closed (0/1), ron, roff (Ω)}, push_button {pressed (0/1), ron, roff}, switch_spdt {position (1: COM-1, 2: COM-2), ron, roff}: hand-operated, default ron 0.01 Ω, roff 1 GΩ; vswitch (SPICE S, pins 1/2 switch, 3/4 control) {vt, vh (V; on above vt+vh, off below vt-vh), ron (default 1 Ω), roff (default 1 TΩ), on (0/1: state inside the band at the operating point)}; relay (value = nominal coil voltage, pins A1/A2 coil, COM/NO/NC) {rcoil (Ω, default V²/0.36 W), lcoil (H, default rcoil·2 ms), von (V pick-up, default 75 % of the value), voff (V drop-out, default 10 %), ron (default 0.05 Ω), roff (default 1 GΩ)}; fuse (value = rated current In) {r (Ω cold resistance, default 0.1/In), imin (A minimum fusing current, default 2·In), i2t (A²s melting integral, default In²·1 s), blown (0/1)}: dE/dt = i² − E·imin²/i2t, opens for good when E reaches i2t; lamp (value = rating, e.g. 12V 5W) {ratio (hot/cold resistance, default 10), tau (s thermal time constant, default 0.05)}; dc_motor {ra (Ω, default 2), la (H, default 1 mH), kt (N·m/A, default 0.005), j (kg·m², default 1e-6), b (N·m·s/rad viscous friction, default 4e-7), tl (N·m load torque, default 0)}, its speed is node <ref>.rpm (1 V = 1 rpm); subcircuit block: the parameters of its definition (`.subckt ... PARAMS: name=default`, see schematic.list_subcircuits), absent = the default",
+        "description": "Numeric parameters: diode/LED {is (A), n, xti (default 3), eg (eV, default 1.11), rs (Ω series resistance), cjo (F zero-bias junction capacitance), vj (V, default 1), m (grading, default 0.5), fc (default 0.5), tt (s transit time), bv (V reverse breakdown, absent = none), ibv (A at -bv, default 1 mA)}; npn/pnp transistor (Gummel-Poon, SPICE names and defaults of the part): {is, bf, nf, vaf (V), ikf (A), ise, ne, br, nr, var (V), ikr (A), isc, nc, rb, rc, re (Ω), cje, vje, mje, cjc, vjc, mjc, fc, tf, tr (s), xtb, eg, xti}, where vaf/var/ikf/ikr = 0 means infinite; nmos/pmos (bulk tied to source; nmos4/pmos4 bring it out on pin B): {level (1 or 3, default 1), vto (V), kp (A/V², 0 = u0·Cox), lambda (level 1 only), gamma, phi, tox (m, 0 = no gate-oxide capacitance at level 1, 100 nm at level 3), cgso, cgdo, cgbo (F/m), rd, rs (Ω), rsh (Ω/square, times nrd/nrs where rd/rs are 0), cbd, cbs (F), is, pb, cj (F/m²), mj, fc, u0 (cm²/V·s), ld (m); level 3 only: theta (1/V), eta, kappa (default 0.2), vmax (m/s, 0 = none), delta, nfs (cm⁻²), xj (m), nsub (cm⁻³); geometry: w, l (m), ad, as (m²), nrd, nrs (squares, default 1); with a value that names a stored model (schematic.define_mosfet_model, e.g. a foundry BSIM3v3 card) only w, l, ad, as, pd, ps (m, junction perimeters), nrd, nrs and m (transistors in parallel, default 1)}; resistor {tc1 (1/°C), tc2 (1/°C²)}: R(T) = R·(1 + tc1·(T−27) + tc2·(T−27)²); op-amp {gain (V/V), default 1e5}; opamp_real (pins 1 +in, 2 -in, 3 out, V+, V-; its value may name a type whose typical datasheet figures become the defaults: LM741, LM358, TL072, NE5532, MCP6002; without one a general-purpose 1 MHz op-amp) {gain (V/V), gbw (Hz), sr (V/s: 0.5 V/µs = 5e5), vos (V input offset, default 0), ib (A into each input), rin, rout (Ω), voh, vol (V the output stays away from V+ / V-), isc (A output current limit), iq (A supply current), en (V/√Hz input noise) with 1/f corner enc (Hz), in (A/√Hz)}; resistor, capacitor and inductor {tol (% tolerance, used by sim.monte_carlo)}; diodes and transistors also take kf, af (flicker noise, SPICE KF/AF, for sim.run_noise); sources {ac_mag, ac_phase (deg)} for sim.run_ac; capacitor {ic (V)} / inductor {ic (A)}: initial condition, used by sim.run_tran with uic; switch {closed (0/1), ron, roff (Ω)}, push_button {pressed (0/1), ron, roff}, switch_spdt {position (1: COM-1, 2: COM-2), ron, roff}: hand-operated, default ron 0.01 Ω, roff 1 GΩ; vswitch (SPICE S, pins 1/2 switch, 3/4 control) {vt, vh (V; on above vt+vh, off below vt-vh), ron (default 1 Ω), roff (default 1 TΩ), on (0/1: state inside the band at the operating point)}; relay (value = nominal coil voltage, pins A1/A2 coil, COM/NO/NC) {rcoil (Ω, default V²/0.36 W), lcoil (H, default rcoil·2 ms), von (V pick-up, default 75 % of the value), voff (V drop-out, default 10 %), ron (default 0.05 Ω), roff (default 1 GΩ)}; fuse (value = rated current In) {r (Ω cold resistance, default 0.1/In), imin (A minimum fusing current, default 2·In), i2t (A²s melting integral, default In²·1 s), blown (0/1)}: dE/dt = i² − E·imin²/i2t, opens for good when E reaches i2t; lamp (value = rating, e.g. 12V 5W) {ratio (hot/cold resistance, default 10), tau (s thermal time constant, default 0.05)}; dc_motor {ra (Ω, default 2), la (H, default 1 mH), kt (N·m/A, default 0.005), j (kg·m², default 1e-6), b (N·m·s/rad viscous friction, default 4e-7), tl (N·m load torque, default 0)}, its speed is node <ref>.rpm (1 V = 1 rpm); subcircuit block: the parameters of its definition (`.subckt ... PARAMS: name=default`, see schematic.list_subcircuits), absent = the default",
         "properties": props,
         "additionalProperties": { "type": "number" },
         "maxProperties": 256
@@ -207,7 +209,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "kind": { "type": "string", "enum": kinds },
                     "ref": { "type": "string", "maxLength": 32, "description": "Reference designator; auto-assigned if omitted." },
-                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a behavioural source takes an expression such as \"2*v(in)\"; a power_port or net_label takes its net name (letters, digits, _, + and -, at most 32 characters; GND or 0 is ground); an opamp_real takes a type name (LM741, LM358, TL072, NE5532, MCP6002; any other name keeps the LM741's figures where no parameter is given) (at most 64 characters for other parts)." },
+                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a behavioural source takes an expression such as \"2*v(in)\"; a power_port or net_label takes its net name (letters, digits, _, + and -, at most 32 characters; GND or 0 is ground); an opamp_real takes a type name (LM741, LM358, TL072, NE5532, MCP6002; any other name keeps the LM741's figures where no parameter is given); a MOSFET takes the name of a stored model (schematic.define_mosfet_model) or none (at most 64 characters for other parts)." },
                     "source": source_schema(),
                     "params": params_schema(),
                     "x": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Grid position; automatic if omitted." },
@@ -225,7 +227,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.set_value",
             category: "schematic",
-            summary: "Change a component's value, source waveform and/or numeric parameters (null removes a parameter).",
+            summary: "Change a component's value, source waveform and/or numeric parameters (null removes a parameter; an empty value takes a MOSFET back to its own parameters).",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -529,7 +531,11 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
                 subject: v.chars().take(64).collect(),
                 message: e,
             })?;
-        } else if kind != ComponentKind::Subcircuit && !kind.names_net() && !kind.names_type() {
+        } else if kind != ComponentKind::Subcircuit
+            && !kind.names_net()
+            && !kind.names_type()
+            && !kind.is_mosfet()
+        {
             crate::convert::check_value(v)?;
         }
     }
@@ -869,23 +875,25 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
         }
         cc_doc::schematic::check_value_text(kind, Some(v))?;
         let v = if kind == ComponentKind::Subcircuit {
-            same_pin_definition(s, &r, v)?
+            Some(same_pin_definition(s, &r, v)?)
+        } else if kind.is_mosfet() {
+            s.doc.schematic.mos_model_value(kind, v)?
         } else if kind.has_expression() {
             cc_spice_core::netlist::check_behavioural(v).map_err(|e| EngineError::Diagnosed {
                 kind: crate::Diagnosis::BadValue,
                 subject: r.clone(),
                 message: format!("{r}: {e}"),
             })?;
-            v.to_owned()
+            Some(v.to_owned())
         } else if kind.names_net() || kind.names_type() {
             // A name, checked by `check_value_text`.
-            v.to_owned()
+            Some(v.to_owned())
         } else {
             crate::convert::check_value(v)?;
-            v.to_owned()
+            Some(v.to_owned())
         };
         if let Some(c) = s.doc.schematic.components.get_mut(&r) {
-            c.value = Some(v);
+            c.value = v;
         }
     }
     if let Some(src) = p.get("source") {
@@ -899,6 +907,21 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     apply_params(s, &r, p)?;
+    // Another model of a MOSFET may take other parameters.
+    if kind.is_mosfet()
+        && let Some(c) = s.doc.schematic.components.get(&r)
+    {
+        let accepted = s.doc.schematic.param_names_of(c);
+        if let Some(k) = c.params.keys().find(|k| !accepted.contains(&k.as_str())) {
+            return Err(EngineError::InvalidParams(format!(
+                "{r} sets parameter {k}, which {} does not take (give it as null to remove it)",
+                match &c.value {
+                    Some(model) => format!("model {model}"),
+                    None => format!("a {} without a model", kind.as_str()),
+                }
+            )));
+        }
+    }
     let comp = s
         .doc
         .schematic

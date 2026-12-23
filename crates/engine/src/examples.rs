@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 26] = [
+pub const NAMES: [&str; 27] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -34,6 +34,7 @@ pub const NAMES: [&str; 26] = [
     "soft_limiter",
     "mos_body_effect",
     "mos_short_channel",
+    "mos_model_card",
     "split_supply",
     "relay_lamp",
     "live_panel",
@@ -59,7 +60,8 @@ pub fn topic(name: &str) -> &'static str {
         | "diode_thermometer"
         | "diode_recovery"
         | "zener_regulator" => "diodes",
-        "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel" => "transistors",
+        "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel"
+        | "mos_model_card" => "transistors",
         "opamp_inverting" | "opamp_bandwidth" | "opamp_slew" | "noise_preamp"
         | "tolerance_filter" | "am_modulator" | "soft_limiter" => "analog",
         "relay_lamp" | "live_panel" => "electromech",
@@ -85,6 +87,23 @@ C1 n1 0 159.155p
 E1 n2 0 n1 0 1
 Rout n2 out 75
 .ends opamp1
+";
+
+/// The model card of the `mos_model_card` example: a BSIM3v3 NMOS of a
+/// generic 3.3 V, 0.35 µm process. The numbers are round teaching values
+/// chosen for CircuitCraft (MIT OR Apache-2.0), not a foundry's.
+pub const NMOS_035_MODEL: &str = "\
+* Generic 0.35 um NMOS, BSIM3v3 (CircuitCraft example, teaching values)
+.model n035 NMOS(LEVEL=49 VERSION=3.3 TNOM=27 TOX=7.5n XJ=0.12u NCH=2e17
++ VTH0=0.5 K1=0.56 K2=-0.01 K3=20 K3B=1 W0=1u NLX=0.18u
++ DVT0=2.2 DVT1=0.5 DVT2=-0.05
++ U0=430 UA=1e-10 UB=1.8e-18 UC=3e-11 VSAT=1.1e5 A0=1.1 AGS=0.2 KETA=-0.01
++ RDSW=700 WINT=0.05u LINT=0.03u VOFF=-0.09 NFACTOR=1.2
++ ETA0=0.06 ETAB=-0.04 DSUB=0.55
++ PCLM=1.0 PDIBLC1=0.3 PDIBLC2=0.003 DROUT=0.6 PSCBE1=5e8 PSCBE2=2e-6
++ KT1=-0.11 KT2=0.02 UTE=-1.5
++ CGSO=0.2n CGDO=0.2n CGBO=1p CJ=0.9m PB=0.8 MJ=0.35 CJSW=0.3n MJSW=0.2
++ JS=1e-6 RSH=4)
 ";
 
 /// A parametrised RC low-pass block: `fc` sets the corner frequency.
@@ -238,6 +257,11 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_dc",
             json!({ "source": "V2", "start": 0.0, "stop": 5.0, "step": 0.05 }),
         ),
+        "mos_model_card" => (
+            "BSIM3v3 model card: one model, two sizes of the same W/L, output curves at VG = 3.3 V (DC sweep)",
+            "sim.run_dc",
+            json!({ "source": "V2", "start": 0.0, "stop": 3.3, "step": 0.05 }),
+        ),
         "split_supply" => (
             "Split +/-12 V supply drawn with power ports and net labels",
             "sim.run_op",
@@ -262,7 +286,9 @@ pub fn info(name: &str) -> Option<Info> {
     };
     // The diode and output-curve examples are about device currents.
     let view = match name {
-        "diode_iv" | "diode_recovery" | "mos_short_channel" | "relay_lamp" => "currents",
+        "diode_iv" | "diode_recovery" | "mos_short_channel" | "mos_model_card" | "relay_lamp" => {
+            "currents"
+        }
         _ => "voltages",
     };
     Some(Info {
@@ -930,6 +956,42 @@ pub fn build(name: &str) -> Result<Document> {
                 .param("M2", "vmax", 1.5e5)?
                 .param("M2", "xj", 0.2e-6)?
                 .param("M2", "nsub", 1.5e16)?
+                .part(K::VoltageSource, "V2", None, dc(0.0), (28.0, -1.0), 0)?
+                .part(K::Ground, "GND1", None, None, (0.0, 15.0), 0)?
+                .part(K::Ground, "GND2", None, None, (9.0, 6.0), 0)?
+                .part(K::Ground, "GND3", None, None, (19.0, 6.0), 0)?
+                .part(K::Ground, "GND4", None, None, (28.0, 4.0), 0)?
+                .wire("V1.1", "M1.G", Some("g"))?
+                .wire("V1.1", "M2.G", None)?
+                .wire("M1.D", "M2.D", Some("d"))?
+                .wire("M2.D", "V2.1", None)?
+                .wire("M1.S", "GND2.1", None)?
+                .wire("M2.S", "GND3.1", None)?
+                .wire("V1.2", "GND1.1", None)?
+                .wire("V2.2", "GND4.1", None)?;
+        }
+        "mos_model_card" => {
+            // Two transistors of one BSIM3v3 card with the same W/L = 10,
+            // M2 ten times as long. A level-1 model gives both the same
+            // current; the card lets velocity saturation and the threshold
+            // roll-off of the 0.35 µm channel cut M1's
+            // (`bsim3_sizes_parts.cir`).
+            for m in cc_spice_core::netlist::mos_models(NMOS_035_MODEL)? {
+                let def = cc_doc::MosModelDef {
+                    p_channel: false,
+                    text: m.text,
+                };
+                b.doc.schematic.define_mos_model(&m.name, def)?;
+            }
+            let dc = |v: f64| Some(SourceWave::Dc { value: v });
+            let model = Some("n035");
+            b.part(K::VoltageSource, "V1", None, dc(3.3), (0.0, 10.0), 0)?
+                .part(K::Nmos, "M1", model, None, (8.0, 0.0), 0)?
+                .param("M1", "l", 0.35e-6)?
+                .param("M1", "w", 3.5e-6)?
+                .part(K::Nmos, "M2", model, None, (18.0, 0.0), 0)?
+                .param("M2", "l", 3.5e-6)?
+                .param("M2", "w", 35e-6)?
                 .part(K::VoltageSource, "V2", None, dc(0.0), (28.0, -1.0), 0)?
                 .part(K::Ground, "GND1", None, None, (0.0, 15.0), 0)?
                 .part(K::Ground, "GND2", None, None, (9.0, 6.0), 0)?

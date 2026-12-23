@@ -10,7 +10,8 @@
 
 use crate::convert::{bjt_model, bjt_param, mos_geometry, mos_model, mos_param};
 use crate::{EngineError, Result};
-use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
+use cc_doc::{ComponentKind, Document, MosModelDef, PinRef, SourceWave};
+use cc_spice_core::bsim3::Bsim3Geometry;
 use cc_spice_core::include::{NoFiles, Source};
 use cc_spice_core::netlist::{self, Directive};
 use cc_spice_core::{
@@ -308,6 +309,34 @@ impl Source for FolderFiles {
     }
 }
 
+/// `library` with the deck's nominal temperature written on the BSIM3
+/// cards that give none of their own (each card is one line).
+fn with_tnom(library: &str, tnom: f64) -> String {
+    let mut out = String::with_capacity(library.len());
+    for line in library.lines() {
+        out.push_str(line);
+        let lower = line.to_ascii_lowercase();
+        let words: Vec<&str> = lower
+            .split(|c: char| c.is_whitespace() || matches!(c, '=' | '(' | ')' | ','))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if tnom != DEFAULT_TEMP_C
+            && words.first() == Some(&".model")
+            && matches!(words.get(2), Some(&("nmos" | "pmos")))
+            && !words.contains(&"tnom")
+            && words
+                .iter()
+                .position(|w| *w == "level")
+                .and_then(|i| words.get(i + 1))
+                .is_some_and(|l| !matches!(l.parse::<f64>(), Ok(l) if l != 8.0 && l != 49.0))
+        {
+            out.push_str(&format!(" tnom={tnom:e}"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Builds a document from a SPICE deck. Returns the document and the
 /// suggested analysis (first analysis card), if any. `.include` and
 /// `.lib` cards are refused (see [`import_with`]).
@@ -364,6 +393,22 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
             let text = netlist::library_for(&deck.library, &inst.subcircuit)?;
             let def = crate::convert::subcircuit_definition(&inst.subcircuit, &text)?;
             sch.define_subcircuit(&inst.subcircuit, def)?;
+        }
+    }
+    // The BSIM3 models the deck's transistors use travel with them.
+    if !deck.bsim3_models.is_empty() {
+        let used: BTreeSet<&String> = deck.bsim3_models.values().collect();
+        for m in netlist::mos_models(&with_tnom(
+            &deck.library,
+            deck.circuit.nominal_temperature(),
+        ))? {
+            if used.contains(&m.name) {
+                let def = MosModelDef {
+                    p_channel: m.channel == Channel::P,
+                    text: m.text,
+                };
+                sch.define_mos_model(&m.name, def)?;
+            }
         }
     }
     let inside = |name: &str| {
@@ -462,6 +507,15 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                 Channel::N => (ComponentKind::Nmos, None, None),
                 Channel::P => (ComponentKind::Pmos, None, None),
             },
+            ElementKind::Bsim3 { card, bulk, .. } => {
+                let kind = match (card.channel, *bulk != e.nodes.1) {
+                    (Channel::N, true) => ComponentKind::Nmos4,
+                    (Channel::P, true) => ComponentKind::Pmos4,
+                    (Channel::N, false) => ComponentKind::Nmos,
+                    (Channel::P, false) => ComponentKind::Pmos,
+                };
+                (kind, deck.bsim3_models.get(&e.name).cloned(), None)
+            }
             ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(part_value(*gain)), None),
             ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(part_value(*gm)), None),
             // F/H sources and B/POLY sources become behavioural parts whose
@@ -548,6 +602,22 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                     }
                 }
             }
+            ElementKind::Bsim3 { geometry, .. } => {
+                let (part, d) = (mos_geometry(kind), Bsim3Geometry::DEFAULT);
+                for (key, v, default) in [
+                    ("w", geometry.w, part.w),
+                    ("l", geometry.l, part.l),
+                    ("ad", geometry.ad, d.ad),
+                    ("as", geometry.as_, d.as_),
+                    ("pd", geometry.pd, d.pd),
+                    ("ps", geometry.ps, d.ps),
+                    ("nrd", geometry.nrd, d.nrd),
+                    ("nrs", geometry.nrs, d.nrs),
+                    ("m", geometry.m, d.m),
+                ] {
+                    sch.set_param(&r, key, (v != default).then_some(v))?;
+                }
+            }
             ElementKind::Bjt { model, .. } => {
                 // Only what differs from the part's own defaults.
                 let part = bjt_model(kind);
@@ -592,13 +662,20 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
             }
             _ => {}
         }
-        let mut terminals = match e.kind {
-            ElementKind::Bjt { base, .. } => vec![("C", e.nodes.0), ("B", base), ("E", e.nodes.1)],
-            ElementKind::Mosfet { gate, bulk, .. } if bulk != e.nodes.1 => {
-                vec![("D", e.nodes.0), ("G", gate), ("S", e.nodes.1), ("B", bulk)]
+        let mut terminals = match &e.kind {
+            ElementKind::Bjt { base, .. } => vec![("C", e.nodes.0), ("B", *base), ("E", e.nodes.1)],
+            ElementKind::Mosfet { gate, bulk, .. } | ElementKind::Bsim3 { gate, bulk, .. }
+                if *bulk != e.nodes.1 =>
+            {
+                vec![
+                    ("D", e.nodes.0),
+                    ("G", *gate),
+                    ("S", e.nodes.1),
+                    ("B", *bulk),
+                ]
             }
-            ElementKind::Mosfet { gate, .. } => {
-                vec![("D", e.nodes.0), ("G", gate), ("S", e.nodes.1)]
+            ElementKind::Mosfet { gate, .. } | ElementKind::Bsim3 { gate, .. } => {
+                vec![("D", e.nodes.0), ("G", *gate), ("S", e.nodes.1)]
             }
             _ => vec![("1", e.nodes.0), ("2", e.nodes.1)],
         };
