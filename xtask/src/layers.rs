@@ -25,6 +25,7 @@ const ALLOWED: [(&str, &[&str]); 13] = [
             "circuitcraft-pcb-geom",
             "circuitcraft-doc",
             "circuitcraft-mcu-vsm",
+            "circuitcraft-i18n",
         ],
     ),
     ("circuitcraft-mcp", &["circuitcraft-engine"]),

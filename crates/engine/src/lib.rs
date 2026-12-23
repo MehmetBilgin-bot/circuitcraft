@@ -5,9 +5,13 @@
 //! all go through [`Registry::call`]; commands never open UI.
 #![forbid(unsafe_code)]
 
+pub mod bom;
 pub mod capture;
 mod commands;
 mod convert;
+pub mod layout;
+pub mod pdf;
+pub mod print;
 pub mod registry;
 pub mod schema;
 pub mod spice_io;

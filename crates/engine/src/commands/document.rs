@@ -130,6 +130,31 @@ pub fn specs() -> Vec<CommandSpec> {
             handler: export_spice,
         },
         CommandSpec {
+            id: "document.export_pdf",
+            category: "document",
+            summary: "Print the schematic to PDF: the drawing sheet at true scale (A4 to A0, frame, zones, title block), then the bill of materials on A4 pages. With `path` the PDF is written to that file, otherwise returned as base64.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "maxLength": 4096 },
+                    "lang": { "type": "string", "enum": cc_i18n::Lang::ALL.map(|l| l.code()), "description": "Language of the captions and the parts list (default en)." },
+                    "bom": { "type": "boolean", "description": "Add the bill of materials pages (default true)." },
+                    "include_sources": { "type": "boolean", "description": "List sources in the bill of materials too (default false)." },
+                    "monochrome": { "type": "boolean", "description": "Black lines and text only (default false: colour)." }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({
+                "type": "object",
+                "properties": {
+                    "pages": { "type": "integer" }, "sheet": { "type": "string" }, "bom_lines": { "type": "integer" },
+                    "bytes": { "type": "integer" }, "path": { "type": "string" }, "data_base64": { "type": "string" }
+                }
+            }),
+            handler: export_pdf,
+        },
+        CommandSpec {
             id: "document.import_spice",
             category: "document",
             summary: "Replace the design with a SPICE netlist (R C L V I D E G, .model D, analysis cards); parts are placed on a grid (undoable).",
@@ -291,6 +316,31 @@ fn open_link(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn export_spice(s: &mut Session, _p: &Value) -> Result<Value> {
     Ok(json!({ "netlist": crate::spice_io::export(&s.doc, &[])? }))
+}
+
+fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
+    use base64::Engine as _;
+    let flag = |k: &str, d: bool| p.get(k).and_then(Value::as_bool).unwrap_or(d);
+    let opts = crate::print::PrintOptions {
+        lang: super::design::lang_param(p)?,
+        parts_list: flag("bom", true),
+        monochrome: flag("monochrome", false),
+        include_sources: flag("include_sources", false),
+    };
+    let printed = crate::print::print(&s.doc, &opts)?;
+    let mut out = serde_json::Map::new();
+    out.insert("pages".into(), json!(printed.pages));
+    out.insert("sheet".into(), json!(printed.sheet.name()));
+    out.insert("bom_lines".into(), json!(printed.lines));
+    out.insert("bytes".into(), json!(printed.pdf.len()));
+    if let Some(path) = p.get("path").and_then(Value::as_str) {
+        std::fs::write(path, &printed.pdf).map_err(|e| EngineError::Io(format!("{path}: {e}")))?;
+        out.insert("path".into(), json!(path));
+    } else {
+        let data = base64::engine::general_purpose::STANDARD.encode(&printed.pdf);
+        out.insert("data_base64".into(), json!(data));
+    }
+    Ok(Value::Object(out))
 }
 
 fn import_spice(s: &mut Session, p: &Value) -> Result<Value> {

@@ -359,9 +359,11 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "circuitcraft-doc",
+ "circuitcraft-i18n",
  "circuitcraft-math",
  "circuitcraft-pcb-geom",
  "circuitcraft-spice-core",
+ "miniz_oxide 0.9.1",
  "png",
  "serde",
  "serde_json",
@@ -419,6 +421,7 @@ dependencies = [
 name = "circuitcraft-ui-egui"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "circuitcraft-doc",
  "circuitcraft-engine",
  "circuitcraft-i18n",

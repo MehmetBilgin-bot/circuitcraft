@@ -31,6 +31,30 @@ pub fn specs() -> Vec<CommandSpec> {
             handler: net_topology,
         },
         CommandSpec {
+            id: "design.bom",
+            category: "design",
+            summary: "Bill of materials: parts grouped by kind, value and parameters (net symbols never; sources only with include_sources), as rows and CSV; with `path` the CSV is written to that file.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "include_sources": { "type": "boolean", "description": "Also list sources and controlled sources (default false)." },
+                    "lang": { "type": "string", "enum": cc_i18n::Lang::ALL.map(|l| l.code()), "description": "Language of the CSV captions and descriptions (default en)." },
+                    "separator": { "type": "string", "enum": [",", ";", "\t"], "description": "CSV separator (default ,; spreadsheets set to a decimal comma expect ;)." },
+                    "path": { "type": "string", "maxLength": 4096, "description": "Write the CSV (UTF-8 with a byte order mark) to this file instead of returning it." }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({
+                "type": "object",
+                "properties": {
+                    "rows": { "type": "array" }, "lines": { "type": "integer" }, "parts": { "type": "integer" },
+                    "csv": { "type": "string" }, "path": { "type": "string" }, "bytes": { "type": "integer" }
+                }
+            }),
+            handler: bom,
+        },
+        CommandSpec {
             id: "verify.erc",
             category: "verification",
             summary: "Electrical rule check on the schematic netlist (unconnected pins, missing ground, ...).",
@@ -170,4 +194,71 @@ fn drc(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let violations = run_drc(&s.doc.board, &rules);
     Ok(json!({ "passed": violations.is_empty(), "violations": to_json(&violations)? }))
+}
+
+/// `lang` parameter (default English).
+pub fn lang_param(p: &Value) -> Result<cc_i18n::Lang> {
+    match p.get("lang").and_then(Value::as_str) {
+        None => Ok(cc_i18n::Lang::En),
+        Some(code) => cc_i18n::Lang::from_code(code)
+            .ok_or_else(|| EngineError::InvalidParams(format!("unknown language `{code}`"))),
+    }
+}
+
+fn bom(s: &mut Session, p: &Value) -> Result<Value> {
+    let include = p
+        .get("include_sources")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let cat = cc_i18n::Catalog::new(lang_param(p)?);
+    let sep = match p.get("separator").and_then(Value::as_str) {
+        None | Some(",") => ',',
+        Some(";") => ';',
+        Some("\t") => '\t',
+        Some(other) => {
+            return Err(EngineError::InvalidParams(format!(
+                "separator must be `,`, `;` or a tab, not `{other}`"
+            )));
+        }
+    };
+    let lines = crate::bom::lines(&s.doc.schematic, include);
+    let describe = |k: ComponentKind| crate::print::describe(&cat, k);
+    let captions = crate::bom::Captions {
+        item: cat.t("bom.item"),
+        quantity: cat.t("bom.quantity"),
+        references: cat.t("bom.references"),
+        value: cat.t("bom.value"),
+        description: cat.t("bom.description"),
+        parameters: cat.t("bom.parameters"),
+    };
+    let csv = crate::bom::csv(&lines, &captions, &describe, sep);
+    let rows: Vec<Value> = lines
+        .iter()
+        .map(|l| {
+            json!({
+                "item": l.item,
+                "quantity": l.quantity(),
+                "references": l.references,
+                "kind": l.kind.as_str(),
+                "description": describe(l.kind),
+                "value": l.value,
+                "parameters": l.parameters,
+            })
+        })
+        .collect();
+    let parts: usize = lines.iter().map(crate::bom::BomLine::quantity).sum();
+    let mut out = serde_json::Map::new();
+    out.insert("rows".into(), json!(rows));
+    out.insert("lines".into(), json!(lines.len()));
+    out.insert("parts".into(), json!(parts));
+    if let Some(path) = p.get("path").and_then(Value::as_str) {
+        // A byte order mark tells spreadsheets the file is UTF-8.
+        let text = format!("\u{FEFF}{csv}");
+        std::fs::write(path, &text).map_err(|e| EngineError::Io(format!("{path}: {e}")))?;
+        out.insert("path".into(), json!(path));
+        out.insert("bytes".into(), json!(text.len()));
+    } else {
+        out.insert("csv".into(), json!(csv));
+    }
+    Ok(Value::Object(out))
 }

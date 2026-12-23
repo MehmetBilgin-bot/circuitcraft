@@ -12,11 +12,13 @@ cc-math.workspace = true
 cc-spice-core.workspace = true
 cc-pcb-geom.workspace = true
 cc-doc.workspace = true
+cc-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 png.workspace = true
 base64.workspace = true
+miniz_oxide.workspace = true
 
 [lints]
 workspace = true

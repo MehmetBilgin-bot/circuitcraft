@@ -2882,3 +2882,150 @@ fn split_supply_example_matches_the_guide() {
         assert!(names.contains(&n), "{names:?}");
     }
 }
+
+#[test]
+fn bill_of_materials_groups_parts_and_writes_csv() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "split_supply" }),
+    )
+    .unwrap();
+    let out = reg.call(&mut s, "design.bom", &json!({})).unwrap();
+    assert_eq!(
+        (out["lines"].as_u64(), out["parts"].as_u64()),
+        (Some(2), Some(3))
+    );
+    assert_eq!(out["rows"][0]["references"], json!(["R1", "RL"]));
+    assert_eq!(out["rows"][0]["value"], "10k");
+    assert_eq!(out["rows"][0]["description"], "Resistor");
+    assert_eq!(out["rows"][1]["references"], json!(["R2"]));
+    assert_eq!(
+        out["csv"].as_str().unwrap().lines().next(),
+        Some("Item,Qty,References,Value,Description,Parameters")
+    );
+    // Sources on request, Turkish captions, a semicolon for spreadsheets.
+    let tr = reg
+        .call(
+            &mut s,
+            "design.bom",
+            &json!({ "include_sources": true, "lang": "tr", "separator": ";" }),
+        )
+        .unwrap();
+    assert_eq!(tr["lines"], 3);
+    assert_eq!(tr["rows"][2]["references"], json!(["V1", "V2"]));
+    assert_eq!(tr["rows"][2]["value"], "12V");
+    let csv = tr["csv"].as_str().unwrap();
+    assert!(csv.starts_with("No;Adet;Referanslar;Değer;Açıklama;Parametreler\r\n"));
+    assert!(csv.contains("1;2;R1, RL;10k;Direnç;\r\n"), "{csv}");
+    // To a file: UTF-8 with a byte order mark.
+    let path = std::env::temp_dir().join(format!("cc-bom-{}.csv", std::process::id()));
+    let p = path.to_string_lossy().into_owned();
+    let w = reg
+        .call(&mut s, "design.bom", &json!({ "path": p, "lang": "tr" }))
+        .unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(bytes.starts_with("\u{FEFF}No,Adet".as_bytes()));
+    assert_eq!(w["bytes"].as_u64(), Some(bytes.len() as u64));
+    assert!(w.get("csv").is_none());
+    // Hostile input.
+    for bad in [
+        json!({ "lang": "xx" }),
+        json!({ "separator": "|" }),
+        json!({ "include_sources": "yes" }),
+    ] {
+        assert!(reg.call(&mut s, "design.bom", &bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn every_example_prints_to_a_deterministic_pdf() {
+    use base64::Engine as _;
+    let reg = Registry::builtin();
+    let decode = |v: &Value| {
+        base64::engine::general_purpose::STANDARD
+            .decode(v["data_base64"].as_str().unwrap())
+            .unwrap()
+    };
+    for name in crate::examples::NAMES {
+        let mut s = Session::new();
+        reg.call(&mut s, "document.load_example", &json!({ "name": name }))
+            .unwrap();
+        let a = reg
+            .call(&mut s, "document.export_pdf", &json!({ "lang": "tr" }))
+            .unwrap();
+        let pdf = decode(&a);
+        assert!(
+            pdf.starts_with(b"%PDF-1.4\n") && pdf.ends_with(b"%%EOF\n"),
+            "{name}"
+        );
+        assert_eq!(a["bytes"].as_u64(), Some(pdf.len() as u64));
+        assert_eq!(a["sheet"], "A4", "{name}");
+        // A sheet page, then the parts list when there are parts to list.
+        let lines = a["bom_lines"].as_u64().unwrap();
+        assert_eq!(
+            a["pages"].as_u64(),
+            Some(1 + u64::from(lines > 0)),
+            "{name}"
+        );
+        let b = reg
+            .call(&mut s, "document.export_pdf", &json!({ "lang": "tr" }))
+            .unwrap();
+        assert_eq!(decode(&b), pdf, "{name}: same drawing, same bytes");
+    }
+    // Options: no parts list, monochrome, to a file.
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "split_supply" }),
+    )
+    .unwrap();
+    let one = reg
+        .call(
+            &mut s,
+            "document.export_pdf",
+            &json!({ "bom": false, "monochrome": true }),
+        )
+        .unwrap();
+    assert_eq!(one["pages"], 1);
+    let path = std::env::temp_dir().join(format!("cc-print-{}.pdf", std::process::id()));
+    let p = path.to_string_lossy().into_owned();
+    let w = reg
+        .call(&mut s, "document.export_pdf", &json!({ "path": p }))
+        .unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(w["bytes"].as_u64(), Some(bytes.len() as u64));
+    assert!(w.get("data_base64").is_none());
+    // An empty design still prints its sheet.
+    reg.call(&mut s, "document.new", &json!({})).unwrap();
+    let empty = reg.call(&mut s, "document.export_pdf", &json!({})).unwrap();
+    assert_eq!(empty["pages"], 1);
+    assert!(
+        reg.call(&mut s, "document.export_pdf", &json!({ "lang": "de" }))
+            .is_err()
+    );
+}
+
+#[test]
+fn long_parts_lists_continue_on_more_pages() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    let steps: Vec<Value> = (1..=150)
+        .map(|i| {
+            json!({ "command": "schematic.add_component",
+                    "params": { "kind": "resistor", "value": format!("{i}k"), "x": (i % 30) * 4, "y": (i / 30) * 6 } })
+        })
+        .collect();
+    reg.batch(&mut s, &Value::Array(steps)).unwrap();
+    let bom = reg.call(&mut s, "design.bom", &json!({})).unwrap();
+    assert_eq!(bom["lines"], 150);
+    let pdf = reg.call(&mut s, "document.export_pdf", &json!({})).unwrap();
+    // The parts spread over a larger sheet; 150 lines need several A4 pages.
+    assert_ne!(pdf["sheet"], "A4");
+    assert!(pdf["pages"].as_u64().unwrap() >= 4, "{pdf:?}");
+}
