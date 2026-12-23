@@ -89,6 +89,18 @@ pub enum ElementKind {
         gate: NodeId,
         bulk: NodeId,
     },
+    /// BSIM3v3 MOSFET ([`crate::bsim3`]), terminals as for `Mosfet`. The
+    /// card is as given; `device` is the card evaluated for this geometry
+    /// and the circuit temperature ([`Circuit::at_temperature`]).
+    Bsim3 {
+        card: std::sync::Arc<crate::bsim3::Bsim3Card>,
+        #[serde(default)]
+        geometry: crate::bsim3::Bsim3Geometry,
+        gate: NodeId,
+        bulk: NodeId,
+        #[serde(skip)]
+        device: Option<std::sync::Arc<crate::bsim3::Device>>,
+    },
     /// `E`: voltage-controlled voltage source,
     /// `v(1) - v(2) = gain · (v(ctrl.0) - v(ctrl.1))`.
     Vcvs {
@@ -302,6 +314,11 @@ pub struct DiodeModel {
     /// Exponent of the current in the flicker noise (SPICE `AF`).
     #[serde(default = "default_af")]
     pub af: f64,
+    /// Forward current (A) from which the exponential goes on as its
+    /// tangent; set by the solver for the junctions of a BSIM3 transistor
+    /// (`IJTH`).
+    #[serde(skip)]
+    pub linear_above: Option<f64>,
 }
 
 /// The default `AF` of every device.
@@ -365,6 +382,7 @@ impl DiodeModel {
         ibv: 1e-3,
         kf: 0.0,
         af: 1.0,
+        linear_above: None,
     };
 
     /// Whether the junction stores charge (needs a transient companion).
@@ -442,6 +460,7 @@ impl ElementKind {
             Self::Diode { .. }
                 | Self::Bjt { .. }
                 | Self::Mosfet { .. }
+                | Self::Bsim3 { .. }
                 | Self::Behavioural { .. }
                 | Self::Switch { .. }
         )
@@ -456,7 +475,7 @@ impl ElementKind {
                 ..
             } => vec![*a, *b],
             Self::Bjt { base, .. } => vec![*base],
-            Self::Mosfet { gate, bulk, .. } => vec![*gate, *bulk],
+            Self::Mosfet { gate, bulk, .. } | Self::Bsim3 { gate, bulk, .. } => vec![*gate, *bulk],
             Self::Behavioural { inputs, .. } => inputs
                 .iter()
                 .flat_map(|q| match q {
@@ -566,6 +585,13 @@ impl ElementKind {
                 model.validate()?;
                 geometry.validate(model)
             }
+            Self::Bsim3 { card, geometry, .. } => crate::bsim3::Device::new(
+                card,
+                geometry,
+                DEFAULT_TEMP_C,
+                DEFAULT_TEMP_C,
+            )
+            .map(|_| ()),
             Self::Behavioural { expr, inputs, .. } => {
                 if inputs.len() > crate::expr::MAX_PROBES {
                     return Err(format!(
@@ -855,6 +881,12 @@ impl Circuit {
                 (ElementKind::Mosfet { model, .. }, ElementKind::Mosfet { model: m_new, .. }) => {
                     *model = m_new;
                 }
+                // The card keeps the temperature its values are for.
+                (ElementKind::Bsim3 { card, .. }, _) if card.given("tnom").is_none() => {
+                    std::sync::Arc::make_mut(card)
+                        .params
+                        .insert("tnom".into(), self.tnom_c);
+                }
                 _ => {}
             }
         }
@@ -889,6 +921,16 @@ impl Circuit {
                         (model.rb, model.rc, model.re) = (0.0, 0.0, 0.0);
                     }
                 }
+                continue;
+            }
+            if let ElementKind::Bsim3 {
+                device: Some(device),
+                bulk,
+                ..
+            } = &e.kind
+            {
+                let (device, bulk) = (device.clone(), *bulk);
+                c.expand_bsim3(i, &device, bulk)?;
                 continue;
             }
             if let ElementKind::Mosfet {
@@ -1019,6 +1061,76 @@ impl Circuit {
         Ok(())
     }
 
+    /// Splits element `i`, a BSIM3 transistor, into what the solver stamps:
+    /// the diffusion resistances (`RSH`) to internal drain/source nodes and
+    /// the bulk junctions as diodes, one for each depletion capacitance
+    /// with a law of its own (the first carries the current). Channel,
+    /// gate charges and overlaps stay in the element.
+    fn expand_bsim3(
+        &mut self,
+        i: usize,
+        device: &crate::bsim3::Device,
+        bulk: NodeId,
+    ) -> Result<()> {
+        let Some(e) = self.elements.get(i) else {
+            return Ok(());
+        };
+        let (name, (drain, source)) = (e.name.clone(), e.nodes);
+        let split = |c: &mut Circuit, outer: NodeId, ohms: f64, tag: &str| -> Result<NodeId> {
+            if ohms <= 0.0 {
+                return Ok(outer);
+            }
+            c.split_off(&name, outer, ohms, tag)
+        };
+        let d = split(self, drain, device.rd, "d")?;
+        let s = split(self, source, device.rs, "s")?;
+        if let Some(m) = self.elements.get_mut(i) {
+            m.nodes = (d, s);
+        }
+        for (tag, diffusion, junction) in [("dbd", d, &device.drain), ("dbs", s, &device.source)] {
+            // Components with the same law are one capacitance.
+            let mut parts: Vec<crate::bsim3::Depletion> = Vec::new();
+            for part in junction.depletion {
+                match parts
+                    .iter_mut()
+                    .find(|q| q.pb == part.pb && q.mj == part.mj)
+                {
+                    Some(q) => q.cj += part.cj,
+                    None => parts.push(part),
+                }
+            }
+            for (k, part) in parts.into_iter().enumerate() {
+                if k > 0 && part.cj <= 0.0 {
+                    continue;
+                }
+                let diode = DiodeModel {
+                    is: if k == 0 { junction.is } else { 0.0 },
+                    // The model's own value of kT/q.
+                    n: device.nj * device.vtm / self.thermal_voltage(),
+                    cjo: part.cj,
+                    vj: part.pb,
+                    m: part.mj,
+                    // Linear in forward bias.
+                    fc: 0.0,
+                    linear_above: (device.ijth > 0.0).then_some(device.ijth),
+                    ..DiodeModel::DEFAULT
+                };
+                let nodes = if device.channel == crate::mosfet::Channel::N {
+                    (bulk, diffusion)
+                } else {
+                    (diffusion, bulk)
+                };
+                let tag = if k == 0 {
+                    tag.to_owned()
+                } else {
+                    format!("{tag}{}", k + 1)
+                };
+                self.add_internal(&name, &tag, ElementKind::Diode { model: diode }, nodes)?;
+            }
+        }
+        Ok(())
+    }
+
     fn split_off(&mut self, device: &str, outer: NodeId, ohms: f64, tag: &str) -> Result<NodeId> {
         if self.node_names.len() >= MAX_NODES || self.elements.len() >= MAX_ELEMENTS {
             return Err(SpiceError::Limit(
@@ -1117,6 +1229,19 @@ impl Circuit {
                     }
                     *model = hot;
                 }
+                ElementKind::Bsim3 {
+                    card,
+                    geometry,
+                    device,
+                    ..
+                } => {
+                    // Evaluated once: later passes keep it.
+                    if device.is_none() {
+                        let d = crate::bsim3::Device::new(card, geometry, t, t0)
+                            .map_err(|m| SpiceError::InvalidCircuit(format!("{}: {m}", e.name)))?;
+                        *device = Some(std::sync::Arc::new(d));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1204,7 +1329,10 @@ impl Circuit {
             };
             mark(e.nodes.0);
             mark(e.nodes.1);
-            if matches!(e.kind, ElementKind::Bjt { .. } | ElementKind::Mosfet { .. }) {
+            if matches!(
+                e.kind,
+                ElementKind::Bjt { .. } | ElementKind::Mosfet { .. } | ElementKind::Bsim3 { .. }
+            ) {
                 e.kind.extra_nodes().into_iter().for_each(mark);
             }
         }

@@ -83,7 +83,7 @@ pub struct NoiseResult {
 }
 
 /// One noise current generator between unknowns `a` and `b`:
-/// `white + flicker / f` (A²/Hz).
+/// `white + flicker / f^ef` (A²/Hz).
 struct Generator {
     /// Position of its device in the list of devices.
     device: usize,
@@ -91,6 +91,7 @@ struct Generator {
     b: Option<usize>,
     white: f64,
     flicker: f64,
+    ef: f64,
 }
 
 /// `4kT` (J) at `temp_c`.
@@ -111,6 +112,8 @@ fn generators(c: &Circuit, junction: &[Junction], by_part: bool) -> (Vec<Generat
         let (a, b) = (idx(e.nodes.0), idx(e.nodes.1));
         // (from, to, white, flicker)
         let mut found: Vec<(Option<usize>, Option<usize>, f64, f64)> = Vec::new();
+        // Exponent of the frequency in the device's flicker noise.
+        let mut ef = 1.0;
         match &e.kind {
             ElementKind::Resistor { ohms } => found.push((a, b, kt4 / ohms, 0.0)),
             ElementKind::Switch { model, .. } => {
@@ -143,6 +146,13 @@ fn generators(c: &Circuit, junction: &[Junction], by_part: bool) -> (Vec<Generat
                 };
                 found.push((a, b, kt4 * d.gm.abs() * 2.0 / 3.0, flicker));
             }
+            ElementKind::Bsim3 {
+                device: Some(d), ..
+            } => {
+                let n = d.noise(j, kt4);
+                ef = n.ef;
+                found.push((a, b, n.white, n.flicker));
+            }
             _ => {}
         }
         if let Some(n) = e.noise {
@@ -166,6 +176,7 @@ fn generators(c: &Circuit, junction: &[Junction], by_part: bool) -> (Vec<Generat
             b,
             white,
             flicker,
+            ef,
         }));
     }
     (out, devices)
@@ -259,7 +270,7 @@ pub fn run_noise(c: &Circuit, spec: &NoiseSpec) -> Result<NoiseResult> {
         for g in &sources {
             let h = at(g.a) - at(g.b);
             if let Some(slot) = s.get_mut(g.device) {
-                *slot += (h.re * h.re + h.im * h.im) * (g.white + g.flicker / f);
+                *slot += (h.re * h.re + h.im * h.im) * (g.white + g.flicker / if g.ef == 1.0 { f } else { f.powf(g.ef) });
             }
         }
         s
