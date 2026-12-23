@@ -473,12 +473,12 @@ impl LiveView {
     /// Takes in a `sim.live_start` / `sim.live_advance` answer covering
     /// `dt` simulated seconds.
     fn absorb(&mut self, out: &Value, dt: f64) {
-        self.time = out["time"].as_f64().unwrap_or(self.time);
-        for ind in out["indicators"].as_array().into_iter().flatten() {
-            let Some(r) = ind["ref"].as_str() else {
+        self.time = field(out, "time").as_f64().unwrap_or(self.time);
+        for ind in field(out, "indicators").as_array().into_iter().flatten() {
+            let Some(r) = field(ind, "ref").as_str() else {
                 continue;
             };
-            if let Some(rpm) = ind["rpm"].as_f64() {
+            if let Some(rpm) = field(ind, "rpm").as_f64() {
                 let turn = (rpm / 60.0 * std::f64::consts::TAU * dt) as f32;
                 let angle = self.angles.entry(r.to_owned()).or_insert(0.0);
                 *angle = (*angle + turn.clamp(-MAX_ROTOR_STEP, MAX_ROTOR_STEP))
@@ -486,7 +486,7 @@ impl LiveView {
             }
             self.shows.insert(r.to_owned(), ind.clone());
         }
-        if let Some(values) = out["values"].as_object() {
+        if let Some(values) = field(out, "values").as_object() {
             self.voltages = values
                 .iter()
                 .filter_map(|(k, v)| {
@@ -495,8 +495,8 @@ impl LiveView {
                 })
                 .collect();
         }
-        let trace = &out["trace"];
-        let times: Vec<f64> = trace["time"]
+        let trace = field(out, "trace");
+        let times: Vec<f64> = field(trace, "time")
             .as_array()
             .map(|a| a.iter().filter_map(Value::as_f64).collect())
             .unwrap_or_default();
@@ -508,7 +508,7 @@ impl LiveView {
         }
         let before = self.trace.time.len();
         self.trace.time.extend(times.iter().skip(skip));
-        if let Some(signals) = trace["signals"].as_object() {
+        if let Some(signals) = field(trace, "signals").as_object() {
             for (name, ys) in signals {
                 let ys: Vec<f64> = ys
                     .as_array()
@@ -537,12 +537,12 @@ impl LiveView {
 
     /// What part `r` shows, as a number.
     fn number(&self, r: &str, key: &str) -> Option<f64> {
-        self.shows.get(r).and_then(|v| v[key].as_f64())
+        self.shows.get(r).and_then(|v| field(v, key).as_f64())
     }
 
     /// What part `r` shows, as a flag.
     fn flag(&self, r: &str, key: &str) -> bool {
-        self.shows.get(r).is_some_and(|v| v[key] == true)
+        self.shows.get(r).is_some_and(|v| field(v, key) == true)
     }
 }
 
@@ -1220,7 +1220,7 @@ impl CircuitCraftApp {
             .call(&mut self.session, "sim.live_advance", &params)
         {
             Ok(out) => {
-                if out["restarted"] == true {
+                if field(&out, "restarted") == true {
                     let text = self.t("live.restarted");
                     self.log.push(LogLine {
                         hint: true,
@@ -1229,7 +1229,7 @@ impl CircuitCraftApp {
                     });
                 }
                 if let Some(live) = self.live.as_mut() {
-                    if out["restarted"] == true {
+                    if field(&out, "restarted") == true {
                         live.trace = cc_engine::TranResult {
                             time: Vec::new(),
                             signals: Default::default(),
