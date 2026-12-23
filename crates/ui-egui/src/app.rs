@@ -645,6 +645,8 @@ pub struct CircuitCraftApp {
     scope_currents: bool,
     /// Signals switched off in the plots.
     hidden: std::collections::BTreeSet<String>,
+    /// Inner part signals already hidden once (see `hide_part_internals`).
+    seen_inner: std::collections::BTreeSet<String>,
     edit: EditBuffer,
     /// Open/save window, when shown.
     file_dialog: Option<FileMode>,
@@ -895,6 +897,7 @@ impl CircuitCraftApp {
             dc_currents: false,
             scope_currents: false,
             hidden: Default::default(),
+            seen_inner: Default::default(),
             edit: EditBuffer::default(),
             file_dialog: None,
             file_path,
@@ -3158,6 +3161,7 @@ impl CircuitCraftApp {
         self.selection = None;
         self.refit();
         self.hidden.clear();
+        self.seen_inner.clear();
         let Some(out) = self.exec("document.load_example", json!({ "name": name })) else {
             return;
         };
@@ -3195,6 +3199,7 @@ impl CircuitCraftApp {
                 self.uic = params.get("uic").and_then(Value::as_bool).unwrap_or(false);
                 if self.exec(&cmd, params).is_some() {
                     self.scope_currents = view.unwrap_or(false);
+                    self.hide_part_internals();
                     self.tab = Tab::Scope;
                 }
             }
@@ -3884,7 +3889,46 @@ impl CircuitCraftApp {
         let params = json!({ "tstop": self.tstop_s, "max_points": 2, "uic": self.uic,
                              "temp": self.temp_c });
         if self.exec("sim.run_tran", params).is_some() {
+            self.hide_part_internals();
             self.tab = Tab::Scope;
+        }
+    }
+
+    /// Hides the inner signals of parts built from several elements (a
+    /// relay's coil and contacts, a lamp's thermal network) the first time
+    /// they appear; a motor's speed stays shown. Their chips show them.
+    fn hide_part_internals(&mut self) {
+        let Some(tran) = &self.session.last_tran else {
+            return;
+        };
+        let parts = &self.session.doc.schematic.components;
+        let inner: Vec<String> = tran
+            .signals
+            .keys()
+            .filter(|name| {
+                let Some((_, rest)) = name.split_once('(') else {
+                    return false;
+                };
+                let Some((owner, leaf)) = rest.trim_end_matches(')').split_once('.') else {
+                    return false;
+                };
+                let built = parts.iter().any(|(r, c)| {
+                    r.eq_ignore_ascii_case(owner)
+                        && matches!(
+                            c.kind,
+                            cc_doc::ComponentKind::Relay
+                                | cc_doc::ComponentKind::Lamp
+                                | cc_doc::ComponentKind::DcMotor
+                        )
+                });
+                built && leaf != "rpm"
+            })
+            .cloned()
+            .collect();
+        for name in inner {
+            if self.seen_inner.insert(name.clone()) {
+                self.hidden.insert(name);
+            }
         }
     }
 

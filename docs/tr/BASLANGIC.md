@@ -236,6 +236,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Gövde etkisi (4 uçlu MOSFET) | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Kısa kanal: seviye 1 ve seviye 3 MOSFET | DC tarama, 0 V … 5 V | DC tarama sekmesi (Akımlar) |
 | Ayrık ±12 V besleme (güç sembolleri ve net etiketleri) | Çalışma noktası | Şema (mavi kutucuklar), bölüm 8 |
+| Röle ve iki lamba (sigorta, ani akım) | Geçici durum, 200 ms | Osiloskop (Akımlar), Alıştırma 20 |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -1224,6 +1225,73 @@ düşürmesi.
   kazançları birkaç yüzde farklı çıkabilir. DC tarama ve geçici durum
   sonuçları ngspice ile aynıdır.
 
+### Alıştırma 20: Röle, lamba ve sigorta
+
+Parça kütüphanesindeki **Anahtarlar, röleler ve elektromekanik**
+grubunda tek yollu anahtar, buton, iki yollu (komütatör) anahtar, 5 V ve
+12 V bobinli röle, sigorta, iki lamba ve küçük bir DC motor vardır.
+Gerilim kontrollü anahtar (SPICE `S` elemanı) **Bağımlı kaynaklar**
+grubundadır. Bu parçaların değerleri gerçek ürünlerdeki gibi yazılır:
+
+| Parça | Değer | Ne anlatır |
+|---|---|---|
+| Röle | `5V`, `12V` | Bobinin anma gerilimi. Bobin 0,36 W çeker, L/R = 2 ms; kontak anma geriliminin %75'inde çeker, %10'unda bırakır. |
+| Sigorta | `1A` | Anma akımı. Soğuk direnç 0,1 V / anma akımı; anma akımının 2 katının üstünde ısınır, I²t = (anma akımı)² × 1 s olunca erir ve açık kalır. |
+| Lamba | `12V 5W` | Anma gerilimi ve gücü. Soğuk filamanın direnci sıcağın 1/10'udur; ısınma zaman sabiti 50 ms. |
+| DC motor | (değer yok) | Endüvi direnci ve endüktansı, moment sabiti, eylemsizlik ve sürtünme; hız `v(M1.rpm)` sinyalinde, devir/dakika olarak okunur. |
+
+Denetçi her parametrenin simülasyonda kullanılan değerini gösterir; röle
+ve sigortada bu değerler parçanın değerinden hesaplanır (5 V röle için
+bobin direnci 69,4 Ω). Anahtar ve butonun **Kapalı** / **Basılı**
+parametresi 1 ya da 0'dır; iki yollu anahtarda **Konum** 1 ya da 2'dir.
+Kullanılmayan bir kontak ucu (röledeki NC gibi) boş bırakılabilir.
+
+**Dosya → Örnekler → Röle ve iki lamba** devresini açın. V1, K1 rölesinin
+bobinine t = 10 ms'den itibaren 100 ms süren 5 V'luk bir darbe verir.
++12V hattı F1 sigortasından geçip rölenin ortak ucuna (COM) gelir. Röle
+bırakıkken normalde kapalı kontak (NC) küçük sinyal lambası LA2'yi
+(12 V 1 W), çekince normalde açık kontak (NO) LA1'i (12 V 5 W) yakar.
+
+![Röle, sigorta ve iki lamba](../screenshots/desktop-tr-relay.png)
+
+![Lamba akımları: LA1'in ani akımı ve LA2'nin geri dönüşü](../screenshots/desktop-tr-relay-scope.png)
+
+**Beklenen sonuç** (Osiloskop, Akımlar):
+
+| Olay | Zaman | Değer |
+|---|---|---|
+| Röle çeker (bobin akımı %75'e ulaşır) | ≈ 12,8 ms (darbeden 2 ms × ln 4 sonra) | LA2 söner, LA1 yanar |
+| LA1'in ani akımı (soğuk filaman) | hemen | i(la1) ≈ 3,9 A, anma akımının (0,42 A) ≈ 9 katı |
+| LA1 darbenin sonunda | ≈ 109 ms | i(la1) ≈ 0,48 A: filaman hâlâ ısınıyor |
+| Röle bırakır (bobin akımı %10'a iner) | ≈ 114,8 ms (darbe bittikten 2 ms × ln 10 sonra) | LA1 söner, LA2 yeniden yanar |
+
+Sigorta 1 A'dir ve ani akıma dayanır: i(f1) her an yanan lambanın akımına
+eşittir. Rölenin bobin akımı, kontak akımları ve lambaların ısıl
+düğümleri de kaydedilir (`i(k1.lcoil)`, `v(la1.th)` …); osiloskopta gizli
+başlarlar, adlarına tıklayınca görünürler.
+
+**Sorular:**
+
+1. F1'in değerini `0.25A` yapıp simülasyonu yeniden çalıştırın. LA1'in
+   sürekli akımı (0,42 A) sigortanın erime akımının (0,5 A) altında
+   olduğu hâlde sigorta neden ≈ 28 ms'de atar? `0.3A` ile ne olur?
+   (Ani akımın I²t'si yeter; 0,3 A sigorta dayanır.)
+2. K1'in değerini `12V` yapın. Röle neden hiç çekmez? (Bobine yalnızca
+   5 V gelir; 12 V rölenin çekme gerilimi 9 V'tur.)
+3. LA1'in **Sıcak/soğuk direnç oranı** parametresini 1 yapın. Ani akım ne
+   olur? (Kaybolur: akım baştan 0,42 A'dir.)
+
+İpuçları:
+
+* Bir sigorta bir simülasyon içinde atar; bir sonraki çalıştırma onu
+  yeniden sağlam başlatır. Baştan atık bir sigorta için **Atık**
+  parametresini 1 yapın.
+* Röle kontakları çekerken ve bırakırken sıçramaz (kontak zıplaması yok);
+  kontakların açık direnci 1 GΩ'dur.
+* SPICE dışa aktarmada röle, lamba ve motor kendilerini oluşturan R, L,
+  C, B, E, F ve S elemanlarına açılır; sigorta soğuk direnci olarak
+  yazılır (SPICE'ta sigorta yoktur).
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1588,6 +1656,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   (Alıştırma 17'deki parametre taramasını kullanın). Alt devre
   bloklarını ayrı bir şema sayfası olarak açmak da henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
+* Anahtarlar ve butonlar şimdilik denetçideki **Kapalı** / **Basılı**
+  parametresiyle değiştirilir; simülasyon sürerken şemada tıklayarak
+  açıp kapamak bir sonraki turda gelecek. Röle kontaklarında zıplama,
+  motorda mıknatıslanma doygunluğu ve fırça kaybı yoktur; lambanın
+  ışık çıkışı henüz gösterilmez.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
 

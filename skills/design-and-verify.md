@@ -55,3 +55,17 @@ a CSV copy; net symbols are never listed and sources only with
 at true scale with its title block, then the bill of materials; give
 `"path"` to write the file (inside an `--allow-path` folder over MCP) or
 read `data_base64`. Both take `"lang": "en"` or `"tr"` for captions.
+
+Electromechanical parts: `switch` (pins 1, 2; `"params": {"closed": 1}`),
+`push_button` (`pressed`), `switch_spdt` (pins COM, 1, 2; `position` 1 or
+2), `vswitch` (pins 1, 2 switched by the voltage from 3 to 4; `vt`, `vh`,
+`ron`, `roff`, `on` as a SPICE `S` card), `relay` (`"value": "5V"`, the
+coil's rated voltage; pins A1, A2 coil, COM, NO, NC), `fuse`
+(`"value": "1A"`; melts on I²t and stays open for the rest of the run),
+`lamp` (`"value": "12V 5W"`; the cold filament draws about ten times its
+rated current) and `dc_motor` (pins 1 (+), 2; speed in `v(m1.rpm)`, in
+rpm). Parameters left unset follow the rating (a 5 V relay coil is
+69.4 Ω); unwired changeover contacts are not ERC findings. Relays, lamps
+and motors are built from R, L, C, B, E, F and S elements whose signals
+carry the part's reference (`i(k1.lcoil)`, `v(la1.th)`), and export to
+SPICE as those elements; a fuse exports as its cold resistance.

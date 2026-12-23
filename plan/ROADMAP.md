@@ -136,6 +136,14 @@ else here.
   materials window with CSV (D38); sheet geometry shared by screen and
   paper.
 
+## Done (round 32)
+* Switches, push button, changeover switch, voltage- and current-
+  controlled switches (SPICE `S`/`W` with hysteresis), relay, fuse
+  (I²t), incandescent lamp (thermal filament) and DC motor (speed in
+  rpm), each from a rating such as `5V`, `1A` or `12V 5W` (D39); switch
+  events located in time; relay and lamp example (exercise 20); six new
+  goldens.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -147,7 +155,7 @@ round 33 is provisional. Large rounds may be split.
 | 29 | Multi-select, copy/paste, wire corners |
 | 30 | Power symbols, net labels, native file dialogs (done) |
 | 31 | Printing / PDF export and BOM (done) |
-| 32 | Switch, relay, fuse, lamp and motor parts |
+| 32 | Switch, relay, fuse, lamp and motor parts (done) |
 | 33 | Live simulation: glowing LED, clickable switch |
 | 34 | PCB: footprint assignment and part placement |
 | 35 | PCB: interactive routing and exact DRC |

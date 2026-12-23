@@ -235,6 +235,11 @@ pub fn label_offset(kind: ComponentKind, rotation: u16) -> (f32, f32) {
         // feedback parts above.
         return cc_doc::rotate_local((-0.5, 3.4), rotation);
     }
+    if kind == ComponentKind::Relay {
+        // Right of the coil and the contacts, which reach 3.8 grid units
+        // from the centre in every rotation.
+        return (4.4, 0.0);
+    }
     if matches!(kind, ComponentKind::Npn | ComponentKind::Pnp) || kind.is_mosfet() {
         // Right of the envelope circle; turned, above the base lead; with
         // a bulk pin, above the bulk lead.

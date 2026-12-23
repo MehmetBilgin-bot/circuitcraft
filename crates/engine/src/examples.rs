@@ -765,9 +765,9 @@ pub fn build(name: &str) -> Result<Document> {
                 .part(K::PowerPort, "PWR2", Some("+12V"), None, (8.0, -12.0), 0)?
                 .part(K::Fuse, "F1", Some("1A"), None, (8.0, -7.0), 0)?
                 .part(K::Relay, "K1", Some("5V"), None, (10.0, 0.0), 180)?
-                .part(K::Lamp, "LA1", Some("12V 5W"), None, (3.0, 9.0), 0)?
+                .part(K::Lamp, "LA1", Some("12V 5W"), None, (1.0, 9.0), 0)?
                 .part(K::Lamp, "LA2", Some("12V 1W"), None, (9.0, 9.0), 0)?
-                .part(K::Ground, "GND2", None, None, (3.0, 14.0), 0)?
+                .part(K::Ground, "GND2", None, None, (1.0, 14.0), 0)?
                 .part(K::Ground, "GND3", None, None, (9.0, 14.0), 0)?
                 .part(K::Ground, "GND4", None, None, (13.0, 8.0), 0)?
                 .part(K::VoltageSource, "V1", None, Some(pulse), (20.0, 0.0), 0)?

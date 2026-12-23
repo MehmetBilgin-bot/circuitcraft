@@ -864,3 +864,64 @@ are reversible; anything that changes the product's goal goes to the owner.
   run as spreadsheet formulas (`=`, `+`, `-`, `@`) prefixed with `'`.
 * Not done: footprint, manufacturer and part number columns (PCB rounds),
   multi-sheet designs, a print preview inside the app.
+
+## D39. Switches, relays, fuses, lamps and DC motors (round 32)
+
+* Solver primitives, checked against ngspice 42 run as a black box:
+  `Switch` with a voltage (`S`, model `SW`: VT, VH, RON, ROFF) or current
+  (`W`, model `CSW`: IT, IH) control. The switch closes when the control
+  is above VT+VH and opens below VT−VH, both strict; in between it keeps
+  its state. The initial state inside the band is `ON`/`OFF` on the card
+  (default off), and a DC sweep carries the state from point to point.
+  Defaults VT 0, VH 0, RON 1 Ω, ROFF 1e12 Ω as in SPICE3.
+* A switch that flips makes Newton iterate again, also when the flip
+  happens at the convergence check, so no point is returned with the old
+  state. In a transient the crossing is located inside the step
+  (`event_fraction`, resolution 1e-4 of the step): the step is retried to
+  stop just before the crossing, then a short step crosses it; a step
+  with an event skips the error check and restarts the integrator as a
+  breakpoint does. Switching times are within nanoseconds of the exact
+  crossing.
+* Fuse (`ElementKind::Fuse`, not in SPICE): cold resistance R; heating
+  dE/dt = i² − E/τ with τ = I2T/IMIN², so a current below IMIN never
+  melts it; it melts when E reaches I2T and stays open (1 GΩ) for the
+  rest of the run. Exported to SPICE as its cold resistance with a
+  comment.
+* Parts are rated the way catalogues rate them; parameters left unset
+  follow the rating and the inspector shows them (`parts::default_of`):
+  * `switch`, `push_button`, `switch_spdt`: RON 10 mΩ / ROFF 1 GΩ
+    resistors set by `closed`, `pressed`, `position` (changed by hand
+    for now; clicking them during a run is round 33).
+  * `relay` (`5V`): coil R = V²/0.36 W and L = R·2 ms; a behavioural
+    source turns the coil current into a voltage (|i|·R) that drives a
+    normally-open and a normally-closed `S` switch; pick-up at 75 %,
+    drop-out at 10 % of the rated voltage, contacts 50 mΩ / 1 GΩ. No
+    contact bounce.
+  * `fuse` (`1A`): R = 0.1 V / In, IMIN = 2·In, I2T = In²·1 s.
+  * `lamp` (`12V 5W`): filament current v/(Rcold + (Rhot − Rcold)·T),
+    Rhot = V²/P, Rcold = Rhot/10; the thermal node T is driven by
+    (v/V)^0.51 through 1 Ω ∥ τ (50 ms), so T = 1 at the rated voltage
+    and the hot current grows about as V^0.5, as a tungsten lamp's does.
+    A cold lamp draws about ten times its rated current.
+  * `dc_motor`: Ra 2 Ω, La 1 mH, kt 5 mN·m/A, J 1e-6 kg·m², b 4e-7
+    N·m·s/rad, load torque 0; back-EMF kt·ω as an E source and torque
+    kt·i as an F source into a speed node whose capacitance is J and
+    conductance b, scaled so the node reads in rpm.
+  Element groups are named `<ref>.<inner>` (`k1.lcoil`, `la1.th`,
+  `m1.rpm`), so their signals say which part they belong to; the scope
+  starts them hidden except a motor's speed.
+* Unwired changeover contacts (`switch_spdt` 1/2, relay NO/NC) are not
+  ERC findings; their contact is left out of the netlist.
+* SPICE import names a controlling element by the reference it gets in
+  the schematic and expression nets by the schematic's net names, so a
+  part exported as elements imports back to the same circuit (inner
+  nodes come back as nets named without the dot).
+* Goldens: four switch decks (S transient with a SIN control and RON
+  1 kΩ, S DC sweep downwards, S `.op` with ON, W transient), and the
+  lamp and motor parts against element-level decks; the engine compares
+  the parts themselves with the latter. `relay_lamp` example: pick-up
+  and drop-out times, inrush and a 0.25 A fuse melting on it are pinned
+  by tests (guide exercise 20).
+* Not done: clicking switches during a simulation (round 33), contact
+  bounce, motor saturation and brush losses, a lamp's light output,
+  thermal fuses with ambient temperature.
