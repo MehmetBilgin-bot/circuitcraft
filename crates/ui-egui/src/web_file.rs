@@ -149,7 +149,7 @@ mod web {
             .dyn_into()
             .map_err(|_| "not yet supported: no <input> element".to_owned())?;
         input.set_type("file");
-        input.set_accept(".json,application/json,.cir,.sp,.spi,.spice,.net,.ckt");
+        input.set_accept(".json,application/json,.cir,.sp,.spi,.spice,.net,.ckt,.hex,.ihx");
         let (inbox, ctx, picked) = (inbox.clone(), ctx.clone(), input.clone());
         let on_change = Closure::once_into_js(move || {
             let Some(file) = picked.files().and_then(|f| f.get(0)) else {

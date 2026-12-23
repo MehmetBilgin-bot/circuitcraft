@@ -56,6 +56,24 @@ pub fn open(names: &Names<'_>, start: Option<&Path>) -> Option<PathBuf> {
     d.pick_file()
 }
 
+/// An Open window for one kind of file (`exts`) besides all files.
+pub fn open_with(
+    title: &str,
+    filter: &str,
+    exts: &[&str],
+    all: &str,
+    start: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut d = rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(filter, exts)
+        .add_filter(all, &["*"]);
+    if let Some(dir) = start {
+        d = d.set_directory(dir);
+    }
+    d.pick_file()
+}
+
 /// The Save window, offering `file_name`. `None`: the user cancelled.
 pub fn save(names: &Names<'_>, start: Option<&Path>, file_name: &str) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new()

@@ -997,6 +997,9 @@ enum FileMode {
     /// Path prompt for File → Fabrication files (Gerber)… (desktop).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ExportFab,
+    /// Path prompt for the microcontroller's Open HEX… (desktop).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    OpenHex,
 }
 
 /// The bill of materials window: rows from `design.bom`, refreshed when
@@ -1975,10 +1978,11 @@ impl CircuitCraftApp {
             FileMode::ExportPdf => self.t("file.export_pdf"),
             FileMode::SaveCsv => self.t("bom.save_csv"),
             FileMode::ExportFab => self.t("file.export_fab"),
+            FileMode::OpenHex => self.t("mcu.open_hex"),
         };
         let export = matches!(
             mode,
-            FileMode::ExportPdf | FileMode::SaveCsv | FileMode::ExportFab
+            FileMode::ExportPdf | FileMode::SaveCsv | FileMode::ExportFab | FileMode::OpenHex
         );
         let mut open = true;
         let mut go = false;
@@ -2038,6 +2042,7 @@ impl CircuitCraftApp {
                 FileMode::ExportPdf => self.pdf_to(&path),
                 FileMode::SaveCsv => self.csv_to(&path),
                 FileMode::ExportFab => self.fab_to(&path),
+                FileMode::OpenHex => self.open_hex_path(&path),
             };
             if done {
                 self.file_dialog = None;
@@ -2113,6 +2118,16 @@ impl CircuitCraftApp {
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_hex_path(&mut self, path: &str) -> bool {
+        self.mcu_hex_path(path)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn open_hex_path(&mut self, _path: &str) -> bool {
+        true
+    }
+
     /// Imports a file picked in the browser, once it has been read.
     fn take_upload(&mut self) {
         let Some(up) = self.upload.take() else {
@@ -2121,6 +2136,10 @@ impl CircuitCraftApp {
         match up.text {
             Ok(text) => {
                 let lower = up.name.to_ascii_lowercase();
+                if lower.ends_with(".hex") || lower.ends_with(".ihx") {
+                    self.mcu_hex_text(&up.name, &text);
+                    return;
+                }
                 let spice = [".cir", ".sp", ".spi", ".spice", ".net", ".ckt"]
                     .iter()
                     .any(|e| lower.ends_with(e));
@@ -3917,7 +3936,9 @@ impl CircuitCraftApp {
             FileMode::Open => nf::open(&names, start.as_deref()),
             FileMode::Save => nf::save(&names, start.as_deref(), &nf::file_name(&self.file_path)),
             // Exports open their own windows (see `export_pdf`).
-            FileMode::ExportPdf | FileMode::SaveCsv | FileMode::ExportFab => None,
+            FileMode::ExportPdf | FileMode::SaveCsv | FileMode::ExportFab | FileMode::OpenHex => {
+                None
+            }
         };
         Some(picked.map(|p| p.to_string_lossy().into_owned()))
     }
@@ -5554,6 +5575,15 @@ mod tests {
             }
             for d in ["high", "low", "pullup", "input"] {
                 dynamic.push(format!("mcu.drive.{d}"));
+            }
+            for m in [
+                "normal",
+                "ctc",
+                "fast_pwm",
+                "phase_correct_pwm",
+                "phase_frequency_correct_pwm",
+            ] {
+                dynamic.push(format!("mcu.mode.{m}"));
             }
             dynamic.extend(
                 cc_pcb_geom::drc::RULES

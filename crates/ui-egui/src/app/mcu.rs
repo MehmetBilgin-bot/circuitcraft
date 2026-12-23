@@ -1,9 +1,11 @@
 //! The microcontroller tab: an ATmega328P (the Arduino Uno's chip)
-//! programmed in AVR assembly. The source is assembled and loaded with
-//! `mcu.load`, run one instruction at a time or in real time with
-//! `mcu.step`, and its pins are driven from outside with `mcu.set_input`.
-//! Registers, flags, ports and the line about to run come from the
-//! engine's answers; nothing here simulates.
+//! programmed in AVR assembly or loaded from Intel HEX (shown
+//! disassembled). The source is assembled and loaded with `mcu.load`, run
+//! one instruction at a time or in real time with `mcu.step`, its pins are
+//! driven from outside with `mcu.set_input` (levels, and voltages for the
+//! ADC), and a serial monitor talks to its USART with `mcu.serial_send`.
+//! Registers, flags, ports, timers, PWM waves and the line about to run
+//! come from the engine's answers; nothing here simulates.
 
 use super::{CircuitCraftApp, LogLine, field};
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, vec2};
@@ -21,8 +23,9 @@ struct Example {
     lines: &'static [(&'static str, &'static str)],
 }
 
-/// Example programs. The blink program is the engine's tested one.
-const EXAMPLES: [Example; 3] = [
+/// Example programs. The blink, timer and ADC programs are the engine's
+/// tested ones.
+const EXAMPLES: [Example; 7] = [
     Example {
         name: "mcu.ex.blink",
         lines: &[
@@ -89,6 +92,219 @@ const EXAMPLES: [Example; 3] = [
             ("        reti", ""),
         ],
     },
+    Example {
+        name: "mcu.ex.timer",
+        lines: &[
+            ("", "mcu.ex.timer.c0"),
+            ("        .org 0", ""),
+            ("        rjmp main", ""),
+            ("        .org OC1Aaddr", "mcu.ex.timer.c1"),
+            ("        rjmp tick", ""),
+            ("        .org 0x34", ""),
+            ("main:", ""),
+            ("        sbi DDRB, DDB5", "mcu.ex.c.output"),
+            ("        ldi r16, high(31249)", ""),
+            ("        sts OCR1AH, r16", "mcu.ex.timer.c2"),
+            ("        ldi r16, low(31249)", ""),
+            ("        sts OCR1AL, r16", "mcu.ex.timer.c3"),
+            ("        ldi r16, (1<<WGM12)|(1<<CS12)", ""),
+            ("        sts TCCR1B, r16", "mcu.ex.timer.c4"),
+            ("        ldi r16, 1<<OCIE1A", ""),
+            ("        sts TIMSK1, r16", "mcu.ex.timer.c5"),
+            ("        ldi r16, 1<<SE", ""),
+            ("        out SMCR, r16", "mcu.ex.timer.c6"),
+            ("        sei", ""),
+            ("loop:", ""),
+            ("        sleep", ""),
+            ("        rjmp loop", ""),
+            ("", ""),
+            ("tick:", ""),
+            ("        sbi PINB, PINB5", "mcu.ex.c.toggle"),
+            ("        reti", ""),
+        ],
+    },
+    Example {
+        name: "mcu.ex.fade",
+        lines: &[
+            ("", "mcu.ex.fade.c0"),
+            ("        .org 0", ""),
+            ("        rjmp main", ""),
+            ("        .org 0x34", ""),
+            ("main:", ""),
+            ("        sbi DDRD, DDD6", "mcu.ex.fade.c1"),
+            ("        ldi r16, (1<<COM0A1)|(1<<WGM01)|(1<<WGM00)", ""),
+            ("        out TCCR0A, r16", "mcu.ex.fade.c2"),
+            ("        ldi r16, (1<<CS01)|(1<<CS00)", ""),
+            ("        out TCCR0B, r16", "mcu.ex.fade.c3"),
+            ("        clr r20", "mcu.ex.fade.c4"),
+            ("up:     out OCR0A, r20", ""),
+            ("        rcall frame", ""),
+            ("        inc r20", ""),
+            ("        cpi r20, 255", ""),
+            ("        brne up", ""),
+            ("down:   out OCR0A, r20", ""),
+            ("        rcall frame", ""),
+            ("        dec r20", ""),
+            ("        brne down", ""),
+            ("        rjmp up", ""),
+            ("", ""),
+            ("frame:  ldi r19, 4", "mcu.ex.fade.c5"),
+            ("f1:     sbis TIFR0, TOV0", ""),
+            ("        rjmp f1", ""),
+            ("        sbi TIFR0, TOV0", "mcu.ex.fade.c6"),
+            ("        dec r19", ""),
+            ("        brne f1", ""),
+            ("        ret", ""),
+        ],
+    },
+    Example {
+        name: "mcu.ex.serial",
+        lines: &[
+            ("", "mcu.ex.serial.c0"),
+            ("        .org 0", ""),
+            ("        rjmp main", ""),
+            ("        .org URXCaddr", "mcu.ex.serial.c1"),
+            ("        rjmp received", ""),
+            ("        .org 0x34", ""),
+            ("main:", ""),
+            ("        ldi r16, 103", ""),
+            ("        sts UBRR0L, r16", "mcu.ex.serial.c2"),
+            ("        ldi r16, (1<<RXCIE0)|(1<<RXEN0)|(1<<TXEN0)", ""),
+            ("        sts UCSR0B, r16", "mcu.ex.serial.c3"),
+            ("        ldi ZL, lo8(hello*2)", ""),
+            ("        ldi ZH, hi8(hello*2)", ""),
+            ("next:   lpm r17, Z+", ""),
+            ("        tst r17", ""),
+            ("        breq ready", ""),
+            ("        rcall send", ""),
+            ("        rjmp next", ""),
+            ("ready:  ldi r16, 1<<SE", ""),
+            ("        out SMCR, r16", "mcu.ex.timer.c6"),
+            ("        sei", ""),
+            ("loop:   sleep", ""),
+            ("        rjmp loop", ""),
+            ("", ""),
+            ("received:", ""),
+            ("        push r16", "mcu.ex.serial.c4"),
+            ("        push r17", ""),
+            ("        in r16, SREG", ""),
+            ("        push r16", ""),
+            ("        lds r17, UDR0", ""),
+            ("        cpi r17, 'a'", ""),
+            ("        brlo echo", ""),
+            ("        cpi r17, 'z'+1", ""),
+            ("        brsh echo", ""),
+            ("        subi r17, 32", "mcu.ex.serial.c5"),
+            ("echo:   rcall send", ""),
+            ("        pop r16", ""),
+            ("        out SREG, r16", ""),
+            ("        pop r17", ""),
+            ("        pop r16", ""),
+            ("        reti", ""),
+            ("", ""),
+            ("send:   lds r16, UCSR0A", "mcu.ex.serial.c6"),
+            ("        sbrs r16, UDRE0", ""),
+            ("        rjmp send", ""),
+            ("        sts UDR0, r17", ""),
+            ("        ret", ""),
+            ("", ""),
+            ("hello:  .db \"CircuitCraft Uno >\", 13, 10, 0", ""),
+        ],
+    },
+    Example {
+        name: "mcu.ex.adc",
+        lines: &[
+            ("", "mcu.ex.adc.c0"),
+            ("        .org 0", ""),
+            ("        rjmp main", ""),
+            ("        .org 0x34", ""),
+            ("main:", ""),
+            ("        ldi r16, 103", ""),
+            ("        sts UBRR0L, r16", "mcu.ex.serial.c2"),
+            ("        ldi r16, 1<<TXEN0", ""),
+            ("        sts UCSR0B, r16", "mcu.ex.adc.c1"),
+            ("        sbi DDRD, DDD6", "mcu.ex.fade.c1"),
+            ("        ldi r16, (1<<COM0A1)|(1<<WGM01)|(1<<WGM00)", ""),
+            ("        out TCCR0A, r16", "mcu.ex.fade.c2"),
+            ("        ldi r16, (1<<CS01)|(1<<CS00)", ""),
+            ("        out TCCR0B, r16", "mcu.ex.fade.c3"),
+            ("        ldi r16, 1<<REFS0", ""),
+            ("        sts ADMUX, r16", "mcu.ex.adc.c2"),
+            (
+                "        ldi r16, (1<<ADEN)|(1<<ADPS2)|(1<<ADPS1)|(1<<ADPS0)",
+                "",
+            ),
+            ("        sts ADCSRA, r16", "mcu.ex.adc.c3"),
+            ("loop:", ""),
+            ("        lds r16, ADCSRA", ""),
+            ("        ori r16, 1<<ADSC", ""),
+            ("        sts ADCSRA, r16", "mcu.ex.adc.c4"),
+            ("wait:", ""),
+            ("        lds r16, ADCSRA", ""),
+            ("        sbrc r16, ADSC", "mcu.ex.adc.c5"),
+            ("        rjmp wait", ""),
+            ("        lds r24, ADCL", "mcu.ex.adc.c6"),
+            ("        lds r25, ADCH", "mcu.ex.adc.c7"),
+            ("        movw r22, r24", ""),
+            ("        lsr r23", ""),
+            ("        ror r22", ""),
+            ("        lsr r23", ""),
+            ("        ror r22", ""),
+            ("        out OCR0A, r22", "mcu.ex.adc.c8"),
+            ("        rcall print", ""),
+            ("        rcall pause", ""),
+            ("        rjmp loop", ""),
+            ("", ""),
+            ("print:", "mcu.ex.adc.c9"),
+            ("        ldi r20, 0", ""),
+            ("p1:     rcall div10", ""),
+            ("        subi r18, -'0'", "mcu.ex.adc.c10"),
+            ("        push r18", ""),
+            ("        inc r20", ""),
+            ("        mov r16, r24", ""),
+            ("        or r16, r25", ""),
+            ("        brne p1", ""),
+            ("p2:     pop r17", ""),
+            ("        rcall send", ""),
+            ("        dec r20", ""),
+            ("        brne p2", ""),
+            ("        ldi r17, 13", ""),
+            ("        rcall send", ""),
+            ("        ldi r17, 10", ""),
+            ("        rcall send", ""),
+            ("        ret", ""),
+            ("", ""),
+            ("div10:", "mcu.ex.adc.c11"),
+            ("        clr r18", ""),
+            ("        ldi r19, 16", ""),
+            ("d1:     lsl r24", ""),
+            ("        rol r25", ""),
+            ("        rol r18", ""),
+            ("        cpi r18, 10", ""),
+            ("        brlo d2", ""),
+            ("        subi r18, 10", ""),
+            ("        inc r24", ""),
+            ("d2:     dec r19", ""),
+            ("        brne d1", ""),
+            ("        ret", ""),
+            ("", ""),
+            ("send:", "mcu.ex.serial.c6"),
+            ("        lds r16, UCSR0A", ""),
+            ("        sbrs r16, UDRE0", ""),
+            ("        rjmp send", ""),
+            ("        sts UDR0, r17", ""),
+            ("        ret", ""),
+            ("", ""),
+            ("pause:", "mcu.ex.adc.c12"),
+            ("        ldi r19, 98", ""),
+            ("pa1:    sbis TIFR0, TOV0", ""),
+            ("        rjmp pa1", ""),
+            ("        sbi TIFR0, TOV0", "mcu.ex.fade.c6"),
+            ("        dec r19", ""),
+            ("        brne pa1", ""),
+            ("        ret", ""),
+        ],
+    },
 ];
 
 /// Arduino Uno names of the chip's pins.
@@ -104,6 +320,16 @@ fn arduino_name(pin: &str) -> String {
     }
 }
 
+/// What the panel applies to a pin from outside.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Applied {
+    Level(&'static str),
+    Volts(f64),
+}
+
+/// Most characters kept in the serial monitor.
+const SERIAL_KEEP: usize = 32 * 1024;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct McuState {
     pub source: String,
@@ -115,17 +341,66 @@ pub(super) struct McuState {
     loaded: Option<String>,
     pub running: bool,
     speed: usize,
-    /// Levels applied to pins from outside, by pin name.
-    inputs: BTreeMap<String, &'static str>,
+    /// Levels and voltages applied to pins from outside, by pin name.
+    inputs: BTreeMap<String, Applied>,
+    /// What the program sent on its serial port.
+    serial: String,
+    /// The line to send in the serial monitor.
+    serial_line: String,
+    serial_newline: bool,
 }
 
 impl McuState {
     pub(super) fn new() -> Self {
         Self {
             speed: SPEEDS.len() - 1,
+            serial_newline: true,
             ..Self::default()
         }
     }
+
+    fn take_serial(&mut self, out: &Value) {
+        if let Some(text) = field(out, "serial").as_str() {
+            self.serial.push_str(text);
+            if self.serial.len() > SERIAL_KEEP {
+                let mut cut = self.serial.len() - SERIAL_KEEP;
+                while !self.serial.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                self.serial.drain(..cut);
+            }
+        }
+    }
+}
+
+fn input_params(pin: &str, a: Applied) -> Value {
+    match a {
+        Applied::Level(l) => json!({ "pin": pin, "level": l }),
+        Applied::Volts(v) => json!({ "pin": pin, "volts": v }),
+    }
+}
+
+/// A listing of disassembled lines that assembles back to the program.
+fn hex_listing(header: &str, lines: &[(u64, String)]) -> String {
+    let mut out = format!("; {header}\n");
+    for (addr, text) in lines {
+        out.push_str(&format!("        {text:<27} ; 0x{addr:04x}\n"));
+    }
+    out
+}
+
+fn disassembly(out: &Value) -> Vec<(u64, String)> {
+    field(out, "lines")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|l| {
+            (
+                field(l, "byte_address").as_u64().unwrap_or(0),
+                field(l, "text").as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// Example `k` with its comments in the catalog's language.
@@ -143,7 +418,7 @@ fn example_source(tr: &cc_i18n::Catalog, k: usize) -> String {
         let line = match (code.is_empty(), comment.is_empty()) {
             (true, _) => comment,
             (false, true) => (*code).to_owned(),
-            (false, false) => format!("{code:<28}{comment}"),
+            (false, false) => format!("{code:<27} {comment}"),
         };
         out.push_str(line.trim_end());
         out.push('\n');
@@ -175,14 +450,8 @@ impl CircuitCraftApp {
             self.log_line(true, text);
             self.mcu.loaded = Some(source);
             self.mcu.state = Some(out);
-            // Levels applied before stay applied.
-            for (pin, level) in self.mcu.inputs.clone() {
-                let _ = self.registry.call(
-                    &mut self.session,
-                    "mcu.set_input",
-                    &json!({ "pin": pin, "level": level }),
-                );
-            }
+            self.mcu.serial.clear();
+            self.mcu_reapply_inputs();
         } else {
             let text = self.tr.tf(
                 "mcu.errors",
@@ -203,6 +472,157 @@ impl CircuitCraftApp {
         }
     }
 
+    /// Levels and voltages applied before stay applied.
+    fn mcu_reapply_inputs(&mut self) {
+        for (pin, a) in self.mcu.inputs.clone() {
+            let _ = self
+                .registry
+                .call(&mut self.session, "mcu.set_input", &input_params(&pin, a));
+        }
+    }
+
+    fn mcu_refresh(&mut self) {
+        if !self.mcu.running
+            && self.mcu.loaded.is_some()
+            && let Ok(out) = self
+                .registry
+                .call(&mut self.session, "mcu.state", &json!({}))
+        {
+            self.mcu.take_serial(&out);
+            self.mcu.state = Some(out);
+        }
+    }
+
+    /// File → Open HEX… on the microcontroller tab.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+    fn mcu_open_hex(&mut self, ctx: &egui::Context) {
+        #[cfg(target_arch = "wasm32")]
+        self.browser_open(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::native_file as nf;
+            if nf::available() {
+                let start = nf::start_dir(&self.file_path);
+                let picked = nf::open_with(
+                    &self.t("mcu.open_hex"),
+                    &self.t("file.filter_hex"),
+                    &["hex", "ihx"],
+                    &self.t("file.filter_all"),
+                    start.as_deref(),
+                );
+                if let Some(path) = picked {
+                    self.mcu_hex_path(&path.to_string_lossy());
+                }
+            } else {
+                self.export_path = "program.hex".to_owned();
+                self.file_dialog = Some(super::FileMode::OpenHex);
+            }
+        }
+    }
+
+    /// Reads an Intel HEX file; returns whether it was read.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn mcu_hex_path(&mut self, path: &str) -> bool {
+        let read = std::fs::metadata(path)
+            .map_err(|e| format!("{path}: {e}"))
+            .and_then(|m| {
+                if m.len() > 4 << 20 {
+                    Err(format!("{path}: larger than 4 MiB"))
+                } else {
+                    std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
+                }
+            });
+        match read {
+            Ok(text) => {
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
+                self.mcu_hex_text(&name, &text);
+                true
+            }
+            Err(e) => {
+                let text = self.tr.tf("file.failed", &[("message", &e)]);
+                self.log_line(false, text);
+                false
+            }
+        }
+    }
+
+    /// Loads an Intel HEX program: the editor shows its disassembly, which
+    /// assembles back to the same words, so it can be stepped by line.
+    pub(super) fn mcu_hex_text(&mut self, name: &str, hex: &str) {
+        self.tab = super::Tab::Mcu;
+        self.mcu.running = false;
+        let Some(out) = self.exec("mcu.disassemble", json!({ "hex": hex })) else {
+            return;
+        };
+        let lines = disassembly(&out);
+        let header = self.tr.tf("mcu.hex_header", &[("name", name)]);
+        let source = hex_listing(&header, &lines);
+        // The listing must assemble back to the same instructions.
+        let same = self
+            .registry
+            .call(
+                &mut self.session,
+                "mcu.assemble",
+                &json!({ "source": source }),
+            )
+            .ok()
+            .and_then(|a| field(&a, "hex").as_str().map(str::to_owned))
+            .and_then(|h| {
+                self.registry
+                    .call(&mut self.session, "mcu.disassemble", &json!({ "hex": h }))
+                    .ok()
+            })
+            .is_some_and(|d| disassembly(&d) == lines);
+        self.mcu.source = source.clone();
+        self.mcu.inputs.clear();
+        if same {
+            self.mcu_load();
+            if self.mcu.loaded.is_some() {
+                let words = self
+                    .mcu
+                    .state
+                    .as_ref()
+                    .and_then(|s| field(s, "words").as_u64())
+                    .unwrap_or(0)
+                    .to_string();
+                let text = self
+                    .tr
+                    .tf("mcu.hex_loaded", &[("name", name), ("words", &words)]);
+                self.log_line(true, text);
+            }
+        } else if let Some(out) = self.exec("mcu.load", json!({ "hex": hex })) {
+            self.mcu.errors.clear();
+            self.mcu.loaded = Some(source);
+            self.mcu.state = Some(out);
+            self.mcu.serial.clear();
+            let text = self.tr.tf("mcu.hex_mismatch", &[("name", name)]);
+            self.log_line(false, text);
+        }
+    }
+
+    fn mcu_serial_send(&mut self) {
+        if !self.mcu_ready() {
+            return;
+        }
+        let mut text = std::mem::take(&mut self.mcu.serial_line);
+        if self.mcu.serial_newline {
+            text.push('\n');
+        }
+        if text.is_empty() {
+            return;
+        }
+        if let Err(e) = self.registry.call(
+            &mut self.session,
+            "mcu.serial_send",
+            &json!({ "text": text }),
+        ) {
+            self.log_error("mcu.serial_send", &e);
+        }
+        self.mcu_refresh();
+    }
+
     fn mcu_ready(&mut self) -> bool {
         if self.mcu.loaded.as_deref() != Some(self.mcu.source.as_str()) {
             self.mcu_load();
@@ -213,6 +633,7 @@ impl CircuitCraftApp {
     /// Takes in an `mcu.step` answer; returns whether the run may go on.
     fn mcu_absorb(&mut self, out: Value) -> bool {
         let stop = field(&out, "stop").as_str().unwrap_or("limit").to_owned();
+        self.mcu.take_serial(&out);
         self.mcu.state = Some(out);
         if stop == "limit" {
             return true;
@@ -281,24 +702,28 @@ impl CircuitCraftApp {
     /// Cycles a pin's outside level: none → low → high → none.
     fn mcu_toggle_input(&mut self, pin: &str) {
         let next = match self.mcu.inputs.get(pin).copied() {
-            None => "low",
-            Some("low") => "high",
-            _ => "float",
+            Some(Applied::Level("low")) => "high",
+            Some(Applied::Level(_)) => "float",
+            _ => "low",
         };
-        if next == "float" {
+        self.mcu_apply(pin, Applied::Level(next));
+    }
+
+    /// Applies a level or a voltage to a pin ("float" removes it).
+    fn mcu_apply(&mut self, pin: &str, a: Applied) {
+        if a == Applied::Level("float") {
             self.mcu.inputs.remove(pin);
         } else {
-            self.mcu.inputs.insert(pin.to_owned(), next);
+            self.mcu.inputs.insert(pin.to_owned(), a);
         }
         if self.mcu.loaded.is_some() {
-            let _ = self.exec("mcu.set_input", json!({ "pin": pin, "level": next }));
-            if !self.mcu.running
-                && let Ok(out) = self
-                    .registry
-                    .call(&mut self.session, "mcu.state", &json!({}))
+            if let Err(e) =
+                self.registry
+                    .call(&mut self.session, "mcu.set_input", &input_params(pin, a))
             {
-                self.mcu.state = Some(out);
+                self.log_error("mcu.set_input", &e);
             }
+            self.mcu_refresh();
         }
     }
 
@@ -313,11 +738,21 @@ impl CircuitCraftApp {
         self.mcu_toolbar(ui);
         let full = ui.available_rect_before_wrap();
         let split = (full.width() * 0.55).max(260.0);
-        let left = Rect::from_min_size(full.min, vec2(split - 4.0, full.height()));
+        let serial_h = (full.height() * 0.3).clamp(110.0, 190.0);
+        let left = Rect::from_min_size(
+            full.min,
+            vec2(split - 4.0, (full.height() - serial_h - 6.0).max(80.0)),
+        );
+        let bottom = Rect::from_min_max(
+            egui::pos2(full.min.x, left.max.y + 6.0),
+            egui::pos2(full.min.x + split - 4.0, full.max.y),
+        );
         let right = Rect::from_min_max(full.min + vec2(split + 4.0, 0.0), full.max);
         ui.allocate_rect(full, Sense::hover());
         let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(left));
         self.mcu_editor(&mut lui);
+        let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
+        self.mcu_serial(&mut sui);
         let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right));
         egui::ScrollArea::vertical()
             .id_salt("mcu_state")
@@ -409,6 +844,13 @@ impl CircuitCraftApp {
             }
             ui.separator();
             if ui
+                .button(self.t("mcu.open_hex"))
+                .on_hover_text(self.t("mcu.open_hex_hint"))
+                .clicked()
+            {
+                self.mcu_open_hex(ui.ctx());
+            }
+            if ui
                 .button(self.t("mcu.export_hex"))
                 .on_hover_text(self.t("mcu.export_hex_hint"))
                 .clicked()
@@ -487,6 +929,205 @@ impl CircuitCraftApp {
         if self.mcu.loaded.is_some() && self.mcu.loaded.as_deref() != Some(self.mcu.source.as_str())
         {
             self.mcu.running = false;
+        }
+    }
+
+    /// The serial monitor: what the program sent, and a line to send it.
+    fn mcu_serial(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal();
+        let usart = self
+            .mcu
+            .state
+            .as_ref()
+            .map(|s| field(s, "usart").clone())
+            .unwrap_or(Value::Null);
+        let on = field(&usart, "tx") == true || field(&usart, "rx") == true;
+        let mut clear = false;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(self.t("mcu.serial")).strong());
+            let state = if on {
+                let baud = field(&usart, "baud").as_f64().unwrap_or(0.0);
+                self.tr
+                    .tf("mcu.serial_state", &[("baud", &format!("{baud:.0}"))])
+            } else {
+                self.t("mcu.serial_off")
+            };
+            ui.label(egui::RichText::new(state).color(pal.text_dim));
+            let waiting = field(&usart, "waiting").as_u64().unwrap_or(0);
+            if waiting > 0 {
+                ui.label(
+                    egui::RichText::new(
+                        self.tr
+                            .tf("mcu.serial_waiting", &[("count", &waiting.to_string())]),
+                    )
+                    .color(pal.text_dim),
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                clear = ui.small_button(self.t("mcu.serial_clear")).clicked();
+            });
+        });
+        if clear {
+            self.mcu.serial.clear();
+        }
+        let text_h = (ui.available_height() - 36.0).max(30.0);
+        egui::Frame::new()
+            .fill(pal.window)
+            .stroke(Stroke::new(1.0, pal.border))
+            .inner_margin(4.0)
+            .show(ui, |ui| {
+                ui.set_min_height(text_h);
+                egui::ScrollArea::vertical()
+                    .id_salt("mcu_serial")
+                    .max_height(text_h)
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&self.mcu.serial)
+                                    .monospace()
+                                    .color(pal.text),
+                            )
+                            .wrap(),
+                        );
+                    });
+            });
+        let mut send = false;
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 190.0).max(80.0);
+            let resp = ui
+                .add(egui::TextEdit::singleline(&mut self.mcu.serial_line).desired_width(w))
+                .on_hover_text(self.t("mcu.serial_hint"));
+            send = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let newline = self.t("mcu.serial_newline");
+            ui.checkbox(&mut self.mcu.serial_newline, newline);
+            send |= ui
+                .button(self.t("mcu.serial_send"))
+                .on_hover_text(self.t("mcu.serial_hint"))
+                .clicked();
+        });
+        if send {
+            self.mcu_serial_send();
+        }
+    }
+
+    fn pwm_line(&self, pin: &str, hz: f64, duty: f64) -> String {
+        self.tr.tf(
+            "mcu.pwm_line",
+            &[
+                ("pin", pin),
+                ("uno", &arduino_name(pin)),
+                ("hz", &format!("{hz:.1}")),
+                ("duty", &format!("{:.1}", duty * 100.0)),
+            ],
+        )
+    }
+
+    /// Sliders for the voltages on A0..A5.
+    fn mcu_analog(&mut self, ui: &mut egui::Ui, st: &Value) {
+        let pal = self.pal();
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(self.t("mcu.analog")).strong())
+            .on_hover_text(self.t("mcu.analog_hint"));
+        let mut change = None;
+        egui::Grid::new("mcu_analog")
+            .num_columns(3)
+            .spacing(vec2(8.0, 2.0))
+            .show(ui, |ui| {
+                for b in 0..6 {
+                    let pin = format!("PC{b}");
+                    let applied = match self.mcu.inputs.get(&pin) {
+                        Some(Applied::Volts(v)) => Some(*v),
+                        _ => None,
+                    };
+                    let mut v = applied.unwrap_or(0.0);
+                    let label = egui::RichText::new(format!("A{b}")).monospace();
+                    ui.label(if applied.is_some() {
+                        label
+                    } else {
+                        label.color(pal.text_dim)
+                    });
+                    let resp = ui.add(
+                        egui::Slider::new(&mut v, 0.0..=5.0)
+                            .step_by(0.01)
+                            .fixed_decimals(2)
+                            .suffix(" V"),
+                    );
+                    if resp.changed() {
+                        change = Some((pin.clone(), Applied::Volts(v)));
+                    }
+                    if applied.is_some() {
+                        if ui
+                            .small_button("×")
+                            .on_hover_text(self.t("mcu.analog_remove"))
+                            .clicked()
+                        {
+                            change = Some((pin, Applied::Level("float")));
+                        }
+                    } else {
+                        ui.label("");
+                    }
+                    ui.end_row();
+                }
+            });
+        if let Some((pin, a)) = change {
+            self.mcu_apply(&pin, a);
+        }
+        let adc = field(st, "adc").as_u64().unwrap_or(0);
+        ui.label(
+            egui::RichText::new(self.tr.tf("mcu.adc_value", &[("value", &adc.to_string())]))
+                .monospace()
+                .color(pal.text_dim),
+        );
+    }
+
+    /// The timers that run, and watchdog resets.
+    fn mcu_timers(&mut self, ui: &mut egui::Ui, st: &Value) {
+        let mut lines = Vec::new();
+        for t in field(st, "timers").as_array().into_iter().flatten() {
+            let div = field(t, "divisor").as_u64().unwrap_or(0);
+            let external = field(t, "external_clock") == true;
+            if div == 0 && !external {
+                continue;
+            }
+            let mode = self.t(&format!(
+                "mcu.mode.{}",
+                field(t, "mode").as_str().unwrap_or("normal")
+            ));
+            let name = field(t, "name").as_str().unwrap_or_default().to_owned();
+            let tcnt = field(t, "tcnt").as_u64().unwrap_or(0).to_string();
+            lines.push(if external {
+                self.tr.tf(
+                    "mcu.timer_ext",
+                    &[("name", &name), ("mode", &mode), ("tcnt", &tcnt)],
+                )
+            } else {
+                self.tr.tf(
+                    "mcu.timer_line",
+                    &[
+                        ("name", &name),
+                        ("mode", &mode),
+                        ("div", &div.to_string()),
+                        ("tcnt", &tcnt),
+                    ],
+                )
+            });
+        }
+        let resets = field(st, "resets").as_u64().unwrap_or(0);
+        if lines.is_empty() && resets == 0 {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(self.t("mcu.timers")).strong());
+        for l in lines {
+            ui.label(egui::RichText::new(l).monospace());
+        }
+        if resets > 0 {
+            ui.label(
+                egui::RichText::new(self.tr.tf("mcu.resets", &[("count", &resets.to_string())]))
+                    .color(self.pal().error),
+            );
         }
     }
 
@@ -585,6 +1226,20 @@ impl CircuitCraftApp {
         );
         let pins = field(&st, "pins").clone();
         let levels = field(&st, "levels").clone();
+        let pwm: BTreeMap<String, (f64, f64)> = field(&st, "pwm")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|w| {
+                (
+                    field(w, "pin").as_str().unwrap_or_default().to_owned(),
+                    (
+                        field(w, "hz").as_f64().unwrap_or(0.0),
+                        field(w, "duty").as_f64().unwrap_or(0.0),
+                    ),
+                )
+            })
+            .collect();
         let mut clicked = None;
         for (port, bits) in [("B", 6u8), ("C", 6), ("D", 8)] {
             ui.horizontal(|ui| {
@@ -597,11 +1252,28 @@ impl CircuitCraftApp {
                     let (r, resp) = ui.allocate_exact_size(vec2(31.0, 40.0), Sense::click());
                     let p = ui.painter();
                     let dot = r.center_top() + vec2(0.0, 11.0);
-                    match drive {
-                        "high" => {
+                    let wave = pwm.get(&name).copied();
+                    match (drive, wave) {
+                        // A PWM pin glows as bright as its duty.
+                        ("high" | "low", Some((_, duty))) => {
+                            p.circle_filled(dot, 7.0, pal.text_dim.gamma_multiply(0.5));
+                            p.circle_filled(
+                                dot,
+                                7.0,
+                                pal.led_glow.gamma_multiply(duty.clamp(0.0, 1.0) as f32),
+                            );
+                            p.text(
+                                dot,
+                                Align2::CENTER_CENTER,
+                                "~",
+                                FontId::monospace(10.0),
+                                pal.text,
+                            );
+                        }
+                        ("high", None) => {
                             p.circle_filled(dot, 7.0, pal.led_glow);
                         }
-                        "low" => {
+                        ("low", None) => {
                             p.circle_filled(dot, 7.0, pal.text_dim.gamma_multiply(0.5));
                         }
                         _ => {}
@@ -641,7 +1313,7 @@ impl CircuitCraftApp {
                         pal.text_dim,
                     );
                     let what = self.t(&format!("mcu.drive.{drive}"));
-                    let hover = self.tr.tf(
+                    let mut hover = self.tr.tf(
                         "mcu.pin_hover",
                         &[
                             ("pin", &name),
@@ -649,6 +1321,10 @@ impl CircuitCraftApp {
                             ("drive", &what),
                         ],
                     );
+                    if let Some((hz, duty)) = wave {
+                        hover.push('\n');
+                        hover.push_str(&self.pwm_line(&name, hz, duty));
+                    }
                     if resp.on_hover_text(hover).clicked() {
                         clicked = Some(name);
                     }
@@ -658,11 +1334,24 @@ impl CircuitCraftApp {
         if let Some(name) = clicked {
             self.mcu_toggle_input(&name);
         }
-        // Recent pin changes.
+        if !pwm.is_empty() {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(self.t("mcu.pwm")).strong());
+            for (pin, (hz, duty)) in &pwm {
+                ui.label(mono(self.pwm_line(pin, *hz, *duty)));
+            }
+        }
+        self.mcu_analog(ui, &st);
+        self.mcu_timers(ui, &st);
+        // Recent pin changes (the serial line's bits are in the monitor).
+        let tx_on = field(field(&st, "usart"), "tx") == true;
         let changes: Vec<Value> = field(&st, "changes")
             .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| !(tx_on && field(c, "pin") == "PD1"))
             .cloned()
-            .unwrap_or_default();
+            .collect();
         if !changes.is_empty() && !self.mcu.running {
             ui.add_space(6.0);
             ui.label(egui::RichText::new(self.t("mcu.changes")).strong());
@@ -770,6 +1459,28 @@ mod tests {
             hex(example_source(&tr, 0)),
             hex(cc_engine::BLINK_ASM.to_owned())
         );
+        assert_eq!(
+            hex(example_source(&tr, 3)),
+            hex(cc_engine::TIMER_BLINK_ASM.to_owned())
+        );
+        assert_eq!(
+            hex(example_source(&tr, 6)),
+            hex(cc_engine::ADC_SERIAL_ASM.to_owned())
+        );
+        // A HEX file's listing assembles back to the same program, data
+        // bytes (the greeting text) included.
+        for k in 0..EXAMPLES.len() {
+            let original = hex(example_source(&tr, k));
+            let d = reg
+                .call(
+                    &mut cc_engine::Session::new(),
+                    "mcu.disassemble",
+                    &json!({ "hex": original }),
+                )
+                .unwrap();
+            let listing = hex_listing("test.hex", &disassembly(&d));
+            assert_eq!(hex(listing), original, "example {k}");
+        }
         assert_eq!(arduino_name("PB5"), "D13");
         assert_eq!(arduino_name("PD2"), "D2");
         assert_eq!(arduino_name("PC0"), "A0");
