@@ -91,6 +91,12 @@ pub trait PinBus {
     fn drive(&mut self, pin: PinId, drive: PinDrive);
     /// Analog voltage at a pin (for ADC peripherals).
     fn voltage(&self, pin: PinId) -> f64;
+    /// A number that differs whenever [`PinBus::read`] could give another
+    /// answer than before, so that a device need not read again; `None`
+    /// when the bus does not keep one.
+    fn revision(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Anything that advances in discrete clock cycles.

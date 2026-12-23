@@ -138,6 +138,17 @@ pub struct Atmega328p {
     sleep_mode: u8,
     /// Watchdog resets so far.
     resets: u64,
+    /// Cycle the peripherals have been advanced to (see
+    /// [`Atmega328p::step_lazy`]; the same as `cycles` otherwise).
+    synced: u64,
+    /// No peripheral does anything before this cycle.
+    quiet_until: u64,
+    lazy: bool,
+    /// An interrupt may be pending: a flag, an enable bit or a level
+    /// changed since the last look found none.
+    check_irq: bool,
+    /// [`PinBus::revision`] at the last sample of the pin levels.
+    pins_seen: Option<u64>,
 }
 
 fn bit(v: u8, b: u8) -> bool {
@@ -244,6 +255,11 @@ impl Atmega328p {
             stall: 0,
             sleep_mode: 0,
             resets: 0,
+            synced: 0,
+            quiet_until: 0,
+            lazy: false,
+            check_irq: true,
+            pins_seen: None,
         };
         cpu.reset();
         Ok(cpu)
@@ -337,10 +353,30 @@ impl Atmega328p {
         n
     }
 
-    /// Advances the clock and the peripherals by `n` cycles.
+    /// Advances the clock by `n` cycles, and the peripherals unless they
+    /// can wait.
     fn advance(&mut self, n: u64, pins: &mut dyn PinBus) {
-        let from = self.cycles;
-        self.cycles = from.saturating_add(n);
+        self.cycles = self.cycles.saturating_add(n);
+        if self.cycles < self.quiet_until {
+            return;
+        }
+        self.sync(pins);
+        self.quiet_until = if self.lazy && !self.sleeping {
+            self.cycles.saturating_add(self.next_event())
+        } else {
+            0
+        };
+    }
+
+    /// Advances the peripherals to the present cycle.
+    fn sync(&mut self, pins: &mut dyn PinBus) {
+        let from = self.synced;
+        let n = self.cycles.saturating_sub(from);
+        if n == 0 {
+            return;
+        }
+        self.synced = self.cycles;
+        self.check_irq = true;
         let (io_clock, adc_clock) = self.clocks();
         if io_clock {
             self.tick_timers(from, n);
@@ -362,6 +398,24 @@ impl Atmega328p {
         if self.pins_dirty || self.redrive {
             self.update_drives(pins);
         }
+    }
+
+    /// Like [`ClockedDevice::step`], but the peripherals are advanced only
+    /// when one of them has something to do or the program looks at them.
+    /// The program and the pins behave the same; what [`Self::timer_info`]
+    /// and [`Self::peek`] show of a running counter may be old until
+    /// [`Self::settle`].
+    pub fn step_lazy(&mut self, pins: &mut dyn PinBus) -> Result<u32> {
+        self.lazy = true;
+        let r = self.step_once(pins);
+        self.lazy = false;
+        r
+    }
+
+    /// Brings the peripherals up to date after [`Self::step_lazy`].
+    pub fn settle(&mut self, pins: &mut dyn PinBus) {
+        self.sync(pins);
+        self.quiet_until = 0;
     }
 
     /// CPU cycles from a wake-up interrupt to the CPU running: the
@@ -476,6 +530,12 @@ impl Atmega328p {
             self.poke(address, v);
             return Ok(v);
         }
+        if matches!(
+            address,
+            timer::TCNT0 | timer::TCNT2 | timer::TCNT1L..=0x8B | eeprom::EECR
+        ) {
+            self.sync(pins);
+        }
         Ok(match address {
             timer::TCNT1L..=0x8B => self.timer_read(address),
             usart::UDR0 => self.usart_read(address),
@@ -500,6 +560,11 @@ impl Atmega328p {
         }
         if address > io::RAMEND {
             return Err(self.fault(address, "write outside data memory (0x0000..0x08ff)"));
+        }
+        self.check_irq = true;
+        if !matches!(address, io::SREG | io::SPL | io::SPH) {
+            self.sync(pins);
+            self.quiet_until = 0;
         }
         let Some(reg) = io::register(address) else {
             return Err(VsmError::Unsupported(format!(
@@ -684,7 +749,12 @@ impl Atmega328p {
     // --- interrupts --------------------------------------------------------
 
     /// Samples INT0/INT1 and the pin-change pins and sets their flags.
-    fn sample_levels(&mut self, pins: &dyn PinBus, quiet: bool) {
+    fn sample_levels(&mut self, pins: &mut dyn PinBus, quiet: bool) {
+        let revision = pins.revision();
+        if !quiet && revision.is_some() && revision == self.pins_seen {
+            return;
+        }
+        self.pins_seen = revision;
         // T0 (PD4), T1 (PD5) and ICP1 (PB0) are watched too.
         let mut watch: u32 = 1 << INT0_PIN | 1 << INT1_PIN | 1 << 20 | 1 << 21 | 1;
         let masks = [
@@ -702,9 +772,15 @@ impl Atmega328p {
         }
         let changed = (now ^ self.levels) & watch;
         self.levels = now;
+        if changed != 0 {
+            self.check_irq = true;
+        }
         if quiet || changed == 0 {
             return;
         }
+        // An edge may clock or capture a timer: bring it up to date.
+        self.sync(pins);
+        self.quiet_until = 0;
         for p in [20u16, 21] {
             if changed & (1 << p) != 0 {
                 self.timer_edge(PinId(p), now & (1 << p) != 0);
@@ -977,6 +1053,7 @@ impl Atmega328p {
                 self.pc = self.pop_pc()?;
                 self.set_flags(1 << I, 1 << I);
                 self.hold_irq = true;
+                self.check_irq = true;
                 4
             }
             Instr::Bset { s } => {
@@ -1001,6 +1078,10 @@ impl Atmega328p {
                             self.pc_bytes()
                         )));
                     }
+                    // The clocks change with the sleep mode.
+                    self.sync(pins);
+                    self.quiet_until = 0;
+                    self.check_irq = true;
                     self.sleep_mode = mode;
                     if mode == 1 {
                         self.adc_sleep_start()?;
@@ -1237,18 +1318,37 @@ impl ClockedDevice for Atmega328p {
         self.stall = 0;
         self.sleep_mode = 0;
         self.resets = 0;
+        self.synced = 0;
+        self.quiet_until = 0;
+        self.lazy = false;
+        self.check_irq = true;
+        self.pins_seen = None;
     }
 
     fn step(&mut self, pins: &mut dyn PinBus) -> Result<u32> {
+        let r = self.step_once(pins);
+        self.settle(pins);
+        r
+    }
+}
+
+impl Atmega328p {
+    /// One instruction, interrupt entry or cycle of sleep.
+    fn step_once(&mut self, pins: &mut dyn PinBus) -> Result<u32> {
         if self.redrive || self.pins_dirty {
             self.update_drives(pins);
         }
         self.sample_levels(pins, false);
         let hold = std::mem::take(&mut self.hold_irq);
-        if !hold
-            && self.flag(I)
-            && let Some(vector) = self.take_pending()
-        {
+        let vector = if !hold && self.check_irq && self.flag(I) {
+            let v = self.take_pending();
+            // Another one may wait behind the one taken.
+            self.check_irq = v.is_some();
+            v
+        } else {
+            None
+        };
+        if let Some(vector) = vector {
             let (wake, start_up) = if self.sleeping {
                 (4, self.wake_delay())
             } else {

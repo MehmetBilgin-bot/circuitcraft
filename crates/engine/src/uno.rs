@@ -143,10 +143,12 @@ struct Wire {
 }
 
 /// The pins as the CPU sees them: a [`PinBus`] over the solver's nodes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Wires {
-    wires: BTreeMap<u16, Wire>,
-    drives: BTreeMap<u16, PinDrive>,
+    wires: [Option<Wire>; 24],
+    drives: [PinDrive; 24],
+    /// Counts what may change a level ([`PinBus::revision`]).
+    revision: u64,
     /// Ends of the analog step and the CPU's present time (s).
     t0: f64,
     t1: f64,
@@ -160,7 +162,28 @@ struct Wires {
     led_since: Option<f64>,
 }
 
+impl Default for Wires {
+    fn default() -> Self {
+        Self {
+            wires: Default::default(),
+            drives: [PinDrive::HighZ; 24],
+            revision: 0,
+            t0: 0.0,
+            t1: 0.0,
+            now: 0.0,
+            next_flip: None,
+            changed: false,
+            led_on: 0.0,
+            led_since: None,
+        }
+    }
+}
+
 impl Wires {
+    fn wire(&self, pin: PinId) -> Option<&Wire> {
+        self.wires.get(usize::from(pin.0))?.as_ref()
+    }
+
     /// Takes the voltages of a new analog step. The nodes' line may cross
     /// a threshold once per pin.
     fn load(&mut self, step: &CoStep<'_>, supply: (NodeId, NodeId)) {
@@ -168,14 +191,16 @@ impl Wires {
         let (g0, g1) = step.voltage(supply.1);
         let th = Thresholds::cmos(step.voltage(supply.0).1 - g1);
         let span = step.t1 - step.t0;
-        for w in self.wires.values_mut() {
+        for w in self.wires.iter_mut().flatten() {
             let (v0, v1) = step.voltage(w.node);
             (w.v0, w.v1) = (v0 - g0, v1 - g1);
+            let was = w.high;
             match th.classify(w.v0) {
                 Logic::High => w.high = true,
                 Logic::Low => w.high = false,
                 Logic::Unknown => {}
             }
+            self.revision += u64::from(w.high != was);
             let level = if w.high { th.vil } else { th.vih };
             let flips = if w.high { w.v1 <= level } else { w.v1 >= level };
             w.flip = flips.then(|| {
@@ -195,7 +220,8 @@ impl Wires {
     fn find_next_flip(&mut self) {
         self.next_flip = self
             .wires
-            .values()
+            .iter()
+            .flatten()
             .filter_map(|w| w.flip)
             .min_by(f64::total_cmp);
     }
@@ -204,9 +230,10 @@ impl Wires {
     fn set_now(&mut self, t: f64) {
         self.now = t;
         if self.next_flip.is_some_and(|f| f <= t) {
-            for w in self.wires.values_mut() {
+            for w in self.wires.iter_mut().flatten() {
                 if w.flip.is_some_and(|f| f <= t) {
                     w.high = !w.high;
+                    self.revision += 1;
                     w.flip = None;
                 }
             }
@@ -215,20 +242,26 @@ impl Wires {
     }
 
     fn driven(&self, pin: PinId) -> PinDrive {
-        self.drives.get(&pin.0).copied().unwrap_or(PinDrive::HighZ)
+        self.drives
+            .get(usize::from(pin.0))
+            .copied()
+            .unwrap_or(PinDrive::HighZ)
     }
 
     /// Gives every pin the resistances of its present drive.
     fn apply(&mut self) {
-        for (pin, w) in &mut self.wires {
-            w.set = resistances(self.drives.get(pin).copied().unwrap_or(PinDrive::HighZ));
+        for (w, d) in self.wires.iter_mut().zip(self.drives) {
+            if let Some(w) = w {
+                w.set = resistances(d);
+            }
         }
     }
 
     /// The resistances of every pin as last applied.
     fn values(&self) -> impl Iterator<Item = Resistance> {
         self.wires
-            .values()
+            .iter()
+            .flatten()
             .flat_map(|w| [(w.up, w.set.0), (w.down, w.set.1)])
     }
 
@@ -240,7 +273,7 @@ impl Wires {
 
 impl PinBus for Wires {
     fn read(&self, pin: PinId) -> Logic {
-        let high = match (self.wires.get(&pin.0), self.driven(pin)) {
+        let high = match (self.wire(pin), self.driven(pin)) {
             (Some(w), _) => w.high,
             (None, PinDrive::High | PinDrive::PullUp) => true,
             (None, PinDrive::Low) => false,
@@ -254,8 +287,11 @@ impl PinBus for Wires {
         if self.driven(pin) == drive {
             return;
         }
-        self.drives.insert(pin.0, drive);
-        self.changed |= self.wires.contains_key(&pin.0);
+        if let Some(d) = self.drives.get_mut(usize::from(pin.0)) {
+            *d = drive;
+        }
+        self.changed |= self.wire(pin).is_some();
+        self.revision += 1;
         if pin == LED_PIN {
             if drive == PinDrive::High {
                 self.led_since = Some(self.now);
@@ -266,7 +302,7 @@ impl PinBus for Wires {
     }
 
     fn voltage(&self, pin: PinId) -> f64 {
-        match (self.wires.get(&pin.0), self.driven(pin)) {
+        match (self.wire(pin), self.driven(pin)) {
             (Some(w), _) => {
                 let f = (self.now - self.t0) / (self.t1 - self.t0);
                 let f = if f.is_finite() {
@@ -280,6 +316,10 @@ impl PinBus for Wires {
             (None, PinDrive::Low) => 0.0,
             (None, PinDrive::HighZ) => SUPPLY / 2.0,
         }
+    }
+
+    fn revision(&self) -> Option<u64> {
+        Some(self.revision)
     }
 }
 
@@ -328,7 +368,7 @@ impl Board {
             let was_sleeping = self.cpu.is_sleeping();
             self.wires.set_now(self.time());
             self.cpu
-                .step(&mut self.wires)
+                .step_lazy(&mut self.wires)
                 .map_err(|e| SpiceError::Device(format!("{}: {e}", self.reference)))?;
             // A BREAK does nothing without a debugger.
             let _ = self.cpu.take_stop();
@@ -505,30 +545,31 @@ impl CoDevices for Boards {
                 nodes(&format!("{r}.5v"))?.1,
                 nodes(&format!("{r}.5v.src"))?.1,
             );
-            let mut wires = BTreeMap::new();
+            let mut wires: [Option<Wire>; 24] = Default::default();
             for (name, pin) in PINS {
                 let low = name.to_ascii_lowercase();
                 let (h, l) = (format!("{r}.{low}.h"), format!("{r}.{low}.l"));
                 let (Some(up), Some(down)) = (c.element_index(&h), c.element_index(&l)) else {
                     continue;
                 };
-                let old = b.wires.wires.get(&pin.0);
-                wires.insert(
-                    pin.0,
-                    Wire {
-                        node: nodes(&l)?.0,
-                        up,
-                        down,
-                        v0: old.map_or(0.0, |w| w.v0),
-                        v1: old.map_or(0.0, |w| w.v1),
-                        high: old.is_some_and(|w| w.high),
-                        flip: None,
-                        set: old.map_or((OFF_OHMS, OFF_OHMS), |w| w.set),
-                    },
-                );
+                let old = b.wires.wire(pin);
+                let wire = Wire {
+                    node: nodes(&l)?.0,
+                    up,
+                    down,
+                    v0: old.map_or(0.0, |w| w.v0),
+                    v1: old.map_or(0.0, |w| w.v1),
+                    high: old.is_some_and(|w| w.high),
+                    flip: None,
+                    set: old.map_or((OFF_OHMS, OFF_OHMS), |w| w.set),
+                };
+                if let Some(slot) = wires.get_mut(usize::from(pin.0)) {
+                    *slot = Some(wire);
+                }
             }
             b.wires.wires = wires;
             b.wires.next_flip = None;
+            b.wires.revision += 1;
             out.extend(b.wires.values());
         }
         Ok(out)

@@ -360,3 +360,180 @@ fn power_down_level_interrupt_and_frozen_timers() {
     assert_eq!(c.reg(20), 1);
     assert!(c.cycles() >= slept + 10_000_000 + 16_384);
 }
+
+/// Uses every peripheral at once and stores what it reads in SRAM.
+const BUSY: &str = "
+        .org 0
+        rjmp main
+        .org INT0addr
+        rjmp ext
+        .org WDTaddr
+        rjmp dog
+        .org OC2Aaddr
+        rjmp t2
+        .org OC1Aaddr
+        rjmp t1
+        .org OVF0addr
+        rjmp t0
+        .org ADCCaddr
+        rjmp conv
+        .org 0x34
+main:   ldi r16, 0xff
+        out DDRB, r16
+        ldi r16, 0x60
+        out DDRD, r16
+        ldi r16, 0x04
+        out PORTD, r16
+        ldi r16, 1
+        sts EICRA, r16
+        out EIMSK, r16
+        ldi r16, 40
+        out OCR0A, r16
+        ldi r16, 200
+        out OCR0B, r16
+        ldi r16, (1<<COM0A1)|(1<<COM0B1)|(1<<WGM01)|(1<<WGM00)
+        out TCCR0A, r16
+        ldi r16, 1<<CS00
+        out TCCR0B, r16
+        ldi r16, 1<<TOIE0
+        sts TIMSK0, r16
+        ldi r16, 2
+        sts OCR1AH, r16
+        ldi r16, 77
+        sts OCR1AL, r16
+        ldi r16, (1<<COM1A0)
+        sts TCCR1A, r16
+        ldi r16, (1<<WGM12)|(1<<CS11)
+        sts TCCR1B, r16
+        ldi r16, 1<<OCIE1A
+        sts TIMSK1, r16
+        ldi r16, 99
+        sts OCR2A, r16
+        ldi r16, (1<<COM2A1)|(1<<WGM20)
+        sts TCCR2A, r16
+        ldi r16, 1<<CS21
+        sts TCCR2B, r16
+        ldi r16, 1<<OCIE2A
+        sts TIMSK2, r16
+        ldi r16, 3
+        sts UBRR0L, r16
+        ldi r16, (1<<TXEN0)|(1<<RXEN0)
+        sts UCSR0B, r16
+        ldi r16, 1<<REFS0
+        sts ADMUX, r16
+        ldi r16, 4
+        sts ADCSRB, r16
+        ldi r16, (1<<ADEN)|(1<<ADATE)|(1<<ADIE)|(1<<ADPS2)
+        sts ADCSRA, r16
+        wdr
+        ldi r16, (1<<WDCE)|(1<<WDE)
+        ldi r17, 1<<WDIE
+        sts WDTCSR, r16
+        sts WDTCSR, r17
+        ldi r26, 0
+        ldi r27, 2
+        ldi r28, 0
+        sei
+loop:   in r16, TCNT0
+        rcall keep
+        lds r16, TCNT1L
+        rcall keep
+        lds r16, TCNT1H
+        rcall keep
+        lds r16, TCNT2
+        rcall keep
+        in r16, TIFR0
+        rcall keep
+        lds r16, UCSR0A
+        rcall keep
+        sbrc r16, UDRE0
+        sts UDR0, r28
+        sbrs r16, RXC0
+        rjmp ee
+        lds r16, UDR0
+        rcall keep
+ee:     in r16, EECR
+        rcall keep
+        sbrc r16, EEPE
+        rjmp loop
+        inc r28
+        out EEARL, r28
+        out EEDR, r28
+        cli
+        sbi EECR, EEMPE
+        sbi EECR, EEPE
+        sei
+        in r16, EECR
+        rcall keep
+        ldi r16, 1<<SE
+        out SMCR, r16
+        sleep
+        rjmp loop
+keep:   st X+, r16
+        cpi r27, 6
+        brlo k1
+        ldi r27, 2
+k1:     ret
+ext:    push r16
+        in r16, SREG
+        inc r10
+        out SREG, r16
+        pop r16
+        reti
+dog:    inc r11
+        reti
+t0:     inc r12
+        reti
+t1:     inc r13
+        reti
+t2:     inc r14
+        reti
+conv:   lds r9, ADCL
+        lds r8, ADCH
+        reti
+";
+
+#[test]
+fn lazy_steps_behave_like_full_steps() {
+    let words = super::asm::assemble(BUSY).unwrap().words;
+    let run = |lazy: bool| {
+        let mut cpu = Atmega328p::from_words(&words, 16_000_000).unwrap();
+        let mut pins = DigitalPins::new(5.0, 1_000_000);
+        let mut trace = Vec::new();
+        cpu.serial_receive(b"hello").unwrap();
+        let mut k = 0u64;
+        while cpu.cycles() < 1_200_000 {
+            // A button that bounces between the instructions, and a
+            // slowly rising voltage.
+            k += 1;
+            if k.is_multiple_of(3571) {
+                let level = if k % 2 == 0 { Logic::Low } else { Logic::High };
+                pins.set_input(PinId(18), level);
+                pins.set_voltage(PinId(8), k as f64 * 1e-5);
+            }
+            if lazy {
+                cpu.step_lazy(&mut pins).unwrap();
+            } else {
+                cpu.step(&mut pins).unwrap();
+            }
+            pins.commit(cpu.cycles());
+            if k.is_multiple_of(997) {
+                trace.push((cpu.cycles(), cpu.pc(), cpu.sreg(), cpu.sp()));
+            }
+        }
+        cpu.settle(&mut pins);
+        let data: Vec<u8> = (0..DATA_BYTES as u16).map(|a| cpu.peek(a)).collect();
+        let sent = cpu.serial_sent().to_vec();
+        (trace, data, sent, pins.changes().to_vec())
+    };
+    let (full, lazy) = (run(false), run(true));
+    // Every interrupt ran.
+    for r in 10..=14 {
+        assert!(full.1[r] > 0, "r{r}");
+    }
+    assert!(full.2.len() > 100 && full.3.len() > 1000);
+    assert_eq!(full.0, lazy.0);
+    assert_eq!(full.1, lazy.1);
+    assert_eq!(full.2, lazy.2);
+    assert!(full.3 == lazy.3);
+}

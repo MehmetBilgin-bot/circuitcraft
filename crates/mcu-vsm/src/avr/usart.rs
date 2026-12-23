@@ -415,6 +415,7 @@ impl Atmega328p {
             )));
         }
         self.usart.incoming.extend(bytes.iter().copied());
+        self.quiet_until = 0;
         Ok(())
     }
 }
