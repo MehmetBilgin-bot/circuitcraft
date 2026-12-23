@@ -7,18 +7,30 @@
 //! of SRAM, 32 KiB of flash, the stack in SRAM, interrupts with their
 //! vector table. Modelled peripherals: GPIO ports B, C and D (PINx toggle,
 //! pull-ups, MCUCR.PUD), external interrupts INT0/INT1, pin change
-//! interrupts PCINT0..2, the sleep instruction, GPIOR0..2. Peripherals
-//! that are not modelled yet ([`io::Kind::Idle`]) stay in their reset
-//! state: writing anything else to them is "not yet supported", so a
-//! program never silently misbehaves.
+//! interrupts PCINT0..2, Timer/Counter0, 1 and 2 ([`timer`]), USART0
+//! ([`usart`]), the ADC ([`adc`]), the EEPROM ([`eeprom`]), the watchdog
+//! ([`wdt`]), the sleep modes with their clock domains and wake-up times,
+//! the power reduction register, GPIOR0..2. Peripherals that are not
+//! modelled yet ([`io::Kind::Idle`]: SPI, TWI, the analog comparator, the
+//! clock prescaler) stay in their reset state: writing anything else to
+//! them is "not yet supported", so a program never silently misbehaves.
+//!
+//! Each instruction runs first; the peripherals then advance by its
+//! cycles, so what they do during an instruction takes effect at its end
+//! (at most 4 cycles late).
 //!
 //! Pins are numbered by port: PB0..PB7 = 0..7, PC0..PC6 = 8..14,
 //! PD0..PD7 = 16..23 ([`pin_name`]). As on the Arduino Uno, PB6/PB7 carry
 //! the crystal and PC6 is RESET, so they are not driven.
 
+pub mod adc;
 pub mod asm;
+pub mod eeprom;
 pub mod instr;
 pub mod io;
+pub mod timer;
+pub mod usart;
+pub mod wdt;
 
 use crate::{ClockedDevice, Logic, PinBus, PinDrive, PinId, Result, VsmError};
 use instr::{Instr, Mode, Op1, Op2, OpBit, OpI, OpMul, OpRegBit, Ptr};
@@ -104,6 +116,28 @@ pub struct Atmega328p {
     redrive: bool,
     /// Instructions executed.
     instructions: u64,
+    timers: [timer::TimerState; 3],
+    /// Cycle the Timer0/1 prescaler was last reset at.
+    psc_sync: u64,
+    /// Cycle Timer2's prescaler was last reset at.
+    psc_async: u64,
+    /// Timer1's TEMP register for 16-bit access.
+    temp: u8,
+    /// A peripheral changed what it drives on a pin.
+    pins_dirty: bool,
+    usart: usart::Usart,
+    adc: adc::Adc,
+    eeprom: eeprom::Eeprom,
+    /// Cycle the watchdog last restarted at.
+    wdt_base: u64,
+    /// End of the watchdog's change window (0 = closed).
+    wdt_change_until: u64,
+    /// Cycles the CPU halts after this instruction (EEPROM access).
+    stall: u32,
+    /// SMCR.SM when the CPU went to sleep.
+    sleep_mode: u8,
+    /// Watchdog resets so far.
+    resets: u64,
 }
 
 fn bit(v: u8, b: u8) -> bool {
@@ -197,6 +231,19 @@ impl Atmega328p {
             drives: [PinDrive::HighZ; 24],
             redrive: false,
             instructions: 0,
+            timers: Default::default(),
+            psc_sync: 0,
+            psc_async: 0,
+            temp: 0,
+            pins_dirty: false,
+            usart: usart::Usart::default(),
+            adc: adc::Adc::default(),
+            eeprom: eeprom::Eeprom::default(),
+            wdt_base: 0,
+            wdt_change_until: 0,
+            stall: 0,
+            sleep_mode: 0,
+            resets: 0,
         };
         cpu.reset();
         Ok(cpu)
@@ -243,12 +290,116 @@ impl Atmega328p {
         self.sleeping
     }
 
-    /// Lets a sleeping CPU sleep on for `cycles` (nothing can wake it
-    /// before then: no interrupt is pending and no input changes).
-    pub fn idle(&mut self, cycles: u64) {
-        if self.sleeping {
-            self.cycles = self.cycles.saturating_add(cycles);
+    /// Lets a sleeping CPU sleep on for at most `cycles` while no input
+    /// changes, stopping early where a peripheral could wake it. Returns
+    /// the cycles slept.
+    pub fn idle(&mut self, cycles: u64, pins: &mut dyn PinBus) -> u64 {
+        if !self.sleeping || cycles == 0 {
+            return 0;
         }
+        let n = cycles.min(self.next_event()).max(1);
+        self.advance(n, pins);
+        n
+    }
+
+    /// The SMCR sleep mode the CPU sleeps in (0 idle, 1 ADC noise
+    /// reduction, 2 power-down, 3 power-save, 6 standby, 7 extended
+    /// standby).
+    pub fn sleep_mode(&self) -> u8 {
+        self.sleep_mode
+    }
+
+    /// Watchdog resets since power-on.
+    pub fn resets(&self) -> u64 {
+        self.resets
+    }
+
+    /// Which clocks run: (I/O clock for timers and USART, ADC clock).
+    fn clocks(&self) -> (bool, bool) {
+        match (self.sleeping, self.sleep_mode) {
+            (false, _) | (true, 0) => (true, true),
+            (true, 1) => (false, true),
+            _ => (false, false),
+        }
+    }
+
+    /// CPU cycles until a peripheral could next do something (`u64::MAX`
+    /// when no peripheral is busy).
+    pub fn next_event(&self) -> u64 {
+        let (io_clock, adc_clock) = self.clocks();
+        let mut n = self.eeprom_next_event().min(self.wdt_next_event());
+        if io_clock {
+            n = n.min(self.timers_next_event()).min(self.usart_next_event());
+        }
+        if adc_clock {
+            n = n.min(self.adc_next_event());
+        }
+        n
+    }
+
+    /// Advances the clock and the peripherals by `n` cycles.
+    fn advance(&mut self, n: u64, pins: &mut dyn PinBus) {
+        let from = self.cycles;
+        self.cycles = from.saturating_add(n);
+        let (io_clock, adc_clock) = self.clocks();
+        if io_clock {
+            self.tick_timers(from, n);
+            self.tick_usart();
+        } else {
+            self.psc_sync = self.psc_sync.saturating_add(n);
+            self.psc_async = self.psc_async.saturating_add(n);
+            self.usart.freeze(n);
+        }
+        if adc_clock {
+            self.tick_adc(pins);
+        } else {
+            self.adc.freeze(n);
+        }
+        self.tick_eeprom();
+        if self.tick_wdt() {
+            self.watchdog_reset();
+        }
+        if self.pins_dirty || self.redrive {
+            self.update_drives(pins);
+        }
+    }
+
+    /// CPU cycles from a wake-up interrupt to the CPU running: the
+    /// crystal's start-up time (16K clock cycles for the Uno's fuse
+    /// setting) after power-down and power-save, 6 cycles after standby.
+    fn wake_delay(&self) -> u32 {
+        match self.sleep_mode {
+            2 | 3 => 16 * 1024,
+            6 | 7 => 6,
+            _ => 0,
+        }
+    }
+
+    /// A watchdog system reset: I/O registers return to their reset
+    /// values and the program restarts; SRAM, the registers r0..r31, the
+    /// EEPROM, the clock and MCUSR (with WDRF set) stay.
+    fn watchdog_reset(&mut self) {
+        let mcusr = self.peek(io::MCUSR) | 1 << wdt::WDRF;
+        for r in io::REGISTERS.iter() {
+            self.poke(r.address, r.reset);
+        }
+        self.poke(io::MCUSR, mcusr);
+        self.pc = 0;
+        self.sleeping = false;
+        self.hold_irq = false;
+        self.timers = Default::default();
+        self.psc_sync = self.cycles;
+        self.psc_async = self.cycles;
+        self.temp = 0;
+        self.usart.reset(true);
+        self.adc = adc::Adc::default();
+        self.eeprom.settle();
+        self.wdt_base = self.cycles;
+        self.wdt_change_until = 0;
+        self.stall = 0;
+        self.redrive = true;
+        self.pins_dirty = true;
+        self.resets += 1;
     }
 
     /// What the program drives a pin with.
@@ -325,11 +476,17 @@ impl Atmega328p {
             self.poke(address, v);
             return Ok(v);
         }
-        Ok(self.peek(address))
+        Ok(match address {
+            timer::TCNT1L..=0x8B => self.timer_read(address),
+            usart::UDR0 => self.usart_read(address),
+            adc::ADCL | adc::ADCH => self.adc_read(address),
+            _ => self.peek(address),
+        })
     }
 
     fn read_port(&self, port: usize, pins: &dyn PinBus) -> u8 {
-        let mask = GPIO_MASK.get(port).copied().unwrap_or(0);
+        let disabled = (self.digital_disabled() >> (port * 8)) as u8;
+        let mask = GPIO_MASK.get(port).copied().unwrap_or(0) & !disabled;
         (0..8u8)
             .filter(|b| mask & (1 << b) != 0)
             .filter(|b| pins.read(PinId(port as u16 * 8 + u16::from(*b))) == Logic::High)
@@ -350,10 +507,29 @@ impl Atmega328p {
                 self.pc_bytes()
             )));
         };
+        if let Some((t, r)) = Self::timer_reg(address) {
+            self.timer_write(t, r, address, v)?;
+            self.update_drives(pins);
+            return Ok(());
+        }
+        match address {
+            usart::UCSR0A..=usart::UDR0 => {
+                self.usart_write(address, v)?;
+                self.update_drives(pins);
+                return Ok(());
+            }
+            adc::ADCL..=adc::DIDR1 => return self.adc_write(address, v),
+            eeprom::EECR..=eeprom::EEARH => return self.eeprom_write(address, v),
+            wdt::WDTCSR => return self.wdt_write(v),
+            timer::GTCCR => {
+                self.gtccr_write(v);
+                return Ok(());
+            }
+            timer::ASSR => return self.assr_write(v),
+            _ => {}
+        }
         if reg.kind == io::Kind::Idle {
-            // Timer flag registers: writing ones clears flags that an idle
-            // timer never sets.
-            if reg.name.starts_with("TIFR") || v == reg.reset {
+            if v == reg.reset {
                 return Ok(());
             }
             return Err(VsmError::Unsupported(format!(
@@ -402,11 +578,25 @@ impl Atmega328p {
     fn write_bit(&mut self, address: u16, b: u8, set: bool, pins: &mut dyn PinBus) -> Result<()> {
         let one = 1u8 << (b & 7);
         match address {
-            io::PINB | io::PINC | io::PIND | io::EIFR | io::PCIFR => {
+            io::PINB
+            | io::PINC
+            | io::PIND
+            | io::EIFR
+            | io::PCIFR
+            | timer::TIFR0
+            | timer::TIFR1
+            | timer::TIFR2 => {
                 if set {
                     self.write(address, one, pins)?;
                 }
                 Ok(())
+            }
+            eeprom::EECR => {
+                // Only the named bit is written: the strobes and EEMPE
+                // are not written again.
+                let keep = self.peek(eeprom::EECR) & 0x38;
+                let v = if set { keep | one } else { keep & !one };
+                self.write(address, v, pins)
             }
             _ => {
                 let old = self.read(address, pins)?;
@@ -418,26 +608,44 @@ impl Atmega328p {
 
     fn update_drives(&mut self, pins: &mut dyn PinBus) {
         let pud = bit(self.peek(io::MCUCR), 4);
+        let (tx, rx_input) = self.usart_pins();
+        let level = |high: bool| if high { PinDrive::High } else { PinDrive::Low };
         for (port, (_, ddr, out)) in PORTS.iter().enumerate() {
             let (ddr, out) = (self.peek(*ddr), self.peek(*out));
             let mask = GPIO_MASK.get(port).copied().unwrap_or(0);
             for b in (0..8u8).filter(|b| mask & (1 << b) != 0) {
-                let drive = match (bit(ddr, b), bit(out, b)) {
+                let id = port * 8 + usize::from(b);
+                let pin = PinId(id as u16);
+                let gpio = match (bit(ddr, b), bit(out, b)) {
                     (true, true) => PinDrive::High,
                     (true, false) => PinDrive::Low,
                     (false, true) if !pud => PinDrive::PullUp,
                     _ => PinDrive::HighZ,
                 };
-                let id = port * 8 + usize::from(b);
+                let drive = match (pin, tx) {
+                    (usart::TXD, Some(high)) => level(high),
+                    (usart::RXD, _) if rx_input => {
+                        if bit(out, b) && !pud {
+                            PinDrive::PullUp
+                        } else {
+                            PinDrive::HighZ
+                        }
+                    }
+                    _ => match self.timer_pin(pin) {
+                        Some(high) if bit(ddr, b) => level(high),
+                        _ => gpio,
+                    },
+                };
                 if let Some(d) = self.drives.get_mut(id)
                     && (*d != drive || self.redrive)
                 {
                     *d = drive;
-                    pins.drive(PinId(id as u16), drive);
+                    pins.drive(pin, drive);
                 }
             }
         }
         self.redrive = false;
+        self.pins_dirty = false;
     }
 
     // --- stack -----------------------------------------------------------
@@ -477,7 +685,8 @@ impl Atmega328p {
 
     /// Samples INT0/INT1 and the pin-change pins and sets their flags.
     fn sample_levels(&mut self, pins: &dyn PinBus, quiet: bool) {
-        let mut watch: u32 = 1 << INT0_PIN | 1 << INT1_PIN;
+        // T0 (PD4), T1 (PD5) and ICP1 (PB0) are watched too.
+        let mut watch: u32 = 1 << INT0_PIN | 1 << INT1_PIN | 1 << 20 | 1 << 21 | 1;
         let masks = [
             self.peek(io::PCMSK0),
             self.peek(io::PCMSK1),
@@ -496,10 +705,22 @@ impl Atmega328p {
         if quiet || changed == 0 {
             return;
         }
+        for p in [20u16, 21] {
+            if changed & (1 << p) != 0 {
+                self.timer_edge(PinId(p), now & (1 << p) != 0);
+            }
+        }
+        if changed & 1 != 0 && self.clocks().0 {
+            self.timer_capture(now & 1 != 0);
+        }
+        // Edge interrupts need the I/O clock: in the deeper sleep modes
+        // only the level interrupt wakes the CPU.
+        let edges = self.clocks().0;
         let eicra = self.peek(io::EICRA);
         let mut eifr = self.peek(io::EIFR);
+        let eifr_was = eifr;
         for (k, pin) in [INT0_PIN, INT1_PIN].into_iter().enumerate() {
-            if changed & (1 << pin) == 0 {
+            if changed & (1 << pin) == 0 || !edges {
                 continue;
             }
             let rose = now & (1 << pin) != 0;
@@ -514,6 +735,9 @@ impl Atmega328p {
             }
         }
         self.poke(io::EIFR, eifr);
+        if eifr & !eifr_was & 1 != 0 {
+            self.adc_trigger_flag(io::EIFR, 0);
+        }
         let mut pcifr = self.peek(io::PCIFR);
         for (port, m) in masks.iter().enumerate() {
             if (changed >> (port * 8)) as u8 & m != 0 {
@@ -550,7 +774,35 @@ impl Atmega328p {
                 return Some(VECTOR_PCINT0 + u16::from(k));
             }
         }
-        None
+        if let Some(v) = self.wdt_pending(true) {
+            return Some(v);
+        }
+        // Timer2, Timer1, Timer0, in vector order.
+        for t in [2usize, 1, 0] {
+            let Some(d) = timer::TIMERS.get(t) else {
+                continue;
+            };
+            let Some((va, vb, vo)) = timer::VECTORS.get(t).copied() else {
+                continue;
+            };
+            let flags = self.peek(d.tifr);
+            let pending = self.peek(d.timsk) & flags;
+            let order = [
+                (timer::ICF, timer::VECTOR_CAPT1),
+                (timer::OCFA, va),
+                (timer::OCFB, vb),
+                (timer::TOV, vo),
+            ];
+            for (f, vector) in order {
+                if (f != timer::ICF || t == 1) && bit(pending, f) {
+                    self.poke(d.tifr, flags & !(1 << f));
+                    return Some(vector);
+                }
+            }
+        }
+        self.usart_pending(true)
+            .or_else(|| self.adc_pending(true))
+            .or_else(|| self.eeprom_pending())
     }
 
     // --- execution -----------------------------------------------------------
@@ -739,7 +991,20 @@ impl Atmega328p {
                 1
             }
             Instr::Sleep => {
-                if bit(self.peek(io::SMCR), 0) {
+                let smcr = self.peek(io::SMCR);
+                if bit(smcr, 0) {
+                    let mode = (smcr >> 1) & 7;
+                    if mode == 4 || mode == 5 {
+                        self.pc = here;
+                        return Err(VsmError::Unsupported(format!(
+                            "SLEEP with SMCR.SM = {mode}, which is reserved in the datasheet (at program address 0x{:04x})",
+                            self.pc_bytes()
+                        )));
+                    }
+                    self.sleep_mode = mode;
+                    if mode == 1 {
+                        self.adc_sleep_start()?;
+                    }
                     self.sleeping = true;
                 }
                 1
@@ -748,7 +1013,10 @@ impl Atmega328p {
                 self.stop = Some(Stop::Break);
                 1
             }
-            Instr::Wdr => 1,
+            Instr::Wdr => {
+                self.wdt_reset_counter();
+                1
+            }
             Instr::Spm => {
                 self.pc = here;
                 return Err(VsmError::Unsupported(format!(
@@ -956,10 +1224,23 @@ impl ClockedDevice for Atmega328p {
         self.levels = 0;
         self.drives = [PinDrive::HighZ; 24];
         self.redrive = true;
+        self.timers = Default::default();
+        self.psc_sync = 0;
+        self.psc_async = 0;
+        self.temp = 0;
+        self.pins_dirty = true;
+        self.usart.reset(false);
+        self.adc = adc::Adc::default();
+        self.eeprom.settle();
+        self.wdt_base = 0;
+        self.wdt_change_until = 0;
+        self.stall = 0;
+        self.sleep_mode = 0;
+        self.resets = 0;
     }
 
     fn step(&mut self, pins: &mut dyn PinBus) -> Result<u32> {
-        if self.redrive {
+        if self.redrive || self.pins_dirty {
             self.update_drives(pins);
         }
         self.sample_levels(pins, false);
@@ -968,17 +1249,25 @@ impl ClockedDevice for Atmega328p {
             && self.flag(I)
             && let Some(vector) = self.take_pending()
         {
-            let wake = if self.sleeping { 4 } else { 0 };
+            let (wake, start_up) = if self.sleeping {
+                (4, self.wake_delay())
+            } else {
+                (0, 0)
+            };
+            if start_up > 0 {
+                // The oscillator starts while the clocks are still off.
+                self.advance(u64::from(start_up), pins);
+            }
             self.sleeping = false;
             self.push_pc(self.pc)?;
             self.set_flags(1 << I, 0);
             self.pc = vector * 2;
             let cycles = 4 + wake;
-            self.cycles += u64::from(cycles);
-            return Ok(cycles);
+            self.advance(u64::from(cycles), pins);
+            return Ok(cycles + start_up);
         }
         if self.sleeping {
-            self.cycles += 1;
+            self.advance(1, pins);
             return Ok(1);
         }
         let w = self.flash_word(self.pc);
@@ -996,12 +1285,14 @@ impl ClockedDevice for Atmega328p {
                 ))
             });
         };
-        let cycles = self.execute(op, pins)?;
-        self.cycles += u64::from(cycles);
+        let cycles = self.execute(op, pins)? + std::mem::take(&mut self.stall);
         self.instructions += 1;
+        self.advance(u64::from(cycles), pins);
         Ok(cycles)
     }
 }
 
+#[cfg(test)]
+mod periph_tests;
 #[cfg(test)]
 mod tests;
