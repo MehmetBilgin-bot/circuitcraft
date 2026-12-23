@@ -243,16 +243,13 @@ fn paint_pours(p: &egui::Painter, pcb: &PcbPalette, view: &View, board: &Board, 
                         }
                     }
                     xs.sort_by(f32::total_cmp);
-                    for pair in xs.chunks_exact(2) {
-                        if let [l, r] = pair {
-                            let (l, r) = (l.max(clip.left()), r.min(clip.right()));
-                            if r > l {
-                                let span = Rect::from_min_max(
-                                    Pos2::new(l, y - 0.5),
-                                    Pos2::new(r, y + 0.5),
-                                );
-                                mesh.add_colored_rect(span, colour);
-                            }
+                    let (pairs, _) = xs.as_chunks::<2>();
+                    for &[l, r] in pairs {
+                        let (l, r) = (l.max(clip.left()), r.min(clip.right()));
+                        if r > l {
+                            let span =
+                                Rect::from_min_max(Pos2::new(l, y - 0.5), Pos2::new(r, y + 0.5));
+                            mesh.add_colored_rect(span, colour);
                         }
                     }
                     y += 1.0;
