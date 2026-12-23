@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 mod mcu;
 mod pcb;
+mod stats;
 mod uno;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,8 @@ enum Tab {
     Scope,
     Bode,
     Dc,
+    Noise,
+    MonteCarlo,
     Pcb,
     Mcu,
 }
@@ -573,6 +576,9 @@ fn essential_params(kind: cc_doc::ComponentKind) -> Option<&'static [&'static st
         cc_doc::ComponentKind::Npn | cc_doc::ComponentKind::Pnp => {
             Some(&["is", "bf", "vaf", "ikf", "br", "rb", "cje", "cjc", "tf"])
         }
+        cc_doc::ComponentKind::OpAmpReal => {
+            Some(&["gbw", "sr", "gain", "vos", "ib", "voh", "vol", "isc", "en"])
+        }
         k if k.is_mosfet() => Some(&["level", "vto", "kp", "lambda", "gamma", "tox", "w", "l"]),
         _ => None,
     }
@@ -828,6 +834,8 @@ pub struct CircuitCraftApp {
     dc_form: DcForm,
     step_open: bool,
     step_form: StepForm,
+    noise_form: stats::NoiseForm,
+    mc_form: stats::McForm,
     subckt_form: SubcktForm,
     /// DC tab shows currents instead of voltages.
     dc_currents: bool,
@@ -1109,6 +1117,8 @@ impl CircuitCraftApp {
             dc_form: DcForm::default(),
             step_open: false,
             step_form: StepForm::default(),
+            noise_form: stats::NoiseForm::default(),
+            mc_form: stats::McForm::default(),
             subckt_form: SubcktForm::default(),
             dc_currents: false,
             scope_currents: false,
@@ -1363,7 +1373,7 @@ impl CircuitCraftApp {
                     "pnp" => Icon::Pnp,
                     "nmos" | "nmos4" => Icon::Nmos,
                     "pmos" | "pmos4" => Icon::Pmos,
-                    "opamp" => Icon::OpAmp,
+                    "opamp" | "opamp_real" => Icon::OpAmp,
                     "vcvs" | "vccs" | "behavioural_voltage" | "behavioural_current" => {
                         Icon::Controlled
                     }
@@ -3080,6 +3090,43 @@ impl CircuitCraftApp {
                             self.exec("schematic.set_value", json!({ "ref": r, "value": v }));
                         }
                         ui.end_row();
+                    } else if c.kind.names_type() {
+                        ui.label(self.t("field.type"));
+                        let known = cc_engine::opamp::type_of(c.value.as_deref());
+                        ui.horizontal(|ui| {
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut self.edit.value)
+                                    .desired_width(80.0),
+                            );
+                            let mut pick = resp
+                                .lost_focus()
+                                .then(|| self.edit.value.trim().to_owned())
+                                .filter(|v| Some(v.as_str()) != c.value.as_deref());
+                            egui::ComboBox::from_id_salt("opamp_type")
+                                .selected_text("")
+                                .width(24.0)
+                                .show_ui(ui, |ui| {
+                                    for t in &cc_engine::opamp::TYPES {
+                                        let on = known.is_some_and(|k| k.name == t.name);
+                                        if ui.selectable_label(on, t.name).clicked() {
+                                            pick = Some(t.name.to_owned());
+                                        }
+                                    }
+                                });
+                            if let Some(v) = pick.filter(|v| !v.is_empty()) {
+                                self.exec("schematic.set_value", json!({ "ref": r, "value": v }));
+                            }
+                        });
+                        ui.end_row();
+                        if known.is_none() {
+                            ui.label("");
+                            ui.label(
+                                egui::RichText::new(self.t("inspector.type_unknown"))
+                                    .small()
+                                    .color(pal.text_dim),
+                            );
+                            ui.end_row();
+                        }
                     } else if c.kind.needs_value() || (c.kind.is_source() && c.source.is_none()) {
                         ui.label(self.t("field.value"));
                         let resp = ui.add(
@@ -3155,6 +3202,9 @@ impl CircuitCraftApp {
                             // An inductor's initial condition is a current.
                             (cc_doc::ComponentKind::Inductor, "ic") => {
                                 "field.ic_current".to_owned()
+                            }
+                            (cc_doc::ComponentKind::OpAmpReal, "isc") => {
+                                "field.isc_opamp".to_owned()
                             }
                             // A zener always breaks down: no "0 = none".
                             (cc_doc::ComponentKind::Zener, "bv") => "field.bv_zener".to_owned(),
@@ -3461,19 +3511,7 @@ impl CircuitCraftApp {
             })
             .map(|c| (c.reference.clone(), step_unit(c.kind)))
             .collect();
-        let mut signals: Vec<String> = doc
-            .nets()
-            .into_iter()
-            .filter(|n| {
-                n.name != "0"
-                    && n.pins.iter().any(|p| {
-                        doc.components
-                            .get(&p.component)
-                            .is_some_and(|c| !c.kind.is_net_symbol())
-                    })
-            })
-            .map(|n| format!("v({})", n.name.to_ascii_lowercase()))
-            .collect();
+        let mut signals = self.voltage_signals();
         signals.extend(
             doc.components
                 .values()
@@ -3701,6 +3739,8 @@ impl CircuitCraftApp {
                     self.tab = Tab::Bode;
                 }
             }
+            "sim.run_noise" => self.suggested_noise(params),
+            "sim.monte_carlo" => self.suggested_monte_carlo(params),
             _ => {
                 if self.exec(&cmd, params).is_some() {
                     self.tab = Tab::Schematic;
@@ -3760,6 +3800,8 @@ impl eframe::App for CircuitCraftApp {
         self.bom_window(ui.ctx());
         self.dc_window(ui.ctx());
         self.step_window(ui.ctx());
+        self.noise_window(ui.ctx());
+        self.monte_carlo_window(ui.ctx());
         self.subckt_window(ui.ctx());
         self.about_window(ui.ctx());
         let pal = self.pal();
@@ -3815,6 +3857,8 @@ impl eframe::App for CircuitCraftApp {
                     Tab::Scope => self.scope(ui),
                     Tab::Bode => self.bode(ui),
                     Tab::Dc => self.dc(ui),
+                    Tab::Noise => self.noise(ui),
+                    Tab::MonteCarlo => self.monte_carlo(ui),
                     Tab::Pcb => self.pcb(ui),
                     Tab::Mcu => self.mcu(ui),
                 }
@@ -4488,6 +4532,7 @@ impl CircuitCraftApp {
                             cc_doc::ComponentKind::Relay
                                 | cc_doc::ComponentKind::Lamp
                                 | cc_doc::ComponentKind::DcMotor
+                                | cc_doc::ComponentKind::OpAmpReal
                         )
                 });
                 // An Uno's pin currents stay; its supply rails are inner.
@@ -4768,6 +4813,12 @@ impl CircuitCraftApp {
                 }
                 if ui.button(self.t("step.button")).clicked() {
                     self.step_open = true;
+                }
+                if ui.button(self.t("noise.button")).clicked() {
+                    self.noise_form.open = true;
+                }
+                if ui.button(self.t("mc.button")).clicked() {
+                    self.mc_form.open = true;
                 }
                 ui.separator();
                 let label = self.t("sim.uic");
@@ -5106,7 +5157,7 @@ impl CircuitCraftApp {
     /// Tab strip above the document area.
     fn doc_tabs(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal();
-        let tabs = [
+        let mut tabs = vec![
             (Tab::Schematic, Icon::Resistor, self.t("tab.schematic")),
             (Tab::Pcb, Icon::Board, self.t("tab.pcb")),
             (Tab::Scope, Icon::Scope, self.t("tab.scope")),
@@ -5114,13 +5165,38 @@ impl CircuitCraftApp {
             (Tab::Dc, Icon::Sweep, self.t("tab.dc")),
             (Tab::Mcu, Icon::Chip, self.t("tab.mcu")),
         ];
+        // These two appear with their first result.
+        if self.session.last_noise.is_some() || self.tab == Tab::Noise {
+            tabs.push((Tab::Noise, Icon::Noise, self.t("tab.noise")));
+        }
+        if self.session.last_monte_carlo.is_some() || self.tab == Tab::MonteCarlo {
+            tabs.push((Tab::MonteCarlo, Icon::Histogram, self.t("tab.mc")));
+        }
+        // On a narrow window only the open tab keeps its name.
+        let font = FontId::proportional(13.0);
+        let full: f32 = tabs
+            .iter()
+            .map(|(.., name)| {
+                let g = ui
+                    .painter()
+                    .layout_no_wrap(name.clone(), font.clone(), pal.text);
+                g.size().x + 44.0
+            })
+            .sum();
+        let narrow = full + 8.0 > ui.available_width();
         let top = ui.cursor().min;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(4.0);
             for (tab, icon, name) in tabs {
-                if doc_tab(ui, pal, icon, &name, self.tab == tab).clicked() {
+                let open = self.tab == tab;
+                let shown = if narrow && !open { "" } else { name.as_str() };
+                let resp = doc_tab(ui, pal, icon, shown, open);
+                if resp.clicked() {
                     self.tab = tab;
+                }
+                if shown.is_empty() {
+                    resp.on_hover_text(name);
                 }
             }
         });
@@ -5576,6 +5652,8 @@ mod tests {
             include_str!("app.rs"),
             include_str!("app/pcb.rs"),
             include_str!("app/mcu.rs"),
+            include_str!("app/stats.rs"),
+            include_str!("app/uno.rs"),
             include_str!("lib.rs")
         );
         let mut keys = Vec::new();
@@ -5609,6 +5687,36 @@ mod tests {
                 dynamic.extend(k.param_names().iter().map(|p| format!("field.{p}")));
             }
             dynamic.push("field.ic_current".to_owned());
+            dynamic.push("field.isc_opamp".to_owned());
+            for w in [
+                "value",
+                "final",
+                "min",
+                "max",
+                "pp",
+                "mean",
+                "rms",
+                "at",
+                "cross",
+                "bandwidth",
+            ] {
+                dynamic.push(format!("mc.what.{w}"));
+            }
+            for k in [
+                "nominal",
+                "mean",
+                "sigma",
+                "min",
+                "p5",
+                "p50",
+                "p95",
+                "max",
+                "tol.resistor",
+                "tol.capacitor",
+                "tol.inductor",
+            ] {
+                dynamic.push(format!("mc.{k}"));
+            }
             for f in ["i", "t", "h", "s", "v", "n", "z", "c"] {
                 dynamic.push(format!("mcu.flag.{f}"));
             }

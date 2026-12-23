@@ -303,6 +303,18 @@ impl Builder {
         Ok(self)
     }
 
+    /// Leads the wire from `a` to `b` through `corners`.
+    fn bend(&mut self, a: &str, b: &str, corners: &[(f32, f32)]) -> Result<&mut Self> {
+        let pin = |s: &str| {
+            PinRef::parse(s).ok_or_else(|| EngineError::InvalidParams(format!("bad pin {s}")))
+        };
+        let (a, b) = (pin(a)?, pin(b)?);
+        self.doc
+            .schematic
+            .set_wire_corners(&a, &b, corners.to_vec())?;
+        Ok(self)
+    }
+
     /// Two sources in series that make the rails `+volts` and `-volts`
     /// (power ports PWR1 and PWR2) around the ground GND1 at `at`.
     fn rails(&mut self, volts: f64, (x, y): (f32, f32)) -> Result<&mut Self> {
@@ -715,6 +727,11 @@ pub fn build(name: &str) -> Result<Document> {
                 .part(K::Ground, "GND3", None, None, (22.0, 10.0), 0)?
                 .wire("V1.1", "U1.1", Some("in"))?
                 .wire("U1.3", "U1.2", Some("out"))?
+                .bend(
+                    "U1.3",
+                    "U1.2",
+                    &[(18.0, 0.0), (18.0, -9.0), (6.0, -9.0), (6.0, -1.0)],
+                )?
                 .wire("U1.3", "RL.1", None)?
                 .wire("U1.V+", "PWR3.1", None)?
                 .wire("U1.V-", "PWR4.1", None)?
@@ -758,7 +775,7 @@ pub fn build(name: &str) -> Result<Document> {
                 .part(K::VoltageSource, "V1", None, signal, (-4.0, 6.0), 0)?
                 .part(K::Resistor, "R1", Some("10k"), None, (2.0, 1.0), 270)?
                 .part(K::Resistor, "R2", Some("10k"), None, (11.0, 1.0), 270)?
-                .part(K::Capacitor, "C1", Some("22n"), None, (14.0, -9.0), 270)?
+                .part(K::Capacitor, "C1", Some("22n"), None, (10.0, -12.0), 270)?
                 .part(K::Capacitor, "C2", Some("10n"), None, (16.0, 6.0), 0)?
                 .part(K::OpAmpReal, "U1", Some("TL072"), None, (23.0, 0.0), 0)?
                 .part(K::PowerPort, "PWR3", Some("+12V"), None, (23.0, -6.0), 0)?
@@ -778,7 +795,13 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("R2.2", "C2.1", Some("plus"))?
                 .wire("R2.2", "U1.1", None)?
                 .wire("U1.3", "U1.2", Some("out"))?
+                .bend(
+                    "U1.3",
+                    "U1.2",
+                    &[(29.0, 0.0), (29.0, -9.0), (17.0, -9.0), (17.0, -1.0)],
+                )?
                 .wire("U1.3", "C1.2", None)?
+                .bend("U1.3", "C1.2", &[(29.0, 0.0), (29.0, -12.0)])?
                 .wire("U1.3", "RL.1", None)?
                 .wire("U1.V+", "PWR3.1", None)?
                 .wire("U1.V-", "PWR4.1", None)?

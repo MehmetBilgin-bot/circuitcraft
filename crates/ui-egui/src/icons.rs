@@ -58,6 +58,10 @@ pub enum Icon {
     Sheet,
     OpPoint,
     Sweep,
+    /// A noise trace.
+    Noise,
+    /// A bell of bars.
+    Histogram,
 }
 
 /// Paints `icon` inside `rect` with colour `c`.
@@ -513,6 +517,37 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
                 (0.72, 0.2),
                 (0.75, 0.08),
             ]);
+        }
+        Icon::Noise => {
+            line(&[
+                (0.05, 0.55),
+                (0.15, 0.35),
+                (0.24, 0.7),
+                (0.33, 0.2),
+                (0.42, 0.62),
+                (0.5, 0.42),
+                (0.6, 0.88),
+                (0.69, 0.3),
+                (0.78, 0.6),
+                (0.87, 0.42),
+                (0.95, 0.55),
+            ]);
+        }
+        Icon::Histogram => {
+            line(&[(0.06, 0.9), (0.94, 0.9)]);
+            for (x, top) in [
+                (0.18, 0.66),
+                (0.34, 0.34),
+                (0.5, 0.1),
+                (0.66, 0.4),
+                (0.82, 0.72),
+            ] {
+                p.rect_filled(
+                    Rect::from_min_max(at(x - 0.06, top), at(x + 0.06, 0.9)),
+                    0.0,
+                    c,
+                );
+            }
         }
     }
 }

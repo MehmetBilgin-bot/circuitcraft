@@ -33,7 +33,7 @@ pub const CATEGORIES: [&str; 8] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 40] = [
+pub const PARTS: [Part; 41] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -158,7 +158,14 @@ pub const PARTS: [Part; 40] = [
         category: "analog",
         kind: "opamp",
         icon: Icon::OpAmp,
-        keywords: "u opamp op-amp operational amplifier",
+        keywords: "u opamp op-amp operational amplifier ideal",
+    },
+    Part {
+        id: "opamp_real",
+        category: "analog",
+        kind: "opamp_real",
+        icon: Icon::OpAmp,
+        keywords: "u opamp op-amp operational amplifier real supply slew lm741 lm358 tl072 ne5532 mcp6002",
     },
     Part {
         id: "arduino_uno",
@@ -347,6 +354,7 @@ impl Part {
             "fuse" => json!({ "value": "1A" }),
             "lamp" => json!({ "value": "12V 5W" }),
             "lamp_small" => json!({ "value": "6V 0.3W" }),
+            "opamp_real" => json!({ "value": "LM741" }),
             "vswitch" => json!({ "params": { "vt": 2.5, "vh": 0.5 } }),
             "vcvs" => json!({ "value": "10" }),
             "vccs" => json!({ "value": "1m" }),
