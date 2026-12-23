@@ -873,6 +873,7 @@ fn examples_match_ngspice_goldens() {
         ("split_supply", None, ""),
         ("relay_lamp", None, "time"),
         ("live_panel", None, ""),
+        ("uno_panel", None, "time"),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -913,6 +914,12 @@ fn examples_match_ngspice_goldens() {
                 assert!(v["led"].as_f64().unwrap() < 1.3, "{v}");
                 assert!(v["lamp"].as_f64().unwrap().abs() < 1e-6, "{v}");
                 assert!(v["coil"].as_f64().unwrap().abs() < 1e-3, "{v}");
+            } else if example == "uno_panel" {
+                // The board answers; 2.5 V on A0 reads as mid-scale.
+                let board = &res["mcu"]["U1"];
+                assert_eq!(board["serial"], "512\r\n", "{board}");
+                assert_eq!(board["pins"]["D2"], "pullup");
+                assert_eq!(board["pins"]["D8"], "low");
             } else if example == "split_supply" {
                 // Thevenin 4 V behind 10k || 20k, loaded by 10k: 2.4 V.
                 let v = &res["node_voltages"];
@@ -2119,6 +2126,15 @@ fn spice_export_round_trips_through_import() {
         let out = reg
             .call(&mut s, "document.load_example", &json!({ "name": name }))
             .unwrap();
+        if name == "uno_panel" {
+            // A processor running a program has no SPICE netlist.
+            let e = reg
+                .call(&mut s, "document.export_spice", &json!({}))
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("not yet supported"), "{e}");
+            continue;
+        }
         let first = reg
             .call(&mut s, "sim.run_op", &json!({}))
             .unwrap_or_else(|e| panic!("{name}: {e}"));

@@ -15,7 +15,7 @@ use crate::{EngineError, Result};
 use cc_doc::{Component, ComponentKind, Program, Schematic};
 use cc_mcu_vsm::avr::{Atmega328p, usart::MAX_INCOMING};
 use cc_mcu_vsm::bridge::Thresholds;
-use cc_mcu_vsm::{ClockedDevice, Logic, PinBus, PinDrive, PinId};
+use cc_mcu_vsm::{Logic, PinBus, PinDrive, PinId};
 use cc_spice_core::{
     Circuit, CoDevices, CoStep, ElementKind, NodeId, Resistance, SpiceError, Waveform,
 };

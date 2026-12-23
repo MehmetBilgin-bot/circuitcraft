@@ -348,6 +348,8 @@ pub(super) struct McuState {
     /// The line to send in the serial monitor.
     serial_line: String,
     serial_newline: bool,
+    /// The source shown for an opened HEX file, and that file's text.
+    hex: Option<(String, String)>,
 }
 
 impl McuState {
@@ -576,6 +578,7 @@ impl CircuitCraftApp {
             })
             .is_some_and(|d| disassembly(&d) == lines);
         self.mcu.source = source.clone();
+        self.mcu.hex = Some((source.clone(), hex.to_owned()));
         self.mcu.inputs.clear();
         if same {
             self.mcu_load();
@@ -599,6 +602,23 @@ impl CircuitCraftApp {
             self.mcu.serial.clear();
             let text = self.tr.tf("mcu.hex_mismatch", &[("name", name)]);
             self.log_line(false, text);
+        }
+    }
+
+    /// Shows an assembly program in this tab and loads it.
+    pub(super) fn mcu_open_source(&mut self, source: String) {
+        self.tab = super::Tab::Mcu;
+        self.mcu.source = source;
+        self.mcu.inputs.clear();
+        self.mcu_load();
+    }
+
+    /// The tab's program as `mcu.flash` takes it: an unedited HEX file as
+    /// it was opened, anything else as assembly.
+    pub(super) fn mcu_program(&self) -> Value {
+        match &self.mcu.hex {
+            Some((shown, hex)) if *shown == self.mcu.source => json!({ "hex": hex }),
+            _ => json!({ "source": self.mcu.source }),
         }
     }
 
@@ -857,6 +877,8 @@ impl CircuitCraftApp {
             {
                 self.mcu_export_hex();
             }
+            ui.separator();
+            self.uno_flash_button(ui);
         });
         ui.add_space(2.0);
     }

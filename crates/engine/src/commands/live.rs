@@ -236,7 +236,9 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// Mean of a sampled signal over time.
+/// Mean of a sampled signal over time. Each step counts with the value at
+/// its end: the first sample is what the previous segment ended with, so a
+/// switch thrown in between leaves no trace of the old state.
 fn mean(time: &[f64], values: &[f64]) -> Option<f64> {
     let last = values.last().copied()?;
     let span = time.last()? - time.first()?;
@@ -245,9 +247,9 @@ fn mean(time: &[f64], values: &[f64]) -> Option<f64> {
     }
     let area: f64 = time
         .windows(2)
-        .zip(values.windows(2))
+        .zip(values.iter().skip(1))
         .filter_map(|(t, v)| match (t, v) {
-            ([t0, t1], [v0, v1]) => Some((t1 - t0) * (v0 + v1) / 2.0),
+            ([t0, t1], v) => Some((t1 - t0) * v),
             _ => None,
         })
         .sum();

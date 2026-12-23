@@ -21,18 +21,19 @@ pub struct Part {
 }
 
 /// Category order in the panel.
-pub const CATEGORIES: [&str; 7] = [
+pub const CATEGORIES: [&str; 8] = [
     "passive",
     "sources",
     "semiconductors",
     "analog",
+    "mcu",
     "electromech",
     "controlled",
     "reference",
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 39] = [
+pub const PARTS: [Part; 40] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -158,6 +159,13 @@ pub const PARTS: [Part; 39] = [
         kind: "opamp",
         icon: Icon::OpAmp,
         keywords: "u opamp op-amp operational amplifier",
+    },
+    Part {
+        id: "arduino_uno",
+        category: "mcu",
+        kind: "arduino_uno",
+        icon: Icon::Chip,
+        keywords: "arduino uno atmega328p microcontroller mcu avr board processor",
     },
     Part {
         id: "switch",
