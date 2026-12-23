@@ -10,6 +10,8 @@ use cc_pcb_geom::symbol::{self, SymShape, Symbol};
 use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
+mod pcb;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Schematic,
@@ -798,6 +800,8 @@ pub struct CircuitCraftApp {
     /// The last clip from `schematic.copy` (also put on the system
     /// clipboard as text).
     clipboard: Option<Value>,
+    /// Board editor state.
+    pcb: pcb::PcbState,
     /// View transform kept fixed while a drag is in progress.
     frozen_view: Option<View>,
     /// View chosen by zooming/panning; `None` means auto-fit.
@@ -1060,6 +1064,10 @@ impl CircuitCraftApp {
             drag: Drag::None,
             routing: None,
             clipboard: None,
+            pcb: pcb::PcbState {
+                grid: pcb::DEFAULT_GRID,
+                ..Default::default()
+            },
             frozen_view: None,
             user_view: None,
             dc_open: false,
@@ -2510,6 +2518,7 @@ impl CircuitCraftApp {
     fn refit(&mut self) {
         self.user_view = None;
         self.frozen_view = None;
+        self.pcb.view = None;
     }
 
     /// Arms the placement tool with a block of stored subcircuit `name`.
@@ -2886,6 +2895,7 @@ impl CircuitCraftApp {
                     .strong(),
                 );
                 let mut edit_model = None;
+                let mut footprint_pick: Option<String> = None;
                 egui::Grid::new("inspector").num_columns(2).show(ui, |ui| {
                     if c.kind == cc_doc::ComponentKind::Subcircuit {
                         let sch = &self.session.doc.schematic;
@@ -3114,7 +3124,45 @@ impl CircuitCraftApp {
                     ui.label(self.t("field.position"));
                     ui.label(format!("({}, {})", c.position.0 + 0.0, c.position.1 + 0.0));
                     ui.end_row();
+                    if cc_engine::pcb::can_have_footprint(c.kind) {
+                        let shown = match (&c.footprint, cc_engine::pcb::footprint_name(&c)) {
+                            (_, None) => self.t("inspector.footprint_none"),
+                            (None, Some(n)) => {
+                                self.tr.tf("inspector.footprint_default", &[("name", &n)])
+                            }
+                            (Some(_), Some(n)) => n,
+                        };
+                        ui.label(self.t("inspector.footprint"))
+                            .on_hover_text(self.t("inspector.footprint_help"));
+                        egui::ComboBox::from_id_salt("footprint")
+                            .selected_text(shown)
+                            .width(170.0)
+                            .height(320.0)
+                            .show_ui(ui, |ui| {
+                                for (value, label) in pcb::footprint_choices(self, &c) {
+                                    let on = match c.footprint.as_deref() {
+                                        None => value == "default",
+                                        Some(f) => f == value,
+                                    };
+                                    if ui.selectable_label(on, label).clicked() && !on {
+                                        footprint_pick = Some(value);
+                                    }
+                                }
+                            });
+                        ui.end_row();
+                    }
+                    if let Some(text) = self.board_place_text(&r) {
+                        ui.label(self.t("inspector.on_board"));
+                        ui.label(text);
+                        ui.end_row();
+                    }
                 });
+                if let Some(choice) = footprint_pick {
+                    self.exec(
+                        "schematic.set_footprint",
+                        pcb::footprint_params(&r, &choice),
+                    );
+                }
                 if let Some(name) = edit_model
                     && ui.button(self.t("inspector.subckt_edit")).clicked()
                 {
@@ -3122,7 +3170,14 @@ impl CircuitCraftApp {
                 }
                 ui.horizontal(|ui| {
                     if ui.button(self.t("tool.rotate")).clicked() {
-                        self.rotate_selection();
+                        // On the board the button turns the part there.
+                        match self.session.doc.board.placement(&r) {
+                            Some(part) if self.tab == Tab::Pcb => {
+                                let rotation = (part.rotation + 90) % 360;
+                                self.exec("pcb.place", json!({ "ref": r, "rotation": rotation }));
+                            }
+                            _ => self.rotate_selection(),
+                        }
                     }
                     if ui.button(self.t("inspector.delete")).clicked() {
                         self.delete_selection();
@@ -3614,26 +3669,6 @@ impl CircuitCraftApp {
                 &|_| String::new(),
             ),
         }
-    }
-
-    fn pcb(&self, ui: &mut egui::Ui) {
-        let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-        let p = ui.painter_at(rect);
-        let pal = self.pal();
-        p.rect_filled(rect, 0.0, pal.desk);
-        icons::paint(
-            &p,
-            Rect::from_center_size(rect.center() - vec2(0.0, 30.0), vec2(48.0, 48.0)),
-            Icon::Board,
-            pal.text_dim,
-        );
-        p.text(
-            rect.center() + vec2(0.0, 20.0),
-            Align2::CENTER_CENTER,
-            self.tr.t("pcb.unsupported"),
-            FontId::proportional(14.0),
-            pal.text,
-        );
     }
 }
 
@@ -4770,13 +4805,28 @@ impl CircuitCraftApp {
                         );
                     }
                 }
+                let pcb_hint = self.t("pcb.hint");
+                if self.tab == Tab::Pcb {
+                    ui.separator();
+                    ui.label(small(self.pcb_summary()));
+                }
+                if self.tab == Tab::Pcb
+                    && let Some((x, y)) = self.pcb.cursor
+                {
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(format!("x {x:.2}  y {y:.2} mm"))
+                            .small()
+                            .monospace(),
+                    );
+                }
                 // The hint takes the room left of the status fields and is
                 // cut short rather than run under them.
                 let (hint, active) = &self.status_hint;
-                let hint = if self.tab == Tab::Schematic {
-                    hint.as_str()
-                } else {
-                    ""
+                let hint = match self.tab {
+                    Tab::Schematic => hint.as_str(),
+                    Tab::Pcb => pcb_hint.as_str(),
+                    _ => "",
                 };
                 let color = if *active { pal.accent } else { pal.text_dim };
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -5330,7 +5380,11 @@ mod tests {
     /// every catalog, and every engine command must have a translated summary.
     #[test]
     fn ui_keys_and_command_summaries_are_translated() {
-        let src = concat!(include_str!("app.rs"), include_str!("lib.rs"));
+        let src = concat!(
+            include_str!("app.rs"),
+            include_str!("app/pcb.rs"),
+            include_str!("lib.rs")
+        );
         let mut keys = Vec::new();
         for marker in ["t(\"", "tf(\n            \"", "tf(\""] {
             let mut rest = src;

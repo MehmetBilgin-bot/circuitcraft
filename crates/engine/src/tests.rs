@@ -4013,3 +4013,101 @@ fn an_empty_board_is_filled_inside_its_outline() {
         .unwrap();
     assert_eq!(pad1["net"], json!(cathode.name));
 }
+
+#[test]
+fn footprint_choices_fit_the_part() {
+    let mut sch = cc_doc::Schematic::default();
+    use cc_doc::ComponentKind as K;
+    for (kind, r) in [
+        (K::Resistor, "R1"),
+        (K::Npn, "Q1"),
+        (K::OpAmp, "U1"),
+        (K::Relay, "K1"),
+    ] {
+        sch.add_component(kind, Some(r), Some("1k".into()), None)
+            .unwrap();
+    }
+    let fits = |r: &str| crate::pcb::compatible(&sch, &sch.components[r]);
+    let r = fits("R1");
+    assert_eq!(r.first().map(String::as_str), Some("AXIAL-10.16"));
+    assert!(r.contains(&"CHIP-0805".to_owned()) && r.contains(&"HEADER-1X2".to_owned()));
+    assert!(!r.contains(&"TO-92".to_owned()) && !r.contains(&"DIP-8".to_owned()));
+    let q = fits("Q1");
+    assert!(
+        ["TO-92", "TO-220", "SOT-23", "SOT-223", "HEADER-1X3"]
+            .iter()
+            .all(|f| q.contains(&(*f).to_owned()))
+    );
+    assert!(!q.contains(&"DIP-8".to_owned()));
+    let u = fits("U1");
+    assert_eq!(u.first().map(String::as_str), Some("DIP-8"));
+    assert!(u.contains(&"SOIC-8".to_owned()));
+    assert_eq!(fits("K1"), vec!["RELAY-SPDT".to_owned()]);
+}
+
+/// The numbers quoted in Exercise 22 of `docs/tr/BASLANGIC.md`.
+#[test]
+fn the_board_exercise_matches_the_guide() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "ce_amplifier" }),
+    )
+    .unwrap();
+    reg.call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    let b = board_of(&reg, &mut s);
+    let refs: Vec<&str> = b["placements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["ref"].as_str().unwrap())
+        .collect();
+    assert_eq!(refs, ["C1", "Q1", "R1", "R2", "RC", "RE", "V1", "V2"]);
+    assert_eq!(b["size_mm"], json!([60.0, 41.0]));
+    assert_eq!(b["airwires"].as_array().unwrap().len(), 11);
+    let nets: std::collections::BTreeSet<String> = s
+        .doc
+        .board
+        .placements
+        .iter()
+        .flat_map(|p| p.nets.values().cloned())
+        .collect();
+    assert_eq!(nets.len(), 6);
+    let len = b["airwire_length_mm"].as_f64().unwrap();
+    assert!((165.0..175.0).contains(&len), "{len}");
+    let foot = |r: &str| s.doc.board.placement(r).unwrap().footprint.name.clone();
+    assert_eq!(foot("C1"), "RADIAL-2.5-D6.3");
+    assert_eq!(foot("V1"), "TERMINAL-2");
+    // Q1 to SOT-23: highlighted update, same place.
+    let at = s.doc.board.placement("Q1").unwrap().at;
+    reg.call(
+        &mut s,
+        "schematic.set_footprint",
+        &json!({ "ref": "Q1", "footprint": "SOT-23" }),
+    )
+    .unwrap();
+    let out = reg
+        .call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    assert_eq!(out["changed"], json!(["Q1"]));
+    assert_eq!(s.doc.board.placement("Q1").unwrap().at, at);
+    // A 40 × 30 mm board is too small; arranging grows it again.
+    reg.call(
+        &mut s,
+        "pcb.set_outline",
+        &json!({ "width": 40, "height": 30 }),
+    )
+    .unwrap();
+    let v = board_of(&reg, &mut s)["violations"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(v, 4);
+    reg.call(&mut s, "pcb.arrange", &json!({})).unwrap();
+    let b = board_of(&reg, &mut s);
+    assert_eq!(b["violations"], json!([]));
+    assert_eq!(b["size_mm"], json!([60.0, 41.0]));
+}

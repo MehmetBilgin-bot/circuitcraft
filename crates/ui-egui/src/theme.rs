@@ -84,7 +84,48 @@ pub struct Palette {
     pub plot_axis: Color32,
     pub cursor: Color32,
     pub traces: [Color32; 6],
+    /// The board editor (dark in both themes, as is usual for boards).
+    pub pcb: PcbPalette,
 }
+
+/// Board editor colours: one per layer and marker.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PcbPalette {
+    pub bg: Color32,
+    pub board: Color32,
+    pub grid: Color32,
+    pub edge: Color32,
+    pub top: Color32,
+    pub bottom: Color32,
+    /// Through-hole pads (copper on every layer).
+    pub pad: Color32,
+    pub hole: Color32,
+    pub silk_top: Color32,
+    pub silk_bottom: Color32,
+    pub ratsnest: Color32,
+    pub courtyard: Color32,
+    pub select: Color32,
+    pub problem: Color32,
+    pub text: Color32,
+}
+
+pub const PCB: PcbPalette = PcbPalette {
+    bg: rgb(14, 16, 20),
+    board: rgb(16, 38, 31),
+    grid: rgb(42, 50, 60),
+    edge: rgb(224, 92, 220),
+    top: rgb(212, 44, 58),
+    bottom: rgb(48, 104, 220),
+    pad: rgb(186, 192, 204),
+    hole: rgb(10, 12, 16),
+    silk_top: rgb(240, 232, 76),
+    silk_bottom: rgb(150, 120, 210),
+    ratsnest: rgb(214, 222, 236),
+    courtyard: rgb(64, 200, 220),
+    select: rgb(120, 190, 255),
+    problem: rgb(255, 64, 96),
+    text: rgb(200, 206, 216),
+};
 
 impl Palette {
     /// Colour of plot trace `i` (cycles through [`Palette::traces`]).
@@ -140,6 +181,7 @@ pub const LIGHT: Palette = Palette {
         rgb(178, 38, 148),
         rgb(0, 132, 146),
     ],
+    pcb: PCB,
 };
 
 pub const DARK: Palette = Palette {
@@ -182,6 +224,7 @@ pub const DARK: Palette = Palette {
         rgb(255, 120, 220),
         rgb(60, 210, 220),
     ],
+    pcb: PCB,
 };
 
 /// Corner radius of buttons, fields and frames (small: a desktop tool, not

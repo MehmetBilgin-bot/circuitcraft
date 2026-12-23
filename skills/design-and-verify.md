@@ -78,3 +78,14 @@ motor `rpm`, fuse `blown`, relay `energised`, switch states), the last
 with `schematic.toggle {"ref": "S1"}` (or `"state": 1`), press and release
 push buttons, or change values: the next step uses them. Adding a part or a
 wire restarts the run at t = 0 (`"restarted": true`). `sim.live_stop` ends it.
+
+Board: every part gets a footprint by kind (`pcb.footprints` lists the
+library; `schematic.set_footprint {"ref": "Q1", "footprint": "SOT-23"}`
+changes it, `"default"` resets it, `""` keeps the part off the board, and
+`"pins": {"E": "1", "B": "2", "C": "3"}` changes which pad a pin lands on).
+`pcb.update_from_schematic` brings the board up to date (placed parts keep
+their place) and fits the outline the first time; `pcb.arrange` lays every
+part out again. Move parts with `pcb.place {"ref", "x", "y", "rotation",
+"side"}` (mm, y up) or `pcb.move`, size the board with `pcb.set_outline`,
+then read `pcb.inspect` (pads with nets, `airwires` still to route,
+`violations`) or `verify.drc`. Board-only commands keep simulation results.

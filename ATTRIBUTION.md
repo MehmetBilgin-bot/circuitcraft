@@ -24,6 +24,13 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
 * CSV (RFC 4180) — `crates/engine/src/bom.rs`
 * ISO 216 sheet sizes and ISO 5457 / ISO 7200 style frames and title blocks
   (dimensions only) — `crates/engine/src/layout.rs`
+* Package outline names and nominal dimensions: EIA chip size codes
+  (0402 … 2512), JEDEC outline names (DO-35, DO-41, TO-92, TO-220, SOT-23,
+  SOT-223, SOD-123, DIP, SOIC) and the 2.54 / 1.27 mm lead pitches. The
+  footprints in `crates/pcb-geom/src/footprint.rs` are computed from these
+  nominal sizes with CircuitCraft's own land rules; no footprint library
+  is copied. The default pinouts in `crates/engine/src/pcb.rs` are the
+  common industry ones (TO-92 E-B-C, single op-amp DIP-8 2/3/6).
 
 ## Textbook algorithms
 Modified Nodal Analysis, companion models for trapezoidal / backward-Euler

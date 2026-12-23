@@ -151,6 +151,15 @@ else here.
   are clicked; speed 1:1 … 1:1000; live net voltages and scope; examples
   menu by topic; live panel example (exercise 21).
 
+## Done (round 34)
+* Footprints and placement (D41): a parametric footprint library (chips,
+  axial, radial, DO, SOD, LEDs, TO-92, TO-220, SOT-23/223, DIP, SOIC,
+  headers, terminals, tactile switch, relay) with default footprints and
+  pinouts per part kind; schematic → board update that keeps placed
+  parts; layout like the schematic without overlaps; drag, turn, flip and
+  nudge parts; board size; ratsnest; overlap and off-board DRC; footprint
+  column in the BOM; guide exercise 22.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -164,7 +173,7 @@ round 33 is provisional. Large rounds may be split.
 | 31 | Printing / PDF export and BOM (done) |
 | 32 | Switch, relay, fuse, lamp and motor parts (done) |
 | 33 | Live simulation: glowing LED, clickable switch (done) |
-| 34 | PCB: footprint assignment and part placement |
+| 34 | PCB: footprint assignment and part placement (done) |
 | 35 | PCB: interactive routing and exact DRC |
 | 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output |
 | 37–39 | Arduino Uno: AVR instruction set, pins and timers, schematic link |

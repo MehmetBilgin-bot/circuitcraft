@@ -1,6 +1,6 @@
 # CircuitCraft ile başlangıç (öğrenci rehberi)
 
-CircuitCraft; devre şeması çizme, devreyi benzetme (simülasyon) ve ileride baskı
+CircuitCraft; devre şeması çizme, devreyi benzetme (simülasyon) ve baskı
 devre kartı (PCB) tasarlama için açık kaynaklı bir programdır. Bu rehber, programı
 ilk kez kullanan öğrenciler için hazırlanmıştır. Her alıştırmanın sonunda
 programın vermesi gereken sayılar yazılıdır; kendi sonucunuzu bunlarla
@@ -1615,7 +1615,92 @@ Konsoldan: `design.bom {"include_sources": true, "lang": "tr"}` satırları
 ve CSV metnini, `document.export_pdf {"path": "besleme.pdf", "lang": "tr"}`
 PDF dosyasını verir.
 
-## 9. Komut konsolunu kullanmak
+## 9. Baskı devre kartı (PCB)
+
+Şemadaki her parçanın kartta bir **ayak izi** (kılıf, İngilizce
+*footprint*) vardır: lehim pedleri, delikler, parçanın beyaz baskıdaki
+(serigrafi) çizimi ve parçanın kaplayacağı alan (courtyard). Her parça
+türü kendiliğinden yaygın bir kılıf alır:
+
+| Parça | Varsayılan ayak izi |
+|---|---|
+| Direnç | AXIAL-10.16 (yatık, bacak aralığı 10,16 mm = 0,4 inç) |
+| Kondansatör | 1 µF'tan küçükse CERAMIC-5.08; büyükse RADIAL (elektrolitik, + ucu 1 numaralı ped) |
+| Bobin | AXIAL-12.7 |
+| Diyot / zener / LED | DO-41 / DO-35 / LED-5MM (1 numaralı kare ped katottur) |
+| Transistör, MOSFET | TO-92 (bacak sırası E-B-C, MOSFET'te S-G-D) |
+| Op-amp | DIP-8 (2: − giriş, 3: + giriş, 6: çıkış) |
+| Anahtar, komütatör | HEADER-1X2 / HEADER-1X3 (panel anahtarı için konnektör) |
+| Buton, röle, sigorta | TACT-6X6, RELAY-SPDT, AXIAL-15.24 |
+| Kaynaklar, lamba, motor | TERMINAL-2 (vidalı klemens: kart dışından gelir) |
+
+Toprak, güç sembolleri ve net etiketleri parça değildir, karta gelmez.
+Kontrollü ve davranışsal kaynaklar yalnızca simülasyon modelidir;
+onlar da gelmez. Kütüphanede SMD kılıflar da vardır: CHIP-0402 … CHIP-2512
+(direnç ve kondansatör), SOD-123, SOT-23, SOT-223, SOIC-8 … SOIC-28. Ayak
+izleri paket ölçülerinden program içinde hesaplanır.
+
+### Alıştırma 22: Şemadan karta
+
+1. **Dosya → Örnekler → Transistörler → Ortak emetörlü yükselteç**
+   örneğini açın ve **PCB** sekmesine geçin. Kart boştur.
+2. **Şemadan güncelle** düğmesine tıklayın. Parçalar kılıflarıyla karta
+   gelir ve şemadaki düzene benzer biçimde, üst üste binmeden yerleşir.
+   Kart (mor çerçeve) parçalara göre boyutlanır.
+3. İnce beyaz çizgiler (**ratsnest**) henüz yapılmamış bağlantılardır:
+   her net için pedleri en kısa yoldan birleştirirler. Durum çubuğu kaç
+   bağlantı kaldığını ve toplam uzunluğunu gösterir. Parçaları
+   birbirine yaklaştırdıkça bu uzunluk kısalır.
+4. Bir parçayı sürükleyerek taşıyın (1,27 mm ızgaraya oturur).
+   Seçiliyken **R** 90° döndürür, **F** kartın alt yüzüne çevirir, ok
+   tuşları bir ızgara adımı kaydırır. Alt yüzdeki parçanın serigrafisi
+   mor, SMD pedleri mavi çizilir.
+5. Q1'i seçin. **Özellikler** panelinde **Ayak izi** listesinden
+   **SOT-23**'ü seçin. Kart artık şemanın gerisindedir: **Şemadan
+   güncelle** düğmesi vurgulanır. Tıklayınca Q1 küçük SMD kılıfına geçer,
+   yeri değişmez.
+6. **Kart** kutularına 40 × 30 yazın. Kartın dışında kalan parçalar
+   kırmızı çerçeveyle işaretlenir, araç çubuğunda yerleşim sorunlarının
+   sayısı görünür. **Yerleştir** parçaları yeniden dizer ve kartı onlara
+   göre büyütür.
+
+![Kart ve ratsnest](../screenshots/desktop-tr-pcb-board.png)
+
+![Transistörün ayak izi seçenekleri](../screenshots/desktop-tr-pcb-footprint.png)
+
+![Yakından: pedler, delikler ve serigrafi](../screenshots/desktop-tr-pcb-zoom.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| Karttaki parça | 8 (C1, Q1, R1, R2, RC, RE, V1, V2) |
+| Kart boyutu | 60 × 41 mm |
+| Net / yapılacak bağlantı | 6 net, 11 bağlantı (≈ 170 mm) |
+| C1 (10 µF) / V1 | RADIAL-2.5-D6.3 / TERMINAL-2 |
+| 40 × 30 mm kartta | 4 yerleşim sorunu |
+
+**Sorular:**
+
+1. V1 ve V2 neden vidalı klemens (TERMINAL-2) olarak geldi? (Besleme ve
+   sinyal üreteci kartın üstünde değildir; karta kabloyla bağlanır.)
+2. TO-92 kılıfında 1 numaralı ped hangi bacaktır? (Emetör: varsayılan
+   sıra E-B-C'dir. Kullandığınız transistörün veri sayfasındaki sıra
+   farklıysa konsoldan değiştirin:
+   `schematic.set_footprint {"ref": "Q1", "footprint": "TO-92", "pins": {"C": "1", "B": "2", "E": "3"}}`.)
+3. Bir direnci **F** ile alt yüze çevirdiğinizde pedleri neden gri kalır,
+   CHIP-0805 kılıfında ise maviye döner? (Bacaklı parçanın pedleri
+   delikten geçer ve iki yüzde de bakırdır; SMD pedi yalnızca parçanın
+   durduğu yüzdedir.)
+
+**İpuçları:** Malzeme listesinde (**Dosya → Malzeme listesi…**) artık
+**Ayak izi** sütunu vardır; aynı değerdeki iki direnç farklı kılıflarda ise
+ayrı satırlarda listelenir. Bir parçayı kartın dışında tutmak için ayak izi
+listesinden **Kartta yok**'u seçin. Konsoldan: `pcb.update_from_schematic {}`
+kartı günceller, `pcb.inspect {}` parçaları, pedleri, netleri ve yapılacak
+bağlantıları verir, `verify.drc {}` yerleşim sorunlarını listeler.
+
+## 10. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
 biçiminde yazılır, Enter ile çalıştırılır:
@@ -1698,7 +1783,7 @@ sim.run_tran {"tstop": 0.005, "reltol": 1e-5}
 Büyük devrelerde (100'den fazla bilinmeyen) seyrek matris çözücüsü
 kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülür.
 
-## 10. Bilinen sınırlamalar (bu sürüm)
+## 11. Bilinen sınırlamalar (bu sürüm)
 
 * Kablolar her zaman pinden pine gider: bir kablonun ortasından başka
   bir kablo çıkarmak (bağlantı noktası) ve veri yolu (bus) henüz yok.
@@ -1709,9 +1794,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * Tarayıcı sürümünde MCP sunucusu (yapay zekâ ajanları) çalışmaz.
 * Yazdırma sistemin PDF görüntüleyicisi üzerinden yapılır (Linux'ta
   `xdg-open`); program yazıcıyı doğrudan seçmez. Malzeme listesinde henüz
-  kılıf (footprint), üretici ve parça numarası sütunları yok; kılıflar PCB
-  turlarında gelecek.
-* PCB sekmesi henüz yalnızca kart bilgisini gösterir.
+  üretici ve parça numarası sütunları yok.
+* PCB'de parçalar yerleştirilir (Alıştırma 22); bakır yolların çizimi,
+  bakır dolgu, Gerber ve delik dosyaları sonraki turlarda gelecek. Kart
+  şimdilik dikdörtgendir; parçalar 90°'nin katlarıyla döner. Kütüphanede
+  olmayan bir kılıf (örneğin QFN) henüz tanımlanamaz.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
   ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.
@@ -1757,6 +1844,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Toprak | ground |
 | Düğüm | net |
 | Malzeme listesi | bill of materials, BOM (`design.bom`) |
+| Baskı devre kartı | printed circuit board, PCB (`pcb.*`) |
+| Ayak izi (kılıf) | footprint (`schematic.set_footprint`) |
+| Bağlantı çizgileri | ratsnest |
+| Serigrafi (beyaz baskı) | silkscreen |
 | Antet (başlık bloğu) | title block |
 | Güç sembolü | power port (`kind`: `power_port`, değer = net adı) |
 | Net etiketi | net label (`kind`: `net_label`, değer = net adı) |

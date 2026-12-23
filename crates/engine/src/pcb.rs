@@ -25,9 +25,9 @@ pub const PLACE_GRID: Nm = Nm(1_270_000);
 pub const PART_GAP: Nm = Nm(500_000);
 /// Space between the parts and the board edge when the outline is fitted.
 pub const BOARD_MARGIN: Nm = Nm(3_000_000);
-/// One schematic grid unit on the board (0.1 in) when parts are laid out
-/// like the schematic.
-const SHEET_UNIT_NM: f64 = 2_540_000.0;
+/// One schematic grid unit on the board (0.075 in) when parts are laid
+/// out like the schematic.
+const SHEET_UNIT_NM: f64 = 1_905_000.0;
 
 pub fn geom_err(e: GeomError) -> EngineError {
     match e {
@@ -185,7 +185,8 @@ pub fn pad_map(sch: &Schematic, c: &Component, fp: &Footprint) -> Result<BTreeMa
     Ok(map)
 }
 
-/// Library footprints that fit `c` (enough pads), the default first.
+/// Library footprints that fit `c` — as many pads as pins, or a package
+/// with a known pinout for the kind — the default first.
 pub fn compatible(sch: &Schematic, c: &Component) -> Vec<String> {
     let mut out: Vec<String> = default_footprint(c)
         .map(|d| vec![d.to_owned()])
@@ -193,11 +194,13 @@ pub fn compatible(sch: &Schematic, c: &Component) -> Vec<String> {
     if !can_have_footprint(c.kind) {
         return Vec::new();
     }
+    let pins = sch.pins_of(c).len();
     for name in CATALOGUE {
         if out.iter().any(|o| o == name) {
             continue;
         }
         if let Ok(fp) = footprint::by_name(name)
+            && (fp.pad_names().len() == pins || family_map(c.kind, &fp.name).is_some())
             && pad_map(
                 sch,
                 &Component {

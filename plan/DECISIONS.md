@@ -966,3 +966,59 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Not done: potentiometers and adjustable sources for live use, seven-
   segment displays and other indicators, recording a live run to a file,
   live simulation of the MCU (rounds 37–39).
+
+## D41. Footprints and part placement (round 34)
+
+* Footprints are parametric (`pcb_geom::footprint::by_name`): every name
+  in `CATALOGUE` (47) and every member of the families in `PATTERNS`
+  (`CHIP-0805`, `AXIAL-<pitch>`, `RADIAL-<pitch>-D<dia>`, `DIP-<n>[-WIDE]`,
+  `SOIC-<n>`, `HEADER-<r>X<n>`, `TERMINAL-<n>`, …) is computed from the
+  package's nominal size with our own land rules: pads, drill, silkscreen
+  and a courtyard (pads and body + 0.25 mm, on a 0.05 mm grid). Origin =
+  centre of the pads. Pads of one part with the same name are joined
+  inside it (tactile switch legs, SOT-223 tab). A test keeps pads of
+  different pins at least 0.2 mm apart and 0.15 mm of copper around holes.
+  Names, not footprints, are stored in the schematic; placements store the
+  built footprint so a board stays as it was made.
+* Board coordinates: nanometres, y up, seen from the top. A placement turns
+  by quarter turns counter-clockwise and a bottom-side part is mirrored in
+  x first; all exact on integers.
+* A component's `footprint` is `None` (its kind's default), a name, or
+  empty (off the board); `pad_map` overrides pin → pad. Default pinouts:
+  a diode's pad 1 is its cathode, TO-92 E-B-C (MOSFET S-G-D), TO-220 and
+  SOT-223 B-C-E (G-D-S), SOT-23 B-E-C (G-S-D), single op-amp DIP-8/SOIC-8
+  − in 2, + in 3, out 6; else pins by name, else in order. Two pins on one
+  pad is an error. Net symbols never get a footprint; controlled and
+  behavioural sources, subcircuit blocks and 4-pin MOSFETs have none by
+  default; sources, lamps and motors default to a terminal block, hand
+  switches to a pin header (panel parts wired to the board).
+* `pcb.update_from_schematic` is the forward annotation: placed parts keep
+  place, side and rotation; footprints, values and pad nets follow the
+  schematic; deleted parts go. New parts are laid out like the schematic
+  (one sheet unit = 1.905 mm, same rotation), moved onto the 1.27 mm grid
+  off each other (`place::legalize`: nearest free grid spot, rings searched
+  in a fixed order, 0.5 mm between courtyards), then the outline is fitted
+  (3 mm margin, whole millimetres) when there was none; on an empty board
+  with an outline they start at its corner; on a board with parts they go
+  right of it. `pcb.arrange` does the layout again for all parts.
+* `pcb.place`, `pcb.move`, `pcb.set_outline` (rectangle), `pcb.inspect`
+  (pads with nets, ratsnest, placement problems), `pcb.footprints`,
+  `schematic.set_footprint`: 54 commands. Commands that change only the
+  board keep simulation results.
+* Ratsnest: per net a minimum spanning tree over the pads (Prim, exact
+  squared distances, ties to the earlier pad); pads joined inside a part
+  get no line. Traces do not yet reduce it (round 35).
+* DRC adds `courtyard_overlap` (same side) and `outside_board` (exact
+  point-in-polygon on integers, any simple polygon).
+* UI: the PCB tab draws the board on a dark canvas in every theme
+  (`theme::PcbPalette`: red top copper, blue bottom, silver through-hole
+  pads, yellow top silk, violet bottom silk and board edge); parts are
+  dragged on the grid (0.5–2.54 mm), R turns, F flips, arrows nudge;
+  "Update from schematic" is highlighted while the board lags behind; the
+  inspector offers footprints with as many pads as pins (or a known
+  pinout) and shows the part's place on the board; the status bar counts
+  parts, nets and connections still to make. The BOM has a footprint
+  column and lines split by footprint.
+* Not done: traces and routing (round 35), pours, Gerber of pads, drill
+  files (round 36), non-rectangular outlines from the UI, free rotation,
+  user-defined footprints, 3D view.
