@@ -17,6 +17,7 @@ pub mod print;
 pub mod registry;
 pub mod schema;
 pub mod spice_io;
+pub mod zip;
 
 use cc_doc::Document;
 use cc_doc::history::History;

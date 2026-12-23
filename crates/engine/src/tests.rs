@@ -4420,3 +4420,149 @@ fn the_routing_exercise_matches_the_guide() {
         .count();
     assert_eq!(own, 2);
 }
+
+#[test]
+fn every_example_board_takes_a_ground_pour_and_exports() {
+    let reg = Registry::builtin();
+    for name in crate::examples::NAMES {
+        let mut s = Session::new();
+        reg.call(&mut s, "document.load_example", &json!({ "name": name }))
+            .unwrap();
+        reg.call(&mut s, "pcb.update_from_schematic", &json!({}))
+            .unwrap();
+        reg.call(&mut s, "pcb.autoroute", &json!({})).unwrap();
+        let has_gnd = s
+            .doc
+            .board
+            .placements
+            .iter()
+            .any(|p| p.nets.values().any(|n| n == "0"));
+        if has_gnd {
+            let out = reg
+                .call(&mut s, "pcb.add_pour", &json!({ "net": "0" }))
+                .unwrap();
+            assert!(out["pieces"].as_u64().unwrap() >= 1, "{name}");
+            assert_eq!(out["unrouted"], 0, "{name}");
+        }
+        let drc = reg.call(&mut s, "verify.drc", &json!({})).unwrap();
+        assert_eq!(
+            drc["violations"],
+            json!([]),
+            "{name}: {}",
+            drc["violations"]
+        );
+        assert_eq!(drc["unrouted"], 0, "{name}");
+        let fab = reg.call(&mut s, "pcb.export_fab", &json!({})).unwrap();
+        assert_eq!(fab["files"].as_array().unwrap().len(), 9, "{name}");
+        assert_eq!(fab["warnings"], json!([]), "{name}");
+    }
+}
+
+#[test]
+fn the_pour_and_fab_exercise_matches_the_guide() {
+    use base64::Engine as _;
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    for (cmd, p) in [
+        ("document.load_example", json!({ "name": "ce_amplifier" })),
+        ("pcb.update_from_schematic", json!({})),
+        ("pcb.autoroute", json!({})),
+    ] {
+        reg.call(&mut s, cmd, &p).unwrap();
+    }
+    // Step 1: a ground pour on the bottom layer.
+    let out = reg
+        .call(&mut s, "pcb.add_pour", &json!({ "net": "0" }))
+        .unwrap();
+    assert_eq!(out["pour"], 0);
+    assert_eq!(out["layer"], "bottom");
+    assert_eq!(out["pieces"], 1);
+    assert_eq!(out["area_mm2"], 2195.31);
+    assert_eq!(out["unrouted"], 0);
+    let inspect = reg.call(&mut s, "pcb.inspect", &json!({})).unwrap();
+    assert_eq!(inspect["pours"][0]["area_mm2"], 2195.31);
+    // A net that has no pad is refused.
+    let err = reg
+        .call(&mut s, "pcb.add_pour", &json!({ "net": "nope" }))
+        .unwrap_err();
+    assert!(err.to_string().contains("no pad"), "{err}");
+    // Step 2: moving a part fills the pour again; undo brings the old fill back.
+    let fill = s.doc.board.pours[0].fill.clone();
+    reg.call(
+        &mut s,
+        "pcb.move",
+        &json!({ "refs": ["RE"], "dx": 0, "dy": 2 }),
+    )
+    .unwrap();
+    assert_ne!(s.doc.board.pours[0].fill, fill);
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    assert_eq!(s.doc.board.pours[0].fill, fill);
+    // Step 3: the fabrication package, the same bytes every time.
+    let a = reg.call(&mut s, "pcb.export_fab", &json!({})).unwrap();
+    let b = reg.call(&mut s, "pcb.export_fab", &json!({})).unwrap();
+    assert_eq!(a, b);
+    let names: Vec<&str> = a["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "copper_top.gbr",
+            "copper_bottom.gbr",
+            "soldermask_top.gbr",
+            "soldermask_bottom.gbr",
+            "silkscreen_top.gbr",
+            "silkscreen_bottom.gbr",
+            "outline.gbr",
+            "drill_plated.drl",
+            "README.txt"
+        ]
+    );
+    let zip = base64::engine::general_purpose::STANDARD
+        .decode(a["data_base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&zip[..4], b"PK\x03\x04");
+    assert_eq!(a["bytes"], zip.len());
+    let holes = cc_pcb_geom::export::holes(&s.doc.board);
+    assert_eq!(holes.values().map(Vec::len).sum::<usize>(), 17);
+    assert_eq!(holes.len(), 3);
+    // Removing the pour leaves the board as it was routed.
+    let out = reg.call(&mut s, "pcb.remove_pour", &json!({})).unwrap();
+    assert_eq!(out["removed"], 1);
+    assert!(s.doc.board.pours.is_empty());
+    // A board without an outline cannot be exported.
+    let mut empty = Session::new();
+    let err = reg
+        .call(&mut empty, "pcb.export_fab", &json!({}))
+        .unwrap_err();
+    assert!(err.to_string().contains("outline"), "{err}");
+}
+
+#[test]
+fn a_saved_pour_is_filled_again_on_load() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    for (cmd, p) in [
+        ("document.load_example", json!({ "name": "rc_lowpass" })),
+        ("pcb.update_from_schematic", json!({})),
+        ("pcb.autoroute", json!({})),
+        (
+            "pcb.add_pour",
+            json!({ "net": "0", "layer": "top", "clearance": 0.5 }),
+        ),
+    ] {
+        reg.call(&mut s, cmd, &p).unwrap();
+    }
+    let fill = s.doc.board.pours[0].fill.clone();
+    let mut text = s.doc.to_json().unwrap();
+    // A tampered fill in the file is replaced by the computed one.
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v["board"]["pours"][0]["fill"] = json!([{ "outline": [{ "x": 0, "y": 0 }, { "x": 1, "y": 0 }, { "x": 0, "y": 1 }], "holes": [] }]);
+    text = v.to_string();
+    let doc = cc_doc::Document::from_json(&text).unwrap();
+    assert_eq!(doc.board.pours[0].fill, fill);
+    assert_eq!(doc.board.pours[0].clearance.to_mm(), 0.5);
+}

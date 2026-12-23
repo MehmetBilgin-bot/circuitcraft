@@ -95,6 +95,10 @@ impl Registry {
         let before = session.doc.clone();
         match (spec.handler)(session, params) {
             Ok(v) => {
+                // Pours are filled again around whatever changed.
+                if !session.doc.board.pours.is_empty() && before.board != session.doc.board {
+                    cc_pcb_geom::pour::fill_pours(&mut session.doc.board);
+                }
                 // Board-only changes leave simulation results valid.
                 let circuit_changed = before.schematic != session.doc.schematic
                     || before.parameters != session.doc.parameters;

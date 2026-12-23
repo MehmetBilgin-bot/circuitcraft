@@ -142,7 +142,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pcb.inspect",
             category: "pcb",
-            summary: "The board: outline, parts with their pads and nets (board coordinates in mm), traces and vias, the ratsnest of connections still to make, and design-rule violations.",
+            summary: "The board: outline, parts with their pads and nets (board coordinates in mm), traces, vias and copper pours, the ratsnest of connections still to make, and design-rule violations.",
             mutates: false,
             input_schema: no_params(),
             output_schema: json!({
@@ -429,5 +429,18 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         .collect();
     out.insert("traces".into(), Value::Array(traces));
     out.insert("vias".into(), Value::Array(vias));
+    let pours: Vec<Value> = b
+        .pours
+        .iter()
+        .enumerate()
+        .map(|(i, q)| {
+            json!({
+                "pour": i, "net": q.net, "layer": super::routing::layer_name(q.layer),
+                "clearance_mm": mm(q.clearance), "pieces": q.fill.len(),
+                "area_mm2": (cc_pcb_geom::pour::fill_area_mm2(&q.fill) * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    out.insert("pours".into(), Value::Array(pours));
     Ok(Value::Object(out))
 }

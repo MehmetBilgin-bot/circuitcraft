@@ -1,6 +1,7 @@
 mod capture;
 mod design;
 mod document;
+mod fab;
 pub mod live;
 mod pcb;
 pub mod routing;
@@ -21,6 +22,7 @@ pub fn all() -> Vec<CommandSpec> {
     v.extend(design::specs());
     v.extend(pcb::specs());
     v.extend(routing::specs());
+    v.extend(fab::specs());
     v.extend(document::specs());
     v.extend(capture::specs());
     v
