@@ -1297,3 +1297,36 @@ are reversible; anything that changes the product's goal goes to the owner.
   statistics, histogram, yield, correlation with each part and curve
   bands, not the raw runs.
 * 78 commands, 26 examples, 89 goldens; exercises 28–30.
+
+## D48. BSIM3v3 and stored model cards (round 41)
+* Which BSIM: BSIM3v3 (`LEVEL` 8 and 49) first. Its equations are fully
+  published, public and teaching cards exist for it, and it covers the
+  0.8–0.13 µm processes a classroom or an analog design meets. BSIM4 is on
+  the roadmap; `LEVEL` 14/54 is refused, never approximated.
+* Clean room: written from the published manual; neither Berkeley's nor a
+  simulator's C code was read. ngspice was run as a black box over about a
+  hundred bias points per card: currents, threshold and charges agree to
+  about 1e-12 relative for versions 3.1, 3.2, 3.2.2, 3.2.4 and 3.3 and CAPMOD
+  0–3. Version 3.0 did not match (20 µV in the threshold), so it is refused.
+* Derivatives are exact (forward-mode `Dual`, shared with level 3), tested
+  against finite differences. ngspice's derivatives to the bulk and in
+  CAPMOD 3 are approximations up to a few percent off its own charges, so
+  the AC golden stays where both agree.
+* Junction diodes and RSH resistors are ordinary hidden elements
+  (`m1:dbd`, `m1:rd`), so breakdown-free diode code, limiting and noise are
+  reused. IJTH is a linear continuation of the diode.
+* Refused with "not yet supported": NQS (`NQSMOD`), ACM area models, unknown
+  card parameters (a silently ignored one would give wrong numbers). HSPICE
+  extras are accepted only at values that change nothing.
+* Cards live in the document (`Schematic::mos_models`), like subcircuit
+  definitions, and travel with copy/paste. A MOSFET part names one as its
+  value and then takes only its size; `vto` and the like belong to the
+  model. One part kind serves both, so symbols, footprints and the BOM need
+  nothing new. Files that carried a meaningless number as a MOSFET's value
+  (it was ignored) now report a missing model.
+* Bins (`nch.1`, `nch.2`) are stored as one model; the size picks the bin at
+  simulation time, a size outside all bins is an error on the part.
+* Limits: 1 MiB per model, 8 MiB together, 256 models.
+* The signal chips above a plot now take the colours of their curves (they
+  counted hidden signals too).
+* 81 commands, 27 examples, 98 goldens; exercise 31.

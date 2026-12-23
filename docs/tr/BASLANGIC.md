@@ -245,6 +245,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Yumuşak sınırlayıcı | Geçici durum, 3 ms | Osiloskop |
 | Gövde etkisi (4 uçlu MOSFET) | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Kısa kanal: seviye 1 ve seviye 3 MOSFET | DC tarama, 0 V … 5 V | DC tarama sekmesi (Akımlar) |
+| BSIM3 model kartı: aynı W/L, iki farklı boy | DC tarama, 0 V … 3,3 V | DC tarama sekmesi (Akımlar), Alıştırma 31 |
 | Ayrık ±12 V besleme (güç sembolleri ve net etiketleri) | Çalışma noktası | Şema (mavi kutucuklar), bölüm 8 |
 | Röle ve iki lamba (sigorta, ani akım) | Geçici durum, 200 ms | Osiloskop (Akımlar), Alıştırma 20 |
 | Canlı panel (anahtarlar, buton, röle, lamba, motor) | Çalışma noktası; sonra canlı simülasyon (F6) | Şema, Alıştırma 21 |
@@ -1528,6 +1529,80 @@ sim.run_noise {"output": "v(out)", "input": "V1", "fstart": 1, "fstop": 1e6}
 sim.monte_carlo {"analysis": "sim.run_op", "signals": ["v(out)"], "runs": 200, "tolerance": {"resistor": 5}}
 ```
 
+### Alıştırma 31: Üreticinin model kartı (BSIM3)
+
+Seviye 1 ve 3 modelleri bir transistörü birkaç sayıyla anlatır. Çip üreten
+firmalar (İngilizcesi *foundry*) ise tasarımcılara yüzden fazla parametreli
+**BSIM** model kartları verir. Kart bir **süreci** anlatır (ör. 0,35 µm
+CMOS); her transistörün kendine ait değerleri yalnızca **W** ve **L**
+gibi boyutlarıdır. CircuitCraft, 0,8 µm'den yaklaşık 0,13 µm'ye kadar olan
+süreçlerde kullanılan **BSIM3v3** modelini (`LEVEL=8` veya `LEVEL=49`)
+hesaplar.
+
+**Dosya → Örnekler → Transistörler → BSIM3 model kartı: aynı W/L, iki farklı
+boy** devresini açın. M1 ve M2 aynı `n035` kartını kullanır ve ikisinde de
+W/L = 10'dur:
+
+| | L | W |
+|---|---|---|
+| M1 | 0,35 µm | 3,5 µm |
+| M2 | 3,5 µm | 35 µm |
+
+Kapı gerilimi V1 = 3,3 V'tur; V2 akaç gerilimini 0'dan 3,3 V'a tarar. M1'i
+seçip denetçide **Modeli düzenle…** düğmesine basınca kartın metnini
+görürsünüz. (Bu kart gerçek bir üreticinin değildir; alıştırma için
+yuvarlak sayılarla yazılmıştır.)
+
+![BSIM3 kartı model penceresinde](../screenshots/desktop-tr-bsim3.png)
+
+![Aynı W/L oranındaki iki transistörün çıkış eğrileri](../screenshots/desktop-tr-bsim3-dc.png)
+
+**Beklenen sonuç** (V2 = 3,3 V'ta):
+
+| | Akaç akımı |
+|---|---|
+| M1 (0,35 µm) | id(M1) ≈ 2,08 mA |
+| M2 (3,5 µm) | id(M2) ≈ 3,98 mA |
+
+Uzun kanal formülüne göre akım yalnızca W/L oranına bağlıdır, yani ikisi eşit
+olmalıydı. Kısa kanalda ise elektronların hızı doyar (VSAT) ve M1 aynı
+oranla yaklaşık yarı akım verir. M1'in eğrisi doymada da daha belirgin
+biçimde yükselir.
+
+**Sorular:**
+
+1. M1 ve M2'nin **Model** kutusunda **Parçanın kendi parametreleri**ni seçip
+   taramayı yineleyin. Akımlar ne oldu? (İkisi de ≈ 3,33 mA: seviye 1 modeli
+   yalnızca W/L oranını görür.)
+2. Örneği yeniden açın ve M1'i L = `1u`, W = `10u` yapın. Oran yine 10 iken
+   akım neden artar? (≈ 3,08 mA: kanal uzadıkça hız doyması zayıflar.)
+3. Örnekteki M1'de **Paralel transistör sayısı M** değerini 2 yapın. Akım kaç
+   olur? (≈ 4,16 mA, tam iki katı.)
+
+**Kendi kartınızı eklemek:** Parça kütüphanesinde **SPICE modeli ekle…**
+düğmesine basın ve `.model` kartlarını yapıştırın. Metindeki bütün NMOS ve
+PMOS modelleri belgeye kaydolur, kütüphanede listelenir ve 4 uçlu
+(gövdesi ayrı) transistör olarak yerleştirilir. 3 uçlu parçalarda da
+denetçideki **Model** kutusundan seçilebilir. Konsoldan:
+
+```
+schematic.define_mosfet_model {"text": ".model n1 NMOS LEVEL=49 VERSION=3.3 TOX=7.5n VTH0=0.5"}
+```
+
+İpuçları:
+
+* Boyuta göre bölünmüş kartlar (`nch.1`, `nch.2` …) tek bir model (`nch`)
+  olarak görünür; transistörün W ve L değerine uyan bölüm kendiliğinden
+  seçilir. Hiçbir bölüme uymayan boyutta hata mesajı çıkar.
+* BSIM3'ün 3.0 sürümü, BSIM4 (`LEVEL=14`/`54`) ve BSIM-SOI
+  henüz desteklenmez; program bunu açıkça söyler, yaklaşık bir sonuç
+  vermez.
+* Üreticilerin kartları çoğunlukla gizlilik sözleşmesine bağlıdır. Kart
+  tasarım dosyasının içinde saklandığı için dosyayı paylaşırken buna
+  dikkat edin.
+* AD, AS, PD ve PS (alan ve çevre) verilmezse jonksiyon kapasitesi
+  hesaba katılmaz; hız ölçümlerinde bunları da girin.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -2303,7 +2378,7 @@ document.export_spice {}
 Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G, F ve H (F ve H
 şemada davranışsal kaynak olarak açılır), kondansatör ve bobinde `IC=...`, `.ic v(düğüm)=...`,
 `.tran ... uic` ve `.options reltol=...`. Q (`.model NPN` / `PNP`) ve M
-(`.model NMOS` / `PMOS`, seviye 1) transistörleri, `.subckt` / `.ends`
+(`.model NMOS` / `PMOS`, seviye 1, 3 ve BSIM3v3) transistörleri, `.subckt` / `.ends`
 alt devreleri ve `X` kartları (Alıştırma 13), `.param`, `PARAMS:` ve
 `{ifade}` değerleri (Alıştırma 14), B kaynakları, `VALUE=` ve `POLY(n)`
 kaynakları ile `.func` (Alıştırma 15) da okunur. Dosyadan açılan bir
@@ -2383,10 +2458,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
-* MOSFET modeli SPICE seviye 1 (Shichman-Hodges) ve seviye 3'tür (kısa
-  kanal, Alıştırma 19), ikisi de Meyer kapı kapasitesiyle. Seviye 2 ve
-  BSIM modelleri, yan duvar jonksiyon kapasitesi (CJSW, PD/PS) ve
-  NSUB'dan hesaplanan VTO/PHI henüz yok. 3 uçlu
+* MOSFET modelleri SPICE seviye 1 (Shichman-Hodges), seviye 3 (kısa
+  kanal, Alıştırma 19) ve BSIM3v3'tür (Alıştırma 31). Seviye 1 ve 3'te
+  Meyer kapı kapasitesi kullanılır; bu ikisinde yan duvar jonksiyon
+  kapasitesi (CJSW, PD/PS) ve NSUB'dan hesaplanan VTO/PHI henüz yok.
+  Seviye 2, BSIM3 sürüm 3.0, BSIM4 ve BSIM-SOI da henüz yok. 3 uçlu
   NMOS/PMOS parçalarında gövde kaynağa bağlıdır; ayrı gövde için 4 uçlu
   parçaları kullanın (Alıştırma 18).
 * Bir `.subckt` içinde başka bir `.subckt` tanımı henüz yok; bunu
@@ -2473,6 +2549,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Eşik gerilimi | threshold voltage (`vto`) |
 | Kanal genişliği / uzunluğu | channel width / length (`w`, `l`) |
 | Akaç akımı | `id(m1)`: akaca giren akım |
+| Model kartı (üreticinin) | model card (`schematic.define_mosfet_model`, `.model … LEVEL=49`) |
+| Hız doyması | velocity saturation (`vmax`, BSIM3'te `VSAT`) |
 | Evirici | inverter |
 | Alt devre | subcircuit (`kind`: `subcircuit`, `.subckt`) |
 | Makro model | macro model |

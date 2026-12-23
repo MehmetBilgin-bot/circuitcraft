@@ -211,6 +211,15 @@ else here.
 * Pseudo-transient continuation as a last operating-point fallback; three
   examples (26), guide exercises 28–30, six goldens.
 
+## Done (round 41)
+* BSIM3v3 MOSFET model (D48): `LEVEL` 8/49, versions 3.1 to 3.3, CAPMOD
+  0–3, MOBMOD 1–3, NOIMOD 1–4, binning, junctions, in every analysis.
+* Foundry `.model` cards stored in the document and named by MOSFET parts:
+  `schematic.define_mosfet_model` / `list_mosfet_models` /
+  `remove_mosfet_model` (81 commands), model window, library and inspector;
+  SPICE import and export.
+* `mos_model_card` example (27), guide exercise 31, nine goldens.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -231,10 +240,12 @@ round 33 is provisional. Large rounds may be split.
 | 38 | Arduino Uno: timers, USART, ADC, EEPROM, watchdog, serial monitor, HEX files (done) |
 | 39 | Arduino Uno part on the schematic, pins in transient and live simulation (done) |
 | 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise (done) |
+| 41 | BSIM-class MOSFET models: BSIM3v3 (done) |
 
 The numbered list ends here; later (in this order unless the maintainer
 chooses otherwise):
-* BSIM-class MOSFET models (with ngspice goldens).
 * Hierarchical sheets (blocks that open as their own schematic sheet).
+* BSIM4 (`LEVEL` 14/54) for processes below about 0.13 µm; the stored model
+  cards of round 41 carry it once the solver knows it.
 * Buses; IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement
   scripting. All file formats from public specifications.

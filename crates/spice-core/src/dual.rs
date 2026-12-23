@@ -179,7 +179,8 @@ impl Sub<Dual> for f64 {
 impl Div<Dual> for f64 {
     type Output = Dual;
     fn div(self, x: Dual) -> Dual {
-        x.recip() * self
+        let q = self / x.v;
+        x.chain(q, -q / x.v)
     }
 }
 

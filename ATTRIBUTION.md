@@ -14,6 +14,12 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
 
 ## Public formats and standards implemented from their specifications
 * Berkeley SPICE netlist syntax (subset) — `crates/spice-core/src/netlist.rs`
+* BSIM3v3 MOSFET model: the published equations (W. Liu, X. Jin,
+  J. Chen and others, *BSIM3v3.3 MOSFET Model: Users' Manual*, University of
+  California, Berkeley; Y. Cheng, C. Hu, *MOSFET Modeling & BSIM3 User's
+  Guide*, Kluwer, 1999) — `crates/spice-core/src/bsim3/`. The code is our own; neither Berkeley's
+  C code nor a simulator's was read, and results are checked against ngspice
+  run as a black box. The model cards in the tests and the example are ours.
 * Intel HEX (reading and writing) — `crates/mcu-vsm/src/hex.rs`
 * AVR Instruction Set Manual (Microchip DS40002198) and the ATmega328P
   datasheet (Microchip DS40002061), both public: instruction encodings,
