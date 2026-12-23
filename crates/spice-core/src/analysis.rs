@@ -249,7 +249,7 @@ fn newton(c: &Circuit, layout: &Layout, mode: &Mode<'_>, guess: &[f64]) -> Resul
 }
 
 /// DC solution with the classic continuation fallbacks: plain Newton, then
-/// gmin stepping, then source stepping.
+/// gmin stepping, source stepping and pseudo-transient continuation.
 fn dc_solve(
     c: &Circuit,
     layout: &Layout,
@@ -275,6 +275,7 @@ fn dc_solve(
                 t: 0.0,
                 overrides,
                 gshunt,
+                towards: &[],
                 source_scale: 1.0,
                 clamps,
                 memory,
@@ -293,32 +294,78 @@ fn dc_solve(
         return Ok(x);
     }
     // Source stepping: ramp all sources from 0 to 100 %.
-    let mut x = vec![0.0; layout.size];
-    for k in 0..=20 {
-        let source_scale = f64::from(k) / 20.0;
-        match newton(
-            c,
-            layout,
-            &Mode::Dc {
-                t: 0.0,
-                overrides,
-                gshunt: 0.0,
-                source_scale,
-                clamps,
-                memory,
-            },
-            &x,
-        ) {
-            Ok(next) => x = next,
-            Err(SpiceError::NoConvergence(m)) => {
-                return Err(SpiceError::NoConvergence(format!(
-                    "operating point: {first}; gmin and source stepping also failed ({m})"
-                )));
+    let ramp = (0..=20).try_fold(vec![0.0; layout.size], |x, k| {
+        let mode = Mode::Dc {
+            t: 0.0,
+            overrides,
+            gshunt: 0.0,
+            towards: &[],
+            source_scale: f64::from(k) / 20.0,
+            clamps,
+            memory,
+        };
+        newton(c, layout, &mode, &x)
+    });
+    match ramp {
+        Err(SpiceError::NoConvergence(_)) => {}
+        other => return other,
+    }
+    pseudo_transient(c, layout, overrides, clamps, guess, memory).map_err(|e| match e {
+        SpiceError::NoConvergence(m) => SpiceError::NoConvergence(format!(
+            "operating point: {first}; gmin stepping, source stepping and pseudo-transient \
+             continuation also failed ({m})"
+        )),
+        e => e,
+    })
+}
+
+/// Pseudo-transient continuation: the circuit settles as if every node had
+/// a capacitor to ground, by backward Euler steps that grow as long as
+/// Newton converges. It follows feedback loops with saturating stages
+/// (op-amps) that the other methods jump back and forth in.
+fn pseudo_transient(
+    c: &Circuit,
+    layout: &Layout,
+    overrides: &[(usize, f64)],
+    clamps: &[(usize, f64)],
+    guess: &[f64],
+    memory: &[ReactiveState],
+) -> Result<Vec<f64>> {
+    /// Steps tried at most.
+    const STEPS: usize = 500;
+    let mut x = guess.to_vec();
+    x.resize(layout.size, 0.0);
+    // The conductance (S) of the capacitors over the step.
+    let mut g = 1e-2;
+    let mut last = SpiceError::NoConvergence("too many steps".into());
+    for _ in 0..STEPS {
+        let done = g < mna::GMIN;
+        let mode = Mode::Dc {
+            t: 0.0,
+            overrides,
+            gshunt: if done { 0.0 } else { g },
+            towards: &x,
+            source_scale: 1.0,
+            clamps,
+            memory,
+        };
+        match newton(c, layout, &mode, &x) {
+            Ok(next) if done => return Ok(next),
+            Ok(next) => {
+                x = next;
+                g /= 3.0;
+            }
+            Err(e @ SpiceError::NoConvergence(_)) => {
+                last = e;
+                g = if done { 1e-6 } else { g * 10.0 };
+                if g > 1e6 {
+                    break;
+                }
             }
             Err(e) => return Err(e),
         }
     }
-    Ok(x)
+    Err(last)
 }
 
 fn unknown_name(c: &Circuit, layout: &Layout, col: usize) -> String {

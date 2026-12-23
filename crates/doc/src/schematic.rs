@@ -273,6 +273,11 @@ impl ComponentKind {
         matches!(self, Self::Ground | Self::PowerPort | Self::NetLabel)
     }
 
+    /// Kinds whose value names a type (`LM358`) and is not a number.
+    pub fn names_type(self) -> bool {
+        self == Self::OpAmpReal
+    }
+
     /// Symbols whose value is a net name (power ports, net labels).
     pub fn names_net(self) -> bool {
         matches!(self, Self::PowerPort | Self::NetLabel)

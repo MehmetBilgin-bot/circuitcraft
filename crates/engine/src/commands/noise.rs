@@ -58,6 +58,13 @@ fn name_parts(s: &Session, r: &mut NoiseResult) {
     }
 }
 
+/// The net of `out` or `v(out)`.
+fn node(text: &str) -> String {
+    let t = text.trim().to_ascii_lowercase();
+    let inner = t.strip_prefix("v(").and_then(|r| r.strip_suffix(')'));
+    inner.unwrap_or(&t).trim().to_owned()
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(c) = crate::uno::parts(&s.doc.schematic).next() {
         return Err(EngineError::Unsupported(format!(
@@ -66,11 +73,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         )));
     }
     let spec = NoiseSpec {
-        output: str_param(p, "output")?.to_owned(),
-        reference: p
-            .get("reference")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        output: node(str_param(p, "output")?),
+        reference: p.get("reference").and_then(Value::as_str).map(node),
         input: str_param(p, "input")?.to_owned(),
         sweep: sim::sweep_spec(p)?,
         by_part: true,

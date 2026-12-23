@@ -175,6 +175,9 @@ pub enum Mode<'a> {
         overrides: &'a [(usize, f64)],
         /// Extra node-to-ground conductance (gmin stepping), normally 0.
         gshunt: f64,
+        /// Node voltages that conductance pulls towards (pseudo-transient
+        /// continuation); empty means ground.
+        towards: &'a [f64],
         /// Multiplier on all independent sources (source stepping), normally 1.
         source_scale: f64,
         /// Nodes held at a voltage (`.ic` without `uic`): (unknown, volts).
@@ -203,6 +206,7 @@ impl<'a> Mode<'a> {
             t,
             overrides,
             gshunt: 0.0,
+            towards: &[],
             source_scale: 1.0,
             clamps,
             memory,
@@ -725,7 +729,13 @@ pub fn assemble(
     for n in 0..layout.nodes {
         m.add(n, n, GMIN + gshunt)?;
     }
-    if let Mode::Dc { clamps, .. } = mode {
+    if let Mode::Dc {
+        clamps, towards, ..
+    } = mode
+    {
+        for (r, v) in rhs.iter_mut().zip(*towards).take(layout.nodes) {
+            *r += gshunt * v;
+        }
         for &(n, v) in *clamps {
             m.add(n, n, CLAMP_G)?;
             if let Some(r) = rhs.get_mut(n) {

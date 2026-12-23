@@ -1,0 +1,19 @@
+LM741 follower from the op-amp part's macro model: slew rate and swing
+* (0.12 % of the 16 V swing; the worst points are the corners at the edges)
+* golden-tol: 2e-2
+* golden-nodes: in out a
+VP vp 0 DC 12
+VN 0 vn DC 12
+V1 in 0 PULSE(-5 14 10u 0.1u 0.1u 90u 200u)
+Grin in out in out 5e-07
+Ibp in vn DC 8e-08
+Ibn out vn DC 8e-08
+Bgm 0 a I=0.0005*(12.566370614359172*v(in,out))/sqrt(1+(12.566370614359172*v(in,out))*(12.566370614359172*v(in,out)))
+Cc a 0 1n
+Blim a 0 I=3.141592653589793e-08*(v(a)-0.5*(v(vp)+v(vn)))+0.0005/0.01*(uramp(v(a)-v(vp)+1)-uramp(v(vn)+1-v(a)))
+Bsrc vp out I=0.5*(sqrt((((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*1599.9999999999998))*(((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*1599.9999999999998))+6.25e-10)+(((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*1599.9999999999998)))
+Bsnk out vn I=0.5*(sqrt((((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*1599.9999999999998))*(((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*1599.9999999999998))+6.25e-10)-(((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*1599.9999999999998)))
+Biq vp vn I=0.0016875*tanh(v(vp,vn))
+RL out 0 10k
+.tran 0.05u 200u
+.end

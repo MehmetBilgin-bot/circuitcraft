@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 23] = [
+pub const NAMES: [&str; 26] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -26,6 +26,9 @@ pub const NAMES: [&str; 23] = [
     "cmos_inverter",
     "opamp_inverting",
     "opamp_bandwidth",
+    "opamp_slew",
+    "noise_preamp",
+    "tolerance_filter",
     "param_lowpass",
     "am_modulator",
     "soft_limiter",
@@ -57,7 +60,8 @@ pub fn topic(name: &str) -> &'static str {
         | "diode_recovery"
         | "zener_regulator" => "diodes",
         "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel" => "transistors",
-        "opamp_inverting" | "opamp_bandwidth" | "am_modulator" | "soft_limiter" => "analog",
+        "opamp_inverting" | "opamp_bandwidth" | "opamp_slew" | "noise_preamp"
+        | "tolerance_filter" | "am_modulator" | "soft_limiter" => "analog",
         "relay_lamp" | "live_panel" => "electromech",
         "uno_panel" => "mcu",
         _ => "basics",
@@ -183,6 +187,32 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_ac",
             json!({ "sweep": "dec", "points": 20, "fstart": 10.0, "fstop": 1e7 }),
         ),
+        "opamp_slew" => (
+            "Real op-amp: an LM741 follower limited by its slew rate and its supplies",
+            "sim.run_tran",
+            json!({ "tstop": 200e-6, "tstep": 0.2e-6 }),
+        ),
+        "noise_preamp" => (
+            "Noise of a gain-101 preamplifier with an NE5532 (noise analysis)",
+            "sim.run_noise",
+            json!({ "output": "v(out)", "input": "V1", "sweep": "dec", "points": 20,
+                    "fstart": 1.0, "fstop": 1e6 }),
+        ),
+        "tolerance_filter" => (
+            "Tolerances: Sallen-Key low-pass with 1 % resistors and 10 % capacitors (Monte Carlo)",
+            "sim.monte_carlo",
+            json!({
+                "analysis": "sim.run_ac",
+                "params": { "sweep": "dec", "points": 40, "fstart": 100.0, "fstop": 1e4 },
+                "signals": ["v(out)"],
+                "runs": 500,
+                "measures": [
+                    { "signal": "v(out)", "what": "bandwidth", "low": 1050.0, "high": 1200.0 },
+                    { "signal": "v(out)", "what": "max" }
+                ],
+                "curves": 20
+            }),
+        ),
         "param_lowpass" => (
             "Parametrised subcircuit: two RC low-pass blocks, fc = 1 kHz and 10 kHz (AC)",
             "sim.run_ac",
@@ -271,6 +301,22 @@ impl Builder {
         sch.move_component(r, at)?;
         sch.rotate_component(r, rotation)?;
         Ok(self)
+    }
+
+    /// Two sources in series that make the rails `+volts` and `-volts`
+    /// (power ports PWR1 and PWR2) around the ground GND1 at `at`.
+    fn rails(&mut self, volts: f64, (x, y): (f32, f32)) -> Result<&mut Self> {
+        let (up, down) = (format!("+{volts}V"), format!("-{volts}V"));
+        let dc = Some(SourceWave::Dc { value: volts });
+        self.part(K::VoltageSource, "VP", None, dc.clone(), (x, y - 4.0), 0)?
+            .part(K::VoltageSource, "VN", None, dc, (x, y + 4.0), 0)?
+            .part(K::PowerPort, "PWR1", Some(&up), None, (x, y - 9.0), 0)?
+            .part(K::PowerPort, "PWR2", Some(&down), None, (x, y + 9.0), 0)?
+            .part(K::Ground, "GND1", None, None, (x + 4.0, y + 1.0), 0)?
+            .wire("VP.1", "PWR1.1", None)?
+            .wire("VP.2", "GND1.1", None)?
+            .wire("VN.1", "GND1.1", None)?
+            .wire("VN.2", "PWR2.1", None)
     }
 
     fn param(&mut self, r: &str, name: &str, v: f64) -> Result<&mut Self> {
@@ -645,6 +691,100 @@ pub fn build(name: &str) -> Result<Document> {
             .wire("R1.2", "GND2.1", None)?
             .wire("RL.2", "GND3.1", None)?
             .wire("V1.2", "GND1.1", None)?;
+        }
+        "opamp_slew" => {
+            // A +-12 V LM741 follower. The input jumps by 19 V, so the
+            // output ramps at 0.5 V/us; the supplies stop it 1 V short of
+            // the rails, which the 14 V input overshoots.
+            let step = SourceWave::Pulse {
+                v1: -5.0,
+                v2: 14.0,
+                delay: 10e-6,
+                rise: 0.1e-6,
+                fall: 0.1e-6,
+                width: 90e-6,
+                period: 200e-6,
+            };
+            b.rails(12.0, (-10.0, 0.0))?
+                .part(K::VoltageSource, "V1", None, Some(step), (2.0, 5.0), 0)?
+                .part(K::OpAmpReal, "U1", Some("LM741"), None, (12.0, 0.0), 0)?
+                .part(K::PowerPort, "PWR3", Some("+12V"), None, (12.0, -6.0), 0)?
+                .part(K::PowerPort, "PWR4", Some("-12V"), None, (12.0, 6.0), 0)?
+                .part(K::Resistor, "RL", Some("10k"), None, (22.0, 5.0), 0)?
+                .part(K::Ground, "GND2", None, None, (2.0, 10.0), 0)?
+                .part(K::Ground, "GND3", None, None, (22.0, 10.0), 0)?
+                .wire("V1.1", "U1.1", Some("in"))?
+                .wire("U1.3", "U1.2", Some("out"))?
+                .wire("U1.3", "RL.1", None)?
+                .wire("U1.V+", "PWR3.1", None)?
+                .wire("U1.V-", "PWR4.1", None)?
+                .wire("V1.2", "GND2.1", None)?
+                .wire("RL.2", "GND3.1", None)?;
+        }
+        "noise_preamp" => {
+            // Gain 1 + R2/R1 = 101. The source resistance RS makes most of
+            // the noise; the op-amp and R1 add theirs.
+            let signal = Some(SourceWave::Dc { value: 0.0 });
+            b.rails(15.0, (-14.0, 0.0))?
+                .part(K::VoltageSource, "V1", None, signal, (-4.0, 6.0), 0)?
+                .part(K::Resistor, "RS", Some("1k"), None, (2.0, 1.0), 270)?
+                .part(K::OpAmpReal, "U1", Some("NE5532"), None, (14.0, 0.0), 0)?
+                .part(K::PowerPort, "PWR3", Some("+15V"), None, (14.0, -6.0), 0)?
+                .part(K::PowerPort, "PWR4", Some("-15V"), None, (14.0, 6.0), 0)?
+                .part(K::Resistor, "R1", Some("100"), None, (4.0, -10.0), 270)?
+                .part(K::Resistor, "R2", Some("10k"), None, (14.0, -10.0), 270)?
+                .part(K::Resistor, "RL", Some("10k"), None, (24.0, 5.0), 0)?
+                .part(K::Ground, "GND2", None, None, (-4.0, 11.0), 0)?
+                .part(K::Ground, "GND3", None, None, (-1.0, -8.0), 0)?
+                .part(K::Ground, "GND4", None, None, (24.0, 10.0), 0)?
+                .wire("V1.1", "RS.1", Some("in"))?
+                .wire("RS.2", "U1.1", None)?
+                .wire("R1.1", "GND3.1", None)?
+                .wire("R1.2", "R2.1", Some("fb"))?
+                .wire("R1.2", "U1.2", None)?
+                .wire("R2.2", "U1.3", Some("out"))?
+                .wire("U1.3", "RL.1", None)?
+                .wire("U1.V+", "PWR3.1", None)?
+                .wire("U1.V-", "PWR4.1", None)?
+                .wire("V1.2", "GND2.1", None)?
+                .wire("RL.2", "GND4.1", None)?;
+        }
+        "tolerance_filter" => {
+            // Unity-gain Sallen-Key low-pass: f0 = 1/(2 pi R sqrt(C1 C2))
+            // = 1.07 kHz and Q = sqrt(C1/C2)/2 = 0.74 when every part has
+            // its nominal value.
+            let signal = Some(SourceWave::Dc { value: 0.0 });
+            b.rails(12.0, (-14.0, 0.0))?
+                .part(K::VoltageSource, "V1", None, signal, (-4.0, 6.0), 0)?
+                .part(K::Resistor, "R1", Some("10k"), None, (2.0, 1.0), 270)?
+                .part(K::Resistor, "R2", Some("10k"), None, (11.0, 1.0), 270)?
+                .part(K::Capacitor, "C1", Some("22n"), None, (14.0, -9.0), 270)?
+                .part(K::Capacitor, "C2", Some("10n"), None, (16.0, 6.0), 0)?
+                .part(K::OpAmpReal, "U1", Some("TL072"), None, (23.0, 0.0), 0)?
+                .part(K::PowerPort, "PWR3", Some("+12V"), None, (23.0, -6.0), 0)?
+                .part(K::PowerPort, "PWR4", Some("-12V"), None, (23.0, 6.0), 0)?
+                .part(K::Resistor, "RL", Some("10k"), None, (32.0, 5.0), 0)?
+                .part(K::Ground, "GND2", None, None, (-4.0, 11.0), 0)?
+                .part(K::Ground, "GND3", None, None, (16.0, 11.0), 0)?
+                .part(K::Ground, "GND4", None, None, (32.0, 10.0), 0)?
+                .param("V1", "ac_mag", 1.0)?
+                .param("R1", "tol", 1.0)?
+                .param("R2", "tol", 1.0)?
+                .param("C1", "tol", 10.0)?
+                .param("C2", "tol", 10.0)?
+                .wire("V1.1", "R1.1", Some("in"))?
+                .wire("R1.2", "R2.1", Some("mid"))?
+                .wire("R1.2", "C1.1", None)?
+                .wire("R2.2", "C2.1", Some("plus"))?
+                .wire("R2.2", "U1.1", None)?
+                .wire("U1.3", "U1.2", Some("out"))?
+                .wire("U1.3", "C1.2", None)?
+                .wire("U1.3", "RL.1", None)?
+                .wire("U1.V+", "PWR3.1", None)?
+                .wire("U1.V-", "PWR4.1", None)?
+                .wire("V1.2", "GND2.1", None)?
+                .wire("C2.2", "GND3.1", None)?
+                .wire("RL.2", "GND4.1", None)?;
         }
         "param_lowpass" => {
             // One model, two blocks: X1 keeps the default fc = 1 kHz, X2

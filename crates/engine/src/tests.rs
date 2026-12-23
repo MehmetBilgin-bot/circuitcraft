@@ -862,6 +862,7 @@ fn examples_match_ngspice_goldens() {
         ("ce_amplifier", Some("bjt_ce_amplifier"), "time"),
         ("cmos_inverter", Some("cmos_inverter_parts"), "sweep"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
+        ("opamp_slew", Some("opamp_slew_parts"), "time"),
         ("am_modulator", Some("behav_am_parts"), "time"),
         ("soft_limiter", Some("behav_limiter_parts"), "time"),
         ("mos_body_effect", Some("mos_body_parts"), "sweep"),
@@ -2169,7 +2170,15 @@ fn spice_export_round_trips_through_import() {
         );
         for (k, v) in &renamed {
             let (a, b) = (v.as_f64().unwrap(), back[k].as_f64().unwrap());
-            let close = if ["relay_lamp", "live_panel"].contains(&name) {
+            let close = if [
+                "relay_lamp",
+                "live_panel",
+                "opamp_slew",
+                "noise_preamp",
+                "tolerance_filter",
+            ]
+            .contains(&name)
+            {
                 (a - b).abs() <= 1e-12 * a.abs() + 1e-18
             } else {
                 a == b
