@@ -10,7 +10,7 @@ use crate::board::Board;
 use crate::footprint::PadShape;
 use crate::stackup::Layer;
 use cc_math::geom::{Point, Vec2};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
@@ -199,6 +199,27 @@ pub fn copper(board: &Board) -> Vec<Copper> {
         });
     }
     out
+}
+
+/// Nets of the copper on `layers` that touches `p`, and whether any
+/// copper there touches it at all (copper on no net included).
+pub fn nets_at(board: &Board, p: Point, layers: u64) -> (BTreeSet<String>, bool) {
+    let dot = Shape::Capsule {
+        a: v(p),
+        b: v(p),
+        r: 0.0,
+    };
+    let mut nets = BTreeSet::new();
+    let mut touched = false;
+    for c in copper(board) {
+        if c.layers & layers != 0 && gap(&c.shape, &dot).0 <= 0.0 {
+            touched = true;
+            if let Some(n) = c.net {
+                nets.insert(n);
+            }
+        }
+    }
+    (nets, touched)
 }
 
 /// A readable name: `R1.2`, `trace#3`, `via#0`.

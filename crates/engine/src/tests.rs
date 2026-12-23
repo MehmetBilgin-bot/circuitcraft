@@ -4111,3 +4111,217 @@ fn the_board_exercise_matches_the_guide() {
     assert_eq!(b["violations"], json!([]));
     assert_eq!(b["size_mm"], json!([60.0, 41.0]));
 }
+
+#[test]
+fn every_example_board_autoroutes_cleanly() {
+    let reg = Registry::builtin();
+    for name in crate::examples::NAMES {
+        let mut s = Session::new();
+        reg.call(&mut s, "document.load_example", &json!({ "name": name }))
+            .unwrap();
+        reg.call(&mut s, "pcb.update_from_schematic", &json!({}))
+            .unwrap();
+        let before = board_of(&reg, &mut s)["airwires"].as_array().unwrap().len();
+        let out = reg.call(&mut s, "pcb.autoroute", &json!({})).unwrap();
+        assert_eq!(out["routed"].as_array().unwrap().len(), before, "{name}");
+        let drc = reg.call(&mut s, "verify.drc", &json!({})).unwrap();
+        assert_eq!(
+            drc["violations"],
+            json!([]),
+            "{name}: {}",
+            drc["violations"]
+        );
+        assert_eq!(out["unrouted"], 0, "{name}: {}", out["failed"]);
+    }
+}
+
+#[test]
+fn traces_vias_and_routing_commands() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "ce_amplifier" }),
+    )
+    .unwrap();
+    reg.call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
+    let b = board_of(&reg, &mut s);
+    let wires = b["airwires"].as_array().unwrap().clone();
+    let pad = |r: &str, n: &str| -> [f64; 2] {
+        let p = b["placements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["ref"] == r)
+            .unwrap();
+        let d = p["pads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["name"] == n)
+            .unwrap();
+        [d["x"].as_f64().unwrap(), d["y"].as_f64().unwrap()]
+    };
+    let board0 = s.doc.board.clone();
+    let net_of = |r: &str, n: &str| board0.placement(r).unwrap().nets.get(n).cloned();
+    // One connection, routed around the other parts.
+    let w0 = &wires[0];
+    let out = reg
+        .call(
+            &mut s,
+            "pcb.route_connection",
+            &json!({ "from": w0["from"], "to": w0["to"] }),
+        )
+        .unwrap();
+    assert_eq!(out["layer"], "bottom");
+    assert_eq!(out["net"], w0["net"]);
+    assert_eq!(out["unrouted"], wires.len() - 1);
+    // A straight trace between two pads of different nets is a short.
+    let (r1a, r1b) = (pad("R1", "1"), pad("R1", "2"));
+    assert_ne!(net_of("R1", "1"), net_of("R1", "2"));
+    let e = reg
+        .call(
+            &mut s,
+            "pcb.route_trace",
+            &json!({ "points": [r1a, r1b], "layer": "top" }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("short"), "{e}");
+    let e = reg
+        .call(
+            &mut s,
+            "pcb.route_trace",
+            &json!({ "points": [[-50.0, -50.0], [-40.0, -50.0]], "layer": "top" }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("no copper"), "{e}");
+    // A stub from a pad takes the pad's net.
+    let out = reg
+        .call(
+            &mut s,
+            "pcb.route_trace",
+            &json!({ "points": [r1a, [r1a[0], r1a[1] + 2.54]], "layer": "top", "width": 0.8 }),
+        )
+        .unwrap();
+    assert_eq!(out["net"].as_str().map(str::to_owned), net_of("R1", "1"));
+    assert_eq!(out["width_mm"], 0.8);
+    assert_eq!(out["trace"], 1);
+    // A via at the stub's end; one on no copper needs a net.
+    let via = reg
+        .call(
+            &mut s,
+            "pcb.add_via",
+            &json!({ "x": r1a[0], "y": r1a[1] + 2.54 }),
+        )
+        .unwrap();
+    assert_eq!(via["net"], out["net"]);
+    assert!(
+        reg.call(&mut s, "pcb.add_via", &json!({ "x": -5.0, "y": -5.0 }))
+            .is_err()
+    );
+    assert!(
+        reg.call(
+            &mut s,
+            "pcb.add_via",
+            &json!({ "x": 1.0, "y": 1.0, "net": "no-such-net" })
+        )
+        .is_err()
+    );
+    assert!(
+        reg.call(
+            &mut s,
+            "pcb.add_via",
+            &json!({ "x": 1.0, "y": 1.0, "net": out["net"], "drill": 1.0, "diameter": 0.8 })
+        )
+        .is_err()
+    );
+    let b = board_of(&reg, &mut s);
+    assert_eq!(b["traces"].as_array().unwrap().len(), 2);
+    assert_eq!(b["vias"].as_array().unwrap().len(), 1);
+    // Delete checks numbers; undo brings things back.
+    assert!(
+        reg.call(&mut s, "pcb.delete", &json!({ "traces": [7] }))
+            .is_err()
+    );
+    assert!(reg.call(&mut s, "pcb.delete", &json!({})).is_err());
+    let d = reg
+        .call(
+            &mut s,
+            "pcb.delete",
+            &json!({ "traces": [1, 1], "vias": [0] }),
+        )
+        .unwrap();
+    assert_eq!(
+        (d["traces"].clone(), d["vias"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(s.doc.board.traces.len(), 1);
+    reg.call(&mut s, "edit.undo", &json!({})).unwrap();
+    assert_eq!((s.doc.board.traces.len(), s.doc.board.vias.len()), (2, 1));
+    // Unroute one net, then all; autoroute everything.
+    let net = w0["net"].as_str().unwrap();
+    let u = reg
+        .call(&mut s, "pcb.unroute", &json!({ "net": net }))
+        .unwrap();
+    assert_eq!(u["traces"], 1);
+    let u = reg.call(&mut s, "pcb.unroute", &json!({})).unwrap();
+    assert_eq!(
+        (u["traces"].clone(), u["vias"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(u["unrouted"], wires.len());
+    let one_side = reg
+        .call(&mut s, "pcb.autoroute", &json!({ "layers": ["bottom"] }))
+        .unwrap();
+    // This board fits on one side.
+    assert_eq!(one_side["failed"], json!([]));
+    assert_eq!(one_side["unrouted"], 0);
+    reg.call(&mut s, "pcb.unroute", &json!({})).unwrap();
+    let all = reg.call(&mut s, "pcb.autoroute", &json!({})).unwrap();
+    assert_eq!(all["unrouted"], 0);
+    assert_eq!(all["violations"], 0);
+    let drc = reg.call(&mut s, "verify.drc", &json!({})).unwrap();
+    assert_eq!(
+        (drc["passed"].clone(), drc["unrouted"].clone()),
+        (json!(true), json!(0))
+    );
+    // Rules: checked, kept on the board, used by the DRC.
+    assert!(
+        reg.call(&mut s, "pcb.set_rules", &json!({ "trace_width": 0.1 }))
+            .is_err()
+    );
+    assert!(
+        reg.call(&mut s, "pcb.set_rules", &json!({ "via_drill": 2.0 }))
+            .is_err()
+    );
+    assert!(
+        reg.call(&mut s, "pcb.set_rules", &json!({ "min_clearance": 50.0 }))
+            .is_err()
+    );
+    let r = reg
+        .call(&mut s, "pcb.set_rules", &json!({ "min_clearance": 0.5 }))
+        .unwrap();
+    assert_eq!(r["rules"]["min_clearance"], 0.5);
+    assert_eq!(reg.call(&mut s, "pcb.rules", &json!({})).unwrap(), r);
+    let strict = reg.call(&mut s, "verify.drc", &json!({})).unwrap();
+    assert!(!strict["violations"].as_array().unwrap().is_empty());
+    // The board survives saving; a hostile board does not load.
+    let text = s.doc.to_json().unwrap();
+    let back = cc_doc::Document::from_json(&text).unwrap();
+    assert_eq!(back.board, s.doc.board);
+    let mut bad = s.doc.clone();
+    bad.board.traces[0].width = cc_math::units::Nm(0);
+    assert!(cc_doc::Document::from_json(&bad.to_json().unwrap()).is_err());
+    let mut bad = s.doc.clone();
+    bad.board.vias.push(cc_pcb_geom::board::Via {
+        net: "x".into(),
+        at: cc_math::geom::Point::new(cc_math::units::Nm(i64::MAX), cc_math::units::Nm(0)),
+        drill: cc_math::units::Nm(1),
+        diameter: cc_math::units::Nm(2),
+    });
+    assert!(cc_doc::Document::from_json(&bad.to_json().unwrap()).is_err());
+}

@@ -68,6 +68,9 @@ impl Document {
         let doc: Self =
             serde_json::from_value(migrate(raw)?).map_err(|e| DocError::Invalid(e.to_string()))?;
         doc.schematic.validate()?;
+        doc.board
+            .validate()
+            .map_err(|e| DocError::Invalid(e.to_string()))?;
         Ok(doc)
     }
 }

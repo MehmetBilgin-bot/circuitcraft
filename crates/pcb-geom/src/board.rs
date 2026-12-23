@@ -1,5 +1,8 @@
+use crate::drc::DrcRules;
 use crate::footprint::{Footprint, PadShape, Silk};
+use crate::route::RouteRules;
 use crate::stackup::{Layer, Stackup};
+use crate::{GeomError, Result};
 use cc_math::geom::{Point, Rect};
 use cc_math::units::Nm;
 use serde::{Deserialize, Serialize};
@@ -174,6 +177,12 @@ pub struct Board {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vias: Vec<Via>,
     pub pours: Vec<CopperPour>,
+    /// Limits the design rule check holds the board to.
+    #[serde(default)]
+    pub rules: DrcRules,
+    /// Settings for new traces and vias.
+    #[serde(default)]
+    pub routing: RouteRules,
 }
 
 impl Default for Board {
@@ -185,11 +194,132 @@ impl Default for Board {
             traces: Vec::new(),
             vias: Vec::new(),
             pours: Vec::new(),
+            rules: DrcRules::default(),
+            routing: RouteRules::default(),
         }
     }
 }
 
+/// Most parts, traces, vias and pours a board may hold.
+pub const MAX_ITEMS: usize = 20_000;
+/// Most points of one trace, pour or the outline.
+pub const MAX_POINTS: usize = 4_096;
+/// Most pads of one footprint.
+pub const MAX_PADS: usize = 1_024;
+/// Largest coordinate, width or size on a board: one metre.
+pub const MAX_LENGTH: Nm = Nm(1_000_000_000);
+/// Largest design-rule distance: 10 mm.
+pub const MAX_RULE: Nm = Nm(10_000_000);
+
+fn check_len(what: &str, v: Nm, min: i64) -> Result<()> {
+    if v.0 < min || v.0 > MAX_LENGTH.0 {
+        return Err(GeomError::Invalid(format!(
+            "{what} {} mm is out of range",
+            v.to_mm()
+        )));
+    }
+    Ok(())
+}
+
+fn check_point(what: &str, p: Point) -> Result<()> {
+    if p.x.0.abs() > MAX_LENGTH.0 || p.y.0.abs() > MAX_LENGTH.0 {
+        return Err(GeomError::Invalid(format!(
+            "{what} lies outside the ±1 m area"
+        )));
+    }
+    Ok(())
+}
+
+fn check_rule(what: &str, v: Nm, min: i64) -> Result<()> {
+    if v.0 < min || v.0 > MAX_RULE.0 {
+        return Err(GeomError::Invalid(format!(
+            "rule {what} {} mm is out of range",
+            v.to_mm()
+        )));
+    }
+    Ok(())
+}
+
 impl Board {
+    /// Checks a board read from outside: counts, coordinates and sizes in
+    /// range, so every later computation stays bounded.
+    pub fn validate(&self) -> Result<()> {
+        let counts = [
+            ("parts", self.placements.len()),
+            ("traces", self.traces.len()),
+            ("vias", self.vias.len()),
+            ("pours", self.pours.len()),
+        ];
+        for (what, n) in counts {
+            if n > MAX_ITEMS {
+                return Err(GeomError::Invalid(format!(
+                    "{n} {what} on the board (at most {MAX_ITEMS})"
+                )));
+            }
+        }
+        if self.outline.len() > MAX_POINTS {
+            return Err(GeomError::Invalid(
+                "the board outline has too many points".into(),
+            ));
+        }
+        for p in &self.outline {
+            check_point("an outline point", *p)?;
+        }
+        for pl in &self.placements {
+            check_point(&pl.reference, pl.at)?;
+            if pl.footprint.pads.len() > MAX_PADS || pl.footprint.silk.len() > MAX_POINTS {
+                return Err(GeomError::Invalid(format!(
+                    "footprint of {} is too large",
+                    pl.reference
+                )));
+            }
+            for pad in &pl.footprint.pads {
+                check_point(&pl.reference, pad.at)?;
+                let (w, h) = pad.shape.size();
+                check_len("a pad size", w, 0)?;
+                check_len("a pad size", h, 0)?;
+                if let Some(d) = pad.drill {
+                    check_len("a drill", d, 1)?;
+                }
+            }
+        }
+        for t in &self.traces {
+            if t.points.len() > MAX_POINTS {
+                return Err(GeomError::Invalid("a trace has too many points".into()));
+            }
+            check_len("a trace width", t.width, 1)?;
+            for p in &t.points {
+                check_point("a trace point", *p)?;
+            }
+        }
+        for v in &self.vias {
+            check_point("a via", v.at)?;
+            check_len("a via drill", v.drill, 1)?;
+            check_len("a via diameter", v.diameter, 1)?;
+        }
+        for pour in &self.pours {
+            if pour.outline.len() > MAX_POINTS {
+                return Err(GeomError::Invalid("a pour has too many points".into()));
+            }
+            for p in &pour.outline {
+                check_point("a pour point", *p)?;
+            }
+            check_len("a pour clearance", pour.clearance, 0)?;
+        }
+        let r = &self.rules;
+        check_rule("min_clearance", r.min_clearance, 1)?;
+        check_rule("min_trace_width", r.min_trace_width, 1)?;
+        check_rule("edge_clearance", r.edge_clearance, 0)?;
+        check_rule("min_annular_ring", r.min_annular_ring, 0)?;
+        let r = &self.routing;
+        check_rule("width", r.width, 1)?;
+        check_rule("clearance", r.clearance, 1)?;
+        check_rule("via_drill", r.via_drill, 1)?;
+        check_rule("via_diameter", r.via_diameter, 1)?;
+        check_rule("grid", r.grid, 10_000)?;
+        Ok(())
+    }
+
     pub fn placement(&self, reference: &str) -> Option<&Placement> {
         self.placements.iter().find(|p| p.reference == reference)
     }

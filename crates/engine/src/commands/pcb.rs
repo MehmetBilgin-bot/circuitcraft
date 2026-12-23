@@ -9,7 +9,7 @@ use crate::{EngineError, Result, Session};
 use cc_math::geom::Point;
 use cc_math::units::Nm;
 use cc_pcb_geom::board::Board;
-use cc_pcb_geom::drc::{DrcRules, run_drc};
+use cc_pcb_geom::drc::run_drc;
 use cc_pcb_geom::footprint::{self, CATALOGUE, PATTERNS};
 use cc_pcb_geom::ratsnest::ratsnest;
 use cc_pcb_geom::stackup::Layer;
@@ -142,7 +142,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pcb.inspect",
             category: "pcb",
-            summary: "The board: outline, parts with their pads and nets (board coordinates in mm), the ratsnest of connections still to make, and placement problems.",
+            summary: "The board: outline, parts with their pads and nets (board coordinates in mm), traces and vias, the ratsnest of connections still to make, and design-rule violations.",
             mutates: false,
             input_schema: no_params(),
             output_schema: json!({
@@ -385,7 +385,7 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         })
         .collect();
     let total: f64 = wires.iter().map(|w| w.length()).sum::<f64>() / 1e6;
-    let violations = to_json(&run_drc(b, &DrcRules::default()))?;
+    let violations = to_json(&run_drc(b, &b.rules))?;
     let mut out = Map::new();
     out.insert("outline".into(), json!(outline_mm(b)));
     out.insert(
@@ -402,5 +402,32 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         json!((total * 1e3).round() / 1e3),
     );
     out.insert("violations".into(), violations);
+    let traces: Vec<Value> = b
+        .traces
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            json!({
+                "trace": i,
+                "net": t.net,
+                "layer": super::routing::layer_name(t.layer),
+                "width_mm": mm(t.width),
+                "points": t.points.iter().map(|q| [mm(q.x), mm(q.y)]).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let vias: Vec<Value> = b
+        .vias
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            json!({
+                "via": i, "net": v.net, "x": mm(v.at.x), "y": mm(v.at.y),
+                "drill_mm": mm(v.drill), "diameter_mm": mm(v.diameter),
+            })
+        })
+        .collect();
+    out.insert("traces".into(), Value::Array(traces));
+    out.insert("vias".into(), Value::Array(vias));
     Ok(Value::Object(out))
 }

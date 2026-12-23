@@ -2,7 +2,7 @@ use super::{no_params, to_json};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
 use cc_doc::ComponentKind;
-use cc_pcb_geom::drc::{DrcRules, run_drc};
+use cc_pcb_geom::drc::run_drc;
 use cc_pcb_geom::erc::{ErcNet, ErcPin, PinKind, run_erc};
 use serde_json::{Value, json};
 
@@ -66,17 +66,19 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "verify.drc",
             category: "verification",
-            summary: "Design rule check on the board: overlapping parts, parts off the board, trace width and copper clearance.",
+            summary: "Design rule check on the board against its rules (pcb.set_rules), each limit overridable here: copper clearance and shorts, board-edge clearance, trace width, annular rings, overlapping parts and parts off the board. Also counts the connections still unrouted.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "min_clearance_mm": { "type": "number", "exclusiveMinimum": 0 },
-                    "min_trace_width_mm": { "type": "number", "exclusiveMinimum": 0 }
+                    "min_trace_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+                    "edge_clearance_mm": { "type": "number", "minimum": 0 },
+                    "min_annular_ring_mm": { "type": "number", "minimum": 0 }
                 },
                 "additionalProperties": false
             }),
-            output_schema: json!({ "type": "object", "properties": { "violations": { "type": "array" } } }),
+            output_schema: json!({ "type": "object", "properties": { "passed": { "type": "boolean" }, "violations": { "type": "array" }, "unrouted": { "type": "integer" } } }),
             handler: drc,
         },
     ]
@@ -184,7 +186,7 @@ fn erc(s: &mut Session, _p: &Value) -> Result<Value> {
 }
 
 fn drc(s: &mut Session, p: &Value) -> Result<Value> {
-    let mut rules = DrcRules::default();
+    let mut rules = s.doc.board.rules.clone();
     let mm = |k: &str| {
         p.get(k)
             .and_then(Value::as_f64)
@@ -198,8 +200,33 @@ fn drc(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = mm("min_trace_width_mm").map_err(to_err)? {
         rules.min_trace_width = v;
     }
+    if let Some(v) = mm("edge_clearance_mm").map_err(to_err)? {
+        rules.edge_clearance = v;
+    }
+    if let Some(v) = mm("min_annular_ring_mm").map_err(to_err)? {
+        rules.min_annular_ring = v;
+    }
+    let max = cc_pcb_geom::board::MAX_RULE;
+    for v in [
+        rules.min_clearance,
+        rules.min_trace_width,
+        rules.edge_clearance,
+        rules.min_annular_ring,
+    ] {
+        if v.0 < 0 || v.0 > max.0 {
+            return Err(EngineError::InvalidParams(format!(
+                "rule limits must lie between 0 and {} mm",
+                max.to_mm()
+            )));
+        }
+    }
     let violations = run_drc(&s.doc.board, &rules);
-    Ok(json!({ "passed": violations.is_empty(), "violations": to_json(&violations)? }))
+    let unrouted = cc_pcb_geom::ratsnest::ratsnest(&s.doc.board).len();
+    Ok(json!({
+        "passed": violations.is_empty(),
+        "violations": to_json(&violations)?,
+        "unrouted": unrouted,
+    }))
 }
 
 /// `lang` parameter (default English).

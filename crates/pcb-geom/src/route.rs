@@ -6,16 +6,43 @@
 //! same traces.
 
 use crate::board::{Board, Trace, polygon_contains};
-use crate::copper::{copper, gap, layer_bit};
+use crate::copper::{Shape, copper, gap_to_segment, layer_bit};
 use crate::ratsnest::ratsnest;
 use crate::stackup::Layer;
 use cc_math::geom::{Point, Vec2};
 use cc_math::units::Nm;
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 
 /// Most grid cells one search may use; coarser grids beyond.
 const MAX_CELLS: usize = 1_500_000;
+
+/// A board's settings for new traces and vias.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RouteRules {
+    /// Width of new traces.
+    pub width: Nm,
+    /// Space the router keeps to other nets (at least the DRC minimum).
+    pub clearance: Nm,
+    pub via_drill: Nm,
+    pub via_diameter: Nm,
+    /// Grid step of the router.
+    pub grid: Nm,
+}
+
+impl Default for RouteRules {
+    fn default() -> Self {
+        Self {
+            width: Nm(500_000),
+            clearance: Nm(300_000),
+            via_drill: Nm(400_000),
+            via_diameter: Nm(800_000),
+            grid: Nm(317_500),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteSpec {
@@ -44,13 +71,27 @@ const DIRS: [(i64, i64); 8] = [
     (1, -1),
 ];
 
+/// Node states: far from everything, near enough to some copper or the
+/// edge that moves need an exact check, or too close.
+const FREE: u8 = 0;
+const NEAR: u8 = 1;
+const BLOCKED: u8 = 2;
+
+/// Obstacles are binned in squares this many grid steps wide.
+const BIN_STEPS: f64 = 12.0;
+
 struct Grid {
     x0: f64,
     y0: f64,
     step: f64,
     nx: i64,
     ny: i64,
-    blocked: Vec<bool>,
+    state: Vec<u8>,
+    /// Shapes to keep away from, with the distance a trace centre keeps.
+    obstacles: Vec<(Shape, f64)>,
+    bin: f64,
+    bnx: i64,
+    bins: Vec<Vec<usize>>,
 }
 
 impl Grid {
@@ -65,10 +106,10 @@ impl Grid {
         )
     }
 
-    fn free(&self, i: i64, j: i64) -> bool {
+    fn state(&self, i: i64, j: i64) -> u8 {
         self.index(i, j)
-            .and_then(|k| self.blocked.get(k))
-            .is_some_and(|b| !b)
+            .and_then(|k| self.state.get(k).copied())
+            .unwrap_or(BLOCKED)
     }
 
     fn cell_of(&self, p: Vec2) -> (i64, i64) {
@@ -77,10 +118,45 @@ impl Grid {
             ((p.y - self.y0) / self.step).round() as i64,
         )
     }
+
+    fn bin_of(&self, x: f64, y: f64) -> (i64, i64) {
+        (
+            ((x - self.x0) / self.bin).floor() as i64,
+            ((y - self.y0) / self.bin).floor() as i64,
+        )
+    }
+
+    fn bin_index(&self, bi: i64, bj: i64) -> Option<usize> {
+        let bny = self.bins.len() as i64 / self.bnx.max(1);
+        (bi >= 0 && bj >= 0 && bi < self.bnx && bj < bny).then(|| (bj * self.bnx + bi) as usize)
+    }
+
+    /// Whether a trace centre may run straight from `a` to `b`.
+    fn clear(&self, a: Vec2, b: Vec2) -> bool {
+        let (b0, b1) = (
+            self.bin_of(a.x.min(b.x), a.y.min(b.y)),
+            self.bin_of(a.x.max(b.x), a.y.max(b.y)),
+        );
+        for bj in b0.1..=b1.1 {
+            for bi in b0.0..=b1.0 {
+                let Some(list) = self.bin_index(bi, bj).and_then(|k| self.bins.get(k)) else {
+                    continue;
+                };
+                for &o in list {
+                    if let Some((shape, keep)) = self.obstacles.get(o)
+                        && gap_to_segment(shape, a, b).0 < *keep
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
 /// The search grid for `spec`, aligned so `from` is a grid node, with the
-/// cells a trace centre may not use marked.
+/// state of every node.
 fn grid_for(board: &Board, spec: &RouteSpec) -> Option<Grid> {
     let items = copper(board);
     let (mut x0, mut y0, mut x1, mut y1) = match board.outline_bounds() {
@@ -121,64 +197,89 @@ fn grid_for(board: &Board, spec: &RouteSpec) -> Option<Grid> {
     let gy0 = f.y - ((f.y - y0) / step).ceil() * step;
     let nx = ((x1 - gx0) / step).floor() as i64 + 1;
     let ny = ((y1 - gy0) / step).floor() as i64 + 1;
+    let half = spec.width.0 as f64 / 2.0;
+    let bit = layer_bit(spec.layer);
+    let mut obstacles: Vec<(Shape, f64)> = Vec::new();
+    for c in &items {
+        if c.layers & bit == 0 || c.net.as_deref() == Some(spec.net.as_str()) {
+            continue;
+        }
+        obstacles.push((c.shape.clone(), half + spec.clearance.0 as f64));
+    }
+    if board.outline.len() >= 3 {
+        let n = board.outline.len();
+        for (k, a) in board.outline.iter().enumerate() {
+            if let Some(b) = board.outline.get((k + 1) % n) {
+                let edge = Shape::Capsule {
+                    a: a.to_f64(),
+                    b: b.to_f64(),
+                    r: 0.0,
+                };
+                obstacles.push((edge, half + spec.edge_clearance.0 as f64));
+            }
+        }
+    }
+    let bin = step * BIN_STEPS;
+    let bnx = (nx as f64 / BIN_STEPS).ceil() as i64 + 1;
+    let bny = (ny as f64 / BIN_STEPS).ceil() as i64 + 1;
     let mut grid = Grid {
         x0: gx0,
         y0: gy0,
         step,
         nx,
         ny,
-        blocked: vec![false; (nx.max(0) * ny.max(0)) as usize],
+        state: vec![FREE; (nx.max(0) * ny.max(0)) as usize],
+        obstacles: Vec::new(),
+        bin,
+        bnx,
+        bins: vec![Vec::new(); (bnx * bny) as usize],
     };
-    let half = spec.width.0 as f64 / 2.0;
-    // A diagonal move passes at most step / √2 from either cell centre.
+    // Between two nodes a trace centre is at most step·√2/2 from one of
+    // them, so nodes farther than that from every obstacle join freely.
     let slack = step * 0.75;
-    let bit = layer_bit(spec.layer);
-    let mark = |grid: &mut Grid, shape: &crate::copper::Shape, keep: f64| {
+    for (o, (shape, keep)) in obstacles.iter().enumerate() {
         let (bx0, by0, bx1, by1) = shape.bbox();
-        let (i0, j0) = grid.cell_of(Vec2::new(bx0 - keep, by0 - keep));
-        let (i1, j1) = grid.cell_of(Vec2::new(bx1 + keep, by1 + keep));
-        for j in j0.max(0)..=j1.min(grid.ny - 1) {
-            for i in i0.max(0)..=i1.min(grid.nx - 1) {
+        let reach = keep + slack;
+        let (i0, j0) = grid.cell_of(Vec2::new(bx0 - reach, by0 - reach));
+        let (i1, j1) = grid.cell_of(Vec2::new(bx1 + reach, by1 + reach));
+        for j in j0.max(0)..=j1.min(ny - 1) {
+            for i in i0.max(0)..=i1.min(nx - 1) {
                 let c = grid.at(i, j);
-                let dot = crate::copper::Shape::Capsule { a: c, b: c, r: 0.0 };
-                if gap(shape, &dot).0 < keep
-                    && let Some(k) = grid.index(i, j)
-                    && let Some(slot) = grid.blocked.get_mut(k)
-                {
-                    *slot = true;
+                let d = gap_to_segment(shape, c, c).0;
+                let s = if d < *keep {
+                    BLOCKED
+                } else if d < reach {
+                    NEAR
+                } else {
+                    continue;
+                };
+                if let Some(slot) = grid.index(i, j).and_then(|k| grid.state.get_mut(k)) {
+                    *slot = (*slot).max(s);
                 }
             }
         }
-    };
-    let keep = half + spec.clearance.0 as f64 + slack;
-    for c in &items {
-        if c.layers & bit == 0 || c.net.as_deref() == Some(spec.net.as_str()) {
-            continue;
-        }
-        mark(&mut grid, &c.shape, keep);
-    }
-    if board.outline.len() >= 3 {
-        let keep = half + spec.edge_clearance.0 as f64 + slack;
-        let n = board.outline.len();
-        for (k, a) in board.outline.iter().enumerate() {
-            if let Some(b) = board.outline.get((k + 1) % n) {
-                let edge = crate::copper::Shape::Capsule {
-                    a: a.to_f64(),
-                    b: b.to_f64(),
-                    r: 0.0,
-                };
-                mark(&mut grid, &edge, keep);
+        let (b0, b1) = (
+            grid.bin_of(bx0 - reach, by0 - reach),
+            grid.bin_of(bx1 + reach, by1 + reach),
+        );
+        for bj in b0.1.max(0)..=b1.1.min(bny - 1) {
+            for bi in b0.0.max(0)..=b1.0.min(bnx - 1) {
+                if let Some(list) = grid.bin_index(bi, bj).and_then(|k| grid.bins.get_mut(k)) {
+                    list.push(o);
+                }
             }
         }
-        for j in 0..grid.ny {
-            for i in 0..grid.nx {
+    }
+    grid.obstacles = obstacles;
+    if board.outline.len() >= 3 {
+        for j in 0..ny {
+            for i in 0..nx {
                 let c = grid.at(i, j);
                 let p = Point::new(Nm(c.x.round() as i64), Nm(c.y.round() as i64));
                 if !polygon_contains(&board.outline, p)
-                    && let Some(k) = grid.index(i, j)
-                    && let Some(slot) = grid.blocked.get_mut(k)
+                    && let Some(slot) = grid.index(i, j).and_then(|k| grid.state.get_mut(k))
                 {
-                    *slot = true;
+                    *slot = BLOCKED;
                 }
             }
         }
@@ -201,19 +302,16 @@ fn turn_cost(a: usize, b: usize) -> Option<i64> {
 /// The points of a trace from `spec.from` to `spec.to`, or `None` when
 /// no way is free.
 pub fn route(board: &Board, spec: &RouteSpec) -> Option<Vec<Point>> {
-    let mut grid = grid_for(board, spec)?;
+    let grid = grid_for(board, spec)?;
     let start = grid.cell_of(spec.from.to_f64());
     let goal = grid.cell_of(spec.to.to_f64());
-    // The ends lie in this net's own pads.
-    for (i, j) in [start, goal] {
-        if let Some(k) = grid.index(i, j)
-            && let Some(slot) = grid.blocked.get_mut(k)
-        {
-            *slot = false;
-        }
+    if grid.state(start.0, start.1) == BLOCKED || grid.state(goal.0, goal.1) == BLOCKED {
+        return None;
     }
-    grid.index(start.0, start.1)?;
-    grid.index(goal.0, goal.1)?;
+    // The last step runs from the goal node into the pad centre.
+    if !grid.clear(grid.at(goal.0, goal.1), spec.to.to_f64()) {
+        return None;
+    }
     let cells = (grid.nx * grid.ny) as usize;
     let h = |i: i64, j: i64| {
         let (dx, dy) = ((i - goal.0).abs(), (j - goal.1).abs());
@@ -242,16 +340,17 @@ pub fn route(board: &Board, spec: &RouteSpec) -> Option<Vec<Point>> {
             end = Some(s);
             break;
         }
+        let here = grid.state(i, j);
         for (nd, (dx, dy)) in DIRS.iter().enumerate() {
             let Some(turn) = (if g == 0 { Some(0) } else { turn_cost(dir, nd) }) else {
                 continue;
             };
             let (ni, nj) = (i + dx, j + dy);
-            if !grid.free(ni, nj) {
+            let there = grid.state(ni, nj);
+            if there == BLOCKED {
                 continue;
             }
-            // A diagonal move must not squeeze between two blocked cells.
-            if *dx != 0 && *dy != 0 && !(grid.free(i + dx, j) && grid.free(i, j + dy)) {
+            if (here == NEAR || there == NEAR) && !grid.clear(grid.at(i, j), grid.at(ni, nj)) {
                 continue;
             }
             let Some(nc) = grid.index(ni, nj) else {
