@@ -11,6 +11,8 @@ publish.workspace = true
 cc-math.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+i_overlay.workspace = true
+i_float.workspace = true
 
 [lints]
 workspace = true

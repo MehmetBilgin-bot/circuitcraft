@@ -21,6 +21,9 @@ pub enum Shape {
     },
     /// Convex polygon.
     Poly(Vec<Vec2>),
+    /// Any polygon with holes: the outer contour first, then the holes
+    /// (a piece of a copper pour).
+    Region(Vec<Vec<Vec2>>),
 }
 
 impl Shape {
@@ -32,6 +35,15 @@ impl Shape {
                 a.y.min(b.y) - r,
                 a.x.max(b.x) + r,
                 a.y.max(b.y) + r,
+            ),
+            Self::Region(c) => c.first().map_or(&[][..], Vec::as_slice).iter().fold(
+                (
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ),
+                |(x0, y0, x1, y1), p| (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)),
             ),
             Self::Poly(pts) => pts.iter().fold(
                 (
@@ -48,7 +60,7 @@ impl Shape {
     fn radius(&self) -> f64 {
         match self {
             Self::Capsule { r, .. } => *r,
-            Self::Poly(_) => 0.0,
+            Self::Poly(_) | Self::Region(_) => 0.0,
         }
     }
 
@@ -57,6 +69,11 @@ impl Shape {
         match self {
             Self::Capsule { a, .. } => *a,
             Self::Poly(pts) => pts.first().copied().unwrap_or_default(),
+            Self::Region(c) => c
+                .first()
+                .and_then(|o| o.first())
+                .copied()
+                .unwrap_or_default(),
         }
     }
 }
@@ -64,9 +81,20 @@ impl Shape {
 /// What a piece of copper belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Part {
-    Pad { placement: usize, pad: usize },
-    Trace { trace: usize, segment: usize },
+    Pad {
+        placement: usize,
+        pad: usize,
+    },
+    Trace {
+        trace: usize,
+        segment: usize,
+    },
     Via(usize),
+    /// A connected piece of a copper pour's fill.
+    Pour {
+        pour: usize,
+        piece: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,6 +226,20 @@ pub fn copper(board: &Board) -> Vec<Copper> {
             },
         });
     }
+    for (pi, pour) in board.pours.iter().enumerate() {
+        for (k, piece) in pour.fill.iter().enumerate() {
+            let contours: Vec<Vec<Vec2>> = std::iter::once(&piece.outline)
+                .chain(piece.holes.iter())
+                .map(|c| c.iter().map(|p| v(*p)).collect())
+                .collect();
+            out.push(Copper {
+                part: Part::Pour { pour: pi, piece: k },
+                net: Some(pour.net.clone()).filter(|n| !n.is_empty()),
+                layers: layer_bit(pour.layer),
+                shape: Shape::Region(contours),
+            });
+        }
+    }
     out
 }
 
@@ -235,6 +277,7 @@ pub fn describe(board: &Board, part: Part) -> String {
             .unwrap_or_else(|| "pad".into()),
         Part::Trace { trace, .. } => format!("trace#{trace}"),
         Part::Via(i) => format!("via#{i}"),
+        Part::Pour { pour, .. } => format!("pour#{pour}"),
     }
 }
 
@@ -326,9 +369,78 @@ fn edges(poly: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
         .filter_map(move |(i, a)| Some((*a, *poly.get((i + 1) % n)?)))
 }
 
+/// Whether `p` lies inside a region (even-odd over all its contours).
+fn in_region(contours: &[Vec<Vec2>], p: Vec2) -> bool {
+    let mut odd = false;
+    for c in contours {
+        for (a, b) in edges(c) {
+            if (a.y > p.y) != (b.y > p.y) {
+                let x = a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x);
+                if x > p.x {
+                    odd = !odd;
+                }
+            }
+        }
+    }
+    odd
+}
+
+/// Whether point `p` lies in the core of `s` (segment, polygon or region).
+fn in_core(s: &Shape, p: Vec2) -> bool {
+    match s {
+        Shape::Capsule { .. } => false,
+        Shape::Poly(q) => inside(q, p),
+        Shape::Region(c) => in_region(c, p),
+    }
+}
+
+/// Closest points between a region's edges and another shape's core.
+fn region_core(contours: &[Vec<Vec2>], other: &Shape) -> (f64, Vec2, Vec2) {
+    let anchor = other.anchor();
+    if in_region(contours, anchor) {
+        return (0.0, anchor, anchor);
+    }
+    let own = contours
+        .first()
+        .and_then(|c| c.first())
+        .copied()
+        .unwrap_or_default();
+    if in_core(other, own) {
+        return (0.0, own, own);
+    }
+    let mut best = (f64::INFINITY, own, anchor);
+    for c in contours {
+        for (e0, e1) in edges(c) {
+            let edge = Shape::Capsule {
+                a: e0,
+                b: e1,
+                r: 0.0,
+            };
+            let (bx0, by0, bx1, by1) = other.bbox();
+            // An edge farther than the best so far from the other's box
+            // cannot be closer.
+            let dx = (e0.x.min(e1.x) - bx1).max(bx0 - e0.x.max(e1.x)).max(0.0);
+            let dy = (e0.y.min(e1.y) - by1).max(by0 - e0.y.max(e1.y)).max(0.0);
+            if dx.hypot(dy) > best.0 {
+                continue;
+            }
+            let c = core(&edge, other);
+            if c.0 < best.0 {
+                best = c;
+            }
+        }
+    }
+    best
+}
+
 /// Closest points of the cores (segments or polygon areas).
 fn core(a: &Shape, b: &Shape) -> (f64, Vec2, Vec2) {
     match (a, b) {
+        (Shape::Region(c), other) => region_core(c, other),
+        (other, Shape::Region(c)) => {
+            let (d, p, q) = region_core(c, other);
+            (d, q, p)
+        }
         (Shape::Capsule { a: a0, b: a1, .. }, Shape::Capsule { a: b0, b: b1, .. }) => {
             seg_seg(*a0, *a1, *b0, *b1)
         }

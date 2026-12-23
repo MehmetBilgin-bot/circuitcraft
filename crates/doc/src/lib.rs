@@ -65,12 +65,17 @@ impl Document {
         }
         let raw: serde_json::Value =
             serde_json::from_str(text).map_err(|e| DocError::Invalid(e.to_string()))?;
-        let doc: Self =
+        let mut doc: Self =
             serde_json::from_value(migrate(raw)?).map_err(|e| DocError::Invalid(e.to_string()))?;
         doc.schematic.validate()?;
         doc.board
             .validate()
             .map_err(|e| DocError::Invalid(e.to_string()))?;
+        // A pour's fill is derived data: compute it again rather than trust
+        // what the file says, so connectivity and DRC see exact copper.
+        if !doc.board.pours.is_empty() {
+            cc_pcb_geom::pour::fill_pours(&mut doc.board);
+        }
         Ok(doc)
     }
 }

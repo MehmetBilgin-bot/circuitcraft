@@ -26,12 +26,30 @@ pub struct Via {
     pub diameter: Nm,
 }
 
+/// A copper area of one net (a ground plane, for example): the area it
+/// may cover and the copper actually filled there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CopperPour {
     pub net: String,
     pub layer: Layer,
+    /// Area to fill; empty means the whole board.
     pub outline: Vec<Point>,
+    /// Space kept to copper of other nets (and around this net's pads,
+    /// which join the fill through four spokes).
     pub clearance: Nm,
+    /// The fill, computed by [`crate::pour::fill_pours`] whenever the
+    /// board changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fill: Vec<PourPiece>,
+}
+
+/// One connected piece of a pour's fill: its outer contour
+/// (counter-clockwise) and its holes (clockwise).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PourPiece {
+    pub outline: Vec<Point>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<Vec<Point>>,
 }
 
 /// A part on the board. Board coordinates are seen from the top with x to
@@ -204,6 +222,8 @@ impl Default for Board {
 pub const MAX_ITEMS: usize = 20_000;
 /// Most points of one trace, pour or the outline.
 pub const MAX_POINTS: usize = 4_096;
+/// Most points of all pours' fill together.
+pub const MAX_FILL_POINTS: usize = 2_000_000;
 /// Most pads of one footprint.
 pub const MAX_PADS: usize = 1_024;
 /// Largest coordinate, width or size on a board: one metre.
@@ -297,6 +317,7 @@ impl Board {
             check_len("a via drill", v.drill, 1)?;
             check_len("a via diameter", v.diameter, 1)?;
         }
+        let mut fill_points = 0usize;
         for pour in &self.pours {
             if pour.outline.len() > MAX_POINTS {
                 return Err(GeomError::Invalid("a pour has too many points".into()));
@@ -304,7 +325,23 @@ impl Board {
             for p in &pour.outline {
                 check_point("a pour point", *p)?;
             }
-            check_len("a pour clearance", pour.clearance, 0)?;
+            check_rule("pour clearance", pour.clearance, 1)?;
+            if pour.fill.len() > MAX_ITEMS {
+                return Err(GeomError::Invalid("a pour has too many pieces".into()));
+            }
+            for piece in &pour.fill {
+                for c in std::iter::once(&piece.outline).chain(&piece.holes) {
+                    fill_points = fill_points.saturating_add(c.len());
+                    for p in c {
+                        check_point("a pour fill point", *p)?;
+                    }
+                }
+            }
+        }
+        if fill_points > MAX_FILL_POINTS {
+            return Err(GeomError::Invalid(
+                "the pours' fill has too many points".into(),
+            ));
         }
         let r = &self.rules;
         check_rule("min_clearance", r.min_clearance, 1)?;

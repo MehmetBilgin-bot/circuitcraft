@@ -157,6 +157,7 @@ fn copper_at(board: &Board, at: (f64, f64), layers: u64, tol: f64) -> Option<Cop
         Part::Pad { .. } => 0,
         Part::Via(_) => 1,
         Part::Trace { .. } => 2,
+        Part::Pour { .. } => 3,
     };
     copper(board)
         .into_iter()
@@ -1267,12 +1268,12 @@ fn pick_at(board: &Board, at: (f64, f64), active: Layer, tol: f64) -> Option<Pcb
     items
         .iter()
         .filter(near)
-        .filter(|c| !matches!(c.part, Part::Pad { .. }))
+        .filter(|c| !matches!(c.part, Part::Pad { .. } | Part::Pour { .. }))
         .min_by_key(|c| rank(c))
         .and_then(|c| match c.part {
             Part::Via(i) => Some(PcbPick::Via(i)),
             Part::Trace { trace, .. } => Some(PcbPick::Trace(trace)),
-            Part::Pad { .. } => None,
+            Part::Pad { .. } | Part::Pour { .. } => None,
         })
 }
 

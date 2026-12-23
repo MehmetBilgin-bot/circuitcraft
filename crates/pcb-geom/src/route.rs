@@ -241,7 +241,11 @@ fn grid_for(board: &Board, spec: &RouteSpec) -> Option<Grid> {
     let bit = layer_bit(spec.layer);
     let mut obstacles: Vec<(Shape, f64)> = Vec::new();
     for c in &items {
-        if c.layers & bit == 0 || c.net.as_deref() == Some(spec.net.as_str()) {
+        // Pours are filled again around new traces, so they do not block.
+        if c.layers & bit == 0
+            || c.net.as_deref() == Some(spec.net.as_str())
+            || matches!(c.part, Part::Pour { .. })
+        {
             continue;
         }
         obstacles.push((c.shape.clone(), half + spec.clearance.0 as f64));
@@ -613,6 +617,10 @@ pub fn autoroute(board: &mut Board, spec: &AutorouteSpec) -> AutorouteReport {
                     width: spec.width,
                     points,
                 });
+                // The pours make way for the new trace.
+                if !board.pours.is_empty() {
+                    crate::pour::fill_pours(board);
+                }
                 done = true;
                 break;
             }
