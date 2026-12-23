@@ -58,6 +58,7 @@ enum Example {
     MosShortChannel,
     SplitSupply,
     RelayLamp,
+    LivePanel,
 }
 
 impl Example {
@@ -85,6 +86,7 @@ impl Example {
             Self::MosShortChannel => "mos_short_channel",
             Self::SplitSupply => "split_supply",
             Self::RelayLamp => "relay_lamp",
+            Self::LivePanel => "live_panel",
         }
     }
 }

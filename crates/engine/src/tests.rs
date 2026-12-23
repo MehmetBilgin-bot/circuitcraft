@@ -872,6 +872,7 @@ fn examples_match_ngspice_goldens() {
         ),
         ("split_supply", None, ""),
         ("relay_lamp", None, "time"),
+        ("live_panel", None, ""),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -906,6 +907,12 @@ fn examples_match_ngspice_goldens() {
                 assert!((v - 5.0 * 10.0 / 14.7).abs() < 1e-6, "{v}");
             } else if example == "relay_lamp" {
                 relay_lamp_story(&res);
+            } else if example == "live_panel" {
+                // Every switch open: only nanoamps leak, nothing is lit.
+                let v = &res["node_voltages"];
+                assert!(v["led"].as_f64().unwrap() < 1.3, "{v}");
+                assert!(v["lamp"].as_f64().unwrap().abs() < 1e-6, "{v}");
+                assert!(v["coil"].as_f64().unwrap().abs() < 1e-3, "{v}");
             } else if example == "split_supply" {
                 // Thevenin 4 V behind 10k || 20k, loaded by 10k: 2.4 V.
                 let v = &res["node_voltages"];
@@ -2146,7 +2153,7 @@ fn spice_export_round_trips_through_import() {
         );
         for (k, v) in &renamed {
             let (a, b) = (v.as_f64().unwrap(), back[k].as_f64().unwrap());
-            let close = if name == "relay_lamp" {
+            let close = if ["relay_lamp", "live_panel"].contains(&name) {
                 (a - b).abs() <= 1e-12 * a.abs() + 1e-18
             } else {
                 a == b
@@ -3597,4 +3604,81 @@ fn a_motor_spins_up_live() {
         .unwrap();
     let coast = rpm(&mut s);
     assert!(coast < speeds[5], "{coast}");
+}
+
+/// The live panel example (guide exercise 21): each switch does its job
+/// while the live simulation runs, and the freewheeling diode keeps the
+/// relay coil's voltage near −0.7 V when the push button lets go.
+#[test]
+fn the_live_panel_switches_its_loads() {
+    let reg = Registry::builtin();
+    let mut s = Session::new();
+    reg.call(
+        &mut s,
+        "document.load_example",
+        &json!({ "name": "live_panel" }),
+    )
+    .unwrap();
+    reg.call(&mut s, "sim.live_start", &json!({})).unwrap();
+    let step = |s: &mut Session, dt: f64| {
+        reg.call(
+            s,
+            "sim.live_advance",
+            &json!({ "dt": dt, "max_points": 1000 }),
+        )
+        .unwrap()
+    };
+    let toggle = |s: &mut Session, r: &str| {
+        reg.call(s, "schematic.toggle", &json!({ "ref": r }))
+            .unwrap();
+    };
+    let dark = step(&mut s, 0.01);
+    assert!(indicator(&dark, "LED1")["level"].as_f64().unwrap() < 1e-6);
+    toggle(&mut s, "S1");
+    toggle(&mut s, "S2");
+    toggle(&mut s, "S3");
+    let mut out = step(&mut s, 0.05);
+    for _ in 0..9 {
+        out = step(&mut s, 0.05);
+    }
+    // About (12 - 1.95) / 560 = 18 mA: nearly full brightness.
+    let led = indicator(&out, "LED1")["level"].as_f64().unwrap();
+    assert!((0.85..0.95).contains(&led), "{led}");
+    let rpm = indicator(&out, "M1")["rpm"].as_f64().unwrap();
+    assert!(rpm > 20_000.0, "{rpm}");
+    assert_eq!(indicator(&out, "K1")["energised"], true);
+    assert!(indicator(&out, "LA1")["level"].as_f64().unwrap() > 0.95);
+    assert_eq!(indicator(&out, "F1")["blown"], false);
+    // Let go of the button: the coil current flows on through D1.
+    toggle(&mut s, "S3");
+    let off = step(&mut s, 0.02);
+    let coil = floats(&off["trace"]["signals"]["v(coil)"]);
+    let lowest = coil.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!((-1.0..-0.4).contains(&lowest), "{lowest}");
+    let later = step(&mut s, 0.2);
+    assert_eq!(indicator(&later, "K1")["energised"], false);
+    assert!(indicator(&later, "LA1")["level"].as_f64().unwrap() < 0.5);
+    // Question 2: a 0.25 A fuse set during the run melts on the inrush.
+    let small = json!({ "ref": "F1", "value": "0.25A" });
+    reg.call(&mut s, "schematic.set_value", &small).unwrap();
+    toggle(&mut s, "S3");
+    let blown = step(&mut s, 0.1);
+    assert_eq!(blown["restarted"], false);
+    assert_eq!(indicator(&blown, "F1")["blown"], true);
+    assert!(indicator(&blown, "LA1")["level"].as_f64().unwrap() < 0.5);
+    // Question 3: without D1 the run restarts, and letting go of the
+    // button sends the coil far below ground.
+    reg.call(
+        &mut s,
+        "schematic.remove_component",
+        &json!({ "ref": "D1" }),
+    )
+    .unwrap();
+    let again = step(&mut s, 0.05);
+    assert_eq!(again["restarted"], true);
+    toggle(&mut s, "S3");
+    let spike = step(&mut s, 0.02);
+    let coil = floats(&spike["trace"]["signals"]["v(coil)"]);
+    let lowest = coil.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(lowest < -100.0, "{lowest}");
 }

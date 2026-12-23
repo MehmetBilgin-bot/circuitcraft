@@ -212,7 +212,13 @@ cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 ## 7. Hazır örnekler ve DC tarama
 
 **Dosya → Örnekler** menüsü hazır devreleri açar ve her birinin
-asıl simülasyonunu hemen çalıştırır:
+asıl simülasyonunu hemen çalıştırır. Örnekler konulara ayrılmıştır
+(Temel devreler; Diyotlar ve LED'ler; Transistörler; Op-amp ve
+davranışsal kaynaklar; Anahtarlar, röleler ve canlı simülasyon). Bu
+kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
+örneği seçin.
+
+![Konulara ayrılmış Örnekler menüsü](../screenshots/desktop-tr-examples-menu.png)
 
 | Örnek | Açılınca çalışan analiz | Bakılacak yer |
 |---|---|---|
@@ -237,6 +243,7 @@ asıl simülasyonunu hemen çalıştırır:
 | Kısa kanal: seviye 1 ve seviye 3 MOSFET | DC tarama, 0 V … 5 V | DC tarama sekmesi (Akımlar) |
 | Ayrık ±12 V besleme (güç sembolleri ve net etiketleri) | Çalışma noktası | Şema (mavi kutucuklar), bölüm 8 |
 | Röle ve iki lamba (sigorta, ani akım) | Geçici durum, 200 ms | Osiloskop (Akımlar), Alıştırma 20 |
+| Canlı panel (anahtarlar, buton, röle, lamba, motor) | Çalışma noktası; sonra canlı simülasyon (F6) | Şema, Alıştırma 21 |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -1292,6 +1299,74 @@ başlarlar, adlarına tıklayınca görünürler.
   C, B, E, F ve S elemanlarına açılır; sigorta soğuk direnci olarak
   yazılır (SPICE'ta sigorta yoktur).
 
+### Alıştırma 21: Canlı simülasyon
+
+Şimdiye kadarki analizler bir kez çalışıp sonucu gösterdi. **Canlı
+simülasyonda** devre gerçek zamanlı çalışır: şemadaki anahtarlara
+tıkladığınızda devre hemen tepki verir, LED ve lambalar yanar, motor
+döner, gerilim kutucukları sürekli güncellenir.
+
+**Dosya → Örnekler → Anahtarlar, röleler ve canlı simülasyon → Canlı
+panel** devresini açın. Bütün anahtarlar açıktır:
+
+* **S1** LED1'i R1 (560 Ω) üzerinden yakar,
+* **S2** M1 motorunu çalıştırır,
+* **S3** bir butondur: basılı tuttuğunuz sürece 12 V'luk K1 rölesi çeker
+  ve kontağı LA1 lambasını (12 V 5 W) F1 sigortası üzerinden yakar.
+* D1 ve D2 **serbest geçiş diyotlarıdır**: anahtar açılınca bobinin ve
+  motor sargısının akımı bu diyotlar üzerinden söner, kontakta kıvılcım
+  (çok yüksek gerilim) oluşmaz.
+
+Araç çubuğundaki **Canlı simülasyon** düğmesine (içinde üçgen olan
+daire) ya da **F6**'ya basın. Düğme basılı kalır, yanında hız seçimi ve
+simülasyon zamanı (t = …) görünür. Şimdi S1'e ve S2'ye tıklayın, S3'ü
+basılı tutun.
+
+![Canlı simülasyon: yanan LED ve lamba, çeken röle, dönen motor](../screenshots/desktop-tr-live-panel.png)
+
+**Beklenen sonuç:**
+
+| Ne yaptınız | Ne olur |
+|---|---|
+| S1'e tıklayın | LED1 kırmızı yanar; `led` neti ≈ 1,94 V, akım ≈ 18 mA (tam parlaklığın %90'ı) |
+| S2'ye tıklayın | M1 hızlanır; yaklaşık yarım saniyede ≈ 22 200 devir/dakikaya ulaşır (motorun solunda yazar), sargıdaki işaret döner |
+| S3'ü basılı tutun | K1'in bobini mavi dolar, kontağı NO'ya geçer, LA1 sarı yanar |
+| S3'ü bırakın | Röle bırakır, LA1 söner; `coil` neti bir an ≈ −0,7 V'a iner (D1 iletir) |
+
+Osiloskop sekmesi canlı simülasyonun son birkaç saniyesini gösterir.
+**Akımlar**'ı seçin: motor çalışırken ve lamba yanarken çekilen ani
+akımları (motorda ≈ 6 A, lambada 3–4 A) görürsünüz.
+
+![Canlı osiloskop: motorun ve lambanın ani akımları](../screenshots/desktop-tr-live-scope.png)
+
+**Sorular:**
+
+1. Hızı **1:100** yapın ve S3'e kısa bir süre basın. Röle neden hemen
+   çekmiyor? (Bobin akımı L/R = 2 ms'lik zaman sabitiyle yükselir;
+   1:100 hızda bu 0,2 s gibi görünür.)
+2. Canlı simülasyon çalışırken F1'i seçip değerini `0.25A` yapın, sonra
+   S3'e basın. Ne olur? (Lambanın ani akımı sigortayı attırır; F1'in
+   üstünde kırmızı bir çarpı belirir.)
+3. Canlı simülasyon sürerken D1'i silin. Simülasyon neden t = 0'dan
+   yeniden başlar? (Devrenin yapısı değişti; çıktı panelinde bunu söyleyen
+   bir satır görünür.) Sonra S3'e basıp bırakın ve `coil` netine
+   bakın. (Bobin akımı yolunu kaybeder: gerilim bir an yüz binlerce
+   volta çıkar. Gerçek devrede bu kontakta kıvılcım, transistörlü bir
+   sürücüde yanık transistör demektir.)
+
+İpuçları:
+
+* Canlı simülasyonda anahtarlara tıklamak onları **seçmez** ve
+  **taşımaz**; taşımak için önce F6 ile durdurun. Anahtarın durumu
+  belgeye kaydedilir ve **Geri al** ile geri alınabilir.
+* Bir parçanın değerini canlı simülasyon sürerken değiştirebilirsiniz;
+  yeni değer bir sonraki adımda etkili olur. Parça ya da kablo eklemek
+  simülasyonu t = 0'dan yeniden başlatır.
+* Başka bir analiz (çalışma noktası, geçici durum, AC, DC tarama)
+  başlatmak ya da başka bir örnek açmak canlı simülasyonu durdurur.
+* Hız 1:1 iken simülasyon zamanı gerçek zamanla birlikte ilerler;
+  bilgisayar yetişemezse bir karede en fazla 0,1 s ilerler.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1656,11 +1731,14 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   (Alıştırma 17'deki parametre taramasını kullanın). Alt devre
   bloklarını ayrı bir şema sayfası olarak açmak da henüz yok.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
-* Anahtarlar ve butonlar şimdilik denetçideki **Kapalı** / **Basılı**
-  parametresiyle değiştirilir; simülasyon sürerken şemada tıklayarak
-  açıp kapamak bir sonraki turda gelecek. Röle kontaklarında zıplama,
-  motorda mıknatıslanma doygunluğu ve fırça kaybı yoktur; lambanın
-  ışık çıkışı henüz gösterilmez.
+* Anahtarlar ve butonlar canlı simülasyonda (F6) şemada tıklanarak,
+  diğer analizlerde denetçideki **Kapalı** / **Basılı** parametresiyle
+  değiştirilir. Röle kontaklarında zıplama, motorda mıknatıslanma
+  doygunluğu ve fırça kaybı yoktur.
+* Canlı simülasyonda LED'ler, lambalar, motorlar, sigortalar ve röleler
+  durumlarını gösterir; yedi segmentli gösterge, potansiyometre ve
+  ayarlanabilir kaynaklar henüz yok. Tarayıcı sürümünde canlı simülasyon
+  bilgisayarın hızına bağlıdır.
 * Simülatörün sonuçları ngspice ile karşılaştırılarak doğrulanır; yine de
   ödevlerde sonuçları elle hesapla karşılaştırmak iyi bir alışkanlıktır.
 

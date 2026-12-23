@@ -69,3 +69,12 @@ rpm). Parameters left unset follow the rating (a 5 V relay coil is
 and motors are built from R, L, C, B, E, F and S elements whose signals
 carry the part's reference (`i(k1.lcoil)`, `v(la1.th)`), and export to
 SPICE as those elements; a fuse exports as its cold resistance.
+
+Live simulation: `sim.live_start` (optional `temp`) computes the
+operating point; then call `sim.live_advance {"dt": 0.01}` repeatedly. Each
+answer has the simulated `time`, `indicators` (LED `level`, lamp `level`,
+motor `rpm`, fuse `blown`, relay `energised`, switch states), the last
+`values` of every signal and a short `trace`. Between steps, throw switches
+with `schematic.toggle {"ref": "S1"}` (or `"state": 1`), press and release
+push buttons, or change values: the next step uses them. Adding a part or a
+wire restarts the run at t = 0 (`"restarted": true`). `sim.live_stop` ends it.

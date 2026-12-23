@@ -19,13 +19,13 @@ pub mod spice_io;
 
 use cc_doc::Document;
 use cc_doc::history::History;
-use cc_spice_core::{AcResult, DcSweepResult, OpResult, TranResult};
+use cc_spice_core::{AcResult, DcSweepResult, OpResult};
 use serde_json::{Value, json};
 use thiserror::Error;
 
 pub mod examples;
 /// Open-loop gain of an op-amp without a `gain` parameter.
-pub use cc_spice_core::{DEFAULT_TEMP_C, TEMP_RANGE_C, TEMP_SWEEP};
+pub use cc_spice_core::{DEFAULT_TEMP_C, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
 pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,

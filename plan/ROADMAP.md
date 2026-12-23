@@ -144,6 +144,13 @@ else here.
   events located in time; relay and lamp example (exercise 20); six new
   goldens.
 
+## Done (round 33)
+* Live simulation (D40): resumable transient segments, `sim.live_*`
+  commands and `schematic.toggle`; LEDs and lamps glow, relays pull in,
+  fuses melt, motors turn on the sheet while switches and push buttons
+  are clicked; speed 1:1 … 1:1000; live net voltages and scope; examples
+  menu by topic; live panel example (exercise 21).
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -156,7 +163,7 @@ round 33 is provisional. Large rounds may be split.
 | 30 | Power symbols, net labels, native file dialogs (done) |
 | 31 | Printing / PDF export and BOM (done) |
 | 32 | Switch, relay, fuse, lamp and motor parts (done) |
-| 33 | Live simulation: glowing LED, clickable switch |
+| 33 | Live simulation: glowing LED, clickable switch (done) |
 | 34 | PCB: footprint assignment and part placement |
 | 35 | PCB: interactive routing and exact DRC |
 | 36 | PCB: copper pours, Gerber RS-274X and Excellon drill output |

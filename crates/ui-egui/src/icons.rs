@@ -38,6 +38,8 @@ pub enum Icon {
     Subcircuit,
     Bode,
     Play,
+    /// Live simulation: a play mark inside a ring.
+    Live,
     Scope,
     Board,
     Agent,
@@ -259,6 +261,15 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
         Icon::Play => {
             p.add(egui::Shape::convex_polygon(
                 vec![at(0.25, 0.15), at(0.85, 0.5), at(0.25, 0.85)],
+                c,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Live => {
+            let r = rect.width().min(rect.height()) * 0.46;
+            p.circle_stroke(rect.center(), r, s);
+            p.add(egui::Shape::convex_polygon(
+                vec![at(0.4, 0.3), at(0.72, 0.5), at(0.4, 0.7)],
                 c,
                 Stroke::NONE,
             ));

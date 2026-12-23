@@ -483,3 +483,15 @@ cmd.sim.live_start = Starts a live simulation from the operating point.
 cmd.sim.live_advance = Advances the live simulation; thrown switches act at once.
 cmd.sim.live_stop = Stops the live simulation.
 cmd.schematic.toggle = Throws a switch, presses a button or moves a changeover switch.
+live.start = Live simulation
+live.start_hint = Live simulation: the circuit runs in real time; click switches and buttons on the sheet
+live.stop = Stop live simulation
+live.speed_hint = Speed: simulated time to real time (1:100 runs a hundred times slower)
+live.restarted = The circuit changed: the live simulation started again at t = 0
+live.hint = Live simulation: click switches to throw them, hold buttons to press them · F6 stops
+example.live_panel = Live panel: switches, push button, relay, lamp and motor (live simulation)
+examples.topic.basics = Basic circuits
+examples.topic.diodes = Diodes and LEDs
+examples.topic.transistors = Transistors
+examples.topic.analog = Op-amps and behavioural sources
+examples.topic.electromech = Switches, relays and live simulation

@@ -347,6 +347,50 @@ pub fn push_button(pressed: bool) -> Symbol {
     }
 }
 
+/// Relay: a coil (A1 top, A2 bottom) on the left, linked by a dashed
+/// line to a changeover contact on the right: `COM` at the bottom, `NC`
+/// and `NO` at the top. The blade rests on `NC`, or on `NO` while
+/// `energised`.
+pub fn relay(energised: bool) -> Symbol {
+    use SymShape::*;
+    let (nc, no, pivot) = (p(1.0, -1.4), p(3.0, -1.4), p(2.0, 1.2));
+    let (tip, link) = if energised {
+        (no, p(2.5, -0.1))
+    } else {
+        (nc, p(1.5, -0.1))
+    };
+    let mut shapes = vec![
+        Polyline(vec![
+            p(-3.8, -1.2),
+            p(-2.2, -1.2),
+            p(-2.2, 1.2),
+            p(-3.8, 1.2),
+            p(-3.8, -1.2),
+        ]),
+        Polyline(vec![p(-3.0, -3.0), p(-3.0, -1.2)]),
+        Polyline(vec![p(-3.0, 1.2), p(-3.0, 3.0)]),
+        Polyline(vec![p(2.0, 3.0), pivot]),
+        Polyline(vec![p(1.0, -3.0), nc]),
+        Polyline(vec![p(3.0, -3.0), no]),
+        Polyline(vec![pivot, tip]),
+        contact(nc),
+        contact(no),
+        contact(pivot),
+    ];
+    shapes.extend(dashed(p(-2.2, 0.0), link));
+    Symbol {
+        name: "relay".into(),
+        shapes,
+        pins: vec![
+            pin("A1", -3.0, -3.0),
+            pin("A2", -3.0, 3.0),
+            pin("COM", 2.0, 3.0),
+            pin("NO", 3.0, -3.0),
+            pin("NC", 1.0, -3.0),
+        ],
+    }
+}
+
 /// Changeover switch: `COM` at the bottom, throws `1` (left) and `2`
 /// (right) at the top; the blade shows `position` (1 or 2).
 pub fn switch_spdt(position: u8) -> Symbol {
@@ -620,38 +664,7 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
         }
         // Coil (a box between A1 and A2) linked to a changeover contact
         // drawn at rest: COM on NC.
-        "relay" => {
-            let (nc, no, pivot) = (p(1.0, -1.4), p(3.0, -1.4), p(2.0, 1.2));
-            let mut s = vec![
-                Polyline(vec![
-                    p(-3.8, -1.2),
-                    p(-2.2, -1.2),
-                    p(-2.2, 1.2),
-                    p(-3.8, 1.2),
-                    p(-3.8, -1.2),
-                ]),
-                Polyline(vec![p(-3.0, -3.0), p(-3.0, -1.2)]),
-                Polyline(vec![p(-3.0, 1.2), p(-3.0, 3.0)]),
-                Polyline(vec![p(2.0, 3.0), pivot]),
-                Polyline(vec![p(1.0, -3.0), nc]),
-                Polyline(vec![p(3.0, -3.0), no]),
-                Polyline(vec![pivot, nc]),
-                contact(nc),
-                contact(no),
-                contact(pivot),
-            ];
-            s.extend(dashed(p(-2.2, 0.0), p(1.5, -0.1)));
-            (
-                s,
-                vec![
-                    pin("A1", -3.0, -3.0),
-                    pin("A2", -3.0, 3.0),
-                    pin("COM", 2.0, 3.0),
-                    pin("NO", 3.0, -3.0),
-                    pin("NC", 1.0, -3.0),
-                ],
-            )
-        }
+        "relay" => return Some(relay(false)),
         // A box with the conductor running through it.
         "fuse" => (
             vec![

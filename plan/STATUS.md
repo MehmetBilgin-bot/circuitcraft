@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-23 — round 32 (D39: switches, relays, fuses, lamps and DC motors; switch events located in time); round 31 (D38: PDF export, printing through the system viewer, bill of materials); round 30 (D37: power ports, net labels joined by name, native file dialogs); colour rule D36 (no Claude/Anthropic brand colours, `cargo xtask colours`); round 29 (multi-select, copy/paste, wire corners; round 28: MOSFET level 3; see ROADMAP.md for rounds 32–40).
+Last updated: 2026-12-23 — round 33 (D40: live simulation, clickable switches and buttons); round 32 (D39: switches, relays, fuses, lamps and DC motors; switch events located in time); round 31 (D38: PDF export, printing through the system viewer, bill of materials); round 30 (D37: power ports, net labels joined by name, native file dialogs); colour rule D36 (no Claude/Anthropic brand colours, `cargo xtask colours`); round 29 (multi-select, copy/paste, wire corners; round 28: MOSFET level 3; see ROADMAP.md for rounds 32–40).
 
 | Unit | State | Owner | Notes |
 |------|-------|-------|-------|
@@ -11,9 +11,9 @@ Last updated: 2026-12-23 — round 32 (D39: switches, relays, fuses, lamps and D
 | [mcu-vsm](units/mcu-vsm.md) | interfaces | — | traits, scheduler, Intel HEX, AVR NOP/RJMP only |
 | [pcb-geom](units/pcb-geom.md) | interfaces | — | symbols (incl. power port and net label), stackup, trace DRC, ERC (`unused_label`), Gerber traces |
 | [doc](units/doc.md) | slice | — | schematic model, nets (joined by power ports, net labels and wire labels by name), wire corners, group edits, copy/paste fragments, subcircuit definitions, JSON format v1, history |
-| [engine](units/engine.md) | slice | — | 42 commands (switch, relay, fuse, lamp and DC motor parts, D39; incl. subcircuit models, group edits, copy/paste, wire corners; power ports and net labels as parts; `document.export_pdf`, `design.bom`), schemas, undo/redo, batch, capture (schematic/scope/bode) |
+| [engine](units/engine.md) | slice | — | 46 commands (live simulation and `schematic.toggle`, D40; switch, relay, fuse, lamp and DC motor parts, D39; incl. subcircuit models, group edits, copy/paste, wire corners; power ports and net labels as parts; `document.export_pdf`, `design.bom`), schemas, undo/redo, batch, capture (schematic/scope/bode) |
 | [mcp](units/mcp.md) | slice | — | 11 tools, sandbox; `run_script` unsupported |
-| [ui](units/ui.md) | slice | — | light/dark theme, menus + shortcuts, status bar, drawing sheet, part library + placement tool, subcircuit blocks (model window, inspector with block parameters), tree, schematic, scope, Bode, MCP status, console; EN/TR; interactive editor (selection box, group edits, copy/paste, wires with corners, power ports and net labels) + inspector; native Open / Save as dialogs on the desktop; Export PDF, Print (Ctrl+P), bill of materials window with CSV; electromechanical part category |
+| [ui](units/ui.md) | slice | — | light/dark theme, menus + shortcuts, status bar, drawing sheet, part library + placement tool, subcircuit blocks (model window, inspector with block parameters), tree, schematic, scope, Bode, MCP status, console; EN/TR; interactive editor (selection box, group edits, copy/paste, wires with corners, power ports and net labels) + inspector; native Open / Save as dialogs on the desktop; Export PDF, Print (Ctrl+P), bill of materials window with CSV; electromechanical part category; live simulation (F6) with glowing LEDs and lamps, relays, fuses, motors and clickable switches |
 | [web](units/web.md) | slice | — | trunk bundle, GitHub Pages workflow, download/upload files |
 
 ## Roadmap
@@ -21,7 +21,7 @@ Professional-use priorities: [ROADMAP.md](ROADMAP.md).
 
 ## Architecture decisions
 Defaults for the round-1 open questions are recorded with reasons and
-reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D39).
+reversal paths in [DECISIONS.md](DECISIONS.md) (D1–D40).
 
 ## Docs for students
 [docs/tr/BASLANGIC.md](../docs/tr/BASLANGIC.md) — Turkish getting-started guide; its example scripts are regression-tested (`guide_example_scripts_run_and_match_the_guide`).

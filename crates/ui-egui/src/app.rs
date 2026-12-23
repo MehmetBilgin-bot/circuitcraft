@@ -378,6 +378,174 @@ fn shows_signal(name: &str, currents: bool) -> bool {
     }
 }
 
+/// Live simulation speeds: simulated seconds per real second.
+const LIVE_SPEEDS: [f64; 4] = [1.0, 0.1, 0.01, 0.001];
+/// Samples of the live run kept for the scope.
+const LIVE_TRACE_POINTS: usize = 4000;
+/// Most a motor's drawn rotor turns in one frame (radians), so a fast
+/// motor does not seem to stand still or turn backwards.
+const MAX_ROTOR_STEP: f32 = 0.6;
+
+/// What a part shows in the live run, drawn over its symbol: an
+/// energised relay's coil filled, a melted fuse crossed out, a motor's
+/// rotor mark turning.
+fn paint_live_state(
+    p: &egui::Painter,
+    pal: &Palette,
+    live: &LiveView,
+    c: &cc_doc::Component,
+    to: &dyn Fn(f32, f32) -> Pos2,
+    scale: f32,
+    width: f32,
+) {
+    let r = c.reference.as_str();
+    match c.kind {
+        cc_doc::ComponentKind::Relay if live.flag(r, "energised") => {
+            let coil = vec![to(-3.8, -1.2), to(-2.2, -1.2), to(-2.2, 1.2), to(-3.8, 1.2)];
+            p.add(egui::Shape::convex_polygon(
+                coil,
+                pal.energised.gamma_multiply(0.35),
+                Stroke::NONE,
+            ));
+        }
+        cc_doc::ComponentKind::Fuse if live.flag(r, "blown") => {
+            let cross = Stroke::new(width + 0.8, pal.error);
+            p.line_segment([to(-1.0, -1.0), to(1.0, 1.0)], cross);
+            p.line_segment([to(-1.0, 1.0), to(1.0, -1.0)], cross);
+        }
+        cc_doc::ComponentKind::DcMotor => {
+            let a = live.angles.get(r).copied().unwrap_or(0.0);
+            p.circle_filled(
+                to(1.1 * a.cos(), 1.1 * a.sin()),
+                (0.2 * scale).max(2.0),
+                pal.energised,
+            );
+        }
+        _ => {}
+    }
+}
+
+/// A live speed as a time ratio: `1:1` real time, `1:100` slowed down.
+fn speed_label(speed: f64) -> String {
+    format!("1:{}", (1.0 / speed).round())
+}
+
+/// The running live simulation as the UI shows it.
+#[derive(Debug)]
+struct LiveView {
+    /// Simulated time (s).
+    time: f64,
+    /// What each part shows (`sim.live_advance` indicators), by reference.
+    shows: std::collections::BTreeMap<String, Value>,
+    /// Drawn angle of each motor's rotor (radians).
+    angles: std::collections::BTreeMap<String, f32>,
+    /// Push button held down by the pointer.
+    held: Option<String>,
+    /// The press began on a part that toggles: no drag or selection.
+    grabbed: bool,
+    /// Recent samples, shown in the scope.
+    trace: cc_engine::TranResult,
+    /// Net voltages at the current time, by lower-case net name.
+    voltages: std::collections::BTreeMap<String, f64>,
+    /// Wall-clock time of the last step (egui's input time, seconds).
+    wall: Option<f64>,
+}
+
+impl Default for LiveView {
+    fn default() -> Self {
+        Self {
+            time: 0.0,
+            shows: Default::default(),
+            angles: Default::default(),
+            held: None,
+            grabbed: false,
+            trace: cc_engine::TranResult {
+                time: Vec::new(),
+                signals: Default::default(),
+            },
+            voltages: Default::default(),
+            wall: None,
+        }
+    }
+}
+
+impl LiveView {
+    /// Takes in a `sim.live_start` / `sim.live_advance` answer covering
+    /// `dt` simulated seconds.
+    fn absorb(&mut self, out: &Value, dt: f64) {
+        self.time = out["time"].as_f64().unwrap_or(self.time);
+        for ind in out["indicators"].as_array().into_iter().flatten() {
+            let Some(r) = ind["ref"].as_str() else {
+                continue;
+            };
+            if let Some(rpm) = ind["rpm"].as_f64() {
+                let turn = (rpm / 60.0 * std::f64::consts::TAU * dt) as f32;
+                let angle = self.angles.entry(r.to_owned()).or_insert(0.0);
+                *angle = (*angle + turn.clamp(-MAX_ROTOR_STEP, MAX_ROTOR_STEP))
+                    .rem_euclid(std::f32::consts::TAU);
+            }
+            self.shows.insert(r.to_owned(), ind.clone());
+        }
+        if let Some(values) = out["values"].as_object() {
+            self.voltages = values
+                .iter()
+                .filter_map(|(k, v)| {
+                    let net = k.strip_prefix("v(")?.strip_suffix(')')?;
+                    Some((net.to_owned(), v.as_f64()?))
+                })
+                .collect();
+        }
+        let trace = &out["trace"];
+        let times: Vec<f64> = trace["time"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        // The first sample repeats the end of the previous segment.
+        let skip = usize::from(!self.trace.time.is_empty());
+        let new = times.len().saturating_sub(skip);
+        if new == 0 {
+            return;
+        }
+        let before = self.trace.time.len();
+        self.trace.time.extend(times.iter().skip(skip));
+        if let Some(signals) = trace["signals"].as_object() {
+            for (name, ys) in signals {
+                let ys: Vec<f64> = ys
+                    .as_array()
+                    .map(|a| a.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect())
+                    .unwrap_or_default();
+                let series = self
+                    .trace
+                    .signals
+                    .entry(name.clone())
+                    .or_insert_with(|| vec![f64::NAN; before]);
+                series.extend(ys.iter().skip(skip));
+                series.resize(before + new, f64::NAN);
+            }
+        }
+        for series in self.trace.signals.values_mut() {
+            series.resize(before + new, f64::NAN);
+        }
+        let extra = self.trace.time.len().saturating_sub(LIVE_TRACE_POINTS);
+        if extra > 0 {
+            self.trace.time.drain(..extra);
+            for series in self.trace.signals.values_mut() {
+                series.drain(..extra.min(series.len()));
+            }
+        }
+    }
+
+    /// What part `r` shows, as a number.
+    fn number(&self, r: &str, key: &str) -> Option<f64> {
+        self.shows.get(r).and_then(|v| v[key].as_f64())
+    }
+
+    /// What part `r` shows, as a flag.
+    fn flag(&self, r: &str, key: &str) -> bool {
+        self.shows.get(r).is_some_and(|v| v[key] == true)
+    }
+}
+
 /// Model parameters the inspector always shows for parts with long
 /// parameter lists (transistors); the rest sit behind a checkbox. `None`:
 /// show every parameter.
@@ -647,6 +815,11 @@ pub struct CircuitCraftApp {
     hidden: std::collections::BTreeSet<String>,
     /// Inner part signals already hidden once (see `hide_part_internals`).
     seen_inner: std::collections::BTreeSet<String>,
+    /// The live simulation, while it runs.
+    live: Option<LiveView>,
+    /// Simulated seconds per real second in live simulation (1 = real
+    /// time, 0.01 = a hundred times slower).
+    live_speed: f64,
     edit: EditBuffer,
     /// Open/save window, when shown.
     file_dialog: Option<FileMode>,
@@ -898,6 +1071,8 @@ impl CircuitCraftApp {
             scope_currents: false,
             hidden: Default::default(),
             seen_inner: Default::default(),
+            live: None,
+            live_speed: 1.0,
             edit: EditBuffer::default(),
             file_dialog: None,
             file_path,
@@ -960,28 +1135,115 @@ impl CircuitCraftApp {
                 Some(v)
             }
             Err(e) => {
-                self.log.push(LogLine {
-                    hint: false,
-                    ok: false,
-                    text: self.tr.tf(
-                        "log.err",
-                        &[
-                            ("command", id),
-                            ("category", self.tr.t(&format!("error.{}", e.code()))),
-                            ("message", &e.to_string()),
-                        ],
-                    ),
-                });
-                if let Some((kind, subject)) = e.hint() {
+                self.log_error(id, &e);
+                None
+            }
+        }
+    }
+
+    /// Logs a failed command with its category and, if any, a hint.
+    fn log_error(&mut self, id: &str, e: &cc_engine::EngineError) {
+        self.log.push(LogLine {
+            hint: false,
+            ok: false,
+            text: self.tr.tf(
+                "log.err",
+                &[
+                    ("command", id),
+                    ("category", self.tr.t(&format!("error.{}", e.code()))),
+                    ("message", &e.to_string()),
+                ],
+            ),
+        });
+        if let Some((kind, subject)) = e.hint() {
+            self.log.push(LogLine {
+                hint: true,
+                ok: false,
+                text: self
+                    .tr
+                    .tf(&format!("hint.{}", kind.id()), &[("subject", &subject)]),
+            });
+        }
+    }
+
+    /// Starts the live simulation from the operating point.
+    fn start_live(&mut self) {
+        let Some(out) = self.exec("sim.live_start", json!({ "temp": self.temp_c })) else {
+            return;
+        };
+        let mut live = LiveView::default();
+        live.absorb(&out, 0.0);
+        self.live = Some(live);
+        if matches!(self.tab, Tab::Bode | Tab::Dc | Tab::Pcb) {
+            self.tab = Tab::Schematic;
+        }
+    }
+
+    /// Starts or stops the live simulation.
+    fn toggle_live(&mut self) {
+        if self.live.is_some() {
+            self.stop_live();
+        } else {
+            self.start_live();
+        }
+    }
+
+    /// Stops the live simulation, if one runs.
+    fn stop_live(&mut self) {
+        if let Some(live) = self.live.take() {
+            if let Some(r) = live.held {
+                self.exec("schematic.toggle", json!({ "ref": r, "state": 0 }));
+            }
+            self.exec("sim.live_stop", json!({}));
+        }
+    }
+
+    /// One frame of live simulation: advances by the frame's duration
+    /// times the speed, and keeps repainting while it runs.
+    fn live_tick(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        // Real time since the last step; a slow frame (or a pause in the
+        // window system) advances at most 0.1 s.
+        let real = live.wall.map_or(1.0 / 60.0, |w| (now - w).min(0.1));
+        live.wall = Some(now);
+        if real <= 0.0 {
+            ctx.request_repaint();
+            return;
+        }
+        let dt = (real * self.live_speed).clamp(1e-9, cc_engine::MAX_LIVE_STEP);
+        let params = json!({ "dt": dt, "max_points": 16 });
+        match self
+            .registry
+            .call(&mut self.session, "sim.live_advance", &params)
+        {
+            Ok(out) => {
+                if out["restarted"] == true {
+                    let text = self.t("live.restarted");
                     self.log.push(LogLine {
                         hint: true,
-                        ok: false,
-                        text: self
-                            .tr
-                            .tf(&format!("hint.{}", kind.id()), &[("subject", &subject)]),
+                        ok: true,
+                        text,
                     });
                 }
-                None
+                if let Some(live) = self.live.as_mut() {
+                    if out["restarted"] == true {
+                        live.trace = cc_engine::TranResult {
+                            time: Vec::new(),
+                            signals: Default::default(),
+                        };
+                    }
+                    live.absorb(&out, dt);
+                    self.session.last_tran = Some(live.trace.clone());
+                }
+                self.hide_part_internals();
+                ctx.request_repaint();
+            }
+            Err(e) => {
+                self.log_error("sim.live_advance", &e);
+                self.live = None;
             }
         }
     }
@@ -1178,9 +1440,41 @@ impl CircuitCraftApp {
         }
         let placing = self.placing.clone();
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        // Live simulation: a press throws a switch or moves a changeover
+        // switch; a push button stays pressed while the button is held.
+        // Such a press neither drags nor selects.
+        let mut grabbed = self.live.as_ref().is_some_and(|l| l.grabbed);
+        if self.live.is_some() && placing.is_none() && self.routing.is_none() {
+            let sch = &self.session.doc.schematic;
+            let hit = resp
+                .hover_pos()
+                .and_then(|at| editor::hit_component(sch, &view, at))
+                .and_then(|r| {
+                    let kind = sch.components.get(&r)?.kind;
+                    cc_engine::toggle_param(kind).map(|_| (r, kind))
+                });
+            if let Some((r, kind)) = hit {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                if ui.input(|i| i.pointer.primary_pressed()) {
+                    grabbed = true;
+                    let button = kind == cc_doc::ComponentKind::PushButton;
+                    let params = if button {
+                        json!({ "ref": r, "state": 1 })
+                    } else {
+                        json!({ "ref": r })
+                    };
+                    self.exec("schematic.toggle", params);
+                    if let Some(l) = self.live.as_mut() {
+                        l.grabbed = true;
+                        l.held = button.then_some(r);
+                    }
+                }
+            }
+        }
         // Hit-test where the button went down: egui reports the drag only
         // after the pointer has already moved past its threshold.
         if placing.is_none()
+            && !grabbed
             && self.routing.is_none()
             && resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(at) = ui
@@ -1217,10 +1511,21 @@ impl CircuitCraftApp {
             }
         }
         if placing.is_none()
+            && !grabbed
             && resp.clicked()
             && let Some(at) = resp.interact_pointer_pos()
         {
             self.click(&view, at, adding);
+        }
+        // The pointer let go: a held push button springs back.
+        if ui.input(|i| i.pointer.primary_released()) {
+            let held = self.live.as_mut().and_then(|l| {
+                l.grabbed = false;
+                l.held.take()
+            });
+            if let Some(r) = held {
+                self.exec("schematic.toggle", json!({ "ref": r, "state": 0 }));
+            }
         }
         // Double click on a bend point of the selected wire removes it.
         if placing.is_none()
@@ -1374,10 +1679,15 @@ impl CircuitCraftApp {
                 }
             }
         }
+        let live = self.live.as_ref();
         for c in sch.components.values() {
             let Some(sym) = cc_engine::component_symbol(sch, c) else {
                 continue;
             };
+            // A relay pulled in during a live run draws its blade on NO.
+            let energised = c.kind == cc_doc::ComponentKind::Relay
+                && live.is_some_and(|l| l.flag(&c.reference, "energised"));
+            let sym = if energised { symbol::relay(true) } else { sym };
             let (cx, cy) = pos_of(c);
             let rot = c.rotation;
             let selected = self
@@ -1399,26 +1709,42 @@ impl CircuitCraftApp {
                 let (rx, ry) = cc_doc::rotate_local((x, y), rot);
                 view.to_screen(cx + rx, cy + ry)
             };
-            // An LED that conducts in the last operating point glows,
-            // brighter with more current (full at 20 mA).
-            if c.kind == cc_doc::ComponentKind::Led
-                && let Some(i) = self.session.last_op.as_ref().and_then(|op| {
-                    op.branch_currents
-                        .get(&c.reference.to_ascii_lowercase())
-                        .copied()
-                })
-                && i > 0.5e-3
-            {
-                let k = (i / 20e-3).clamp(0.15, 1.0) as f32;
-                let glow = Color32::from_rgba_unmultiplied(255, 40, 40, (90.0 * k) as u8);
-                p.circle_filled(to(0.0, 0.0), 2.2 * view.scale, glow);
-                p.circle_filled(
-                    to(0.0, 0.0),
-                    1.1 * view.scale,
-                    Color32::from_rgba_unmultiplied(255, 80, 80, (160.0 * k) as u8),
-                );
+            // An LED glows with its current (full at 20 mA) in the live
+            // run or the last operating point; a lamp with its filament
+            // temperature in the live run.
+            let glow = match c.kind {
+                cc_doc::ComponentKind::Led => match live {
+                    Some(l) => l.number(&c.reference, "level"),
+                    None => self.session.last_op.as_ref().and_then(|op| {
+                        op.branch_currents
+                            .get(&c.reference.to_ascii_lowercase())
+                            .map(|i| i / cc_engine::LED_FULL_CURRENT)
+                    }),
+                }
+                .filter(|k| *k > 0.025)
+                .map(|k| (pal.led_glow, k.clamp(0.15, 1.0) as f32, 2.2)),
+                cc_doc::ComponentKind::Lamp => live
+                    .and_then(|l| l.number(&c.reference, "level"))
+                    .filter(|k| *k > 0.02)
+                    .map(|k| (pal.lamp_glow, k.clamp(0.0, 1.0) as f32, 2.6)),
+                _ => None,
+            };
+            if let Some((colour, k, size)) = glow {
+                let tint = |a: f32| {
+                    Color32::from_rgba_unmultiplied(
+                        colour.r(),
+                        colour.g(),
+                        colour.b(),
+                        (a * k).round().clamp(0.0, 255.0) as u8,
+                    )
+                };
+                p.circle_filled(to(0.0, 0.0), size * view.scale, tint(90.0));
+                p.circle_filled(to(0.0, 0.0), 0.5 * size * view.scale, tint(170.0));
             }
             paint_shapes(&p, &sym, &to, view.scale, ink, rot);
+            if let Some(l) = live {
+                paint_live_state(&p, pal, l, c, &to, view.scale, w);
+            }
             for pin in &sym.pins {
                 p.circle_stroke(
                     to(pin.at.x, pin.at.y),
@@ -1456,15 +1782,29 @@ impl CircuitCraftApp {
                     at + vec2(0.0, gap),
                     Align2::LEFT_CENTER,
                     shown,
+                    font.clone(),
+                    pal.value,
+                );
+            }
+            // A motor's speed left of its body while the live run goes on.
+            if let Some(rpm) = live.and_then(|l| l.number(&c.reference, "rpm")) {
+                p.text(
+                    to(-1.9, 0.0),
+                    Align2::RIGHT_CENTER,
+                    format!("{rpm:.0} rpm"),
                     font,
                     pal.value,
                 );
             }
         }
-        // Operating-point voltages next to each net (cleared on any edit).
-        // The box sits at a real part's pin, so it never covers the flag of
-        // a net label or power port.
-        if let Some(op) = &self.session.last_op {
+        // Net voltages of the live run, or of the operating point (cleared
+        // on any edit). The box sits at a real part's pin, so it never
+        // covers the flag of a net label or power port.
+        let volts = match &self.live {
+            Some(l) => Some(&l.voltages),
+            None => self.session.last_op.as_ref().map(|op| &op.node_voltages),
+        };
+        if let Some(volts) = volts {
             for net in sch.nets() {
                 let real = net.pins.iter().find(|pin| {
                     sch.components
@@ -1472,7 +1812,7 @@ impl CircuitCraftApp {
                         .is_some_and(|c| !c.kind.is_net_symbol())
                 });
                 let (Some(v), Some(first)) = (
-                    op.node_voltages.get(&net.name.to_ascii_lowercase()),
+                    volts.get(&net.name.to_ascii_lowercase()),
                     real.or(net.pins.first()),
                 ) else {
                     continue;
@@ -1573,6 +1913,7 @@ impl CircuitCraftApp {
                 .map(|part| self.tr.t(&format!("part.{}", part.id)).to_owned()),
         });
         self.status_hint = match placing_name {
+            None if self.live.is_some() => (self.tr.t("live.hint").to_owned(), true),
             Some(name) => (self.tr.tf("lib.placing", &[("part", &name)]), true),
             None if self.routing.is_some() => (self.tr.t("wire.routing_hint").to_owned(), true),
             None => (self.tr.t("schematic.hint").to_owned(), false),
@@ -2958,6 +3299,7 @@ impl CircuitCraftApp {
                 run = ui.button(self.tr.t("dc.run")).clicked();
             });
         if run {
+            self.stop_live();
             let f = self.dc_form.clone();
             if self
                 .exec(
@@ -3158,6 +3500,7 @@ impl CircuitCraftApp {
 
     /// Loads a teaching example and runs its suggested analysis.
     fn open_example(&mut self, name: &str) {
+        self.stop_live();
         self.selection = None;
         self.refit();
         self.hidden.clear();
@@ -3304,6 +3647,7 @@ impl eframe::App for CircuitCraftApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.take_upload();
         self.shortcuts(ui.ctx());
+        self.live_tick(ui.ctx());
         self.file_window(ui.ctx());
         self.bom_window(ui.ctx());
         self.dc_window(ui.ctx());
@@ -3442,6 +3786,7 @@ fn doc_tab(
 
 impl CircuitCraftApp {
     fn new_document(&mut self) {
+        self.stop_live();
         self.selection = None;
         if self.exec("document.new", json!({})).is_some() {
             self.doc_path = None;
@@ -3855,6 +4200,7 @@ impl CircuitCraftApp {
 
     /// Operating point; the values also go to the output panel.
     fn run_op(&mut self) {
+        self.stop_live();
         if self
             .exec("sim.run_op", json!({ "temp": self.temp_c }))
             .is_some()
@@ -3886,6 +4232,7 @@ impl CircuitCraftApp {
     }
 
     fn run_tran(&mut self) {
+        self.stop_live();
         let params = json!({ "tstop": self.tstop_s, "max_points": 2, "uic": self.uic,
                              "temp": self.temp_c });
         if self.exec("sim.run_tran", params).is_some() {
@@ -3896,12 +4243,14 @@ impl CircuitCraftApp {
 
     /// Hides the inner signals of parts built from several elements (a
     /// relay's coil and contacts, a lamp's thermal network) the first time
-    /// they appear; a motor's speed stays shown. Their chips show them.
+    /// they appear. A motor's speed stays shown, except in the live run,
+    /// where the sheet shows it. Their chips show them.
     fn hide_part_internals(&mut self) {
         let Some(tran) = &self.session.last_tran else {
             return;
         };
         let parts = &self.session.doc.schematic.components;
+        let live = self.live.is_some();
         let inner: Vec<String> = tran
             .signals
             .keys()
@@ -3921,7 +4270,7 @@ impl CircuitCraftApp {
                                 | cc_doc::ComponentKind::DcMotor
                         )
                 });
-                built && leaf != "rpm"
+                built && (leaf != "rpm" || live)
             })
             .cloned()
             .collect();
@@ -3933,6 +4282,7 @@ impl CircuitCraftApp {
     }
 
     fn run_ac(&mut self) {
+        self.stop_live();
         let params = json!({ "fstart": 1.0, "fstop": 1e6, "points": 50, "temp": self.temp_c });
         if self.exec("sim.run_ac", params).is_some() {
             self.tab = Tab::Bode;
@@ -3972,6 +4322,9 @@ impl CircuitCraftApp {
         }
         if pressed(Modifiers::NONE, Key::F5) {
             self.run_tran();
+        }
+        if pressed(Modifiers::NONE, Key::F6) {
+            self.toggle_live();
         }
         if pressed(Modifiers::NONE, Key::Home) {
             self.refit();
@@ -4048,10 +4401,18 @@ impl CircuitCraftApp {
                 ui.separator();
                 let mut picked = None;
                 ui.menu_button(self.t("examples.menu"), |ui| {
-                    for name in cc_engine::examples::NAMES {
-                        if ui.button(self.t(&format!("example.{name}"))).clicked() {
-                            picked = Some(name);
-                        }
+                    // One submenu per topic keeps the list on the screen.
+                    for topic in cc_engine::examples::TOPICS {
+                        ui.menu_button(self.t(&format!("examples.topic.{topic}")), |ui| {
+                            for name in cc_engine::examples::NAMES
+                                .into_iter()
+                                .filter(|n| cc_engine::examples::topic(n) == topic)
+                            {
+                                if ui.button(self.t(&format!("example.{name}"))).clicked() {
+                                    picked = Some(name);
+                                }
+                            }
+                        });
                     }
                 });
                 if let Some(name) = picked {
@@ -4162,6 +4523,14 @@ impl CircuitCraftApp {
                 }
                 if menu_item(ui, self.t("sim.run_tran"), "F5") {
                     self.run_tran();
+                }
+                let live_label = if self.live.is_some() {
+                    self.t("live.stop")
+                } else {
+                    self.t("live.start")
+                };
+                if menu_item(ui, live_label, "F6") {
+                    self.toggle_live();
                 }
                 if ui.button(self.t("sim.run_ac")).clicked() {
                     self.run_ac();
@@ -4296,6 +4665,33 @@ impl CircuitCraftApp {
             temp_drag(ui, &mut self.temp_c).on_hover_text(temp_hint);
             if icons::button(ui, Icon::Play, &tip(self, "sim.run_tran", "F5")).clicked() {
                 self.run_tran();
+            }
+            let running = self.live.is_some();
+            let live_tip = if running {
+                tip(self, "live.stop", "F6")
+            } else {
+                format!("{} (F6)", self.t("live.start_hint"))
+            };
+            if icons::tool_button(ui, Icon::Live, &live_tip, running).clicked() {
+                self.toggle_live();
+            }
+            if let Some(t) = self.live.as_ref().map(|l| l.time) {
+                let speed_hint = self.t("live.speed_hint");
+                egui::ComboBox::from_id_salt("live_speed")
+                    .width(64.0)
+                    .selected_text(speed_label(self.live_speed))
+                    .show_ui(ui, |ui| {
+                        for s in LIVE_SPEEDS {
+                            ui.selectable_value(&mut self.live_speed, s, speed_label(s));
+                        }
+                    })
+                    .response
+                    .on_hover_text(speed_hint);
+                ui.label(
+                    egui::RichText::new(format!("t = {}", si_unit(t, "s")))
+                        .monospace()
+                        .color(self.pal().text),
+                );
             }
             if icons::button(ui, Icon::Bode, &tip(self, "sim.run_ac", "sim.run_ac")).clicked() {
                 self.run_ac();
@@ -4968,6 +5364,11 @@ mod tests {
                 cc_engine::examples::NAMES
                     .iter()
                     .map(|n| format!("example.{n}")),
+            );
+            dynamic.extend(
+                cc_engine::examples::TOPICS
+                    .iter()
+                    .map(|t| format!("examples.topic.{t}")),
             );
             for w in ["dc", "pulse", "sine"] {
                 dynamic.push(format!("wave.{w}"));

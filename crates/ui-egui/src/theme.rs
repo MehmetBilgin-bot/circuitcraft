@@ -73,6 +73,11 @@ pub struct Palette {
     pub select: Color32,
     pub probe_fill: Color32,
     pub probe_text: Color32,
+    /// Live simulation: a lit LED (red, as the LED part), a glowing lamp
+    /// filament (yellow) and an energised relay coil.
+    pub led_glow: Color32,
+    pub lamp_glow: Color32,
+    pub energised: Color32,
     // Plots.
     pub plot_bg: Color32,
     pub plot_grid: Color32,
@@ -120,6 +125,9 @@ pub const LIGHT: Palette = Palette {
     select: rgb(0, 106, 222),
     probe_fill: rgb(228, 240, 252),
     probe_text: rgb(18, 56, 112),
+    led_glow: rgb(236, 36, 44),
+    lamp_glow: rgb(250, 222, 40),
+    energised: rgb(0, 106, 222),
     plot_bg: rgb(255, 255, 255),
     plot_grid: rgb(226, 228, 232),
     plot_axis: rgb(150, 155, 162),
@@ -159,6 +167,9 @@ pub const DARK: Palette = Palette {
     select: rgb(84, 178, 255),
     probe_fill: rgb(22, 44, 72),
     probe_text: rgb(196, 226, 255),
+    led_glow: rgb(255, 64, 64),
+    lamp_glow: rgb(255, 232, 72),
+    energised: rgb(92, 160, 255),
     plot_bg: rgb(22, 23, 26),
     plot_grid: rgb(52, 55, 60),
     plot_axis: rgb(100, 105, 112),

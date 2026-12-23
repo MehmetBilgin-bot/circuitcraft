@@ -909,7 +909,8 @@ are reversible; anything that changes the product's goal goes to the owner.
     conductance b, scaled so the node reads in rpm.
   Element groups are named `<ref>.<inner>` (`k1.lcoil`, `la1.th`,
   `m1.rpm`), so their signals say which part they belong to; the scope
-  starts them hidden except a motor's speed.
+  starts them hidden except a motor's speed (hidden too in the live
+  simulation, D40, where the sheet shows it).
 * Unwired changeover contacts (`switch_spdt` 1/2, relay NO/NC) are not
   ERC findings; their contact is left out of the netlist.
 * SPICE import names a controlling element by the reference it gets in
@@ -925,3 +926,43 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Not done: clicking switches during a simulation (round 33), contact
   bounce, motor saturation and brush losses, a lamp's light output,
   thermal fuses with ambient temperature.
+
+## D40. Live simulation (round 33)
+
+* The solver gained resumable transients: `run_tran_segment(c, spec,
+  from)` runs from a `TranCheckpoint` (time, solution, every element's
+  state incl. switch and fuse flags, step history and next step) to an
+  absolute `tstop`, so sources keep their phase. A checkpoint continues
+  a circuit with the same elements and nodes (`fits`); values may
+  differ, which is how a thrown switch acts at once. Four segments of a
+  run match one run within 1e-6 V, and the same segments give the same
+  numbers (test in spice-core).
+* Engine commands, so agents get the same as the UI:
+  `sim.live_start` (operating point at t = 0, indicators),
+  `sim.live_advance {dt ≤ 1 s}` (one segment with tstep = dt/20 against
+  the document as it is now; returns time, indicators, last values and a
+  short decimated trace), `sim.live_stop`, and `schematic.toggle`
+  (switch `closed`, push button `pressed`, changeover `position`; an
+  undoable document change). A structural change restarts the run at
+  t = 0 (`restarted: true`). The run lives in the session; segments are
+  pure functions of the session state and `dt`.
+* Indicators: LED `level` = current / 20 mA, lamp `level` = filament
+  temperature (1 at the rated power), motor `rpm`, fuse `blown`, relay
+  `energised` (its NO contact's switch flag), hand switches' states.
+* UI: Live simulation button and F6, speed 1:1 … 1:1000 (simulated time
+  per real time, from egui's input clock, at most 0.1 s per frame),
+  simulation time in the toolbar; LED glow (red) and lamp glow (yellow,
+  `theme` roles `led_glow`, `lamp_glow`), relay drawn pulled in with its
+  coil filled (`energised`), melted fuse crossed out, motor rotor mark
+  turning (at most 0.6 rad per frame so fast motors do not alias) with
+  its rpm; net voltage boxes follow the run; the scope shows the last
+  4000 samples. A press on a switch toggles it, a push button is held
+  while the pointer is down; such a press neither selects nor drags.
+  Other analyses, New and examples stop the live run.
+* The examples menu is grouped by topic (`examples::TOPICS`, `topic()`)
+  so 22 examples fit on screen; `live_panel` is the live example (guide
+  exercise 21) with freewheeling diodes across the relay coil and the
+  motor.
+* Not done: potentiometers and adjustable sources for live use, seven-
+  segment displays and other indicators, recording a live run to a file,
+  live simulation of the MCU (rounds 37–39).

@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 21] = [
+pub const NAMES: [&str; 22] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -33,7 +33,27 @@ pub const NAMES: [&str; 21] = [
     "mos_short_channel",
     "split_supply",
     "relay_lamp",
+    "live_panel",
 ];
+
+/// Topics the examples are grouped by in menus, in order.
+pub const TOPICS: [&str; 5] = ["basics", "diodes", "transistors", "analog", "electromech"];
+
+/// The topic of example `name` (one of [`TOPICS`]).
+pub fn topic(name: &str) -> &'static str {
+    match name {
+        "led_resistor"
+        | "half_wave_rectifier"
+        | "diode_iv"
+        | "diode_thermometer"
+        | "diode_recovery"
+        | "zener_regulator" => "diodes",
+        "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel" => "transistors",
+        "opamp_inverting" | "opamp_bandwidth" | "am_modulator" | "soft_limiter" => "analog",
+        "relay_lamp" | "live_panel" => "electromech",
+        _ => "basics",
+    }
+}
 
 /// The single-pole op-amp macro model of the `opamp_bandwidth` example:
 /// a textbook model written for CircuitCraft (MIT OR Apache-2.0), the
@@ -181,6 +201,11 @@ pub fn info(name: &str) -> Option<Info> {
         ),
         "split_supply" => (
             "Split +/-12 V supply drawn with power ports and net labels",
+            "sim.run_op",
+            json!({}),
+        ),
+        "live_panel" => (
+            "Live panel: a switch for an LED, a switch for a motor, a push button for a relay and its lamp (start the live simulation and click them)",
             "sim.run_op",
             json!({}),
         ),
@@ -741,6 +766,59 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("M2.S", "GND3.1", None)?
                 .wire("V1.2", "GND1.1", None)?
                 .wire("V2.2", "GND4.1", None)?;
+        }
+        "live_panel" => {
+            // Made for the live simulation (sim.live_start): every switch
+            // starts open. S1 lights LED1 through R1 (about 18 mA); S2
+            // runs the motor M1; holding the push button S3 pulls in the
+            // 12 V relay K1, whose contact lights LA1 through the fuse
+            // F1. D1 and D2 are freewheeling diodes: they carry the
+            // current of the coil and of the motor's winding when their
+            // switch opens, instead of a spark.
+            let dc = |v: f64| Some(SourceWave::Dc { value: v });
+            let port = Some("+12V");
+            b.part(K::VoltageSource, "V1", None, dc(12.0), (-8.0, 2.0), 0)?
+                .part(K::PowerPort, "PWR1", port, None, (-8.0, -3.0), 0)?
+                .part(K::Ground, "GND1", None, None, (-8.0, 7.0), 0)?
+                .part(K::PowerPort, "PWR2", port, None, (2.0, -12.0), 0)?
+                .part(K::Switch, "S1", None, None, (2.0, -5.0), 0)?
+                .part(K::Resistor, "R1", Some("560"), None, (2.0, 2.0), 0)?
+                .part(K::Led, "LED1", None, None, (2.0, 9.0), 0)?
+                .part(K::Ground, "GND2", None, None, (2.0, 16.0), 0)?
+                .part(K::PowerPort, "PWR3", port, None, (10.0, -12.0), 0)?
+                .part(K::Switch, "S2", None, None, (10.0, -5.0), 0)?
+                .part(K::DcMotor, "M1", None, None, (10.0, 4.0), 0)?
+                .part(K::Diode, "D2", None, None, (15.0, 4.0), 180)?
+                .part(K::Ground, "GND3", None, None, (10.0, 12.0), 0)?
+                .part(K::PowerPort, "PWR4", port, None, (22.0, -12.0), 0)?
+                .part(K::Fuse, "F1", Some("1A"), None, (22.0, -4.0), 0)?
+                .part(K::Relay, "K1", Some("12V"), None, (24.0, 4.0), 180)?
+                .part(K::Lamp, "LA1", Some("12V 5W"), None, (21.0, 12.0), 0)?
+                .part(K::Ground, "GND4", None, None, (21.0, 19.0), 0)?
+                .part(K::Diode, "D1", None, None, (32.0, 4.0), 180)?
+                .part(K::Ground, "GND5", None, None, (27.0, 12.0), 0)?
+                .part(K::PowerPort, "PWR5", port, None, (36.0, -12.0), 0)?
+                .part(K::PushButton, "S3", None, None, (36.0, -5.0), 0)?
+                .wire("V1.1", "PWR1.1", None)?
+                .wire("V1.2", "GND1.1", None)?
+                .wire("PWR2.1", "S1.1", None)?
+                .wire("S1.2", "R1.1", None)?
+                .wire("R1.2", "LED1.1", Some("led"))?
+                .wire("LED1.2", "GND2.1", None)?
+                .wire("PWR3.1", "S2.1", None)?
+                .wire("S2.2", "M1.1", Some("motor"))?
+                .wire("M1.2", "GND3.1", None)?
+                .wire("D2.2", "M1.1", None)?
+                .wire("D2.1", "GND3.1", None)?
+                .wire("PWR4.1", "F1.1", None)?
+                .wire("F1.2", "K1.COM", None)?
+                .wire("K1.NO", "LA1.1", Some("lamp"))?
+                .wire("LA1.2", "GND4.1", None)?
+                .wire("PWR5.1", "S3.1", None)?
+                .wire("S3.2", "K1.A2", Some("coil"))?
+                .wire("K1.A1", "GND5.1", None)?
+                .wire("D1.2", "K1.A2", None)?
+                .wire("D1.1", "K1.A1", None)?;
         }
         "relay_lamp" => {
             // V1 drives K1's 5 V coil for 100 ms from t = 10 ms. The coil

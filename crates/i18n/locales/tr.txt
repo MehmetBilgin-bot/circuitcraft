@@ -484,3 +484,15 @@ cmd.sim.live_start = Canlı simülasyonu çalışma noktasından başlatır.
 cmd.sim.live_advance = Canlı simülasyonu ilerletir; çevrilen anahtarlar hemen etki eder.
 cmd.sim.live_stop = Canlı simülasyonu durdurur.
 cmd.schematic.toggle = Anahtarı çevirir, butona basar ya da komütatör anahtarın konumunu değiştirir.
+live.start = Canlı simülasyon
+live.start_hint = Canlı simülasyon: devre gerçek zamanlı çalışır; şemadaki anahtarlara ve butonlara tıklayın
+live.stop = Canlı simülasyonu durdur
+live.speed_hint = Hız: simülasyon zamanının gerçek zamana oranı (1:100 yüz kat yavaş çalışır)
+live.restarted = Devre değişti: canlı simülasyon t = 0'dan yeniden başladı
+live.hint = Canlı simülasyon: anahtarı çevirmek için tıklayın, butona basmak için basılı tutun · F6 durdurur
+example.live_panel = Canlı panel: anahtarlar, buton, röle, lamba ve motor (canlı simülasyon)
+examples.topic.basics = Temel devreler
+examples.topic.diodes = Diyotlar ve LED'ler
+examples.topic.transistors = Transistörler
+examples.topic.analog = Op-amp ve davranışsal kaynaklar
+examples.topic.electromech = Anahtarlar, röleler ve canlı simülasyon
