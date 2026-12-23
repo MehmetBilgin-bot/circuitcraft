@@ -44,7 +44,6 @@ pub(crate) struct Channel {
     pub vth: Dual,
     pub n: Dual,
     pub vgsteff: Dual,
-    pub weff: Dual,
     pub rds: Dual,
     pub abulk: Dual,
     pub ueff: Dual,
@@ -254,10 +253,7 @@ impl Device {
 
         // Effective width and series resistance.
         let body = sqrt_phis - self.sqrt_phi;
-        let weff = floor_value(
-            self.weff - (vgsteff * p.dwg + body * p.dwb) * 2.0,
-            2e-8,
-        );
+        let weff = floor_value(self.weff - (vgsteff * p.dwg + body * p.dwb) * 2.0, 2e-8);
         let rds = floor_factor(vgsteff * p.prwg + body * p.prwb) * self.rds0;
 
         // Bulk charge.
@@ -319,9 +315,7 @@ impl Device {
 
         // Early voltage: saturation, channel length modulation, DIBL.
         let huge = Dual::constant(MAX_EXP);
-        let va_sat = (esat_l
-            + vdsat
-            + wv_rds * vgsteff * 2.0 * (1.0 - abulk * vdsat * 0.5 / vg2))
+        let va_sat = (esat_l + vdsat + wv_rds * vgsteff * 2.0 * (1.0 - abulk * vdsat * 0.5 / vg2))
             / (lambda.recip() * 2.0 - 1.0 + wv_rds * abulk);
         let va_clm = if p.pclm > 0.0 && excess.v > 1e-10 {
             (abulk + vgsteff / esat_l) * leff / abulk * excess * (1.0 / (p.pclm * self.litl))
@@ -330,7 +324,8 @@ impl Device {
         };
         let va_dibl = if self.theta_rout > 0.0 {
             let ab = abulk * vdsat;
-            (vg2 - vg2 * ab / (vg2 + ab)) * (1.0 / self.theta_rout)
+            (vg2 - vg2 * ab / (vg2 + ab))
+                * (1.0 / self.theta_rout)
                 * recip_factor(vbseff * p.pdiblcb)
         } else {
             huge
@@ -375,7 +370,6 @@ impl Device {
             vth,
             n,
             vgsteff,
-            weff,
             rds,
             abulk,
             ueff,

@@ -22,11 +22,11 @@
 
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
 use crate::bjt::{BjtModel, Polarity};
+use crate::bsim3::{Bsim3Card, Bsim3Geometry};
 use crate::circuit::{Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, Quantity, TempCoeffs};
 use crate::error::{Result, SpiceError};
 use crate::expr::{Expr, Probe};
 use crate::include::{self, NoFiles, Source};
-use crate::bsim3::{Bsim3Card, Bsim3Geometry};
 use crate::mosfet::{Channel, MosGeometry, MosModel};
 use crate::noise::NoiseSpec;
 use crate::params::{
@@ -1784,7 +1784,9 @@ fn mos_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<MosModel> {
     } else if level != 1.0 {
         return Err(perr(
             ln,
-            format!("not yet supported: MOSFET level {level} (only levels 1 and 3, and BSIM3 as level 8 or 49)"),
+            format!(
+                "not yet supported: MOSFET level {level} (only levels 1 and 3, and BSIM3 as level 8 or 49)"
+            ),
         ));
     }
     let three = m.level == 3;
@@ -1867,6 +1869,14 @@ fn version_number(ln: usize, text: &str) -> Result<f64> {
     let mut parts = text.trim_matches(['"', '\'']).split('.');
     let major = parts.next().unwrap_or_default();
     let minor: String = parts.collect();
+    if major.is_empty()
+        || !major
+            .chars()
+            .chain(minor.chars())
+            .all(|c| c.is_ascii_digit())
+    {
+        return Err(perr(ln, format!("{text:?} is not a model version")));
+    }
     value(ln, &format!("{major}.{minor}0"))
 }
 
@@ -2219,6 +2229,75 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn bsim3_cards_parse_round_trip_and_reject_what_is_missing() {
+        let n = parse(
+            "t\nVD d 0 1\nVG g 0 1\n\
+             M1 d g 0 0 nch L=0.4u W=2u AD=1p AS=1p PD=5u PS=5u NRD=0.5 M=3\n\
+             M2 d g 0 0 nch L=2u W=2u\n\
+             M3 d g d d pch L=0.4u W=2u\n\
+             .model nch.1 NMOS(LEVEL=49 VERSION=3.2.4 VTHO=0.5 TOX=8n LMIN=0.3u LMAX=1u LVTH0=1e-3 ACM=0)\n\
+             .model nch.2 NMOS LEVEL=8 VERSION=3.1 VTH0=0.6 UO=400 LMIN=1u LMAX=10u CAPMOD=2\n\
+             .model pch PMOS(LEVEL=49 VTH0=-0.6)\n.op\n.end",
+        )
+        .unwrap();
+        let card = |name: &str| match &n.circuit.element(name).unwrap().kind {
+            ElementKind::Bsim3 { card, geometry, .. } => (Arc::clone(card), *geometry),
+            other => panic!("{name}: {other:?}"),
+        };
+        let (c1, g1) = card("m1");
+        assert_eq!(
+            (c1.given("version"), c1.given("vth0")),
+            (Some(3.24), Some(0.5))
+        );
+        assert!(c1.given("acm").is_none() && c1.has_bin());
+        assert_eq!((g1.m, g1.nrd, g1.nrs), (3.0, 0.5, 1.0));
+        assert!((g1.pd - 5e-6).abs() < 1e-18);
+        let (c2, _) = card("m2");
+        assert_eq!(
+            (c2.given("version"), c2.given("u0")),
+            (Some(3.1), Some(400.0))
+        );
+        assert_eq!(card("m3").0.channel, Channel::P);
+        let text = write("t", &n.circuit, &n.analyses);
+        assert!(text.contains("VERSION=3.24"), "{text}");
+        assert_eq!(parse(&text).unwrap().circuit, n.circuit);
+        let bad = |inst: &str, model: &str| {
+            let deck = format!("t\nM1 d g 0 0 nm {inst}\n.model nm NMOS(LEVEL=49 {model})\n.end");
+            parse(&deck)
+                .err()
+                .unwrap_or_else(|| panic!("{deck}"))
+                .to_string()
+        };
+        for (inst, model, message) in [
+            ("", "FOO=1", "parameter foo"),
+            ("", "LFOO=1", "parameter lfoo"),
+            ("", "VERSION=3.0", "version 3"),
+            ("", "VERSION=4.5", "version 4.5"),
+            ("", "VERSION=3.x", "not a model version"),
+            ("", "VERSION=3.1 CAPMOD=3", "CAPMOD=3"),
+            ("", "NQSMOD=1", "nqsmod"),
+            ("", "ACM=2", "acm"),
+            ("", "TOX=0", "TOX"),
+            ("", "NCH=1", "NCH"),
+            ("", "LINT=3u", "channel length"),
+            ("", "VSAT=-1", "VSAT"),
+            ("", "PB=0", "PB"),
+            ("L=0", "", "channel length L"),
+            ("M=0", "", "parallel count"),
+            ("GEO=1", "", "geo=1"),
+            ("W", "", "\"w\""),
+        ] {
+            let e = bad(inst, model);
+            assert!(e.contains(message), "{inst} {model}: {e}");
+        }
+        // No card for this size.
+        assert!(
+            parse("t\nM1 d g 0 0 nch L=20u W=2u\n.model nch.1 NMOS(LEVEL=49 LMAX=1u)\n.end")
+                .is_err()
+        );
     }
 
     #[test]
@@ -2983,12 +3062,7 @@ fn bsim3_model_card(card: &Bsim3Card) -> String {
         Channel::P => "PMOS",
     };
     let mut text = format!("{kind}(LEVEL=49");
-    let stated = card
-        .params
-        .iter()
-        // The bin has been chosen by the time a transistor uses the card.
-        .filter(|(k, _)| !matches!(k.as_str(), "lmin" | "lmax" | "wmin" | "wmax"));
-    for (i, (k, v)) in stated.enumerate() {
+    for (i, (k, v)) in card.params.iter().enumerate() {
         let sep = if i % 8 == 7 { "\n+ " } else { " " };
         let _ = write!(text, "{sep}{}=", k.to_ascii_uppercase());
         // `3.24` is version 3.2.4.

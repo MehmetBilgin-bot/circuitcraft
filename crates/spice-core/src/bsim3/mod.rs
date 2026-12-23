@@ -625,7 +625,14 @@ impl Device {
         let (k1ox, k2ox) = (p.k1 * tox / toxm, p.k2 * tox / toxm);
         let (vth0, vfb) = if has("vth0") {
             let v = sign * p.vth0;
-            (v, if has("vfb") { p.vfb } else { v - phi - p.k1 * sqrt_phi })
+            (
+                v,
+                if has("vfb") {
+                    p.vfb
+                } else {
+                    v - phi - p.k1 * sqrt_phi
+                },
+            )
         } else {
             // From the flat-band voltage (default −1 V).
             (p.vfb + phi + p.k1 * sqrt_phi, p.vfb)
@@ -808,6 +815,8 @@ fn check(v: f64, lo: f64, hi: f64, what: &str) -> Result<(), String> {
     if v.is_finite() && (lo..=hi).contains(&v) {
         Ok(())
     } else {
-        Err(format!("BSIM3: {what} must be in {lo:e}..={hi:e}, got {v:e}"))
+        Err(format!(
+            "BSIM3: {what} must be in {lo:e}..={hi:e}, got {v:e}"
+        ))
     }
 }

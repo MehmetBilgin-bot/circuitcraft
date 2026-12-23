@@ -585,13 +585,10 @@ impl ElementKind {
                 model.validate()?;
                 geometry.validate(model)
             }
-            Self::Bsim3 { card, geometry, .. } => crate::bsim3::Device::new(
-                card,
-                geometry,
-                DEFAULT_TEMP_C,
-                DEFAULT_TEMP_C,
-            )
-            .map(|_| ()),
+            Self::Bsim3 { card, geometry, .. } => {
+                crate::bsim3::Device::new(card, geometry, DEFAULT_TEMP_C, DEFAULT_TEMP_C)
+                    .map(|_| ())
+            }
             Self::Behavioural { expr, inputs, .. } => {
                 if inputs.len() > crate::expr::MAX_PROBES {
                     return Err(format!(

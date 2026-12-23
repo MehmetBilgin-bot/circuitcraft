@@ -270,7 +270,8 @@ pub fn run_noise(c: &Circuit, spec: &NoiseSpec) -> Result<NoiseResult> {
         for g in &sources {
             let h = at(g.a) - at(g.b);
             if let Some(slot) = s.get_mut(g.device) {
-                *slot += (h.re * h.re + h.im * h.im) * (g.white + g.flicker / if g.ef == 1.0 { f } else { f.powf(g.ef) });
+                *slot += (h.re * h.re + h.im * h.im)
+                    * (g.white + g.flicker / if g.ef == 1.0 { f } else { f.powf(g.ef) });
             }
         }
         s
