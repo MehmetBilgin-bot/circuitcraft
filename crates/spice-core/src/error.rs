@@ -17,6 +17,10 @@ pub enum SpiceError {
     Parse { line: usize, message: String },
     #[error("no convergence: {0}")]
     NoConvergence(String),
+    /// A co-simulated device stopped (a microcontroller program fault);
+    /// the message names the device.
+    #[error("{0}")]
+    Device(String),
     #[error("limit exceeded: {0}")]
     Limit(String),
     #[error("numerical failure: {0}")]

@@ -1218,6 +1218,11 @@ impl Circuit {
         self.elements.get_mut(i)
     }
 
+    /// The element at an index of [`Circuit::elements`].
+    pub fn element_at_mut(&mut self, index: usize) -> Option<&mut Element> {
+        self.elements.get_mut(index)
+    }
+
     /// Position of the element called `name` (already lower case), in
     /// O(log n) when the name index is complete, otherwise by a scan.
     pub fn element_index(&self, name: &str) -> Option<usize> {

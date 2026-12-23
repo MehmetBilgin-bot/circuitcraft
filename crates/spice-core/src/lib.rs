@@ -17,6 +17,7 @@
 pub mod analysis;
 pub mod bjt;
 pub mod circuit;
+pub mod cosim;
 pub mod error;
 pub mod examples;
 pub mod expr;
@@ -29,9 +30,9 @@ pub mod params;
 pub mod waveform;
 
 pub use analysis::{
-    AcResult, AcSpec, AcSweep, ComplexSeries, DcSweepResult, DcSweepSpec, IntegrationMethod,
-    OpResult, TEMP_SWEEP, TranCheckpoint, TranResult, TranSpec, run_ac, run_dc_sweep, run_op,
-    run_tran, run_tran_segment,
+    AcResult, AcSpec, AcSweep, ComplexSeries, DcSweepResult, DcSweepSpec, EDGE_TIME,
+    IntegrationMethod, OpResult, TEMP_SWEEP, TranCheckpoint, TranResult, TranSpec, run_ac,
+    run_dc_sweep, run_op, run_tran, run_tran_segment, run_tran_with,
 };
 pub use bjt::{BjtModel, Polarity};
 pub use circuit::{
@@ -39,6 +40,7 @@ pub use circuit::{
     FuseModel, NodeId, Quantity, SwitchControl, SwitchModel, TEMP_RANGE_C, TempCoeffs,
     thermal_voltage,
 };
+pub use cosim::{CoDevices, CoStep, Resistance};
 pub use error::SpiceError;
 pub use mosfet::{Channel, MosGeometry, MosModel};
 pub use waveform::Waveform;

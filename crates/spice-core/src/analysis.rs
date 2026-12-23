@@ -1,4 +1,5 @@
 use crate::circuit::{Circuit, ElementKind};
+use crate::cosim::{CoDevices, CoStep, set_resistances};
 use crate::error::{Result, SpiceError};
 use crate::mna::{self, Layout, Mode, ReactiveState};
 use cc_math::complex::Complex;
@@ -715,6 +716,11 @@ pub const LTE_RELTOL: f64 = 1e-3;
 const LTE_VNTOL: f64 = 1e-6;
 /// Absolute LTE tolerance for inductor currents (A).
 const LTE_ABSTOL: f64 = 1e-9;
+/// Two times closer than this fraction of the stop time are the same.
+const TIME_EPS: f64 = 1e-12;
+/// Length of the step that crosses a change made by a co-simulated device
+/// (s): the rise time of a digital output, about.
+pub const EDGE_TIME: f64 = 10e-9;
 /// First step after t = 0 and after each source breakpoint, as a fraction of
 /// the maximum step (or of the distance to the next breakpoint).
 const FIRST_STEP_FRACTION: f64 = 0.01;
@@ -1191,9 +1197,26 @@ pub fn run_tran_segment(
     spec: &TranSpec,
     from: Option<&TranCheckpoint>,
 ) -> Result<(TranResult, TranCheckpoint)> {
+    run_tran_with(c, spec, from, None)
+}
+
+/// [`run_tran_segment`] with devices that run along with the transient
+/// (see [`crate::cosim`]). Every change they make is a time point of the
+/// result, followed by one [`EDGE_TIME`] later.
+pub fn run_tran_with(
+    c: &Circuit,
+    spec: &TranSpec,
+    from: Option<&TranCheckpoint>,
+    mut devices: Option<&mut dyn CoDevices>,
+) -> Result<(TranResult, TranCheckpoint)> {
     check_nonempty(c)?;
-    let c = &c.for_analysis()?;
-    let layout = Layout::new(c);
+    let mut circuit = c.for_analysis()?;
+    let layout = Layout::new(&circuit);
+    if let Some(d) = devices.as_deref_mut() {
+        let values = d.attach(&circuit)?;
+        set_resistances(&mut circuit, &values)?;
+    }
+    let c = &circuit;
     let t0 = from.map_or(0.0, |f| f.t);
     let pts = time_points(c, spec, t0)?;
     let elements: Vec<String> = c.elements().iter().map(|e| e.name.clone()).collect();
@@ -1318,6 +1341,9 @@ pub fn run_tran_segment(
         .collect();
     record(&mut signals, &names, (c, &layout), (t0, &x0), &state);
 
+    // After a device changed the circuit: the length of the step that
+    // crosses the jump, taken with backward Euler, which damps it.
+    let mut edge: Option<f64> = None;
     let hmax = spec.tstep;
     let hmin = spec.tstep * 1e-9;
     let slack = spec.tstep * EVENT_RESOLUTION;
@@ -1336,20 +1362,39 @@ pub fn run_tran_segment(
     // A step length that ends just past a switching instant.
     let mut forced: Option<f64> = None;
     for &(target, is_breakpoint) in pts.iter().skip(1) {
-        while target - t > spec.tstop * 1e-12 {
-            let gap = target - t;
+        while target - t > spec.tstop * TIME_EPS {
+            let mut stop = target;
+            if let Some(d) = devices.as_deref_mut()
+                && let Some(at) = d.next_change()
+            {
+                if at - t <= spec.tstop * TIME_EPS {
+                    let values = d.take_changes();
+                    set_resistances(&mut circuit, &values)?;
+                    edge = Some(EDGE_TIME);
+                    forced = None;
+                    continue;
+                }
+                stop = stop.min(at);
+            }
+            let c = &circuit;
+            let method = if edge.is_some() {
+                IntegrationMethod::BackwardEuler
+            } else {
+                spec.method
+            };
+            let gap = stop - t;
             // Take the whole gap when it is at most ~10 % longer than the
             // proposed step, so the grid is not split into a long and a
             // short step; otherwise split it evenly.
-            let h = match forced.take() {
+            let h = match forced.take().or(edge) {
                 Some(f) if f < gap => f,
                 _ => gap / (gap / h_next - 0.1).ceil().max(1.0),
             };
-            let t_new = if h >= gap { target } else { t + h };
+            let t_new = if h >= gap { stop } else { t + h };
             let mode = Mode::Tran {
                 t: t_new,
                 h,
-                method: spec.method,
+                method,
                 state: &state,
             };
             let x = match newton(c, &layout, &mode, &x_prev) {
@@ -1362,6 +1407,7 @@ pub fn run_tran_segment(
                     }
                     retries += 1;
                     h_next = h / 8.0;
+                    edge = edge.map(|_| h / 8.0);
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -1384,7 +1430,7 @@ pub fn run_tran_segment(
                 });
                 continue;
             }
-            if event.is_none() {
+            if event.is_none() && edge.is_none() {
                 // Error control: reject and retry smaller, or accept and
                 // pick the next step from the same estimate (safety factor
                 // 0.9).
@@ -1406,8 +1452,26 @@ pub fn run_tran_segment(
                 }
             }
             h_next = h_next.min(hmax);
+            // The devices follow through the solved step. When one changes
+            // the circuit inside it, the step is taken again up to there;
+            // the devices are already at that instant and wait.
+            if let Some(d) = devices.as_deref_mut()
+                && d.next_change().is_none()
+            {
+                d.run(&CoStep {
+                    t0: t,
+                    t1: t_new,
+                    x0: &x_prev,
+                    x1: &x,
+                })?;
+                if d.next_change()
+                    .is_some_and(|at| t_new - at > spec.tstop * TIME_EPS)
+                {
+                    continue;
+                }
+            }
 
-            advance_state(c, &layout, &x, h, spec.method, &mut state);
+            advance_state(c, &layout, &x, h, method, &mut state);
             record(&mut signals, &names, (c, &layout), (t_new, &x), &state);
             time.push(t_new);
             if time.len() > MAX_TRAN_POINTS {
@@ -1415,7 +1479,7 @@ pub fn run_tran_segment(
                     "more than {MAX_TRAN_POINTS} time points"
                 )));
             }
-            if event.is_some() {
+            if edge.take().is_some() || event.is_some() {
                 hist.clear();
                 h_next = (FIRST_STEP_FRACTION * hmax.min(next_breakpoint(t_new) - t_new)).max(hmin);
             }
