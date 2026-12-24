@@ -11,7 +11,11 @@ use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
 mod buses;
+#[cfg(test)]
+mod explain_tests;
 mod fourier;
+#[cfg(test)]
+mod headless;
 mod ipc2581;
 mod mcu;
 mod mcu_boards;
@@ -1324,6 +1328,18 @@ impl CircuitCraftApp {
         if theme != self.theme {
             self.theme = theme;
             theme::apply(ctx, theme.palette());
+        }
+    }
+
+    /// Changes the language; windows that keep a translated explanation ask
+    /// for it again.
+    fn set_language(&mut self, lang: Lang) {
+        self.tr = Catalog::new(lang);
+        if let Some(w) = &mut self.bom {
+            w.revision = u64::MAX;
+        }
+        if let Some(w) = &mut self.netlist {
+            w.revision = u64::MAX;
         }
     }
 
@@ -5402,7 +5418,7 @@ impl CircuitCraftApp {
                     }
                 });
                 if lang != self.tr.lang() {
-                    self.tr = Catalog::new(lang);
+                    self.set_language(lang);
                 }
             });
             ui.menu_button(self.t("menu.place"), |ui| {

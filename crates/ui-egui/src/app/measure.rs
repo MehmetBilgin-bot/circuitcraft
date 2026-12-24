@@ -8,6 +8,7 @@ use super::{CircuitCraftApp, Tab, padded, section};
 use crate::theme::Palette;
 use cc_doc::{ComponentKind, Schematic, SourceWave};
 use cc_engine::{MeasureDomain as Domain, MeasureOutcome, MeasureTrace};
+use cc_i18n::Lang;
 use cc_math::units::format_si;
 use egui::{Color32, FontId, Rect, Stroke, vec2};
 use serde_json::{Value, json};
@@ -38,11 +39,13 @@ const TEMPLATES: [&str; 12] = [
 #[derive(Debug, Default)]
 pub(super) struct MeasureState {
     /// The script being edited.
-    text: String,
+    pub(super) text: String,
     /// The design's script when `text` was last the same.
     stored: String,
     /// The text `problem` was found in.
     checked: String,
+    /// The language of `problem`.
+    checked_in: Lang,
     /// What is wrong with the script, and in which line.
     problem: Option<(Option<usize>, String)>,
     /// Why the last run gave no table.
@@ -364,8 +367,10 @@ impl CircuitCraftApp {
             m.text.clone_from(&doc.measure_script);
             m.refused = None;
         }
-        if m.checked != m.text {
+        let lang = self.tr.lang();
+        if m.checked != m.text || m.checked_in != lang {
             m.checked.clone_from(&m.text);
+            m.checked_in = lang;
             m.problem = cc_engine::parse_measure_script(&m.text)
                 .err()
                 .map(|e| located(&e.detail()))

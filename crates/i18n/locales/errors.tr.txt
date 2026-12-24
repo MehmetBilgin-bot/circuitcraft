@@ -2536,6 +2536,16 @@ tr: {1} (`;` komutları ayırır: açıklamalar @ ya da // ile başlar)
 ext: {1} or {2}
 tr: {1w} ya da {2w}
 
+# ui-egui: files the window itself reads
+ext: {1}: larger than {2} MiB
+tr: {1}: dosya {2} MiB'tan büyük
+ext: {1}: not a text file
+tr: {1}: metin dosyası değil
+ext: browser error: {1}
+tr: tarayıcı hatası: {1}
+ext: no browser document
+tr: tarayıcı belgesi yok
+
 # Libraries (JSON, base64) and the operating system
 ext: No such file or directory (os error {1})
 tr: böyle bir dosya ya da klasör yok (sistem hatası {1})

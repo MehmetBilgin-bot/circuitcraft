@@ -543,7 +543,7 @@ impl CircuitCraftApp {
     }
 
     /// Assembles and loads the source; the chip starts from reset.
-    fn mcu_load(&mut self) {
+    pub(super) fn mcu_load(&mut self) {
         self.mcu.running = false;
         let source = self.mcu.source.clone();
         let chip = self.mcu.chip.name();

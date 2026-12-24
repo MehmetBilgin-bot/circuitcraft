@@ -799,7 +799,7 @@ impl CircuitCraftApp {
     }
 
     /// Runs the design-rule check and lists what it found in the console.
-    fn pcb_check(&mut self) {
+    pub(super) fn pcb_check(&mut self) {
         let Some(out) = self.exec("verify.drc", json!({})) else {
             return;
         };

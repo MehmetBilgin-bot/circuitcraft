@@ -10,7 +10,7 @@ pub(super) struct NetlistWindow {
     /// Parts of the sheets on the top level instead of one `.subckt` per
     /// sheet.
     flat: bool,
-    revision: u64,
+    pub(super) revision: u64,
     /// The deck, or why the design has none.
     text: Result<String, String>,
 }

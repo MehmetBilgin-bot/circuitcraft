@@ -121,7 +121,7 @@ impl CircuitCraftApp {
     }
 
     /// Takes in the result of the simulation if it is there within `wait`.
-    fn look_in(&mut self, wait: Duration) {
+    pub(super) fn look_in(&mut self, wait: Duration) {
         let Some(r) = &mut self.running else { return };
         if !r.job.fits(&self.session) {
             self.end_run("run.outdated");
