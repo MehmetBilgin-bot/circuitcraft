@@ -7,7 +7,7 @@
 //! the others draw.
 
 use super::step::{op_signal, put};
-use super::{sim, str_param};
+use super::{measure as script, sim, str_param};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
 use cc_doc::{ComponentKind, SourceWave};
@@ -37,10 +37,11 @@ pub fn specs() -> Vec<CommandSpec> {
             "type": "object",
             "required": ["analysis", "signals"],
             "properties": {
-                "analysis": { "type": "string", "enum": ["sim.run_op", "sim.run_tran", "sim.run_ac", "sim.run_dc"] },
+                "analysis": { "type": "string", "enum": ["sim.run_op", "sim.run_tran", "sim.run_ac", "sim.run_dc", script::ID] },
                 "params": { "type": "object", "description": "Parameters of the analysis, as for the command itself (no signals)" },
                 "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 },
-                             "minItems": 1, "maxItems": MAX_SIGNALS },
+                             "minItems": 1, "maxItems": MAX_SIGNALS,
+                             "description": "v(net), i(element) …; for sim.measure the names of its measurements, whose LOW= and HIGH= are the limits of the yield" },
                 "runs": { "type": "integer", "minimum": 2, "maximum": MAX_RUNS, "description": "Random circuits (default 200)" },
                 "seed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991u64, "description": "Default 1" },
                 "distribution": { "type": "string", "enum": ["gaussian", "uniform"],
@@ -326,10 +327,10 @@ fn measures(p: &Value, analysis: &str, signals: &[String]) -> Result<Vec<Measure
             high: number("high"),
         };
         let fits = match m.what.as_str() {
-            "value" => analysis == "sim.run_op",
+            "value" => matches!(analysis, "sim.run_op" | script::ID),
             "bandwidth" => analysis == "sim.run_ac",
             "mean" | "rms" => matches!(analysis, "sim.run_tran" | "sim.run_dc"),
-            _ => analysis != "sim.run_op",
+            _ => !matches!(analysis, "sim.run_op" | script::ID),
         };
         if !fits {
             return Err(EngineError::InvalidParams(format!(
@@ -346,7 +347,7 @@ fn measures(p: &Value, analysis: &str, signals: &[String]) -> Result<Vec<Measure
     }
     if out.is_empty() {
         let defaults: &[&str] = match analysis {
-            "sim.run_op" => &["value"],
+            "sim.run_op" | script::ID => &["value"],
             "sim.run_ac" => &["max", "bandwidth"],
             _ => &["final"],
         };
@@ -380,6 +381,8 @@ fn curves_of(run: &Session, analysis: &str, signals: &[String]) -> Result<Vec<Cu
                 let y = run.last_op.as_ref().and_then(|op| op_signal(op, sig));
                 Ok((vec![0.0], vec![y.ok_or_else(|| unknown(sig))?]))
             }
+            // NaN when this run has no such value: it does not pass then.
+            script::ID => Ok((vec![0.0], vec![script::value(run, sig)?])),
             "sim.run_tran" => {
                 let r = run.last_tran.as_ref();
                 let y = r.and_then(|r| Some((r.time.clone(), r.signals.get(sig)?.clone())));
@@ -773,7 +776,7 @@ fn grid(analysis: &str, nominal: &[Curve]) -> Vec<f64> {
         return Vec::new();
     };
     match analysis {
-        "sim.run_op" => Vec::new(),
+        "sim.run_op" | script::ID => Vec::new(),
         "sim.run_tran" => {
             let end = xs.last().copied().unwrap_or(0.0);
             let n = xs.len().clamp(2, CURVE_POINTS);
@@ -794,6 +797,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let analysis = str_param(p, "analysis")?;
     let spec = sim::specs()
         .into_iter()
+        .chain(script::specs())
         .find(|c| c.id == analysis)
         .ok_or_else(|| EngineError::InvalidParams(format!("unknown analysis {analysis:?}")))?;
     let mut signals: Vec<String> = Vec::new();
@@ -810,7 +814,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let mut params = p.get("params").cloned().unwrap_or_else(|| json!({}));
-    if analysis != "sim.run_op" {
+    if !matches!(analysis, "sim.run_op" | script::ID) {
         put(&mut params, "signals", json!(signals));
     }
     if analysis == "sim.run_tran" {
@@ -826,7 +830,18 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let mut base = Session::new();
     base.doc = s.flat_doc()?;
     let varied = varied(&base, p)?;
-    let measures = measures(p, analysis, &signals)?;
+    let mut measures = measures(p, analysis, &signals)?;
+    if analysis == script::ID && p.get("measures").is_none() {
+        // The script's own limits, as they are for the nominal circuit.
+        let mut trial = base.clone();
+        (spec.handler)(&mut trial, &params)?;
+        for m in &mut measures {
+            let mut found = trial.last_measure.iter().flatten();
+            if let Some(o) = found.find(|o| o.name == m.signal) {
+                (m.low, m.high) = (o.low, o.high);
+            }
+        }
+    }
 
     let mut job = Job {
         base: &base,

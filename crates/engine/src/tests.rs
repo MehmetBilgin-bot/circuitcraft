@@ -844,6 +844,33 @@ fn check_harmonics(name: &str, res: &Value, tol: f64) -> usize {
     rows.len()
 }
 
+/// Compares `sim.measure` with the `.meas` values of a golden; the
+/// tolerance is relative. Returns the measurements checked.
+fn check_measures(name: &str, res: &Value, tol: f64) -> usize {
+    let path = format!(
+        "{}/../spice-core/tests/golden/{name}.ngspice.txt",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let results = res["results"].as_array().unwrap();
+    let mut checked = 0;
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let (key, want) = line.split_once(' ').unwrap();
+        let want: f64 = want.parse().unwrap();
+        let got = results.iter().find(|r| r["name"] == key).unwrap();
+        let value = got["value"]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{name} {got}"));
+        assert!(
+            (value / want - 1.0).abs() <= tol,
+            "{name} {key}: {value} vs {want}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, results.len());
+    checked
+}
+
 fn interp(xs: &[f64], ys: &[f64], x: f64) -> f64 {
     if xs.len() > 1 && xs[0] > xs[xs.len() - 1] {
         // A falling sweep: the same points, rising.
@@ -2132,6 +2159,10 @@ fn spice_import_reproduces_every_golden_netlist() {
             .unwrap_or_else(|e| panic!("{stem}: {e}"));
         if cmd == "sim.run_fourier" {
             checked += check_harmonics(&stem, &res, 1e-4);
+            continue;
+        }
+        if cmd == "sim.measure" {
+            checked += check_measures(&stem, &res, 3e-4);
             continue;
         }
         let (header, rows) = golden(&stem);

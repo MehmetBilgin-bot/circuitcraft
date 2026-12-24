@@ -32,6 +32,7 @@ use thiserror::Error;
 
 pub mod examples;
 /// Open-loop gain of an op-amp without a `gain` parameter.
+pub use cc_spice_core::measure::{Domain as MeasureDomain, Mark, Outcome as MeasureOutcome};
 pub use cc_spice_core::{DEFAULT_TEMP_C, Spectrum, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
 pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
 pub use commands::mcu::{
@@ -42,6 +43,7 @@ pub use commands::mcu_arm::{
     STM32_ADC_ASM, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM, STM32_PANEL_ASM,
     STM32_SERIAL_ASM, STM32_TIMER_ASM,
 };
+pub use commands::measure::parse as parse_measure_script;
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
 };
@@ -178,6 +180,8 @@ pub struct Session {
     pub last_ac: Option<AcResult>,
     pub last_noise: Option<cc_spice_core::NoiseResult>,
     pub last_fourier: Option<cc_spice_core::FourierResult>,
+    /// What the last `sim.measure` found.
+    pub last_measure: Option<Vec<MeasureOutcome>>,
     /// The last `sim.monte_carlo` result, as the command returned it.
     pub last_monte_carlo: Option<serde_json::Value>,
     /// Incremented on every successful mutating command.
@@ -215,6 +219,7 @@ impl Session {
             schematic: self.doc.schematic.flat()?.into_owned(),
             board: Default::default(),
             parameters: self.doc.parameters.clone(),
+            measure_script: self.doc.measure_script.clone(),
         })
     }
 
@@ -226,6 +231,7 @@ impl Session {
         self.last_ac = None;
         self.last_noise = None;
         self.last_fourier = None;
+        self.last_measure = None;
         self.last_monte_carlo = None;
     }
 
@@ -239,6 +245,7 @@ impl Session {
             last_ac: None,
             last_noise: None,
             last_fourier: None,
+            last_measure: None,
             last_monte_carlo: None,
             revision: 0,
             live: None,

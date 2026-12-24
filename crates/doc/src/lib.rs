@@ -20,6 +20,8 @@ pub use schematic::{
 pub const FORMAT_VERSION: u32 = 1;
 /// Largest document file accepted by [`Document::from_json`].
 pub const MAX_DOC_BYTES: usize = 32 * 1024 * 1024;
+/// Longest measurement script a document keeps.
+pub const MAX_MEASURE_SCRIPT: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum DocError {
@@ -43,6 +45,10 @@ pub struct Document {
     pub board: Board,
     /// Free-form design parameters (e.g. `VCC = 5`).
     pub parameters: BTreeMap<String, String>,
+    /// The measurement script (`sim.measure`): analysis cards and `.meas`
+    /// statements as text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub measure_script: String,
 }
 
 impl Document {
@@ -69,6 +75,11 @@ impl Document {
         let mut doc: Self =
             serde_json::from_value(migrate(raw)?).map_err(|e| DocError::Invalid(e.to_string()))?;
         doc.schematic.validate()?;
+        if doc.measure_script.len() > MAX_MEASURE_SCRIPT {
+            return Err(DocError::Limit(format!(
+                "measurement script longer than {MAX_MEASURE_SCRIPT} bytes"
+            )));
+        }
         doc.board
             .validate()
             .map_err(|e| DocError::Invalid(e.to_string()))?;
@@ -113,8 +124,13 @@ mod tests {
         d.schematic
             .add_component(ComponentKind::Resistor, Some("R1"), Some("1k".into()), None)
             .unwrap();
+        assert!(!d.to_json().unwrap().contains("measure_script"));
+        d.measure_script = ".op\n.meas op x FIND v(out)\n".into();
         let back = Document::from_json(&d.to_json().unwrap()).unwrap();
         assert_eq!(d, back);
+        let mut long = d.clone();
+        long.measure_script = "*".repeat(MAX_MEASURE_SCRIPT + 1);
+        assert!(Document::from_json(&long.to_json().unwrap()).is_err());
         assert!(Document::from_json("{").is_err());
         assert!(Document::from_json("{\"format_version\": 99}").is_err());
         assert!(Document::from_json("[]").is_err());

@@ -4104,9 +4104,41 @@ impl CardWriter {
     }
 }
 
+/// The cards of `analyses`, one per line, with the `.options` and `.ic`
+/// cards their transients need; node names given by `node` and element
+/// names by `part`.
+pub fn analysis_cards(
+    analyses: &[Directive],
+    node: &dyn Fn(&str) -> String,
+    part: &dyn Fn(&str) -> String,
+) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    if let Some(r) = analyses.iter().find_map(|a| match a {
+        Directive::Tran(t) => t.reltol,
+        _ => None,
+    }) {
+        let _ = writeln!(out, ".options reltol={r:e}");
+    }
+    if let Some(ic) = analyses.iter().find_map(|a| match a {
+        Directive::Tran(t) if !t.ic.is_empty() => Some(&t.ic),
+        _ => None,
+    }) {
+        let items: Vec<String> = ic
+            .iter()
+            .map(|(n, v)| format!("v({})={v:e}", node(n)))
+            .collect();
+        let _ = writeln!(out, ".ic {}", items.join(" "));
+    }
+    for a in analyses {
+        let _ = writeln!(out, "{}", analysis_card(a, node, part));
+    }
+    out
+}
+
 /// The card of an analysis, with node names given by `node` and element
 /// names by `part`.
-pub fn analysis_card(
+fn analysis_card(
     a: &Directive,
     node: &dyn Fn(&str) -> String,
     part: &dyn Fn(&str) -> String,
@@ -4182,23 +4214,8 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
     if circuit.nominal_temperature() != DEFAULT_TEMP_C {
         let _ = writeln!(out, ".options tnom={:e}", circuit.nominal_temperature());
     }
-    if let Some(r) = analyses.iter().find_map(|a| match a {
-        Directive::Tran(t) => t.reltol,
-        _ => None,
-    }) {
-        let _ = writeln!(out, ".options reltol={r:e}");
-    }
-    if let Some(ic) = analyses.iter().find_map(|a| match a {
-        Directive::Tran(t) if !t.ic.is_empty() => Some(&t.ic),
-        _ => None,
-    }) {
-        let items: Vec<String> = ic.iter().map(|(n, v)| format!("v({n})={v:e}")).collect();
-        let _ = writeln!(out, ".ic {}", items.join(" "));
-    }
     let part = |n: &str| names.get(n).cloned().unwrap_or_else(|| n.to_owned());
-    for a in analyses {
-        let _ = writeln!(out, "{}", analysis_card(a, &str::to_owned, &part));
-    }
+    out.push_str(&analysis_cards(analyses, &str::to_owned, &part));
     out.push_str(".end\n");
     out
 }

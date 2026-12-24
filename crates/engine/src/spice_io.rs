@@ -221,7 +221,6 @@ pub(crate) fn part_value(v: f64) -> String {
     }
 }
 
-/// Suggested engine call for a netlist analysis card.
 /// Voltage across a capacitor from `.ic` node values (unset nodes count as
 /// 0 V), or `None` when neither node has one.
 fn capacitor_ic(c: &Circuit, ic: &BTreeMap<String, f64>, nodes: (NodeId, NodeId)) -> Option<f64> {
@@ -241,23 +240,36 @@ fn sweep_params(a: &cc_spice_core::AcSpec) -> Value {
     })
 }
 
-/// `.ic` values by net: imported nets are labelled with `ident(node)`.
-fn node_ic(ic: &BTreeMap<String, f64>) -> Value {
-    Value::Object(ic.iter().map(|(n, v)| (ident(n), json!(v))).collect())
+/// `.ic` values by the names the schematic gives the nodes.
+fn node_ic(ic: &BTreeMap<String, f64>, node: &dyn Fn(&str) -> String) -> Value {
+    Value::Object(ic.iter().map(|(n, v)| (node(n), json!(v))).collect())
 }
 
-/// `v(node)`, `v(a,b)` or `i(card)` of a deck with the names the
-/// schematic gives them.
-fn signal_ref(signal: &str, refs: &BTreeMap<String, String>) -> String {
-    let inside = |p: &str| signal.strip_prefix(p).and_then(|r| r.strip_suffix(')'));
-    if let Some(nodes) = inside("v(") {
-        let nodes: Vec<String> = nodes.split(',').map(|n| ident(n.trim())).collect();
-        return format!("v({})", nodes.join(","));
+/// The deck's analyses and `.meas` cards as the document's measurement
+/// script.
+fn measure_script(
+    deck: &netlist::Netlist,
+    temp: f64,
+    node: &dyn Fn(&str) -> String,
+    part: &dyn Fn(&str) -> String,
+) -> Result<String> {
+    let part = |card: &str| part(card).to_ascii_lowercase();
+    let mut out = String::new();
+    if temp != DEFAULT_TEMP_C {
+        out.push_str(&format!(".temp {temp:e}\n"));
     }
-    match inside("i(").and_then(|card| refs.get(card)) {
-        Some(r) => format!("i({})", r.to_ascii_lowercase()),
-        None => signal.to_owned(),
+    out.push_str(&netlist::analysis_cards(&deck.analyses, node, &part));
+    for line in deck.measures.lines() {
+        let line = if line.starts_with(".meas") {
+            cc_spice_core::measure::rename(line, node, &part)
+        } else {
+            line.to_owned()
+        };
+        out.push_str(&line);
+        out.push('\n');
     }
+    crate::parse_measure_script(&out)?;
+    Ok(out)
 }
 
 /// The analysis a deck is about: a `.four` says more than the `.tran` it
@@ -270,7 +282,13 @@ fn leading(deck: &netlist::Netlist) -> Option<&Directive> {
     four.or_else(|| deck.analyses.first())
 }
 
-fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
+/// The engine call for an analysis card, with nodes named by `node` and
+/// elements by `part`.
+pub(crate) fn suggestion(
+    d: &Directive,
+    node: &dyn Fn(&str) -> String,
+    part: &dyn Fn(&str) -> String,
+) -> Value {
     match d {
         Directive::Op => json!({ "command": "sim.run_op", "params": {} }),
         Directive::Tran(t) => {
@@ -283,7 +301,7 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
                     o.insert("uic".into(), json!(true));
                 }
                 if !t.ic.is_empty() {
-                    o.insert("ic".into(), node_ic(&t.ic));
+                    o.insert("ic".into(), node_ic(&t.ic, node));
                 }
             }
             json!({ "command": "sim.run_tran", "params": params })
@@ -291,7 +309,7 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
         Directive::Dc(d) => json!({
             "command": "sim.run_dc",
             "params": {
-                "source": refs.get(&d.source).cloned().unwrap_or_else(|| d.source.clone()),
+                "source": part(&d.source),
                 "start": d.start, "stop": d.stop, "step": d.step
             }
         }),
@@ -299,20 +317,21 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
         Directive::Noise(n) => {
             let mut params = sweep_params(&n.sweep);
             if let Some(o) = params.as_object_mut() {
-                o.insert("output".into(), json!(ident(&n.output)));
+                o.insert("output".into(), json!(node(&n.output)));
                 if let Some(r) = &n.reference {
-                    o.insert("reference".into(), json!(ident(r)));
+                    o.insert("reference".into(), json!(node(r)));
                 }
-                let input = refs.get(&n.input).cloned();
-                o.insert(
-                    "input".into(),
-                    json!(input.unwrap_or_else(|| n.input.clone())),
-                );
+                o.insert("input".into(), json!(part(&n.input)));
             }
             json!({ "command": "sim.run_noise", "params": params })
         }
         Directive::Fourier(f) => {
-            let signals: Vec<String> = f.signals.iter().map(|s| signal_ref(s, refs)).collect();
+            let part = |card: &str| part(card).to_ascii_lowercase();
+            let signals: Vec<String> = f
+                .signals
+                .iter()
+                .map(|s| cc_spice_core::measure::rename(s, node, &part))
+                .collect();
             let mut params = json!({ "freq": f.freq, "signals": signals });
             if let Some(o) = params.as_object_mut() {
                 if let FourierPeriod::EndingAt(t) = f.period {
@@ -325,7 +344,7 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
                     o.insert("uic".into(), json!(true));
                 }
                 if !f.ic.is_empty() {
-                    o.insert("ic".into(), node_ic(&f.ic));
+                    o.insert("ic".into(), node_ic(&f.ic, node));
                 }
             }
             json!({ "command": "sim.run_fourier", "params": params })
@@ -893,8 +912,17 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
     }
     sch.validate()?;
     let temp = deck.circuit.temperature();
+    let part = |card: &str| refs.get(card).cloned().unwrap_or_else(|| card.to_owned());
+    if !deck.measures.is_empty() {
+        let node = |name: &str| match c.find_node(name) {
+            Some(id) => net_of(id).to_ascii_lowercase(),
+            None => name.to_owned(),
+        };
+        doc.measure_script = measure_script(&deck, temp, &node, &part)?;
+        return Ok((doc, Some(json!({ "command": "sim.measure", "params": {} }))));
+    }
     let suggested = leading(&deck).map(|d| {
-        let mut s = suggestion(d, &refs);
+        let mut s = suggestion(d, &ident, &part);
         // The deck's `.temp` travels with the analysis it applies to.
         if temp != DEFAULT_TEMP_C
             && let Some(params) = s.get_mut("params").and_then(Value::as_object_mut)

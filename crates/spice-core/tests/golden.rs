@@ -22,7 +22,7 @@
 use circuitcraft_spice_core::fourier::FourierSpec;
 use circuitcraft_spice_core::include::Source;
 use circuitcraft_spice_core::measure;
-use circuitcraft_spice_core::netlist::{Directive, Netlist, analysis_card, parse_with};
+use circuitcraft_spice_core::netlist::{Directive, Netlist, analysis_cards, parse_with};
 use circuitcraft_spice_core::{
     Circuit, run_ac, run_dc_sweep, run_fourier, run_noise, run_op, run_tran,
 };
@@ -151,12 +151,8 @@ fn check_fourier(name: &str, circuit: &Circuit, spec: &FourierSpec, tol: f64, ci
 
 /// `.meas` decks: every measurement within the relative error `tol`.
 fn check_measures(name: &str, netlist: &Netlist, tol: f64, cir: &Path) {
-    let cards: Vec<String> = netlist
-        .analyses
-        .iter()
-        .map(|a| analysis_card(a, &str::to_owned, &str::to_owned))
-        .collect();
-    let script = measure::parse(&format!("{}\n{}", cards.join("\n"), netlist.measures))
+    let cards = analysis_cards(&netlist.analyses, &str::to_owned, &str::to_owned);
+    let script = measure::parse(&format!("{cards}{}", netlist.measures))
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     let got = measure::run(&netlist.circuit, &script).unwrap();
     let text = std::fs::read_to_string(cir.with_extension("ngspice.txt")).unwrap();

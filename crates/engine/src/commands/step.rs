@@ -1,7 +1,7 @@
 //! `sim.step`: one analysis repeated over values of a part's value, one of
 //! its parameters or the temperature, giving a family of curves (D32).
 
-use super::{fourier, sim, str_param};
+use super::{fourier, measure, sim, str_param};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
 use cc_doc::{ComponentKind, SourceWave};
@@ -19,7 +19,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "sim.step",
         category: "simulation",
-        summary: "Parameter sweep: run sim.run_op, sim.run_tran, sim.run_ac or sim.run_dc once per value of a part's value (R, C, L, E, G), one of its parameters, or the temperature; returns each signal once per value, named \"v(out) #1 C1=10n\" (op: the signals against the values, like a DC sweep; sim.run_fourier: the distortion of each signal in % against the values, named \"thd(v(out))\").",
+        summary: "Parameter sweep: run sim.run_op, sim.run_tran, sim.run_ac or sim.run_dc once per value of a part's value (R, C, L, E, G), one of its parameters, or the temperature; returns each signal once per value, named \"v(out) #1 C1=10n\" (op: the signals against the values, like a DC sweep; sim.run_fourier: the distortion of each signal in % against the values, named \"thd(v(out))\"; sim.measure: the measurements named in signals against the values).",
         mutates: false,
         input_schema: json!({
             "type": "object",
@@ -30,10 +30,11 @@ pub fn specs() -> Vec<CommandSpec> {
                 "param": { "type": "string", "maxLength": 32,
                            "description": "Step this parameter of the part instead of its value (\"bf\" of Q1, \"fc\" of block X1), or a field of a source's waveform (\"amplitude\", \"freq\", \"offset\", \"v2\", \"width\" …)" },
                 "values": { "type": "array", "items": { "type": "number" }, "minItems": 1, "maxItems": MAX_STEPS },
-                "analysis": { "type": "string", "enum": ["sim.run_op", "sim.run_tran", "sim.run_ac", "sim.run_dc", fourier::ID] },
+                "analysis": { "type": "string", "enum": ["sim.run_op", "sim.run_tran", "sim.run_ac", "sim.run_dc", fourier::ID, measure::ID] },
                 "params": { "type": "object", "description": "Parameters of the analysis, as for the command itself (no signals)" },
                 "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 },
-                             "minItems": 1, "maxItems": MAX_STEP_SIGNALS }
+                             "minItems": 1, "maxItems": MAX_STEP_SIGNALS,
+                             "description": "v(net), i(element) …; for sim.measure the names of its measurements" }
             },
             "additionalProperties": false
         }),
@@ -44,7 +45,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     "properties": { "value": { "type": "number" }, "label": { "type": "string" } } } },
                 "signals": { "type": "object" },
                 "fundamental": { "type": "object", "description": "sim.run_fourier: peak value of the fundamental of each signal per step" },
-                "settled": { "type": "boolean", "description": "sim.run_fourier: whether every step reached its steady state" }
+                "settled": { "type": "boolean", "description": "sim.run_fourier: whether every step reached its steady state" },
+                "units": { "type": "object", "description": "sim.measure: unit of each measurement" }
             }
         }),
         handler: step,
@@ -157,6 +159,7 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
     let spec = sim::specs()
         .into_iter()
         .chain(fourier::specs())
+        .chain(measure::specs())
         .find(|c| c.id == analysis)
         .ok_or_else(|| EngineError::InvalidParams(format!("unknown analysis {analysis:?}")))?;
     let mut inner = match p.get("params") {
@@ -169,7 +172,8 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     let signals = wanted(p);
-    if analysis != "sim.run_op" {
+    let measuring = analysis == measure::ID;
+    if analysis != "sim.run_op" && !measuring {
         put(&mut inner, "signals", json!(signals));
     }
     let max_points = inner
@@ -180,6 +184,15 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
     if matches!(target, Target::Temperature) && inner.get("temp").is_some() {
         return Err(EngineError::InvalidParams(
             "params.temp and stepping the temperature exclude each other".into(),
+        ));
+    }
+
+    if measuring
+        && matches!(target, Target::Temperature)
+        && measure::script_of(s, &inner)?.temp.is_some()
+    {
+        return Err(EngineError::InvalidParams(
+            "the script's .temp card and stepping the temperature exclude each other".into(),
         ));
     }
 
@@ -308,6 +321,30 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
                 .all(|r| r.2.last_fourier.as_ref().is_some_and(|f| f.settled));
             let out = json!({ "sweep": merged.sweep, "signals": merged.signals,
                               "fundamental": fundamental, "settled": settled });
+            s.last_dc = Some(merged);
+            out
+        }
+        measure::ID => {
+            let mut merged = DcSweepResult {
+                sweep: values.clone(),
+                signals: BTreeMap::new(),
+            };
+            let mut units = serde_json::Map::new();
+            for name in &signals {
+                let ys: Result<Vec<f64>> =
+                    runs.iter().map(|r| measure::value(&r.2, name)).collect();
+                merged.signals.insert(name.clone(), ys?);
+                let of = |r: &(f64, String, Session)| {
+                    let found =
+                        r.2.last_measure
+                            .as_ref()?
+                            .iter()
+                            .find(|o| o.name == *name)?;
+                    found.value.map(|_| found.unit.clone())
+                };
+                units.insert(name.clone(), json!(runs.iter().find_map(of)));
+            }
+            let out = json!({ "sweep": merged.sweep, "signals": merged.signals, "units": units });
             s.last_dc = Some(merged);
             out
         }
