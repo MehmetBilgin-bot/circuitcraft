@@ -2906,6 +2906,79 @@ ileriye en yakın olanıdır. Kayıt adları (`GPIOC_ODR`, `RCC_CR_PLLON`)
 dosyadaki adreslerden kendiliğinden seçilir. Konsoldan: `mcu.run {"chip":
 "stm32f103c8", "source": "..."}`.
 
+### Alıştırma 39: Zamanlayıcı, ADC ve seri port (STM32F103)
+
+Alıştırma 26'da Uno'nun zamanlayıcısını, analog girişini ve seri portunu
+kullandınız. Bu alıştırma aynı üç birimi STM32F103'te gösterir. Çip burada
+da daha geniştir: dört zamanlayıcısı (TIM1–TIM4), üç seri portu
+(USART1–USART3) ve 12 bitlik iki çeviricisi (ADC1, ADC2) vardır.
+
+| Konu | ATmega328P | STM32F103C8 |
+|---|---|---|
+| Bir zamanlayıcının periyodu | Birkaç kip, 8 ya da 16 bit | `(PSC + 1) · (ARR + 1)` saat, hep 16 bit |
+| PWM çıkışı | Pin çıkış yapılır | Pin **alternatif işlev** çıkışı yapılır (`GPIOx_CRL` / `CRH` içinde `B`) |
+| Baud hızı | 16 MHz / (16 · (UBRR + 1)) | saat / `USART_BRR` |
+| ADC | 10 bit: 0–1023, 5 V | 12 bit: 0–4095, 3,3 V |
+
+1. **Mikrodenetleyici** sekmesinde çip olarak **STM32F103C8**'i seçin ve
+   **Örnekler → TIM2 kesmesi ve PWM dalgası**'nı açın. **Çalıştır**'a
+   tıklayın.
+   * TIM2 8 MHz'i 8000'e böler ve 500 sayar: 8000 · 500 / 8 000 000 =
+     **0,5 s**. Her taşmada kesme gelir ve karttaki LED değişir.
+   * TIM3 PA6'da 1000 Hz'lik bir dalga üretir. PA6'nın üstünde `~` işareti
+     vardır ve parlaklığı görev oranını izler: her yarım saniyede %10 artar.
+     Panelde **PWM çıkışları** ve **Zamanlayıcılar** bölümlerine bakın.
+2. Programı duraklatın. `0x4B444444` sayısını `0x44444444` yapıp yeniden
+   çalıştırın. PA6 artık yanmaz ve panel nedenini yazar: dalga üretilir, ama
+   pin alternatif işlev çıkışı olmadığı için dışarı çıkmaz. Gerçek kartta da
+   LED yanmaz, ama nedenini kimse söylemez.
+3. **Örnekler → Potansiyometre (ADC): seri port ve PWM**'i çalıştırın.
+   **Analog girişler** bölümünde PA0 sürgüsünü **1,65 V**'a getirin. Seri
+   monitöre saniyede on kez `2048 1650` yazılır: ADC'nin verdiği sayı ve
+   milivolt karşılığı. Sürgüyü **2,50 V** yapın: `3103 2499`. PA6'nın
+   parlaklığı da gerilimle birlikte değişir.
+4. **Örnekler → Seri port: parlaklık klavyeden**'i çalıştırın. Program
+   `Brightness 0-9?` diye sorar. Seri monitörün altındaki kutuya `3` yazıp
+   Enter'a basın. Program rakamı geri gönderir ve PA6'nın görev oranını
+   3/9 = **%33,3** yapar. `9` yazınca LED tam yanar.
+
+![TIM2 kesmesi ve PA6'da PWM dalgası](../screenshots/desktop-tr-stm32-timer.png)
+
+![Potansiyometre: ADC, seri monitör ve PWM](../screenshots/desktop-tr-stm32-adc.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| LED'in iki değişimi arası (TIM2) | 4 000 000 çevrim = 500,0 ms |
+| PA6'daki dalga | 1000,0 Hz; görev oranı %0, %10, … %100 |
+| PA0 = 1,65 V | 2048, 1650 mV, görev oranı %50,0 |
+| PA0 = 2,50 V | 3103, 2499 mV, görev oranı %75,8 |
+| Klavyeden `3` | 8888,9 Hz, görev oranı %33,3 |
+
+**Sorular:**
+
+1. 2,50 V için neden 2500 değil 2499 mV yazıyor? (ADC gerilimi 4096
+   basamağa böler; bir basamak 3300 / 4096 = 0,81 mV'tur. 2,50 V 3103,03
+   basamak eder, ADC 3103 verir; geri çevrilince 2499,97 çıkar ve program
+   virgülden sonrasını atar.)
+2. Seri port örneğinde `movs r1, #69` satırındaki 69'u 104 yaparsanız ne
+   olur? (8 000 000 / 104 = 76 923 baud. Seri monitör kendini programın
+   hızına ayarladığı için yazılar yine doğru görünür. Gerçek bir
+   bilgisayarda terminal 115 200'e ayarlı kalırsa bozuk karakterler
+   görünür.)
+3. Birinci örnekte `TIMx_EGR` satırları neden var? (PSC'ye yazılan bölme
+   sayısı ancak bir sonraki taşmada geçerli olur. `UG` bitini yazmak bu
+   taşmayı hemen yapar; yoksa ilk periyot bölünmemiş saatle, yani 8000 kat
+   hızlı geçer.)
+
+**İpuçları:** `TIMx_ARR`, `USARTx_DR`, `ADCx_CR2` gibi adlar birimin
+başlangıcından uzaklıktır: `ldr r5, =TIM3_BASE` ve `str r1, [r5,
+#TIMx_ARR]`. TIM2'nin kesmesinin vektör tablosundaki yeri `.space (14 +
+TIM2_IRQn) * 4` ile bulunur. Program birden çok USART'ı açarsa seri
+monitörün başlığında port seçilir. Konsoldan: `mcu.serial_send {"text":
+"3"}`.
+
 ## 11. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
@@ -3075,11 +3148,12 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   yazılır, yüzey kaplaması ve maske rengi yazılmaz: program bunları
   bilmez, siparişte üreticiye ayrıca söyleyin. Malzeme listesinde üretici
   parça numarası da yoktur. IPC-2581 dosyası açılamaz, yalnızca yazılır.
-* STM32F103'ün (Alıştırma 38) zamanlayıcıları, seri portları, ADC'si, SPI,
-  I2C ve DMA birimleri henüz yok; bunları kullanan bir program hangisinin
-  eksik olduğunu söyleyerek durur. Çip şemaya henüz yerleştirilemez. Çevrim
-  sayıları beklemesiz bellek içindir: 72 MHz'te gerçek çip flash bellek
-  yüzünden biraz daha yavaştır (SysTick ile ölçülen süreler etkilenmez).
+* STM32F103'ün (Alıştırma 38 ve 39) SPI, I2C, DMA, USB, CAN ve watchdog
+  birimleri henüz yok; bunları kullanan bir program hangisinin eksik
+  olduğunu söyleyerek durur. ADC gürültüsüz ve hatasızdır. Çip şemaya
+  henüz yerleştirilemez. Çevrim sayıları beklemesiz bellek içindir: 72
+  MHz'te gerçek çip flash bellek yüzünden biraz daha yavaştır (SysTick ve
+  zamanlayıcılarla ölçülen süreler etkilenmez).
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Anahtarlar ve butonlar canlı simülasyonda (F6) şemada tıklanarak,
   diğer analizlerde denetçideki **Kapalı** / **Basılı** parametresiyle

@@ -1589,3 +1589,38 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Found on the way: deeply nested parentheses overflowed the stack in the AVR
   assembler; both assemblers now have a limit and a test.
 * 93 commands, 31 examples, 112 goldens, 492 tests; exercise 38.
+
+## D56. Timers, USARTs and ADCs of the STM32F103 (round 49)
+* **Events, not ticks.** A peripheral is brought to a time (`sync`) and says
+  when it next does something (`next_event`), so a sleeping chip skips to the
+  next event and a 72 MHz program with four timers still runs in real time.
+  Everything is counted in processor cycles; a test compares the pins of a
+  sleeping program with those of a busy one.
+* **Pins are the only way out and in.** A PWM wave reaches a pin only as the
+  chip lets it: clock on, pin set to alternate function, remap, and on TIM1
+  the main output. USART frames are bits on the TX pin, and the receiver
+  samples the RX pin; the terminal is wired to that line. So a wave can clock
+  another timer, and a wrong baud rate gives wrong bytes.
+* A timer wired to itself cannot loop forever: triggers are handed on at most
+  16 times for each event.
+* **The serial monitor belongs to the first USART the program turns on**,
+  and text sent before that waits for it. Any other port has its number.
+* **Slips are said**, as in D55: a wave that does not reach its pin says why
+  (`blocked`); a TX pin left as an input, a converter that was not
+  calibrated, `SWSTART` without its trigger choice are notes. Settings that
+  cannot work stop the program: no baud rate, an ADC clock above 14 MHz, an
+  ADC channel without a pin on this package.
+* The auto-reload register starts at 0xFFFF, as on the chip (older editions
+  of the reference manual say 0).
+* Checks: tests against the manual's formulas; every address, field,
+  interrupt number and pin against the chip description in stm32-metapac; a
+  program written with stm32f1xx-hal, which knows the chip and not our model,
+  measures known signals correctly (`scripts/cortexm-crosscheck/`).
+* An answer of `mcu.*` holds 1000 pin changes; those left out are now counted
+  in `changes_dropped`.
+* Known gaps: DMA requests, dual ADC modes, OCxREF clear, commutation, LIN,
+  IrDA, smartcard, half-duplex, RTS/CTS and mute mode are refused by name.
+  Conversions have no noise or error, and the source's resistance does not
+  matter. The dead zones a few clocks long inside the chip (synchronizers)
+  are not all modelled. Nothing was measured on a real chip.
+* 93 commands, 31 examples, 112 goldens, NTESTS tests; exercise 39.

@@ -15,8 +15,9 @@
 //!   USART3 ([`usart`]) and the converters ADC1 and ADC2 ([`adc`]);
 //! * SysTick and the interrupt controller, which belong to the core.
 //!
-//! SPI, I2C, DMA, USB, CAN, the watchdogs, the low-power modes and writing the flash are not modelled yet: a program
-//! that uses one stops with a message that names it.
+//! SPI, I2C, DMA, USB, CAN, the watchdogs, the low-power modes and writing
+//! the flash are not modelled yet: a program that uses one stops with a
+//! message that names it.
 //!
 //! As on the chip, registers of a peripheral whose clock is off read as
 //! zero and ignore writes. That is a common slip, so the first one of each

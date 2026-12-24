@@ -23,7 +23,14 @@ description: Clock synchronisation and hybrid analog-digital bridge rules for Ci
   outside it is a `cortex_m::System` (loads, stores, interrupt lines).
   Register behaviour comes from public datasheets/reference manuals only.
 - A new STM32 peripheral: names, addresses and reset values in
-  `stm32f1/io.rs`, its clock-enable bit in the bus of `stm32f1/mod.rs`, and
-  a fault that names whatever part of it is not modelled. Never read or run
+  `stm32f1/io.rs` (compare them with `registers` of the cross-checks), its
+  clock gate, reads and writes in `Block` of `stm32f1/periph.rs`, and an
+  error that names whatever part of it is not modelled.
+- STM32 peripherals are driven by events, not stepped: each is brought to a
+  time with `sync(now)` and says when it next does something with
+  `next_event()`. `Chip::run_to` goes through the events in order, and
+  `settle` hands triggers and pin changes on, a bounded number of times,
+  since a program can wire a timer to itself. A sleeping core must see the
+  same times as a busy one (test `sleeping_and_waiting_see_the_same_times`). Never read or run
   GPL emulators or assemblers (QEMU, Unicorn, Keystone, GNU as); the
   permissive black boxes are in `scripts/cortexm-crosscheck/README.md`.

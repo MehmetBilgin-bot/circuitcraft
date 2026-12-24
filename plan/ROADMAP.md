@@ -292,6 +292,12 @@ else here.
   commands); a chip selector on the Microcontroller tab, three examples.
 * Guide exercise 38.
 
+## Done (round 49)
+* STM32F103C8, part 2 (D56): timers TIM1 to TIM4 with PWM, capture, encoder
+  and dead time, USART1 to USART3 with the serial monitor, ADC1 and ADC2.
+* The state of `mcu.*` has them (still 93 commands); three examples more.
+* Guide exercise 39.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -320,7 +326,7 @@ round 33 is provisional. Large rounds may be split.
 | 46 | SPICE export with nested `.subckt` (done) |
 | 47 | The board as one IPC-2581 file (done) |
 | 48 | STM32F103: Cortex-M3 core, clocks, GPIO, interrupts, assembler (done) |
-| 49 | STM32F103: timers with PWM, USART with the serial monitor, ADC |
+| 49 | STM32F103: timers with PWM, USART with the serial monitor, ADC (done) |
 | 50 | Blue Pill part on the schematic, in transient and live simulation |
 | 51 | Distortion (`.four`) |
 | 52 | Measurement scripting |

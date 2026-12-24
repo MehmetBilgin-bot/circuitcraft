@@ -45,10 +45,13 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
   code, and no assembler's or emulator's source was read.
 * STM32F10x Reference Manual (ST RM0008), Programming Manual (ST PM0056) and
   STM32F103x8/xB datasheet (ST DS5319), all public: memory map, register
-  names, addresses and reset values, clock tree, GPIO, AFIO and EXTI
+  names, addresses and reset values, clock tree, GPIO, AFIO and EXTI,
+  timers, USARTs and ADCs
   (`crates/mcu-vsm/src/stm32f1/`).
 * Tools run as black boxes to check the above, none of them part of the
-  program: LLVM (Apache-2.0 with LLVM exception), microsim-arm and armagnac
+  program: LLVM (Apache-2.0 with LLVM exception), microsim-arm and armagnac,
+  and for the peripherals stm32-metapac and stm32f1xx-hal (both MIT OR
+  Apache-2.0)
   (`scripts/cortexm-crosscheck/README.md`).
 * Gerber X2 / RS-274X (The Gerber Layer Format Specification, Ucamco,
   revision 2023.08, published free of charge) — `crates/pcb-geom/src/export.rs`

@@ -16,7 +16,8 @@
 //! Phase 2 is ARM Cortex-M: [`cortex_m`] is the Cortex-M3 processor core
 //! with its interrupt controller, assembler and disassembler, and
 //! [`stm32f1`] puts it into an STM32F103C8 (the "Blue Pill" board's chip)
-//! with its clock tree, GPIO and external interrupts.
+//! with its clock tree, GPIO, external interrupts, timers, serial ports and
+//! converters.
 #![forbid(unsafe_code)]
 
 pub mod avr;

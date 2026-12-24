@@ -101,9 +101,34 @@ schematic (kind `arduino_uno`) it runs together with the circuit.
   `pending`, `enabled`), `systick`, `notes`. `memory` reads the flash
   (0x08000000) and the SRAM (0x20000000). `bkpt` stops a run.
 * Modelled: every Cortex-M3 instruction, exceptions with priorities, SysTick,
-  clocks, GPIO, AFIO and EXTI. Timers, USART, ADC, SPI, I2C, DMA, watchdogs
-  and flash writing stop the program with a message that names them. A fault
+  clocks, GPIO, AFIO and EXTI, TIM1 to TIM4, USART1 to USART3, ADC1 and
+  ADC2. SPI, I2C, DMA, watchdogs, stop modes and flash writing stop the program with a message that names them. A fault
   stops the program instead of entering HardFault. Cycle counts are the
   manual's for memory without wait states, so at 72 MHz real code from flash
   is somewhat slower; SysTick periods are exact.
-* Tested programs: guide exercise 38 (`docs/tr/BASLANGIC.md`).
+* **Timers**: up, down and center counting, PWM and compare outputs, one
+  pulse, capture with filter, PWM input, encoder, timers that drive each
+  other, TIM1's complementary outputs with dead time and break. `timers`
+  lists those whose clock is on. `pwm` lists the waves with `signal`, `hz`
+  and `duty`; `blocked` says why one does not reach its pin: `pin_mode` (set
+  the pin to alternate function output, 0xB in `GPIOx_CRL`/`CRH`),
+  `main_output` (TIM1 needs `TIM_BDTR_MOE`) or `no_pin`. PSC and preloaded
+  registers act at the next update: write `TIM_EGR_UG` to load them at once,
+  then clear `TIMx_SR`, because UG sets the flag too.
+* **Serial**: `serial` is the text of the port the program turned on first
+  (`usart` is its state), `serials` the new text of every port and `usarts`
+  those that are on. `mcu.serial_send` and `serial` inputs of `mcu.run` go to
+  that port, or to `port` 1 to 3. TX pins (PA9, PA2, PB10) must be alternate
+  function outputs. BRR = bus clock / baud rate (833 for 9600 at 8 MHz).
+* **ADC**: channels 0 to 7 are PA0 to PA7, 8 and 9 PB0 and PB1, 16 the
+  temperature sensor (25 °C), 17 the 1.2 V reference. A pin at V volts gives
+  floor(4096 V / 3.3), at most 4095. `ADON` first wakes the converter, a
+  second write or `SWSTART` with `EXTTRIG` and `EXTSEL` = 7 converts. Its
+  clock must not pass 14 MHz (`RCC_CFGR_ADCPRE`). `adcs` has the last result.
+* Blocks have a `_BASE` and offsets that fit any of them:
+  `ldr r5, =TIM3_BASE`, `str r1, [r5, #TIMx_ARR]`; likewise `USARTx_` and
+  `ADCx_`. The vector of interrupt n is reached with
+  `.space (14 + TIM2_IRQn) * 4` after `.word _estack, main`.
+* One answer lists at most 1000 pin changes and counts the rest in
+  `changes_dropped`; a PWM wave fills that fast, so step in shorter pieces.
+* Tested programs: guide exercises 38 and 39 (`docs/tr/BASLANGIC.md`).
