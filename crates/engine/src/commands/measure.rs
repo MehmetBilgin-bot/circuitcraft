@@ -6,7 +6,7 @@ use super::{fourier, noise, sim, str_param};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session, spice_io};
 use cc_doc::{ComponentKind, MAX_MEASURE_SCRIPT};
-use cc_spice_core::measure::{self, Data, Domain, Outcome, Script, Swept};
+use cc_spice_core::measure::{self, Data, Domain, Outcome, Script, Swept, Trace};
 use cc_spice_core::netlist::Directive;
 use cc_spice_core::{
     AcResult, DcSweepResult, FourierResult, NoiseResult, OpResult, SpiceError, TranResult,
@@ -129,6 +129,37 @@ struct Replaced {
     four: Option<FourierResult>,
 }
 
+impl Replaced {
+    fn data(&self, domain: Domain, swept: Swept) -> Option<Data<'_>> {
+        match domain {
+            Domain::Op => self.op.as_ref().map(Data::Op),
+            Domain::Tran => self.tran.as_ref().map(Data::Tran),
+            Domain::Dc => self.dc.as_ref().map(|r| Data::Dc(r, swept)),
+            Domain::Ac => self.ac.as_ref().map(Data::Ac),
+            Domain::Noise => self.noise.as_ref().map(Data::Noise),
+            Domain::Four => self.four.as_ref().map(Data::Four),
+        }
+    }
+}
+
+/// The last result of a kind.
+fn last(s: &Session, domain: Domain, swept: Swept) -> Option<Data<'_>> {
+    match domain {
+        Domain::Op => s.last_op.as_ref().map(Data::Op),
+        Domain::Tran => s.last_tran.as_ref().map(Data::Tran),
+        Domain::Dc => s.last_dc.as_ref().map(|r| Data::Dc(r, swept)),
+        Domain::Ac => s.last_ac.as_ref().map(Data::Ac),
+        Domain::Noise => s.last_noise.as_ref().map(Data::Noise),
+        Domain::Four => s.last_fourier.as_ref().map(Data::Four),
+    }
+}
+
+/// The curve of `signal`, named as in a `.meas` statement (`vdb(out)`),
+/// in the last result of its kind; `None` when there is none.
+pub fn trace(s: &Session, domain: Domain, signal: &str) -> Option<Trace> {
+    measure::trace(signal, &last(s, domain, Swept::Other)?).ok()
+}
+
 /// What a `.dc` card of this document sweeps.
 fn swept(s: &Session, source: &str) -> Swept {
     if source.eq_ignore_ascii_case(crate::TEMP_SWEEP) {
@@ -203,32 +234,9 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 Directive::Dc(d) => Some(swept(s, &d.source)),
                 _ => None,
             });
-            let data = match m.domain {
-                Domain::Op => old
-                    .and_then(|o| o.op.as_ref())
-                    .or(s.last_op.as_ref())
-                    .map(Data::Op),
-                Domain::Tran => old
-                    .and_then(|o| o.tran.as_ref())
-                    .or(s.last_tran.as_ref())
-                    .map(Data::Tran),
-                Domain::Dc => old
-                    .and_then(|o| o.dc.as_ref())
-                    .or(s.last_dc.as_ref())
-                    .map(|r| Data::Dc(r, swept.unwrap_or(Swept::Other))),
-                Domain::Ac => old
-                    .and_then(|o| o.ac.as_ref())
-                    .or(s.last_ac.as_ref())
-                    .map(Data::Ac),
-                Domain::Noise => old
-                    .and_then(|o| o.noise.as_ref())
-                    .or(s.last_noise.as_ref())
-                    .map(Data::Noise),
-                Domain::Four => old
-                    .and_then(|o| o.four.as_ref())
-                    .or(s.last_fourier.as_ref())
-                    .map(Data::Four),
-            };
+            let swept = swept.unwrap_or(Swept::Other);
+            let data = old.and_then(|o| o.data(m.domain, swept));
+            let data = data.or_else(|| last(s, m.domain, swept));
             data.ok_or_else(|| measure::missing(m.domain))
         })
     };
@@ -250,18 +258,20 @@ fn to_json(outcomes: &[Outcome]) -> Result<Value> {
     }))
 }
 
-/// The value of measurement `name` of the last script; NaN when it could
-/// not be measured, an error when there is none of that name.
-pub(super) fn value(run: &Session, name: &str) -> Result<f64> {
+/// Measurement `name` of the last script, an error when there is none of
+/// that name.
+pub(super) fn outcome<'s>(run: &'s Session, name: &str) -> Result<&'s Outcome> {
     let all = run.last_measure.as_deref().unwrap_or(&[]);
-    all.iter()
-        .find(|o| o.name == name)
-        .map(|o| o.value.unwrap_or(f64::NAN))
-        .ok_or_else(|| {
-            let known: Vec<&str> = all.iter().map(|o| o.name.as_str()).collect();
-            EngineError::InvalidParams(format!(
-                "unknown measurement {name:?}; the script has {}",
-                known.join(", ")
-            ))
-        })
+    all.iter().find(|o| o.name == name).ok_or_else(|| {
+        let known: Vec<&str> = all.iter().map(|o| o.name.as_str()).collect();
+        EngineError::InvalidParams(format!(
+            "unknown measurement {name:?}; the script has {}",
+            known.join(", ")
+        ))
+    })
+}
+
+/// Its value; NaN when it could not be measured.
+pub(super) fn value(run: &Session, name: &str) -> Result<f64> {
+    Ok(outcome(run, name)?.value.unwrap_or(f64::NAN))
 }

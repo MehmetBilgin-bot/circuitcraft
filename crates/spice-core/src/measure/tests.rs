@@ -34,6 +34,24 @@ fn refused(text: &str) -> String {
 }
 
 #[test]
+fn a_marked_signal_can_be_drawn() {
+    let r = ramp();
+    let mark = one("WHEN v(a,b)=0 FALL=1").marks.remove(0);
+    let t = trace(mark.signal.as_deref().unwrap(), &Data::Tran(&r)).unwrap();
+    assert_eq!((t.x, t.y), (r.time.clone(), vec![-1.0, 1.0, 1.0, -3.0]));
+    assert_eq!(
+        (t.unit.as_str(), t.x_unit.as_str(), t.log),
+        ("V", "s", false)
+    );
+    for bad in ["v(zz)", "", "v(a) FROM=1 .meas", "1", "\n.include x"] {
+        assert!(
+            trace(bad, &Data::Tran(&r)).is_err() || bad == "1",
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
 fn every_statement_on_a_known_curve() {
     for (text, want) in [
         ("MAX v(a)", 2.0),

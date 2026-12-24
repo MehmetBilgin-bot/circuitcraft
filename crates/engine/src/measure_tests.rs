@@ -111,6 +111,10 @@ fn the_data_sheet_exercise_matches_the_guide_and_ngspice() {
         (&json!(0.85), &json!(1.0))
     );
     assert_eq!(over["sensitivity"][0]["name"], "C1");
+    assert_eq!(
+        (&mc["yield"], &corner["unit"]),
+        (&json!(0.85), &json!("Hz"))
+    );
 }
 
 #[test]

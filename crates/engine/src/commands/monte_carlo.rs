@@ -77,11 +77,13 @@ pub fn specs() -> Vec<CommandSpec> {
                 "runs": { "type": "integer" },
                 "failed": { "type": "integer", "description": "Runs whose circuit did not solve (left out)" },
                 "first_failure": { "type": "string" },
+                "yield": { "type": "number", "description": "Fraction of the runs within the limits of every measurement" },
                 "varied": { "type": "array", "items": { "type": "object", "properties": {
                     "name": { "type": "string" }, "nominal": { "type": "number" },
                     "spread": { "type": "number", "description": "Half width of the band, in the quantity's unit" } } } },
                 "measures": { "type": "array", "items": { "type": "object", "properties": {
                     "signal": { "type": "string" }, "what": { "type": "string" },
+                    "unit": { "type": "string", "description": "sim.measure only" },
                     "nominal": { "type": ["number", "null"] },
                     "count": { "type": "integer", "description": "Runs that have this measurement" },
                     "mean": { "type": "number" }, "sigma": { "type": "number" },
@@ -135,6 +137,16 @@ struct Measure {
     level: Option<f64>,
     low: Option<f64>,
     high: Option<f64>,
+}
+
+impl Measure {
+    fn has_limits(&self) -> bool {
+        self.low.is_some() || self.high.is_some()
+    }
+
+    fn passes(&self, y: f64) -> bool {
+        self.low.is_none_or(|l| y >= l) && self.high.is_none_or(|h| y <= h)
+    }
 }
 
 /// 64-bit FNV-1a hash, to give every varied quantity its own stream.
@@ -717,12 +729,9 @@ fn statistics(
     for (key, q) in [("p5", 0.05), ("p50", 0.5), ("p95", 0.95)] {
         put(&mut out, key, json!(percentile(&sorted, q)));
     }
-    if m.low.is_some() || m.high.is_some() {
+    if m.has_limits() {
         // A run without the measurement does not pass.
-        let pass = ys
-            .iter()
-            .filter(|y| m.low.is_none_or(|l| **y >= l) && m.high.is_none_or(|h| **y <= h))
-            .count();
+        let pass = ys.iter().filter(|y| m.passes(**y)).count();
         put(
             &mut out,
             "yield",
@@ -831,15 +840,18 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     base.doc = s.flat_doc()?;
     let varied = varied(&base, p)?;
     let mut measures = measures(p, analysis, &signals)?;
-    if analysis == script::ID && p.get("measures").is_none() {
-        // The script's own limits, as they are for the nominal circuit.
+    let mut units: Vec<String> = Vec::new();
+    if analysis == script::ID {
+        // The units, and without limits of its own the script's, as they
+        // are for the nominal circuit.
         let mut trial = base.clone();
         (spec.handler)(&mut trial, &params)?;
         for m in &mut measures {
-            let mut found = trial.last_measure.iter().flatten();
-            if let Some(o) = found.find(|o| o.name == m.signal) {
+            let o = script::outcome(&trial, &m.signal)?;
+            if p.get("measures").is_none() {
                 (m.low, m.high) = (o.low, o.high);
             }
+            units.push(o.unit.clone());
         }
     }
 
@@ -885,6 +897,22 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             .map(|(k, (m, nominal))| statistics(m, k, *nominal, &all.runs, &varied))
             .collect::<Vec<_>>(),
     });
+    let list = out.get_mut("measures").and_then(Value::as_array_mut);
+    for (m, unit) in list.into_iter().flatten().zip(&units) {
+        put(m, "unit", json!(unit));
+    }
+    if measures.iter().any(Measure::has_limits) {
+        let good = |(_, ys): &&(Vec<f64>, Vec<Option<f64>>)| {
+            let mut all = measures.iter().zip(ys);
+            all.all(|(m, y)| !m.has_limits() || y.is_some_and(|y| m.passes(y)))
+        };
+        let good = all.runs.iter().filter(good).count();
+        put(
+            &mut out,
+            "yield",
+            json!(good as f64 / all.runs.len().max(1) as f64),
+        );
+    }
     if let Some(e) = &all.first_failure {
         put(&mut out, "first_failure", json!(e));
     }

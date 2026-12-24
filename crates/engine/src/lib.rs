@@ -32,7 +32,9 @@ use thiserror::Error;
 
 pub mod examples;
 /// Open-loop gain of an op-amp without a `gain` parameter.
-pub use cc_spice_core::measure::{Domain as MeasureDomain, Mark, Outcome as MeasureOutcome};
+pub use cc_spice_core::measure::{
+    Domain as MeasureDomain, Mark, Outcome as MeasureOutcome, Trace as MeasureTrace,
+};
 pub use cc_spice_core::{DEFAULT_TEMP_C, Spectrum, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
 pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
 pub use commands::mcu::{
@@ -43,7 +45,7 @@ pub use commands::mcu_arm::{
     STM32_ADC_ASM, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM, STM32_PANEL_ASM,
     STM32_SERIAL_ASM, STM32_TIMER_ASM,
 };
-pub use commands::measure::parse as parse_measure_script;
+pub use commands::measure::{parse as parse_measure_script, trace as measure_trace};
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
 };

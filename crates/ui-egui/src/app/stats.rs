@@ -89,12 +89,15 @@ impl Default for McForm {
     }
 }
 
+/// Most measurements of a script one run collects.
+const MC_SIGNALS: usize = 8;
+
 const KINDS: [&str; 3] = ["resistor", "capacitor", "inductor"];
 
 /// Measurements an analysis offers, the usual one first.
 fn measures_of(a: StepAnalysis) -> &'static [&'static str] {
     match a {
-        StepAnalysis::Op => &["value"],
+        StepAnalysis::Op | StepAnalysis::Measure => &["value"],
         StepAnalysis::Ac => &["bandwidth", "max", "min", "at", "cross"],
         // Not offered for Monte Carlo.
         StepAnalysis::Fourier => &[],
@@ -111,6 +114,7 @@ pub(super) fn command_of(a: StepAnalysis) -> &'static str {
         StepAnalysis::Op => "sim.run_op",
         StepAnalysis::Dc => "sim.run_dc",
         StepAnalysis::Fourier => "sim.run_fourier",
+        StepAnalysis::Measure => "sim.measure",
     }
 }
 
@@ -258,6 +262,23 @@ impl<'a> Chart<'a> {
             let r = Rect::from_two_pos(self.at(x0, from), self.at(x1, to));
             self.painter.rect_filled(r, 0.0, c);
         }
+    }
+
+    /// A found point: a line across the plot and a dot.
+    pub(super) fn mark(&self, x: f64, y: f64, line: Color32, dot: Color32) {
+        if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        let at = self.at(x, y);
+        let ends = [pos2(at.x, self.plot.top()), pos2(at.x, self.plot.bottom())];
+        self.painter.extend(egui::Shape::dashed_line(
+            &ends,
+            Stroke::new(1.2, line),
+            6.0,
+            4.0,
+        ));
+        self.painter.circle_filled(at, 4.5, dot);
+        self.painter.circle_stroke(at, 4.5, Stroke::new(1.2, line));
     }
 
     /// Fills between two curves.
@@ -620,7 +641,15 @@ impl CircuitCraftApp {
                 .map(|c| format!("i({})", c.reference.to_ascii_lowercase())),
         );
         let amplifiers = parts.values().any(|c| c.kind == K::OpAmpReal);
+        let names = self.measure_names();
         let f = &mut self.mc_form;
+        if f.analysis == StepAnalysis::Measure {
+            if names.is_empty() {
+                f.analysis = StepAnalysis::Op;
+            } else {
+                signals.clone_from(&names);
+            }
+        }
         if !signals.contains(&f.signal)
             && let Some(first) = signals.first()
         {
@@ -652,6 +681,14 @@ impl CircuitCraftApp {
                         ] {
                             ui.radio_value(&mut f.analysis, a, tr.t(key));
                         }
+                        ui.add_enabled_ui(!names.is_empty(), |ui| {
+                            ui.radio_value(
+                                &mut f.analysis,
+                                StepAnalysis::Measure,
+                                tr.t("mc.measure_script"),
+                            )
+                            .on_disabled_hover_text(tr.t("step.no_script"));
+                        });
                     });
                     ui.end_row();
                     if f.analysis == StepAnalysis::Ac {
@@ -690,7 +727,13 @@ impl CircuitCraftApp {
                                     .desired_width(70.0)
                                     .hint_text("—"),
                             )
-                            .on_hover_text(tr.t("mc.limits_hint"));
+                            .on_hover_text(tr.t(
+                                if f.analysis == StepAnalysis::Measure {
+                                    "mc.script_limits_hint"
+                                } else {
+                                    "mc.limits_hint"
+                                },
+                            ));
                         }
                     });
                     ui.end_row();
@@ -767,7 +810,7 @@ impl CircuitCraftApp {
                 json!({ "tstop": self.tstop_s, "max_points": 1000, "uic": self.uic })
             }
             StepAnalysis::Ac => json!({ "fstart": f.band[0], "fstop": f.band[1], "points": 40 }),
-            StepAnalysis::Op | StepAnalysis::Fourier => json!({}),
+            StepAnalysis::Op | StepAnalysis::Fourier | StepAnalysis::Measure => json!({}),
             StepAnalysis::Dc => json!({ "source": self.dc_form.source, "start": self.dc_form.start,
                                         "stop": self.dc_form.stop, "step": self.dc_form.step }),
         };
@@ -786,12 +829,25 @@ impl CircuitCraftApp {
             .zip(f.tolerance)
             .map(|(k, v)| ((*k).to_owned(), json!(v)))
             .collect();
-        let call = json!({
+        let mut call = json!({
             "analysis": command_of(f.analysis), "params": params, "signals": [f.signal],
             "runs": f.runs, "seed": f.seed,
             "distribution": if f.uniform { "uniform" } else { "gaussian" },
             "tolerance": tolerance, "vary": vary, "measures": [measure], "curves": 20,
         });
+        if f.analysis == StepAnalysis::Measure
+            && f.low.trim().is_empty()
+            && f.high.trim().is_empty()
+            && let Some(map) = call.as_object_mut()
+        {
+            // The whole data sheet at once, with the limits of the script;
+            // the chosen one comes first.
+            let mut names = vec![f.signal.clone()];
+            names.extend(self.measure_names().into_iter().filter(|n| *n != f.signal));
+            names.truncate(MC_SIGNALS);
+            map.insert("signals".into(), json!(names));
+            map.remove("measures");
+        }
         self.show_monte_carlo(call)
     }
 
@@ -815,10 +871,15 @@ impl CircuitCraftApp {
             let v = field(&call, k).as_u64();
             v.and_then(|v| u32::try_from(v).ok()).unwrap_or(d)
         };
-        let analysis = [StepAnalysis::Op, StepAnalysis::Tran, StepAnalysis::Dc]
-            .into_iter()
-            .find(|a| field(&call, "analysis") == command_of(*a))
-            .unwrap_or(StepAnalysis::Ac);
+        let analysis = [
+            StepAnalysis::Op,
+            StepAnalysis::Tran,
+            StepAnalysis::Dc,
+            StepAnalysis::Measure,
+        ]
+        .into_iter()
+        .find(|a| field(&call, "analysis") == command_of(*a))
+        .unwrap_or(StepAnalysis::Ac);
         let params = field(&call, "params");
         let num = |v: &Value, k: &str, d: f64| field(v, k).as_f64().unwrap_or(d);
         let measure = call.pointer("/measures/0").unwrap_or(&Value::Null);
@@ -861,7 +922,11 @@ impl CircuitCraftApp {
             ui.add_space(6.0);
             for (i, m) in measures.iter().enumerate() {
                 let what = field(m, "what").as_str().unwrap_or_default();
-                let text = format!("{} · {}", signal_of(m), tr.t(&format!("mc.what.{what}")));
+                let text = if analysis == "sim.measure" {
+                    signal_of(m)
+                } else {
+                    format!("{} · {}", signal_of(m), tr.t(&format!("mc.what.{what}")))
+                };
                 ui.selectable_value(&mut self.mc_form.shown, i, text);
             }
         });
@@ -883,7 +948,7 @@ impl CircuitCraftApp {
         let unit = match what {
             "bandwidth" => "Hz",
             "cross" => x_unit,
-            _ => value_unit,
+            _ => field(m, "unit").as_str().unwrap_or(value_unit),
         };
         let num = |k: &str| field(m, k).as_f64();
         egui::Panel::right("mc_numbers")
@@ -910,6 +975,12 @@ impl CircuitCraftApp {
                                 let c = if y > 0.99 { pal.ok } else { pal.text };
                                 let text = format!("{:.1} %", 100.0 * y);
                                 ui.label(egui::RichText::new(text).strong().color(c));
+                                ui.end_row();
+                            }
+                            let all = field(r, "yield").as_f64();
+                            if let Some(y) = all.filter(|_| measures.len() > 1) {
+                                ui.label(tr.t("mc.yield_all"));
+                                ui.strong(format!("{:.1} %", 100.0 * y));
                                 ui.end_row();
                             }
                             for key in
@@ -1106,7 +1177,7 @@ mod tests {
             )
             .unwrap();
             let params = match a {
-                A::Op | A::Fourier => json!({}),
+                A::Op | A::Fourier | A::Measure => json!({}),
                 A::Tran => json!({ "tstop": 1e-4 }),
                 A::Ac => json!({ "fstart": 10, "fstop": 1e5 }),
                 A::Dc => json!({ "source": "V1", "start": 0, "stop": 1, "step": 0.5 }),

@@ -1819,6 +1819,7 @@ fn squeezed(text: &str) -> String {
 fn mark(axis: &Axis, u: f64, y: f64, signal: &Term) -> Mark {
     let one = match signal.reads.as_slice() {
         [r] if signal.expr.size() == 1 => Some(r.text.clone()),
+        [] if signal.expr.size() == 1 && signal.varies => Some(signal.expr.text().trim().into()),
         _ => None,
     };
     Mark {
@@ -1940,6 +1941,48 @@ fn evaluate_within<'d>(
         });
     }
     out
+}
+
+/// A signal over a whole result, for drawing a [`Mark`] on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trace {
+    /// Time, sweep value or frequency.
+    pub x: Vec<f64>,
+    /// NaN where there is none.
+    pub y: Vec<f64>,
+    pub unit: String,
+    pub x_unit: String,
+    /// Whether the points lie evenly over the logarithm of `x`.
+    pub log: bool,
+}
+
+/// The curve of `signal`, written as in a statement (`vdb(out)`).
+pub fn trace(signal: &str, data: &Data<'_>) -> std::result::Result<Trace, String> {
+    let domain = match data {
+        Data::Tran(_) => Domain::Tran,
+        Data::Dc(..) => Domain::Dc,
+        Data::Ac(_) => Domain::Ac,
+        Data::Noise(_) => Domain::Noise,
+        Data::Op(_) | Data::Four(_) => return Err("single values are no curve".into()),
+    };
+    let script =
+        parse(&format!(".meas {} trace MAX {signal}", domain.word())).map_err(|e| e.to_string())?;
+    let Some(Kind::Over(_, term, _)) = script.measures.first().map(|m| &m.kind) else {
+        return Err(format!("{signal} is no signal"));
+    };
+    let mut e = Evaluator {
+        results: BTreeMap::new(),
+        work: MAX_WORK,
+    };
+    let axis = Axis::of(data);
+    let y = e.curve(term, Some(data), &axis)?.ys;
+    Ok(Trace {
+        x: axis.u.iter().map(|u| axis.turn(*u)).collect(),
+        y,
+        unit: e.unit(term, &axis, Some(data)).name().to_owned(),
+        x_unit: axis.unit.name().to_owned(),
+        log: axis.log,
+    })
 }
 
 /// Runs the script's analyses on `circuit` and evaluates its statements.

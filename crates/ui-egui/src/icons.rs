@@ -70,6 +70,8 @@ pub enum Icon {
     Sweep,
     /// Lines of a spectrum, falling with the order.
     Harmonics,
+    /// A dimension line between two bounds.
+    Measure,
     /// A noise trace.
     Noise,
     /// A bell of bars.
@@ -567,6 +569,13 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
                 (0.72, 0.2),
                 (0.75, 0.08),
             ]);
+        }
+        Icon::Measure => {
+            line(&[(0.08, 0.14), (0.08, 0.86)]);
+            line(&[(0.92, 0.14), (0.92, 0.86)]);
+            line(&[(0.2, 0.5), (0.8, 0.5)]);
+            line(&[(0.34, 0.34), (0.18, 0.5), (0.34, 0.66)]);
+            line(&[(0.66, 0.34), (0.82, 0.5), (0.66, 0.66)]);
         }
         Icon::Harmonics => {
             line(&[(0.06, 0.9), (0.94, 0.9)]);

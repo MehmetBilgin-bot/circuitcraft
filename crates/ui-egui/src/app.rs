@@ -15,6 +15,7 @@ mod fourier;
 mod ipc2581;
 mod mcu;
 mod mcu_boards;
+mod measure;
 mod netlist;
 mod own;
 mod pcb;
@@ -29,6 +30,7 @@ enum Tab {
     Dc,
     Noise,
     Fourier,
+    Measure,
     MonteCarlo,
     Pcb,
     Mcu,
@@ -923,6 +925,9 @@ pub struct CircuitCraftApp {
     step_form: StepForm,
     noise_form: stats::NoiseForm,
     fourier_form: fourier::FourierForm,
+    measure: measure::MeasureState,
+    /// Unit of the swept measurements the DC tab shows.
+    dc_unit: String,
     mc_form: stats::McForm,
     subckt_form: SubcktForm,
     /// DC tab shows currents instead of voltages.
@@ -1056,6 +1061,8 @@ enum StepAnalysis {
     Dc,
     /// Total harmonic distortion against the value.
     Fourier,
+    /// A result of the measurement script against the value.
+    Measure,
 }
 
 /// Settings of the parameter-sweep window.
@@ -1257,6 +1264,8 @@ impl CircuitCraftApp {
             step_form: StepForm::default(),
             noise_form: stats::NoiseForm::default(),
             fourier_form: fourier::FourierForm::default(),
+            measure: measure::MeasureState::default(),
+            dc_unit: String::new(),
             mc_form: stats::McForm::default(),
             subckt_form: SubcktForm::default(),
             dc_currents: false,
@@ -2386,6 +2395,7 @@ impl CircuitCraftApp {
 
     /// `document.save` to a file; returns whether it was written.
     fn save_path(&mut self, path: &str) -> bool {
+        self.keep_script();
         if self
             .exec("document.save", json!({ "path": path }))
             .is_none()
@@ -2498,6 +2508,7 @@ impl CircuitCraftApp {
 
     /// Downloads the document as JSON (web build).
     fn browser_save(&mut self) {
+        self.keep_script();
         let Some(out) = self.exec("document.export", json!({})) else {
             return;
         };
@@ -3853,9 +3864,12 @@ impl CircuitCraftApp {
             );
             return;
         };
-        // A parameter sweep of the distortion holds nothing else.
+        // A parameter sweep of the distortion or of measurements holds
+        // nothing else.
         let distortion = dc.signals.keys().all(|k| k.starts_with("thd("));
-        if !distortion {
+        let measured = |k: &String| !shows_signal(k, true) && !shows_signal(k, false);
+        let results = dc.signals.keys().all(measured);
+        if !results {
             ui.horizontal(|ui| {
                 ui.label(self.tr.t("dc.show"));
                 ui.radio_value(&mut self.dc_currents, false, self.tr.t("dc.voltages"));
@@ -3863,7 +3877,7 @@ impl CircuitCraftApp {
             });
         }
         let currents = self.dc_currents;
-        let shows = |k: &str| distortion || shows_signal(k, currents);
+        let shows = |k: &str| results || shows_signal(k, currents);
         let names: Vec<String> = dc.signals.keys().filter(|k| shows(k)).cloned().collect();
         let groups = buses::signal_groups(self.flat(), &names);
         signal_toggles(ui, self.theme.palette(), &names, &groups, &mut self.hidden);
@@ -3885,9 +3899,10 @@ impl CircuitCraftApp {
             "",
             &dc.sweep,
             &series,
-            match (distortion, self.dc_currents) {
-                (true, _) => "%",
-                (_, true) => "A",
+            match (distortion, results, self.dc_currents) {
+                (true, ..) => "%",
+                (_, true, _) => &self.dc_unit,
+                (.., true) => "A",
                 _ => "V",
             },
             &|x| {
@@ -4017,6 +4032,14 @@ impl CircuitCraftApp {
                 .filter(|c| !c.kind.is_net_symbol() && c.kind != K::Subcircuit)
                 .map(|c| format!("i({})", c.reference.to_ascii_lowercase())),
         );
+        let names = self.measure_names();
+        if self.step_form.analysis == StepAnalysis::Measure {
+            if names.is_empty() {
+                self.step_form.analysis = StepAnalysis::Tran;
+            } else {
+                signals.clone_from(&names);
+            }
+        }
         let temperature = cc_engine::TEMP_SWEEP.to_owned();
         if !parts.iter().any(|(r, _)| *r == self.step_form.target)
             && self.step_form.target != temperature
@@ -4084,6 +4107,14 @@ impl CircuitCraftApp {
                         ] {
                             ui.radio_value(&mut f.analysis, a, self.tr.t(key));
                         }
+                        ui.add_enabled_ui(!names.is_empty(), |ui| {
+                            ui.radio_value(
+                                &mut f.analysis,
+                                StepAnalysis::Measure,
+                                self.tr.t("step.measure"),
+                            )
+                            .on_disabled_hover_text(self.tr.t("step.no_script"));
+                        });
                     });
                     ui.end_row();
                     ui.label(self.tr.t("step.signal"));
@@ -4129,7 +4160,7 @@ impl CircuitCraftApp {
                 json!({ "tstop": self.tstop_s, "max_points": 4000, "uic": self.uic })
             }
             StepAnalysis::Ac => json!({ "fstart": 1.0, "fstop": 1e6, "points": 50 }),
-            StepAnalysis::Op => json!({}),
+            StepAnalysis::Op | StepAnalysis::Measure => json!({}),
             StepAnalysis::Dc => json!({ "source": self.dc_form.source, "start": self.dc_form.start,
                                         "stop": self.dc_form.stop, "step": self.dc_form.step }),
             // Without a frequency each step takes that of the sources.
@@ -4147,9 +4178,11 @@ impl CircuitCraftApp {
             map.insert("ref".into(), json!(part));
             map.insert("param".into(), json!(wave));
         }
-        if self.exec("sim.step", call).is_none() {
+        let Some(out) = self.exec("sim.step", call) else {
             return;
-        }
+        };
+        let unit = field(field(&out, "units"), &f.signal);
+        self.dc_unit = unit.as_str().unwrap_or_default().to_owned();
         self.hidden.clear();
         let currents = shows_signal(&f.signal, true);
         match f.analysis {
@@ -4158,7 +4191,7 @@ impl CircuitCraftApp {
                 self.tab = Tab::Scope;
             }
             StepAnalysis::Ac => self.tab = Tab::Bode,
-            StepAnalysis::Op | StepAnalysis::Fourier => {
+            StepAnalysis::Op | StepAnalysis::Fourier | StepAnalysis::Measure => {
                 // The x axis is the stepped value.
                 self.dc_form.source = f.target.clone();
                 self.dc_currents = currents;
@@ -4279,6 +4312,7 @@ impl CircuitCraftApp {
             }
             "sim.run_noise" => self.suggested_noise(params),
             "sim.run_fourier" => self.suggested_fourier(params),
+            "sim.measure" => self.show_measure(params),
             "sim.monte_carlo" => self.suggested_monte_carlo(params),
             _ => {
                 if self.exec(&cmd, params).is_some() {
@@ -4414,6 +4448,7 @@ impl eframe::App for CircuitCraftApp {
                     Tab::Dc => self.dc(ui),
                     Tab::Noise => self.noise(ui),
                     Tab::Fourier => self.fourier(ui),
+                    Tab::Measure => self.measure(ui),
                     Tab::MonteCarlo => self.monte_carlo(ui),
                     Tab::Pcb => self.pcb(ui),
                     Tab::Mcu => self.mcu(ui),
@@ -5421,6 +5456,9 @@ impl CircuitCraftApp {
                 if ui.button(self.t("fourier.button")).clicked() {
                     self.fourier_form.open = true;
                 }
+                if ui.button(self.t("measure.button")).clicked() {
+                    self.tab = Tab::Measure;
+                }
                 if ui.button(self.t("mc.button")).clicked() {
                     self.mc_form.open = true;
                 }
@@ -5775,6 +5813,10 @@ impl CircuitCraftApp {
         }
         if self.session.last_fourier.is_some() || self.tab == Tab::Fourier {
             tabs.push((Tab::Fourier, Icon::Harmonics, self.t("tab.fourier")));
+        }
+        let scripted = !self.session.doc.measure_script.is_empty();
+        if scripted || self.tab == Tab::Measure {
+            tabs.push((Tab::Measure, Icon::Measure, self.t("tab.measure")));
         }
         if self.session.last_monte_carlo.is_some() || self.tab == Tab::MonteCarlo {
             tabs.push((Tab::MonteCarlo, Icon::Histogram, self.t("tab.mc")));
@@ -6305,6 +6347,7 @@ mod tests {
             include_str!("app/pcb.rs"),
             include_str!("app/buses.rs"),
             include_str!("app/mcu.rs"),
+            include_str!("app/measure.rs"),
             include_str!("app/netlist.rs"),
             include_str!("app/own.rs"),
             include_str!("app/sheets.rs"),
