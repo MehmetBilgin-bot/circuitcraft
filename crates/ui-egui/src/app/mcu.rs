@@ -1,20 +1,23 @@
-//! The microcontroller tab: an ATmega328P (the Arduino Uno's chip)
-//! programmed in AVR assembly or loaded from Intel HEX (shown
-//! disassembled). The source is assembled and loaded with `mcu.load`, run
+//! The microcontroller tab: an ATmega328P (the Arduino Uno's chip) or an
+//! STM32F103C8 (the Blue Pill's, see [`arm`]) programmed in assembly or
+//! loaded from Intel HEX (shown disassembled). The source is assembled and loaded with `mcu.load`, run
 //! one instruction at a time or in real time with `mcu.step`, its pins are
 //! driven from outside with `mcu.set_input` (levels, and voltages for the
 //! ADC), and a serial monitor talks to its USART with `mcu.serial_send`.
 //! Registers, flags, ports, timers, PWM waves and the line about to run
 //! come from the engine's answers; nothing here simulates.
 
+mod arm;
+
 use super::{CircuitCraftApp, LogLine, field};
+use cc_engine::ChipKind;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, vec2};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// Real-time speeds offered (1 = the chip's 16 MHz).
+/// Real-time speeds offered (1 = the chip's own clock).
 const SPEEDS: [f64; 4] = [0.001, 0.01, 0.1, 1.0];
-/// Clock of the chip, cycles per second.
+/// Clock of a chip that reports none, cycles per second.
 const CLOCK: f64 = 16e6;
 
 /// An example program: code and a translated comment per line.
@@ -320,6 +323,14 @@ fn arduino_name(pin: &str) -> String {
     }
 }
 
+fn mono(text: String) -> egui::RichText {
+    egui::RichText::new(text).monospace()
+}
+
+fn flag_key(name: &str) -> String {
+    format!("mcu.flag.{}", name.to_lowercase())
+}
+
 /// What the panel applies to a pin from outside.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Applied {
@@ -330,9 +341,12 @@ enum Applied {
 /// Most characters kept in the serial monitor.
 const SERIAL_KEEP: usize = 32 * 1024;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(super) struct McuState {
+    chip: ChipKind,
     pub source: String,
+    /// The program left in the editor of the chip that is not selected.
+    other_source: String,
     /// The last answer of an `mcu.*` command.
     state: Option<Value>,
     /// Assembly errors: (line, message).
@@ -355,10 +369,36 @@ pub(super) struct McuState {
 impl McuState {
     pub(super) fn new() -> Self {
         Self {
+            chip: ChipKind::Atmega328p,
+            source: String::new(),
+            other_source: String::new(),
+            state: None,
+            errors: Vec::new(),
+            loaded: None,
+            running: false,
             speed: SPEEDS.len() - 1,
+            inputs: BTreeMap::new(),
+            serial: String::new(),
+            serial_line: String::new(),
             serial_newline: true,
-            ..Self::default()
+            hex: None,
         }
+    }
+
+    /// Selects a chip. Each keeps its own program; what ran is dropped.
+    fn select(&mut self, chip: ChipKind) {
+        if chip == self.chip {
+            return;
+        }
+        self.chip = chip;
+        std::mem::swap(&mut self.source, &mut self.other_source);
+        self.state = None;
+        self.errors.clear();
+        self.loaded = None;
+        self.running = false;
+        self.inputs.clear();
+        self.serial.clear();
+        self.hex = None;
     }
 
     fn take_serial(&mut self, out: &Value) {
@@ -382,11 +422,23 @@ fn input_params(pin: &str, a: Applied) -> Value {
     }
 }
 
+/// What starts a comment in the chip's assembly.
+fn comment_mark(chip: ChipKind) -> char {
+    match chip {
+        ChipKind::Atmega328p => ';',
+        ChipKind::Stm32f103c8 => '@',
+    }
+}
+
 /// A listing of disassembled lines that assembles back to the program.
-fn hex_listing(header: &str, lines: &[(u64, String)]) -> String {
-    let mut out = format!("; {header}\n");
+fn hex_listing(chip: ChipKind, header: &str, lines: &[(u64, String)]) -> String {
+    let mark = comment_mark(chip);
+    let mut out = format!("{mark} {header}\n");
     for (addr, text) in lines {
-        out.push_str(&format!("        {text:<27} ; 0x{addr:04x}\n"));
+        out.push_str(&match chip {
+            ChipKind::Atmega328p => format!("        {text:<27} {mark} 0x{addr:04x}\n"),
+            ChipKind::Stm32f103c8 => format!("        {text:<35} {mark} 0x{addr:08x}\n"),
+        });
     }
     out
 }
@@ -398,15 +450,33 @@ fn disassembly(out: &Value) -> Vec<(u64, String)> {
         .flatten()
         .map(|l| {
             (
-                field(l, "byte_address").as_u64().unwrap_or(0),
+                field(l, "byte_address")
+                    .as_u64()
+                    .or_else(|| field(l, "address").as_u64())
+                    .unwrap_or(0),
                 field(l, "text").as_str().unwrap_or_default().to_owned(),
             )
         })
         .collect()
 }
 
-/// Example `k` with its comments in the catalog's language.
-fn example_source(tr: &cc_i18n::Catalog, k: usize) -> String {
+/// The names (catalog keys) of a chip's examples.
+fn example_names(chip: ChipKind) -> Vec<&'static str> {
+    match chip {
+        ChipKind::Atmega328p => EXAMPLES.iter().map(|e| e.name).collect(),
+        ChipKind::Stm32f103c8 => arm::EXAMPLES.iter().map(|e| e.0).collect(),
+    }
+}
+
+/// Example `k` of a chip with its comments in the catalog's language.
+fn example_source(tr: &cc_i18n::Catalog, chip: ChipKind, k: usize) -> String {
+    match chip {
+        ChipKind::Atmega328p => avr_example(tr, k),
+        ChipKind::Stm32f103c8 => arm::example(tr, k),
+    }
+}
+
+fn avr_example(tr: &cc_i18n::Catalog, k: usize) -> String {
     let Some(ex) = EXAMPLES.get(k) else {
         return String::new();
     };
@@ -429,11 +499,33 @@ fn example_source(tr: &cc_i18n::Catalog, k: usize) -> String {
 }
 
 impl CircuitCraftApp {
+    /// The tab's text for `key`; a chip other than the Uno's may have its
+    /// own (`key.arm`).
+    fn mcu_t(&self, key: &str) -> String {
+        let own = format!("{key}.arm");
+        if self.mcu.chip == ChipKind::Stm32f103c8 && self.tr.has(&own) {
+            self.t(&own)
+        } else {
+            self.t(key)
+        }
+    }
+
+    /// The size of the program an `mcu.load` answer reports.
+    fn mcu_size(&self, out: &Value) -> String {
+        let (key, size) = match self.mcu.chip {
+            ChipKind::Atmega328p => ("mcu.size_words", field(out, "words")),
+            ChipKind::Stm32f103c8 => ("mcu.size_bytes", field(out, "bytes")),
+        };
+        let count = size.as_u64().unwrap_or(0).to_string();
+        self.tr.tf(key, &[("count", &count)])
+    }
+
     /// Assembles and loads the source; the chip starts from reset.
     fn mcu_load(&mut self) {
         self.mcu.running = false;
         let source = self.mcu.source.clone();
-        let Some(out) = self.exec("mcu.load", json!({ "source": source })) else {
+        let chip = self.mcu.chip.name();
+        let Some(out) = self.exec("mcu.load", json!({ "chip": chip, "source": source })) else {
             return;
         };
         self.mcu.errors = field(&out, "errors")
@@ -447,8 +539,8 @@ impl CircuitCraftApp {
             })
             .collect();
         if self.mcu.errors.is_empty() {
-            let words = field(&out, "words").as_u64().unwrap_or(0).to_string();
-            let text = self.tr.tf("mcu.loaded", &[("words", &words)]);
+            let size = self.mcu_size(&out);
+            let text = self.tr.tf("mcu.loaded", &[("size", &size)]);
             self.log_line(true, text);
             self.mcu.loaded = Some(source);
             self.mcu.state = Some(out);
@@ -555,25 +647,37 @@ impl CircuitCraftApp {
     pub(super) fn mcu_hex_text(&mut self, name: &str, hex: &str) {
         self.tab = super::Tab::Mcu;
         self.mcu.running = false;
-        let Some(out) = self.exec("mcu.disassemble", json!({ "hex": hex })) else {
+        // The addresses in the file tell which chip it is for.
+        let kind = if arm::is_hex_of(hex) {
+            ChipKind::Stm32f103c8
+        } else {
+            ChipKind::Atmega328p
+        };
+        self.mcu.select(kind);
+        let chip = kind.name();
+        let Some(out) = self.exec("mcu.disassemble", json!({ "chip": chip, "hex": hex })) else {
             return;
         };
         let lines = disassembly(&out);
         let header = self.tr.tf("mcu.hex_header", &[("name", name)]);
-        let source = hex_listing(&header, &lines);
+        let source = hex_listing(kind, &header, &lines);
         // The listing must assemble back to the same instructions.
         let same = self
             .registry
             .call(
                 &mut self.session,
                 "mcu.assemble",
-                &json!({ "source": source }),
+                &json!({ "chip": chip, "source": source }),
             )
             .ok()
             .and_then(|a| field(&a, "hex").as_str().map(str::to_owned))
             .and_then(|h| {
                 self.registry
-                    .call(&mut self.session, "mcu.disassemble", &json!({ "hex": h }))
+                    .call(
+                        &mut self.session,
+                        "mcu.disassemble",
+                        &json!({ "chip": chip, "hex": h }),
+                    )
                     .ok()
             })
             .is_some_and(|d| disassembly(&d) == lines);
@@ -583,19 +687,13 @@ impl CircuitCraftApp {
         if same {
             self.mcu_load();
             if self.mcu.loaded.is_some() {
-                let words = self
-                    .mcu
-                    .state
-                    .as_ref()
-                    .and_then(|s| field(s, "words").as_u64())
-                    .unwrap_or(0)
-                    .to_string();
+                let size = self.mcu_size(self.mcu.state.as_ref().unwrap_or(&Value::Null));
                 let text = self
                     .tr
-                    .tf("mcu.hex_loaded", &[("name", name), ("words", &words)]);
+                    .tf("mcu.hex_loaded", &[("name", name), ("size", &size)]);
                 self.log_line(true, text);
             }
-        } else if let Some(out) = self.exec("mcu.load", json!({ "hex": hex })) {
+        } else if let Some(out) = self.exec("mcu.load", json!({ "chip": chip, "hex": hex })) {
             self.mcu.errors.clear();
             self.mcu.loaded = Some(source);
             self.mcu.state = Some(out);
@@ -605,9 +703,10 @@ impl CircuitCraftApp {
         }
     }
 
-    /// Shows an assembly program in this tab and loads it.
+    /// Shows an Arduino Uno's assembly program in this tab and loads it.
     pub(super) fn mcu_open_source(&mut self, source: String) {
         self.tab = super::Tab::Mcu;
+        self.mcu.select(ChipKind::Atmega328p);
         self.mcu.source = source;
         self.mcu.inputs.clear();
         self.mcu_load();
@@ -669,7 +768,7 @@ impl CircuitCraftApp {
                 self.tr.tf("mcu.stop.fault", &[("message", &f)])
             }
             "sleep" => self.t("mcu.stop.sleep"),
-            _ => self.t("mcu.stop.break"),
+            _ => self.mcu_t("mcu.stop.break"),
         };
         self.log_line(stop != "fault", text);
         false
@@ -701,7 +800,14 @@ impl CircuitCraftApp {
         }
         let dt = ctx.input(|i| f64::from(i.unstable_dt)).clamp(0.0, 0.1);
         let speed = SPEEDS.get(self.mcu.speed).copied().unwrap_or(1.0);
-        let cycles = (dt * CLOCK * speed).round().max(1.0) as u64;
+        // The program may change the clock (an STM32 starts at 8 MHz).
+        let clock = self
+            .mcu
+            .state
+            .as_ref()
+            .and_then(|s| field(s, "clock_hz").as_f64())
+            .unwrap_or(CLOCK);
+        let cycles = (dt * clock * speed).round().max(1.0) as u64;
         match self
             .registry
             .call(&mut self.session, "mcu.step", &json!({ "cycles": cycles }))
@@ -748,20 +854,26 @@ impl CircuitCraftApp {
     }
 
     pub(super) fn mcu_hint(&self) -> String {
-        self.t("mcu.hint")
+        self.mcu_t("mcu.hint")
     }
 
     pub(super) fn mcu(&mut self, ui: &mut egui::Ui) {
         if self.mcu.source.is_empty() && self.mcu.loaded.is_none() {
-            self.mcu.source = example_source(&self.tr, 0);
+            self.mcu.source = example_source(&self.tr, self.mcu.chip, 0);
         }
         self.mcu_toolbar(ui);
         let full = ui.available_rect_before_wrap();
         let split = (full.width() * 0.55).max(260.0);
-        let serial_h = (full.height() * 0.3).clamp(110.0, 190.0);
+        // The STM32's serial ports are not modelled yet: no monitor.
+        let serial = self.mcu.chip == ChipKind::Atmega328p;
+        let serial_h = if serial {
+            (full.height() * 0.3).clamp(110.0, 190.0) + 6.0
+        } else {
+            0.0
+        };
         let left = Rect::from_min_size(
             full.min,
-            vec2(split - 4.0, (full.height() - serial_h - 6.0).max(80.0)),
+            vec2(split - 4.0, (full.height() - serial_h).max(80.0)),
         );
         let bottom = Rect::from_min_max(
             egui::pos2(full.min.x, left.max.y + 6.0),
@@ -771,8 +883,10 @@ impl CircuitCraftApp {
         ui.allocate_rect(full, Sense::hover());
         let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(left));
         self.mcu_editor(&mut lui);
-        let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
-        self.mcu_serial(&mut sui);
+        if serial {
+            let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
+            self.mcu_serial(&mut sui);
+        }
         let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right));
         egui::ScrollArea::vertical()
             .id_salt("mcu_state")
@@ -783,9 +897,28 @@ impl CircuitCraftApp {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.add_space(6.0);
+            let chip_name = |k: ChipKind| self.t(&format!("mcu.chip.{}", k.name()));
+            let mut chip = self.mcu.chip;
+            egui::ComboBox::from_id_salt("mcu_chip")
+                .selected_text(chip_name(chip))
+                .width(190.0)
+                .show_ui(ui, |ui| {
+                    for k in ChipKind::ALL {
+                        ui.selectable_value(&mut chip, k, chip_name(k));
+                    }
+                })
+                .response
+                .on_hover_text(self.t("mcu.chip_hint"));
+            if chip != self.mcu.chip {
+                self.mcu.select(chip);
+                if self.mcu.source.is_empty() {
+                    self.mcu.source = example_source(&self.tr, chip, 0);
+                }
+            }
+            ui.separator();
             if ui
                 .button(self.t("mcu.load"))
-                .on_hover_text(self.t("mcu.load_hint"))
+                .on_hover_text(self.mcu_t("mcu.load_hint"))
                 .clicked()
             {
                 self.mcu_load();
@@ -822,7 +955,7 @@ impl CircuitCraftApp {
             }
             if ui
                 .button(self.t("mcu.reset"))
-                .on_hover_text(self.t("mcu.reset_hint"))
+                .on_hover_text(self.mcu_t("mcu.reset_hint"))
                 .clicked()
             {
                 self.mcu_reset();
@@ -850,35 +983,38 @@ impl CircuitCraftApp {
             ui.separator();
             let mut pick = None;
             ui.menu_button(self.t("mcu.examples"), |ui| {
-                for (k, ex) in EXAMPLES.iter().enumerate() {
-                    if ui.button(self.t(ex.name)).clicked() {
+                for (k, name) in example_names(self.mcu.chip).into_iter().enumerate() {
+                    if ui.button(self.t(name)).clicked() {
                         pick = Some(k);
                         ui.close();
                     }
                 }
             });
             if let Some(k) = pick {
-                self.mcu.source = example_source(&self.tr, k);
+                self.mcu.source = example_source(&self.tr, self.mcu.chip, k);
                 self.mcu.inputs.clear();
                 self.mcu_load();
             }
             ui.separator();
             if ui
                 .button(self.t("mcu.open_hex"))
-                .on_hover_text(self.t("mcu.open_hex_hint"))
+                .on_hover_text(self.mcu_t("mcu.open_hex_hint"))
                 .clicked()
             {
                 self.mcu_open_hex(ui.ctx());
             }
             if ui
                 .button(self.t("mcu.export_hex"))
-                .on_hover_text(self.t("mcu.export_hex_hint"))
+                .on_hover_text(self.mcu_t("mcu.export_hex_hint"))
                 .clicked()
             {
                 self.mcu_export_hex();
             }
-            ui.separator();
-            self.uno_flash_button(ui);
+            // The schematic has an Arduino Uno only.
+            if self.mcu.chip == ChipKind::Atmega328p {
+                ui.separator();
+                self.uno_flash_button(ui);
+            }
         });
         ui.add_space(2.0);
     }
@@ -893,6 +1029,7 @@ impl CircuitCraftApp {
             .and_then(|s| field(s, "line").as_u64())
             .map(|l| l as usize);
         let errors: Vec<usize> = self.mcu.errors.iter().map(|(l, _)| *l).collect();
+        let mark = comment_mark(self.mcu.chip);
         let (text, dim, cur_bg, err_bg) = (
             pal.text,
             pal.text_dim,
@@ -911,7 +1048,7 @@ impl CircuitCraftApp {
                 } else {
                     Color32::TRANSPARENT
                 };
-                let (code, comment) = match line.find(';') {
+                let (code, comment) = match line.find(mark) {
                     Some(i) => (line.get(..i).unwrap_or(""), line.get(i..).unwrap_or("")),
                     None => (line, ""),
                 };
@@ -1169,11 +1306,19 @@ impl CircuitCraftApp {
             }
             return;
         };
-        let num = |k: &str| field(&st, k).as_u64().unwrap_or(0);
-        let mono = |s: String| egui::RichText::new(s).monospace();
         ui.add_space(4.0);
+        self.mcu_time(ui, &st);
+        match self.mcu.chip {
+            ChipKind::Atmega328p => self.mcu_avr(ui, &st),
+            ChipKind::Stm32f103c8 => self.mcu_arm(ui, &st),
+        }
+        self.mcu_changes(ui, &st);
+    }
+
+    fn mcu_time(&self, ui: &mut egui::Ui, st: &Value) {
+        let num = |k: &str| field(st, k).as_u64().unwrap_or(0);
         // Time, cycles, next instruction.
-        let t_ms = field(&st, "time_us").as_f64().unwrap_or(0.0) / 1000.0;
+        let t_ms = field(st, "time_us").as_f64().unwrap_or(0.0) / 1000.0;
         ui.label(mono(self.tr.tf(
             "mcu.time",
             &[
@@ -1182,25 +1327,32 @@ impl CircuitCraftApp {
                 ("count", &num("instructions").to_string()),
             ],
         )));
-        let next = field(&st, "next").as_str().unwrap_or_default().to_owned();
-        ui.label(mono(format!(
-            "PC 0x{:04x}  SP 0x{:04x}  → {next}",
-            num("pc_bytes"),
-            num("sp")
-        )));
-        if field(&st, "sleeping") == true {
-            ui.label(egui::RichText::new(self.t("mcu.sleeping")).color(pal.text_dim));
+        let next = field(st, "next").as_str().unwrap_or_default().to_owned();
+        ui.label(mono(match self.mcu.chip {
+            ChipKind::Atmega328p => format!(
+                "PC 0x{:04x}  SP 0x{:04x}  → {next}",
+                num("pc_bytes"),
+                num("sp")
+            ),
+            ChipKind::Stm32f103c8 => format!("PC 0x{:08x}  → {next}", num("pc")),
+        }));
+        let pal = self.pal();
+        if field(st, "sleeping") == true {
+            ui.label(egui::RichText::new(self.mcu_t("mcu.sleeping")).color(pal.text_dim));
         }
-        if let Some(f) = field(&st, "fault").as_str() {
+        if let Some(f) = field(st, "fault").as_str() {
             ui.label(egui::RichText::new(f).color(pal.error));
         }
-        // SREG flags.
+    }
+
+    /// Status flags, set ones filled. `hover` is the key of a flag's text.
+    fn mcu_flags(&self, ui: &mut egui::Ui, flags: &[(&str, bool)], hover: impl Fn(&str) -> String) {
+        let pal = self.pal();
         ui.add_space(6.0);
-        ui.label(egui::RichText::new(self.t("mcu.flags")).strong());
-        let sreg = num("sreg");
+        ui.label(egui::RichText::new(self.mcu_t("mcu.flags")).strong());
         ui.horizontal(|ui| {
-            for (k, name) in ["I", "T", "H", "S", "V", "N", "Z", "C"].iter().enumerate() {
-                let set = sreg >> (7 - k) & 1 != 0;
+            for (name, set) in flags {
+                let set = *set;
                 let (r, resp) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::hover());
                 let p = ui.painter();
                 if set {
@@ -1214,13 +1366,105 @@ impl CircuitCraftApp {
                     FontId::monospace(12.0),
                     if set { pal.window } else { pal.text_dim },
                 );
-                resp.on_hover_text(self.t(&format!("mcu.flag.{}", name.to_lowercase())));
+                resp.on_hover_text(self.mcu_t(&hover(name)));
             }
         });
+    }
+
+    /// One pin of the panel: how it is driven, the level it reads, its
+    /// name and a second name `below`. Also returns the drive in words.
+    fn mcu_pin(
+        &self,
+        ui: &mut egui::Ui,
+        st: &Value,
+        name: &str,
+        below: &str,
+        duty: Option<f64>,
+    ) -> (egui::Response, String) {
+        let pal = self.pal();
+        let drive = field(field(st, "pins"), name).as_str().unwrap_or("input");
+        let level = field(field(st, "levels"), name).as_str().unwrap_or("float");
+        let (r, resp) = ui.allocate_exact_size(vec2(31.0, 40.0), Sense::click());
+        let p = ui.painter();
+        let dot = r.center_top() + vec2(0.0, 11.0);
+        match (drive, duty) {
+            // A PWM pin glows as bright as its duty.
+            ("high" | "low", Some(duty)) => {
+                p.circle_filled(dot, 7.0, pal.text_dim.gamma_multiply(0.5));
+                p.circle_filled(
+                    dot,
+                    7.0,
+                    pal.led_glow.gamma_multiply(duty.clamp(0.0, 1.0) as f32),
+                );
+                p.text(
+                    dot,
+                    Align2::CENTER_CENTER,
+                    "~",
+                    FontId::monospace(10.0),
+                    pal.text,
+                );
+            }
+            ("high", None) => {
+                p.circle_filled(dot, 7.0, pal.led_glow);
+            }
+            ("low", None) => {
+                p.circle_filled(dot, 7.0, pal.text_dim.gamma_multiply(0.5));
+            }
+            _ => {}
+        }
+        let ring = if self.mcu.inputs.contains_key(name) {
+            pal.accent
+        } else {
+            pal.border
+        };
+        p.circle_stroke(dot, 7.0, Stroke::new(1.5, ring));
+        if matches!(drive, "pullup" | "pulldown" | "input") {
+            let mark = match level {
+                "high" => "1",
+                "low" => "0",
+                _ => "",
+            };
+            p.text(
+                dot,
+                Align2::CENTER_CENTER,
+                mark,
+                FontId::monospace(10.0),
+                pal.text,
+            );
+        }
+        p.text(
+            r.center_bottom() - vec2(0.0, 13.0),
+            Align2::CENTER_CENTER,
+            name,
+            FontId::monospace(9.0),
+            pal.text,
+        );
+        p.text(
+            r.center_bottom() - vec2(0.0, 3.0),
+            Align2::CENTER_CENTER,
+            below,
+            FontId::proportional(9.0),
+            pal.text_dim,
+        );
+        let what = self.t(&format!("mcu.drive.{drive}"));
+        (resp, what)
+    }
+
+    /// The ATmega328P's part of the panel.
+    fn mcu_avr(&mut self, ui: &mut egui::Ui, st: &Value) {
+        let pal = self.pal();
+        let sreg = field(st, "sreg").as_u64().unwrap_or(0);
+        let flags: Vec<(&str, bool)> = ["C", "Z", "N", "V", "S", "H", "T", "I"]
+            .into_iter()
+            .enumerate()
+            .map(|(k, name)| (name, sreg >> k & 1 != 0))
+            .rev()
+            .collect();
+        self.mcu_flags(ui, &flags, flag_key);
         // Registers.
         ui.add_space(6.0);
         ui.label(egui::RichText::new(self.t("mcu.registers")).strong());
-        let regs: Vec<u64> = field(&st, "registers")
+        let regs: Vec<u64> = field(st, "registers")
             .as_array()
             .map(|a| a.iter().map(|v| v.as_u64().unwrap_or(0)).collect())
             .unwrap_or_default();
@@ -1246,9 +1490,7 @@ impl CircuitCraftApp {
                 .small()
                 .color(pal.text_dim),
         );
-        let pins = field(&st, "pins").clone();
-        let levels = field(&st, "levels").clone();
-        let pwm: BTreeMap<String, (f64, f64)> = field(&st, "pwm")
+        let pwm: BTreeMap<String, (f64, f64)> = field(st, "pwm")
             .as_array()
             .into_iter()
             .flatten()
@@ -1269,79 +1511,12 @@ impl CircuitCraftApp {
                 ui.label(mono(format!("PORT{port} ")));
                 for b in (0..bits).rev() {
                     let name = format!("P{port}{b}");
-                    let drive = field(&pins, &name).as_str().unwrap_or("input");
-                    let level = field(&levels, &name).as_str().unwrap_or("float");
-                    let (r, resp) = ui.allocate_exact_size(vec2(31.0, 40.0), Sense::click());
-                    let p = ui.painter();
-                    let dot = r.center_top() + vec2(0.0, 11.0);
+                    let uno = arduino_name(&name);
                     let wave = pwm.get(&name).copied();
-                    match (drive, wave) {
-                        // A PWM pin glows as bright as its duty.
-                        ("high" | "low", Some((_, duty))) => {
-                            p.circle_filled(dot, 7.0, pal.text_dim.gamma_multiply(0.5));
-                            p.circle_filled(
-                                dot,
-                                7.0,
-                                pal.led_glow.gamma_multiply(duty.clamp(0.0, 1.0) as f32),
-                            );
-                            p.text(
-                                dot,
-                                Align2::CENTER_CENTER,
-                                "~",
-                                FontId::monospace(10.0),
-                                pal.text,
-                            );
-                        }
-                        ("high", None) => {
-                            p.circle_filled(dot, 7.0, pal.led_glow);
-                        }
-                        ("low", None) => {
-                            p.circle_filled(dot, 7.0, pal.text_dim.gamma_multiply(0.5));
-                        }
-                        _ => {}
-                    }
-                    let ring = if self.mcu.inputs.contains_key(&name) {
-                        pal.accent
-                    } else {
-                        pal.border
-                    };
-                    p.circle_stroke(dot, 7.0, Stroke::new(1.5, ring));
-                    if drive == "pullup" || drive == "input" {
-                        let mark = match level {
-                            "high" => "1",
-                            "low" => "0",
-                            _ => "",
-                        };
-                        p.text(
-                            dot,
-                            Align2::CENTER_CENTER,
-                            mark,
-                            FontId::monospace(10.0),
-                            pal.text,
-                        );
-                    }
-                    p.text(
-                        r.center_bottom() - vec2(0.0, 13.0),
-                        Align2::CENTER_CENTER,
-                        &name,
-                        FontId::monospace(9.0),
-                        pal.text,
-                    );
-                    p.text(
-                        r.center_bottom() - vec2(0.0, 3.0),
-                        Align2::CENTER_CENTER,
-                        arduino_name(&name),
-                        FontId::proportional(9.0),
-                        pal.text_dim,
-                    );
-                    let what = self.t(&format!("mcu.drive.{drive}"));
+                    let (resp, what) = self.mcu_pin(ui, st, &name, &uno, wave.map(|w| w.1));
                     let mut hover = self.tr.tf(
                         "mcu.pin_hover",
-                        &[
-                            ("pin", &name),
-                            ("uno", &arduino_name(&name)),
-                            ("drive", &what),
-                        ],
+                        &[("pin", &name), ("uno", &uno), ("drive", &what)],
                     );
                     if let Some((hz, duty)) = wave {
                         hover.push('\n');
@@ -1363,11 +1538,14 @@ impl CircuitCraftApp {
                 ui.label(mono(self.pwm_line(pin, *hz, *duty)));
             }
         }
-        self.mcu_analog(ui, &st);
-        self.mcu_timers(ui, &st);
+        self.mcu_analog(ui, st);
+        self.mcu_timers(ui, st);
+    }
+
+    fn mcu_changes(&self, ui: &mut egui::Ui, st: &Value) {
         // Recent pin changes (the serial line's bits are in the monitor).
-        let tx_on = field(field(&st, "usart"), "tx") == true;
-        let changes: Vec<Value> = field(&st, "changes")
+        let tx_on = field(field(st, "usart"), "tx") == true;
+        let changes: Vec<Value> = field(st, "changes")
             .as_array()
             .into_iter()
             .flatten()
@@ -1394,8 +1572,8 @@ impl CircuitCraftApp {
 
     /// Saves the assembled program as Intel HEX (to flash a real board).
     fn mcu_export_hex(&mut self) {
-        let source = self.mcu.source.clone();
-        let Some(out) = self.exec("mcu.assemble", json!({ "source": source })) else {
+        let params = json!({ "chip": self.mcu.chip.name(), "source": self.mcu.source });
+        let Some(out) = self.exec("mcu.assemble", params) else {
             return;
         };
         if field(&out, "ok") != true {
@@ -1455,7 +1633,7 @@ mod tests {
                 for (_, key) in ex.lines {
                     assert!(key.is_empty() || tr.has(key), "{} {key}", lang.code());
                 }
-                let src = example_source(&tr, k);
+                let src = avr_example(&tr, k);
                 let out = reg
                     .call(
                         &mut cc_engine::Session::new(),
@@ -1478,21 +1656,21 @@ mod tests {
                 .clone()
         };
         assert_eq!(
-            hex(example_source(&tr, 0)),
+            hex(avr_example(&tr, 0)),
             hex(cc_engine::BLINK_ASM.to_owned())
         );
         assert_eq!(
-            hex(example_source(&tr, 3)),
+            hex(avr_example(&tr, 3)),
             hex(cc_engine::TIMER_BLINK_ASM.to_owned())
         );
         assert_eq!(
-            hex(example_source(&tr, 6)),
+            hex(avr_example(&tr, 6)),
             hex(cc_engine::ADC_SERIAL_ASM.to_owned())
         );
         // A HEX file's listing assembles back to the same program, data
         // bytes (the greeting text) included.
         for k in 0..EXAMPLES.len() {
-            let original = hex(example_source(&tr, k));
+            let original = hex(avr_example(&tr, k));
             let d = reg
                 .call(
                     &mut cc_engine::Session::new(),
@@ -1500,7 +1678,7 @@ mod tests {
                     &json!({ "hex": original }),
                 )
                 .unwrap();
-            let listing = hex_listing("test.hex", &disassembly(&d));
+            let listing = hex_listing(ChipKind::Atmega328p, "test.hex", &disassembly(&d));
             assert_eq!(hex(listing), original, "example {k}");
         }
         assert_eq!(arduino_name("PB5"), "D13");
