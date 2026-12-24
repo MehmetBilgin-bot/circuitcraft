@@ -67,7 +67,9 @@ pub fn specs() -> Vec<CommandSpec> {
                     "dt": { "type": "number", "exclusiveMinimum": 0, "maximum": MAX_LIVE_STEP,
                             "description": "Simulated time to advance, in seconds" },
                     "max_points": { "type": "integer", "minimum": 2, "maximum": 10000,
-                                    "description": "Samples of this segment in trace (default 32)" }
+                                    "description": "Samples of this segment in trace (default 32)" },
+                    "max_steps": { "type": "integer", "minimum": 1, "maximum": 1000000,
+                                   "description": "End the segment early after this many solver steps, so that a fast circuit cannot hold up its caller (default: no limit); time tells how far it came" }
                 },
                 "additionalProperties": false
             }),
@@ -76,6 +78,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "time": { "type": "number" },
                     "restarted": { "type": "boolean" },
+                    "partial": { "type": "boolean", "description": "max_steps ended the segment before dt" },
                     "indicators": indicators,
                     "values": { "type": "object", "additionalProperties": { "type": "number" } },
                     "trace": { "type": "object" }
@@ -208,6 +211,10 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
     let spec = TranSpec {
         tstep: dt / STEPS_PER_SEGMENT,
         tstop: t0 + dt,
+        max_steps: p
+            .get("max_steps")
+            .and_then(Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok()),
         ..TranSpec::default()
     };
     let (mut result, checkpoint) = run_tran_with(&c, &spec, from, boards.devices())?;
@@ -232,6 +239,7 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({
         "time": time,
         "restarted": restarted,
+        "partial": time < spec.tstop * (1.0 - 1e-9),
         "indicators": indicators,
         "values": values,
         "trace": trace

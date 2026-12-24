@@ -11,6 +11,7 @@ pub mod bus;
 pub mod capture;
 mod commands;
 mod convert;
+pub mod job;
 pub mod layout;
 pub mod opamp;
 pub mod parts;
@@ -35,7 +36,7 @@ pub mod examples;
 pub use cc_spice_core::measure::{
     Domain as MeasureDomain, Mark, Outcome as MeasureOutcome, Trace as MeasureTrace,
 };
-pub use cc_spice_core::{DEFAULT_TEMP_C, Spectrum, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
+pub use cc_spice_core::{DEFAULT_TEMP_C, RunControl, Spectrum, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
 pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
 pub use commands::mcu::{
     ADC_SERIAL_ASM, BLINK_ASM, CLOCK_HZ, Chip, ChipKind, McuRun, TIMER_BLINK_ASM, UNO_PANEL_ASM,
@@ -88,10 +89,20 @@ impl EngineError {
             Self::UnknownCommand(_) => "unknown_command",
             Self::InvalidParams(_) | Self::Diagnosed { .. } => "invalid_params",
             Self::Doc(_) => "document",
+            Self::Sim(cc_spice_core::SpiceError::Stopped) => "stopped",
             Self::Sim(_) => "simulation",
             Self::Unsupported(_) => "unsupported",
             Self::Io(_) => "io",
             Self::Batch { .. } => "batch",
+        }
+    }
+
+    /// Whether the command ended because somebody stopped the simulation.
+    pub fn is_stopped(&self) -> bool {
+        match self {
+            Self::Sim(cc_spice_core::SpiceError::Stopped) => true,
+            Self::Batch { source, .. } => source.is_stopped(),
+            _ => false,
         }
     }
 
@@ -193,6 +204,8 @@ pub struct Session {
     pub live: Option<LiveRun>,
     /// The microcontroller of the MCU tab (`mcu.load`, `mcu.step`).
     pub mcu: Option<Box<McuRun>>,
+    /// Follows and stops the simulations this session runs ([`job`]).
+    pub control: RunControl,
 }
 
 /// A running live simulation: where it stopped (none before the first
@@ -252,6 +265,7 @@ impl Session {
             revision: 0,
             live: None,
             mcu: None,
+            control: RunControl::default(),
         }
     }
 }
@@ -266,6 +280,8 @@ mod bus_tests;
 mod fourier_tests;
 #[cfg(test)]
 mod ipc2581_tests;
+#[cfg(test)]
+mod job_tests;
 #[cfg(test)]
 mod mcu_arm_tests;
 #[cfg(test)]

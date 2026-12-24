@@ -181,6 +181,13 @@ fn swept(s: &Session, source: &str) -> Swept {
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
+    let whole = s.control.clone();
+    let out = run_script(s, p, &whole);
+    s.control = whole;
+    out
+}
+
+fn run_script(s: &mut Session, p: &Value, whole: &crate::RunControl) -> Result<Value> {
     let script = script_of(s, p)?;
     let temp = script
         .temp
@@ -224,6 +231,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             .ok_or_else(|| EngineError::UnknownCommand(id.to_owned()))?;
         crate::schema::validate(&spec.input_schema, &params)
             .map_err(|e| EngineError::InvalidParams(format!("script line {}: {e}", r.line)))?;
+        s.control = whole.part(k, script.runs.len());
         (spec.handler)(s, &params)?;
     }
     let outcomes = {

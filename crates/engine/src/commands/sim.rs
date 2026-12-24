@@ -21,6 +21,7 @@ pub(super) fn temp_schema() -> Value {
 /// The document's circuit at the `temp` parameter (°C, default 27).
 pub(super) fn circuit_at_temp(s: &Session, p: &Value) -> Result<Circuit> {
     let mut c = convert::to_circuit(&s.doc)?;
+    c.set_control(s.control.clone());
     match p.get("temp") {
         None | Some(Value::Null) => {}
         Some(v) => {

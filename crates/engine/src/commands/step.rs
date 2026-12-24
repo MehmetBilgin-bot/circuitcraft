@@ -197,8 +197,9 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let mut runs: Vec<(f64, String, Session)> = Vec::new();
-    for &v in &values {
+    for (k, &v) in values.iter().enumerate() {
         let mut trial = Session::new();
+        trial.control = s.control.part(k, values.len());
         trial.doc = base.clone();
         let mut params = inner.clone();
         match &target {
@@ -219,7 +220,10 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
         crate::schema::validate(&spec.input_schema, &params).map_err(EngineError::InvalidParams)?;
         let label = target.label(v);
         (spec.handler)(&mut trial, &params)
-            .map_err(|e| EngineError::InvalidParams(format!("{label}: {e}")))?;
+            .map_err(|e| match e.is_stopped() {
+                true => e,
+                false => EngineError::InvalidParams(format!("{label}: {e}")),
+            })?;
         runs.push((v, label, trial));
     }
     let steps: Vec<Value> = runs

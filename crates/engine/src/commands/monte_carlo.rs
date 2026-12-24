@@ -13,6 +13,7 @@ use crate::{EngineError, Result, Session};
 use cc_doc::{ComponentKind, SourceWave};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Most runs of one command.
 pub const MAX_RUNS: usize = 2_000;
@@ -510,6 +511,8 @@ struct Job<'a> {
     /// Common x grid of the curves; empty for an operating point.
     grid: &'a [f64],
     curves: usize,
+    /// Finished runs of all workers, for the progress report.
+    done: AtomicUsize,
 }
 
 /// Runs of one worker.
@@ -534,6 +537,8 @@ impl Job<'_> {
     fn solve(&self, values: &[f64]) -> Result<Vec<Curve>> {
         let mut trial = Session::new();
         trial.doc = self.base.doc.clone();
+        // Runs side by side: only their number tells the progress.
+        trial.control = self.base.control.quiet();
         for (q, v) in self.varied.iter().zip(values) {
             apply(&mut trial, q, *v)?;
         }
@@ -558,7 +563,7 @@ impl Job<'_> {
         self.grid.iter().map(at).collect()
     }
 
-    fn run_range(&self, runs: std::ops::Range<usize>) -> Part {
+    fn run_range(&self, runs: std::ops::Range<usize>, all: usize) -> Part {
         let mut part = Part::default();
         part.samples.resize(self.signals.len(), Vec::new());
         for run in runs {
@@ -567,8 +572,13 @@ impl Job<'_> {
                 .iter()
                 .map(|q| q.nominal + q.spread * draw(self.seed, run, &q.name(), self.gaussian))
                 .collect();
-            let curves = match self.solve(&values) {
+            let solved = self.solve(&values);
+            let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+            self.base.control.report(done as f64 / all.max(1) as f64);
+            let curves = match solved {
                 Ok(c) => c,
+                // The whole command ends; see `run`.
+                Err(e) if e.is_stopped() => break,
                 Err(e) => {
                     part.failures += 1;
                     part.first_failure
@@ -608,14 +618,14 @@ impl Job<'_> {
             .step_by(share)
             .map(|from| from..(from + share).min(runs));
         let parts: Vec<Part> = if threads == 1 {
-            ranges.map(|r| self.run_range(r)).collect()
+            ranges.map(|r| self.run_range(r, runs)).collect()
         } else {
             std::thread::scope(|scope| {
                 let started: Vec<_> = ranges
                     .map(|r| {
                         let work = {
                             let r = r.clone();
-                            move || self.run_range(r)
+                            move || self.run_range(r, runs)
                         };
                         let thread = std::thread::Builder::new().spawn_scoped(scope, work);
                         (r, thread.ok())
@@ -626,7 +636,7 @@ impl Job<'_> {
                     .map(|(r, thread)| {
                         thread
                             .and_then(|t| t.join().ok())
-                            .unwrap_or_else(|| self.run_range(r))
+                            .unwrap_or_else(|| self.run_range(r, runs))
                     })
                     .collect()
             })
@@ -838,6 +848,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     // Parts on sheets vary in every place on their own.
     let mut base = Session::new();
     base.doc = s.flat_doc()?;
+    base.control = s.control.clone();
     let varied = varied(&base, p)?;
     let mut measures = measures(p, analysis, &signals)?;
     let mut units: Vec<String> = Vec::new();
@@ -845,6 +856,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         // The units, and without limits of its own the script's, as they
         // are for the nominal circuit.
         let mut trial = base.clone();
+        trial.control = base.control.quiet();
         (spec.handler)(&mut trial, &params)?;
         for m in &mut measures {
             let o = script::outcome(&trial, &m.signal)?;
@@ -869,6 +881,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         curves: usize::try_from(whole("curves", 0))
             .unwrap_or(0)
             .min(MAX_CURVES),
+        done: AtomicUsize::new(0),
     };
     // The nominal circuit first: its errors are the design's.
     let nominal: Vec<f64> = varied.iter().map(|q| q.nominal).collect();
@@ -877,6 +890,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let grid = grid(analysis, &nominal_curves);
     job.grid = &grid;
     let all = job.run_all(runs);
+    base.control.check()?;
     if all.runs.is_empty() {
         return Err(EngineError::InvalidParams(format!(
             "no run could be solved: {}",
