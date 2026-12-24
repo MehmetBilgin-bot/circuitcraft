@@ -24,7 +24,7 @@ fn cpu(src: &str) -> Atmega328p {
 fn run(c: &mut Atmega328p, pins: &mut DigitalPins, limit: usize) {
     for _ in 0..limit {
         c.step(pins).unwrap();
-        pins.commit(c.cycles());
+        pins.commit(c.cycles(), c.time());
         if c.take_stop().is_some() {
             return;
         }
@@ -236,7 +236,7 @@ fn blink_toggles_pb5_with_the_computed_period() {
     let mut p = pins();
     for _ in 0..5000 {
         c.step(&mut p).unwrap();
-        p.commit(c.cycles());
+        p.commit(c.cycles(), c.time());
     }
     let led = pin_by_name("PB5").unwrap();
     let t: Vec<u64> = p
@@ -296,7 +296,7 @@ fn int0_wakes_the_cpu_from_sleep_on_a_falling_edge() {
             p.set_input(button, Logic::Unknown);
         }
         c.step(&mut p).unwrap();
-        p.commit(c.cycles());
+        p.commit(c.cycles(), c.time());
         if c.take_stop().is_some() {
             break;
         }

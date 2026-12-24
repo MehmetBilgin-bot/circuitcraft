@@ -11,9 +11,12 @@
 //! Phase 1 targets AVR (ATmega328P, the Arduino Uno's chip): [`avr`] runs
 //! its complete instruction set with GPIO and external/pin-change
 //! interrupts, and [`avr::asm`] assembles programs for it. [`pins`] is a
-//! digital pin bus for running without an analog circuit. Phase 2 (ARM
-//! Cortex-M3/M4, STM32F1/F4) plugs into the same traits via
-//! [`cortex_m::MemoryMappedPeripheral`].
+//! digital pin bus for running without an analog circuit.
+//!
+//! Phase 2 is ARM Cortex-M: [`cortex_m`] is the Cortex-M3 processor core
+//! with its interrupt controller, assembler and disassembler, and
+//! [`stm32f1`] puts it into an STM32F103C8 (the "Blue Pill" board's chip)
+//! with its clock tree, GPIO and external interrupts.
 #![forbid(unsafe_code)]
 
 pub mod avr;
@@ -22,6 +25,8 @@ pub mod cortex_m;
 pub mod hex;
 pub mod pins;
 pub mod scheduler;
+pub mod stm32f1;
+mod text;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -36,6 +41,13 @@ pub enum VsmError {
     BusFault { address: u32, message: String },
     #[error("limit exceeded: {0}")]
     Limit(String),
+    /// A program error a processor's fault handling would catch.
+    #[error("{kind} at program address {pc:#010x}: {message}")]
+    Fault {
+        kind: &'static str,
+        pc: u32,
+        message: String,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, VsmError>;
@@ -83,6 +95,7 @@ pub enum PinDrive {
     High,
     HighZ,
     PullUp,
+    PullDown,
 }
 
 /// The device's view of its pins. Implemented by the analog/digital bridge.
@@ -97,6 +110,28 @@ pub trait PinBus {
     fn revision(&self) -> Option<u64> {
         None
     }
+}
+
+/// A microcontroller that runs a program, as a runner sees it.
+pub trait Processor: ClockedDevice {
+    /// Clock cycles since power-on.
+    fn cycles(&self) -> u64;
+    /// Instructions carried out.
+    fn instructions(&self) -> u64;
+    /// Simulated time since power-on (the clock may change on the way).
+    fn time(&self) -> SimTime;
+    fn is_sleeping(&self) -> bool;
+    /// Takes the stop a breakpoint instruction asked for, if any.
+    fn take_break(&mut self) -> bool;
+    /// Whether an interrupt could still end the sleep it is in.
+    fn can_wake(&self) -> bool;
+    /// Cycles until a peripheral could next do something (`u64::MAX` when
+    /// none is busy).
+    fn next_event(&self) -> u64;
+    /// Lets a sleeping processor sleep on for at most `cycles` while no
+    /// input changes, stopping early where a peripheral could wake it.
+    /// Returns the cycles slept.
+    fn idle(&mut self, cycles: u64, pins: &mut dyn PinBus) -> u64;
 }
 
 /// Anything that advances in discrete clock cycles.

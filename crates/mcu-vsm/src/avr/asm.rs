@@ -25,25 +25,14 @@ use super::instr::{
     opi_by_name, regbit_by_name,
 };
 use super::{FLASH_WORDS, io};
+pub use crate::text::AsmError;
+use crate::text::{self, R, Symbols, is_ident, split_operands, unescape};
 use std::collections::BTreeMap;
 
 /// Largest source accepted, in bytes.
 pub const MAX_SOURCE: usize = 1 << 20;
 /// Most errors reported at once.
 const MAX_ERRORS: usize = 50;
-
-/// One error, on a 1-based source line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AsmError {
-    pub line: usize,
-    pub message: String,
-}
-
-impl std::fmt::Display for AsmError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "line {}: {}", self.line, self.message)
-    }
-}
 
 /// A source line that produced program words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,8 +52,6 @@ pub struct Program {
     /// Labels with their word addresses.
     pub labels: BTreeMap<String, u16>,
 }
-
-type R<T> = Result<T, String>;
 
 /// Assembles `source`, or lists every error found (up to 50).
 pub fn assemble(source: &str) -> Result<Program, Vec<AsmError>> {
@@ -371,6 +358,28 @@ fn builtin(name: &str) -> Option<i64> {
             .map(|n| n % 8);
     }
     None
+}
+
+/// The names an operand may use; `constant` ones must be known already.
+struct Names<'a> {
+    a: &'a Assembler,
+    constant: bool,
+}
+
+impl Symbols for Names<'_> {
+    const DOLLAR_HEX: bool = true;
+
+    fn symbol(&self, name: &str) -> R<i64> {
+        self.a.symbol(name, self.constant)
+    }
+
+    fn function(&self, name: &str, v: i64) -> Option<i64> {
+        match name.to_ascii_lowercase().as_str() {
+            "lo8" | "low" => Some(v & 0xFF),
+            "hi8" | "high" => Some((v >> 8) & 0xFF),
+            _ => None,
+        }
+    }
 }
 
 impl Assembler {
@@ -687,18 +696,7 @@ impl Assembler {
     }
 
     fn eval(&self, text: &str, constant: bool) -> R<i64> {
-        let mut p = Expr {
-            s: text.trim().as_bytes(),
-            k: 0,
-            a: self,
-            constant,
-        };
-        let v = p.expr(0)?;
-        p.ws();
-        if p.k < p.s.len() {
-            return Err(format!("cannot read `{}`", text.trim()));
-        }
-        Ok(v)
+        text::eval(text, &Names { a: self, constant })
     }
 
     fn symbol(&self, name: &str, constant: bool) -> R<i64> {
@@ -1060,13 +1058,6 @@ fn parse_reg(t: &str) -> Option<u8> {
     (n < 32).then_some(n)
 }
 
-fn is_ident(s: &str) -> bool {
-    let mut c = s.chars();
-    c.next()
-        .is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
-        && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
-}
-
 /// Splits `label: rest`, unless the colon belongs to a register pair.
 fn split_label(text: &str) -> Option<(&str, &str)> {
     let i = text.find(':')?;
@@ -1098,38 +1089,6 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
-/// Splits operands at top-level commas.
-fn split_operands(text: &str) -> Vec<&str> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut depth = 0i32;
-    let mut quote: Option<char> = None;
-    let mut start = 0;
-    let mut prev = ' ';
-    for (i, c) in text.char_indices() {
-        match quote {
-            Some(q) if c == q && prev != '\\' => quote = None,
-            Some(_) => {}
-            None => match c {
-                '"' | '\'' => quote = Some(c),
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ',' if depth == 0 => {
-                    out.push(text.get(start..i).unwrap_or("").trim());
-                    start = i + 1;
-                }
-                _ => {}
-            },
-        }
-        prev = c;
-    }
-    out.push(text.get(start..).unwrap_or("").trim());
-    out
-}
-
 fn split_assign(text: &str) -> R<(&str, &str)> {
     let (a, b) = text
         .split_once('=')
@@ -1138,206 +1097,3 @@ fn split_assign(text: &str) -> R<(&str, &str)> {
     Ok((a.trim(), b.trim()))
 }
 
-fn unescape(s: &str) -> R<String> {
-    let mut out = String::new();
-    let mut c = s.chars();
-    while let Some(x) = c.next() {
-        if x == '\\' {
-            match c.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('0') => out.push('\0'),
-                Some(y @ ('\\' | '"' | '\'')) => out.push(y),
-                other => return Err(format!("unknown escape \\{}", other.unwrap_or(' '))),
-            }
-        } else if x.is_ascii() {
-            out.push(x);
-        } else {
-            return Err(format!("`{x}` is not an ASCII character"));
-        }
-    }
-    Ok(out)
-}
-
-/// Expression reader (precedence climbing).
-struct Expr<'a> {
-    s: &'a [u8],
-    k: usize,
-    a: &'a Assembler,
-    constant: bool,
-}
-
-impl Expr<'_> {
-    fn ws(&mut self) {
-        while self.s.get(self.k).is_some_and(|c| c.is_ascii_whitespace()) {
-            self.k += 1;
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.s.get(self.k).copied()
-    }
-
-    fn binary(&mut self) -> Option<(&'static str, u8)> {
-        self.ws();
-        let two = (self.peek()?, self.s.get(self.k + 1).copied());
-        let op = match two {
-            (b'<', Some(b'<')) => ("<<", 4),
-            (b'>', Some(b'>')) => (">>", 4),
-            (b'*', _) => ("*", 6),
-            (b'/', _) => ("/", 6),
-            (b'%', _) => ("%", 6),
-            (b'+', _) => ("+", 5),
-            (b'-', _) => ("-", 5),
-            (b'&', _) => ("&", 3),
-            (b'^', _) => ("^", 2),
-            (b'|', _) => ("|", 1),
-            _ => return None,
-        };
-        Some(op)
-    }
-
-    fn expr(&mut self, min: u8) -> R<i64> {
-        let mut lhs = self.unary()?;
-        while let Some((op, prec)) = self.binary() {
-            if prec < min {
-                break;
-            }
-            self.k += op.len();
-            let rhs = self.expr(prec + 1)?;
-            lhs = match op {
-                "+" => lhs.wrapping_add(rhs),
-                "-" => lhs.wrapping_sub(rhs),
-                "*" => lhs.wrapping_mul(rhs),
-                "/" | "%" => {
-                    if rhs == 0 {
-                        return Err("division by zero".into());
-                    }
-                    if op == "/" {
-                        lhs.wrapping_div(rhs)
-                    } else {
-                        lhs.wrapping_rem(rhs)
-                    }
-                }
-                "<<" | ">>" => {
-                    let n = u32::try_from(rhs)
-                        .ok()
-                        .filter(|n| *n < 63)
-                        .ok_or("shift out of range")?;
-                    if op == "<<" { lhs << n } else { lhs >> n }
-                }
-                "&" => lhs & rhs,
-                "^" => lhs ^ rhs,
-                _ => lhs | rhs,
-            };
-        }
-        Ok(lhs)
-    }
-
-    fn unary(&mut self) -> R<i64> {
-        self.ws();
-        match self.peek() {
-            Some(b'-') => {
-                self.k += 1;
-                Ok(self.unary()?.wrapping_neg())
-            }
-            Some(b'~') => {
-                self.k += 1;
-                Ok(!self.unary()?)
-            }
-            Some(b'+') => {
-                self.k += 1;
-                self.unary()
-            }
-            Some(b'(') => {
-                self.k += 1;
-                let v = self.expr(0)?;
-                self.ws();
-                if self.peek() != Some(b')') {
-                    return Err("missing `)`".into());
-                }
-                self.k += 1;
-                Ok(v)
-            }
-            Some(b'\'') => {
-                let rest = self.s.get(self.k + 1..).unwrap_or(&[]);
-                let (c, n) = match rest {
-                    [b'\\', e, b'\'', ..] => (
-                        match e {
-                            b'n' => b'\n',
-                            b'r' => b'\r',
-                            b't' => b'\t',
-                            b'0' => 0,
-                            other => *other,
-                        },
-                        4,
-                    ),
-                    [c, b'\'', ..] => (*c, 3),
-                    _ => return Err("bad character constant".into()),
-                };
-                self.k += n;
-                Ok(i64::from(c))
-            }
-            Some(b'$') => {
-                self.k += 1;
-                self.number(16)
-            }
-            Some(c) if c.is_ascii_digit() => {
-                let rest = self.s.get(self.k..).unwrap_or(&[]);
-                match rest {
-                    [b'0', b'x' | b'X', ..] => {
-                        self.k += 2;
-                        self.number(16)
-                    }
-                    [b'0', b'b' | b'B', d, ..] if *d == b'0' || *d == b'1' => {
-                        self.k += 2;
-                        self.number(2)
-                    }
-                    _ => self.number(10),
-                }
-            }
-            Some(c) if c.is_ascii_alphabetic() || c == b'_' => {
-                let start = self.k;
-                while self
-                    .peek()
-                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_')
-                {
-                    self.k += 1;
-                }
-                let name = std::str::from_utf8(self.s.get(start..self.k).unwrap_or(&[]))
-                    .unwrap_or("")
-                    .to_owned();
-                self.ws();
-                if self.peek() == Some(b'(') {
-                    self.k += 1;
-                    let v = self.expr(0)?;
-                    self.ws();
-                    if self.peek() != Some(b')') {
-                        return Err("missing `)`".into());
-                    }
-                    self.k += 1;
-                    return match name.to_ascii_lowercase().as_str() {
-                        "lo8" | "low" => Ok(v & 0xFF),
-                        "hi8" | "high" => Ok((v >> 8) & 0xFF),
-                        _ => Err(format!("unknown function `{name}`")),
-                    };
-                }
-                self.a.symbol(&name, self.constant)
-            }
-            _ => Err(format!(
-                "expected a value in `{}`",
-                String::from_utf8_lossy(self.s)
-            )),
-        }
-    }
-
-    fn number(&mut self, radix: u32) -> R<i64> {
-        let start = self.k;
-        while self.peek().is_some_and(|c| c.is_ascii_alphanumeric()) {
-            self.k += 1;
-        }
-        let text = std::str::from_utf8(self.s.get(start..self.k).unwrap_or(&[])).unwrap_or("");
-        i64::from_str_radix(text, radix).map_err(|_| format!("`{text}` is not a number"))
-    }
-}

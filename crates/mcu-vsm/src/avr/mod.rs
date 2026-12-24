@@ -32,7 +32,9 @@ pub mod timer;
 pub mod usart;
 pub mod wdt;
 
-use crate::{ClockedDevice, Logic, PinBus, PinDrive, PinId, Result, VsmError};
+use crate::{
+    ClockedDevice, Logic, PinBus, PinDrive, PinId, Processor, Result, SimTime, VsmError,
+};
 use instr::{Instr, Mode, Op1, Op2, OpBit, OpI, OpMul, OpRegBit, Ptr};
 
 pub const FLASH_BYTES: usize = 32 * 1024;
@@ -1279,6 +1281,45 @@ impl Atmega328p {
         };
         self.set_reg(d, res);
         self.set_flags(mask, f);
+    }
+}
+
+impl Processor for Atmega328p {
+    fn cycles(&self) -> u64 {
+        self.cycles
+    }
+
+    fn instructions(&self) -> u64 {
+        self.instructions
+    }
+
+    fn time(&self) -> SimTime {
+        let ps = u128::from(self.cycles) * u128::from(SimTime::PS_PER_S);
+        SimTime(
+            ps.checked_div(u128::from(self.clock_hz))
+                .and_then(|t| u64::try_from(t).ok())
+                .unwrap_or(u64::MAX),
+        )
+    }
+
+    fn is_sleeping(&self) -> bool {
+        self.sleeping
+    }
+
+    fn take_break(&mut self) -> bool {
+        self.take_stop().is_some()
+    }
+
+    fn can_wake(&self) -> bool {
+        self.flag(I)
+    }
+
+    fn next_event(&self) -> u64 {
+        Self::next_event(self)
+    }
+
+    fn idle(&mut self, cycles: u64, pins: &mut dyn PinBus) -> u64 {
+        Self::idle(self, cycles, pins)
     }
 }
 

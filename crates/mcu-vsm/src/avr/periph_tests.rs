@@ -24,13 +24,13 @@ fn run_for(c: &mut Atmega328p, p: &mut DigitalPins, cycles: u64) -> bool {
     while c.cycles() < end {
         let was = c.is_sleeping();
         c.step(p).unwrap();
-        p.commit(c.cycles());
+        p.commit(c.cycles(), c.time());
         if c.take_stop().is_some() {
             return true;
         }
         if was && c.is_sleeping() {
             c.idle(end - c.cycles().min(end), p);
-            p.commit(c.cycles());
+            p.commit(c.cycles(), c.time());
         }
     }
     false
@@ -520,7 +520,7 @@ fn lazy_steps_behave_like_full_steps() {
             } else {
                 cpu.step(&mut pins).unwrap();
             }
-            pins.commit(cpu.cycles());
+            pins.commit(cpu.cycles(), cpu.time());
             if k.is_multiple_of(997) {
                 trace.push((cpu.cycles(), cpu.pc(), cpu.sreg(), cpu.sp()));
             }

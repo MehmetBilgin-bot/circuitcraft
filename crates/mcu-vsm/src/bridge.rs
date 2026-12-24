@@ -19,6 +19,15 @@ impl Thresholds {
         }
     }
 
+    /// The STM32F1's standard input thresholds (datasheet DS5319, I/O port
+    /// characteristics): 0.35 · Vdd and 0.65 · Vdd.
+    pub fn stm32(vdd: f64) -> Self {
+        Self {
+            vil: 0.35 * vdd,
+            vih: 0.65 * vdd,
+        }
+    }
+
     pub fn classify(&self, v: f64) -> Logic {
         if !v.is_finite() {
             Logic::Unknown
@@ -47,6 +56,7 @@ impl DriveModel {
             PinDrive::Low => Some((0.0, self.r_out)),
             PinDrive::High => Some((self.vcc, self.r_out)),
             PinDrive::PullUp => Some((self.vcc, self.r_pullup)),
+            PinDrive::PullDown => Some((0.0, self.r_pullup)),
             PinDrive::HighZ => None,
         }
     }
