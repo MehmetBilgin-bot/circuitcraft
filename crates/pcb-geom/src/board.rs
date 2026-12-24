@@ -220,6 +220,8 @@ impl Default for Board {
 
 /// Most parts, traces, vias and pours a board may hold.
 pub const MAX_ITEMS: usize = 20_000;
+/// Most layers of a stackup, dielectrics included.
+pub const MAX_STACK_LAYERS: usize = 128;
 /// Most points of one trace, pour or the outline.
 pub const MAX_POINTS: usize = 4_096;
 /// Most points of all pours' fill together.
@@ -276,6 +278,14 @@ impl Board {
                     "{n} {what} on the board (at most {MAX_ITEMS})"
                 )));
             }
+        }
+        if self.stackup.layers.len() > MAX_STACK_LAYERS {
+            return Err(GeomError::Invalid(
+                "the board's stackup has too many layers".into(),
+            ));
+        }
+        for l in &self.stackup.layers {
+            check_len("a stackup layer's thickness", l.thickness, 0)?;
         }
         if self.outline.len() > MAX_POINTS {
             return Err(GeomError::Invalid(

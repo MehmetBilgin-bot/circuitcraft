@@ -4490,6 +4490,16 @@ fn every_example_board_takes_a_ground_pour_and_exports() {
         let fab = reg.call(&mut s, "pcb.export_fab", &json!({})).unwrap();
         assert_eq!(fab["files"].as_array().unwrap().len(), 9, "{name}");
         assert_eq!(fab["warnings"], json!([]), "{name}");
+        // The one-file form holds every part, hole and net of the board.
+        let one = reg.call(&mut s, "pcb.export_ipc2581", &json!({})).unwrap();
+        let b = &s.doc.board;
+        let nets: std::collections::BTreeSet<String> =
+            b.pads().into_iter().filter_map(|p| p.net).collect();
+        let holes: usize = cc_pcb_geom::export::holes(b).values().map(Vec::len).sum();
+        assert_eq!(one["components"], b.placements.len(), "{name}");
+        assert_eq!(one["nets"], nets.len(), "{name}");
+        assert_eq!(one["holes"], holes, "{name}");
+        assert_eq!(one["warnings"], json!([]), "{name}");
     }
 }
 

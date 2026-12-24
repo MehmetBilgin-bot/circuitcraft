@@ -11,6 +11,7 @@ use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
 mod buses;
+mod ipc2581;
 mod mcu;
 mod netlist;
 mod own;
@@ -1113,6 +1114,9 @@ enum FileMode {
     /// Path prompt for File → Fabrication files (Gerber)… (desktop).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ExportFab,
+    /// Path prompt for File → Board file (IPC-2581)… (desktop).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    ExportIpc,
     /// Path prompt for the microcontroller's Open HEX… (desktop).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     OpenHex,
@@ -2242,6 +2246,7 @@ impl CircuitCraftApp {
             FileMode::SaveCsv => self.t("bom.save_csv"),
             FileMode::SaveNetlist => self.t("netlist.save"),
             FileMode::ExportFab => self.t("file.export_fab"),
+            FileMode::ExportIpc => self.t("file.export_ipc2581"),
             FileMode::OpenHex => self.t("mcu.open_hex"),
         };
         let export = matches!(
@@ -2250,6 +2255,7 @@ impl CircuitCraftApp {
                 | FileMode::SaveCsv
                 | FileMode::SaveNetlist
                 | FileMode::ExportFab
+                | FileMode::ExportIpc
                 | FileMode::OpenHex
         );
         let mut open = true;
@@ -2311,6 +2317,7 @@ impl CircuitCraftApp {
                 FileMode::SaveCsv => self.csv_to(&path),
                 FileMode::SaveNetlist => self.netlist_to(&path),
                 FileMode::ExportFab => self.fab_to(&path),
+                FileMode::ExportIpc => self.ipc2581_to(&path),
                 FileMode::OpenHex => self.open_hex_path(&path),
             };
             if done {
@@ -4502,6 +4509,7 @@ impl CircuitCraftApp {
             | FileMode::SaveCsv
             | FileMode::SaveNetlist
             | FileMode::ExportFab
+            | FileMode::ExportIpc
             | FileMode::OpenHex => None,
         };
         Some(picked.map(|p| p.to_string_lossy().into_owned()))
@@ -5152,6 +5160,9 @@ impl CircuitCraftApp {
                 }
                 if menu_item(ui, self.t("file.export_fab"), "") {
                     self.export_fab();
+                }
+                if menu_item(ui, self.t("file.export_ipc2581"), "") {
+                    self.export_ipc2581();
                 }
                 if menu_item(ui, self.t("file.print"), "Ctrl+P") {
                     self.print();

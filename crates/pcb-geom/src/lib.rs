@@ -11,6 +11,7 @@ pub mod erc;
 pub mod export;
 pub mod font;
 pub mod footprint;
+pub mod ipc2581;
 pub mod place;
 pub mod pour;
 pub mod ratsnest;

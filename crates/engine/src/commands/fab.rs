@@ -1,5 +1,6 @@
-//! Copper pours and fabrication output: adding and removing pours, and
-//! the Gerber + Excellon package a board house needs.
+//! Copper pours and fabrication output: adding and removing pours, the
+//! Gerber + Excellon package a board house needs, and the whole board as
+//! one IPC-2581 file for fabrication and assembly.
 
 use super::pcb::MAX_COORD_MM;
 use super::routing::{layer_name, layer_param};
@@ -11,6 +12,7 @@ use cc_math::units::Nm;
 use cc_pcb_geom::board::{Board, CopperPour, MAX_ITEMS, MAX_POINTS, MAX_RULE};
 use cc_pcb_geom::drc::run_drc;
 use cc_pcb_geom::export::{self, FabLayer};
+use cc_pcb_geom::ipc2581;
 use cc_pcb_geom::pour::{fill_area_mm2, fill_pours};
 use cc_pcb_geom::ratsnest::ratsnest;
 use cc_pcb_geom::stackup::Layer;
@@ -66,6 +68,29 @@ pub fn specs() -> Vec<CommandSpec> {
             }),
             output_schema: json!({ "type": "object", "properties": { "files": { "type": "array" }, "warnings": { "type": "array" }, "path": { "type": "string" }, "data_base64": { "type": "string" } } }),
             handler: export_fab,
+        },
+        CommandSpec {
+            id: "pcb.export_ipc2581",
+            category: "pcb",
+            summary: "Write the whole board as one IPC-2581 revision C file (XML): stackup, copper with nets, solder mask, paste, silkscreen, holes, packages, part positions, netlist and bill of materials, for a board house or an assembler. It goes to `path`, or comes back as `xml` without one. `date` (UTC, 2026-05-17T09:30:00Z) and `revision` are written into the file; without a date it says 1980-01-01. Warns about unrouted connections, rule violations and a board that is behind the schematic.",
+            mutates: false,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "maxLength": 4096 },
+                    "date": { "type": "string", "maxLength": 20 },
+                    "revision": { "type": "string", "minLength": 1, "maxLength": 40 }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": {
+                "path": { "type": "string" }, "xml": { "type": "string" }, "bytes": { "type": "integer" },
+                "layers": { "type": "array" }, "components": { "type": "integer" }, "packages": { "type": "integer" },
+                "nets": { "type": "integer" }, "holes": { "type": "integer" }, "bom_lines": { "type": "integer" },
+                "unrouted": { "type": "integer" }, "violations": { "type": "integer" }, "outdated": { "type": "integer" },
+                "warnings": { "type": "array" }
+            } }),
+            handler: export_ipc2581,
         },
     ]
 }
@@ -205,12 +230,8 @@ fn readme(board: &Board, files: &[(String, String)]) -> String {
     out
 }
 
-fn export_fab(s: &mut Session, p: &Value) -> Result<Value> {
-    use base64::Engine as _;
-    let board = &s.doc.board;
-    let geom = |e| crate::pcb::geom_err(e);
-    let mut files = export::fab_files(board).map_err(geom)?;
-    files.push(("README.txt".to_owned(), readme(board, &files)));
+/// Unrouted connections and rule violations, with a warning for each kind.
+fn open_work(board: &Board) -> (usize, usize, Vec<String>) {
     let unrouted = ratsnest(board).len();
     let violations = run_drc(board, &board.rules).len();
     let mut warnings = Vec::new();
@@ -220,6 +241,58 @@ fn export_fab(s: &mut Session, p: &Value) -> Result<Value> {
     if violations > 0 {
         warnings.push(format!("{violations} design rule violations (verify.drc)"));
     }
+    (unrouted, violations, warnings)
+}
+
+fn export_ipc2581(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = |k: &str, default: &str| {
+        let v = p.get(k).and_then(Value::as_str).unwrap_or(default);
+        v.to_owned()
+    };
+    let job = ipc2581::Job {
+        title: s.doc.title.clone(),
+        revision: text("revision", "1"),
+        date: text("date", ipc2581::NO_DATE),
+        bom: crate::bom::board_lines(&*s.doc.schematic.flat()?),
+    };
+    let file = ipc2581::write(&s.doc.board, &job).map_err(crate::pcb::geom_err)?;
+    let (unrouted, violations, mut warnings) = open_work(&s.doc.board);
+    // The parts list follows the schematic, so say when the board does not.
+    let report = crate::pcb::update_board(&mut s.doc.clone());
+    let outdated = report.added.len() + report.removed.len() + report.changed.len();
+    if outdated > 0 {
+        warnings.push(format!(
+            "{outdated} parts differ from the schematic (pcb.update_from_schematic)"
+        ));
+    }
+    let mut out = serde_json::Map::new();
+    out.insert("bytes".into(), json!(file.xml.len()));
+    out.insert("layers".into(), json!(file.layers));
+    out.insert("components".into(), json!(file.components));
+    out.insert("packages".into(), json!(file.packages));
+    out.insert("nets".into(), json!(file.nets));
+    out.insert("holes".into(), json!(file.holes));
+    out.insert("bom_lines".into(), json!(file.bom_lines));
+    out.insert("unrouted".into(), json!(unrouted));
+    out.insert("violations".into(), json!(violations));
+    out.insert("outdated".into(), json!(outdated));
+    out.insert("warnings".into(), json!(warnings));
+    if let Some(path) = p.get("path").and_then(Value::as_str) {
+        std::fs::write(path, &file.xml).map_err(|e| EngineError::Io(format!("{path}: {e}")))?;
+        out.insert("path".into(), json!(path));
+    } else {
+        out.insert("xml".into(), json!(file.xml));
+    }
+    Ok(Value::Object(out))
+}
+
+fn export_fab(s: &mut Session, p: &Value) -> Result<Value> {
+    use base64::Engine as _;
+    let board = &s.doc.board;
+    let geom = |e| crate::pcb::geom_err(e);
+    let mut files = export::fab_files(board).map_err(geom)?;
+    files.push(("README.txt".to_owned(), readme(board, &files)));
+    let (unrouted, violations, warnings) = open_work(board);
     let listed: Vec<Value> = files
         .iter()
         .map(|(n, t)| json!({ "name": n, "bytes": t.len() }))

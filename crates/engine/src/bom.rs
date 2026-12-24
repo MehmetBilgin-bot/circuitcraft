@@ -135,6 +135,49 @@ pub fn lines(sch: &Schematic, include_sources: bool) -> Vec<BomLine> {
     out
 }
 
+/// The parts list of an assembled board, for [`cc_pcb_geom::ipc2581`].
+///
+/// A source is on the board as the connector its wires go to, so its
+/// waveform is left out and connectors of one kind are one line.
+pub fn board_lines(sch: &Schematic) -> Vec<cc_pcb_geom::ipc2581::BomLine> {
+    let cat = cc_i18n::Catalog::new(cc_i18n::Lang::En);
+    let mut out: Vec<cc_pcb_geom::ipc2581::BomLine> = Vec::new();
+    let mut connectors: BTreeMap<String, usize> = BTreeMap::new();
+    for l in lines(sch, true) {
+        if l.footprint.is_empty() {
+            continue;
+        }
+        if is_simulation_only(l.kind) {
+            if let Some(known) = connectors.get(&l.footprint).and_then(|k| out.get_mut(*k)) {
+                known.references.extend(l.references);
+                known.references.sort_by_key(|r| natural(r));
+                continue;
+            }
+            connectors.insert(l.footprint.clone(), out.len());
+            out.push(cc_pcb_geom::ipc2581::BomLine {
+                part: l.footprint.clone(),
+                description: "Connector for a supply or signal".to_owned(),
+                references: l.references,
+                ..Default::default()
+            });
+            continue;
+        }
+        let part = [l.kind.as_str(), &l.value, &l.parameters, &l.footprint]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        out.push(cc_pcb_geom::ipc2581::BomLine {
+            part,
+            description: crate::print::describe(&cat, l.kind),
+            value: l.value,
+            parameters: l.parameters,
+            references: l.references,
+        });
+    }
+    out
+}
+
 /// Column captions of the CSV file, in order.
 pub struct Captions<'a> {
     pub item: &'a str,

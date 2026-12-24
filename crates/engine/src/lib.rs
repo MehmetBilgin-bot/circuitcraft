@@ -244,6 +244,8 @@ mod analog_tests;
 #[cfg(test)]
 mod bus_tests;
 #[cfg(test)]
+mod ipc2581_tests;
+#[cfg(test)]
 mod mos_model_tests;
 #[cfg(test)]
 mod own_tests;

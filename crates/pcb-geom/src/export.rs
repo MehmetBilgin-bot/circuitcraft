@@ -10,7 +10,7 @@
 //! Output is deterministic: no dates, apertures numbered in order of first
 //! use.
 
-use crate::board::{Board, PlacedPad, PourPiece, polygon_contains};
+use crate::board::{Board, PlacedPad, Placement, PourPiece, polygon_contains};
 use crate::font;
 use crate::footprint::{PadShape, SILK_WIDTH, Silk};
 use crate::stackup::Layer;
@@ -86,7 +86,7 @@ impl FabLayer {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Aperture {
+pub(crate) enum Aperture {
     Circle(i64),
     Rect(i64, i64),
     Oval(i64, i64),
@@ -214,7 +214,7 @@ impl Gerber {
     }
 }
 
-fn pad_aperture(shape: &PadShape, grow: i64) -> Aperture {
+pub(crate) fn pad_aperture(shape: &PadShape, grow: i64) -> Aperture {
     match *shape {
         PadShape::Circle { d } => Aperture::Circle(d.0 + 2 * grow),
         PadShape::Rect { w, h } => Aperture::Rect(w.0 + 2 * grow, h.0 + 2 * grow),
@@ -224,7 +224,7 @@ fn pad_aperture(shape: &PadShape, grow: i64) -> Aperture {
 }
 
 /// Pads with copper on `side`: through-hole pads and the side's SMD pads.
-fn pads_on(board: &Board, side: Layer) -> Vec<PlacedPad> {
+pub(crate) fn pads_on(board: &Board, side: Layer) -> Vec<PlacedPad> {
     board
         .pads()
         .into_iter()
@@ -291,6 +291,28 @@ fn mask_image(board: &Board, side: Layer) -> Gerber {
     g
 }
 
+/// The strokes of a part's reference on the silkscreen: above the part,
+/// mirrored on the bottom so it reads right from that side.
+pub(crate) fn reference_strokes(part: &Placement) -> Vec<Vec<Point>> {
+    let Some(court) = part.courtyard() else {
+        return Vec::new();
+    };
+    let height = TEXT_HEIGHT.0 as f64;
+    let text_w = font::width_units(&part.reference) * height / 6.0;
+    let cx = (court.min.x.0 + court.max.x.0) as f64 / 2.0;
+    let x0 = cx - text_w / 2.0;
+    let y0 = court.max.y.0 as f64 + 300_000.0;
+    let place = |(x, y): &(f64, f64)| {
+        let x = x0 + x;
+        let x = if part.is_bottom() { 2.0 * cx - x } else { x };
+        Point::new(Nm(x.round() as i64), Nm((y0 + y).round() as i64))
+    };
+    font::strokes(&part.reference, height)
+        .iter()
+        .map(|stroke| stroke.iter().map(place).collect())
+        .collect()
+}
+
 fn silk_image(board: &Board, side: Layer) -> Gerber {
     let mut g = Gerber::default();
     let w = SILK_WIDTH.0;
@@ -301,26 +323,7 @@ fn silk_image(board: &Board, side: Layer) -> Gerber {
                 Silk::Circle { c, r } => g.circle(w, c, r.0),
             }
         }
-        // The reference above the part, mirrored on the bottom so it reads
-        // right from that side.
-        let Some(court) = part.courtyard() else {
-            continue;
-        };
-        let height = TEXT_HEIGHT.0 as f64;
-        let text_w = font::width_units(&part.reference) * height / 6.0;
-        let cx = (court.min.x.0 + court.max.x.0) as f64 / 2.0;
-        let x0 = cx - text_w / 2.0;
-        let y0 = court.max.y.0 as f64 + 300_000.0;
-        let bottom = side == Layer::BottomCopper;
-        for stroke in font::strokes(&part.reference, height) {
-            let pts: Vec<Point> = stroke
-                .iter()
-                .map(|(x, y)| {
-                    let x = x0 + x;
-                    let x = if bottom { 2.0 * cx - x } else { x };
-                    Point::new(Nm(x.round() as i64), Nm((y0 + y).round() as i64))
-                })
-                .collect();
+        for pts in reference_strokes(part) {
             g.stroke(w, &pts);
         }
     }
@@ -337,7 +340,7 @@ fn outline_image(board: &Board) -> Gerber {
     g
 }
 
-fn check_board(board: &Board) -> Result<()> {
+pub(crate) fn check_board(board: &Board) -> Result<()> {
     if board.outline.len() < 3 {
         return Err(GeomError::Invalid(
             "the board has no outline yet: set one with pcb.set_outline".into(),
@@ -422,7 +425,7 @@ pub fn fab_files(board: &Board) -> Result<Vec<(String, String)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{CopperPour, Placement, Trace, Via};
+    use crate::board::{CopperPour, Trace, Via};
     use crate::footprint::by_name;
     use crate::pour::fill_pours;
     use std::collections::BTreeMap;

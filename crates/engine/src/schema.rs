@@ -60,6 +60,11 @@ fn check(schema: &Value, v: &Value, path: &str, depth: usize) -> Result<(), Stri
             return Err(format!("{path}: must be <= {max}"));
         }
     }
+    if let (Some(s), Some(min)) = (v.as_str(), schema.get("minLength").and_then(Value::as_u64))
+        && (s.chars().count() as u64) < min
+    {
+        return Err(format!("{path}: needs at least {min} characters"));
+    }
     if let (Some(s), Some(max)) = (v.as_str(), schema.get("maxLength").and_then(Value::as_u64))
         && s.chars().count() as u64 > max
     {
