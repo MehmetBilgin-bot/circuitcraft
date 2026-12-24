@@ -1319,6 +1319,10 @@ impl Processor for Atmega328p {
     fn idle(&mut self, cycles: u64, pins: &mut dyn PinBus) -> u64 {
         Self::idle(self, cycles, pins)
     }
+
+    fn serial_receive(&mut self, bytes: &[u8]) -> Result<()> {
+        Self::serial_receive(self, bytes)
+    }
 }
 
 impl ClockedDevice for Atmega328p {

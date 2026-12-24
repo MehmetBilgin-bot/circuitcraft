@@ -132,6 +132,10 @@ pub trait Processor: ClockedDevice {
     /// input changes, stopping early where a peripheral could wake it.
     /// Returns the cycles slept.
     fn idle(&mut self, cycles: u64, pins: &mut dyn PinBus) -> u64;
+    /// Queues bytes that arrive on the chip's serial receiver.
+    fn serial_receive(&mut self, _bytes: &[u8]) -> Result<()> {
+        Err(VsmError::Unsupported("the serial port of this chip".into()))
+    }
 }
 
 /// Anything that advances in discrete clock cycles.

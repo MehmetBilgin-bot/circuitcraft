@@ -1,9 +1,10 @@
-//! The ATmega328P (Arduino Uno chip): assembling programs, running them
-//! headless, and a session microcontroller that is stepped, reset and fed
-//! pin levels, analog voltages and serial bytes (for the UI's
-//! microcontroller tab).
+//! The microcontrollers, ATmega328P (Arduino Uno) and STM32F103C8 ("Blue
+//! Pill"): assembling programs, running them headless, and a session
+//! microcontroller that is stepped, reset and fed pin levels, analog
+//! voltages and serial bytes (for the UI's microcontroller tab). What only
+//! concerns the STM32 is in [`super::mcu_arm`].
 
-use super::to_json;
+use super::{mcu_arm, to_json};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
 use cc_doc::ComponentKind;
@@ -13,7 +14,8 @@ use cc_mcu_vsm::avr::usart::MAX_INCOMING;
 use cc_mcu_vsm::avr::{self, Atmega328p, FLASH_WORDS, io};
 use cc_mcu_vsm::hex::{parse_intel_hex, write_intel_hex};
 use cc_mcu_vsm::pins::{DigitalPins, Input};
-use cc_mcu_vsm::{ClockedDevice, Logic, PinBus, PinDrive, PinId};
+use cc_mcu_vsm::stm32f1::Stm32f103;
+use cc_mcu_vsm::{Logic, PinBus, PinDrive, PinId, Processor, SimTime};
 use serde_json::{Map, Value, json};
 
 /// Default clock: the Arduino Uno's 16 MHz crystal.
@@ -309,13 +311,106 @@ pa1:    sbis TIFR0, TOV0
         ret
 ";
 
+/// The chips there are models of, by their `chip` names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipKind {
+    Atmega328p,
+    Stm32f103c8,
+}
+
+impl ChipKind {
+    pub const ALL: [ChipKind; 2] = [ChipKind::Atmega328p, ChipKind::Stm32f103c8];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ChipKind::Atmega328p => "atmega328p",
+            ChipKind::Stm32f103c8 => "stm32f103c8",
+        }
+    }
+
+    /// The chip a command names; the ATmega328P when it names none.
+    fn given(p: &Value) -> Result<Self> {
+        let Some(name) = p.get("chip") else {
+            return Ok(ChipKind::Atmega328p);
+        };
+        Self::ALL
+            .into_iter()
+            .find(|c| name.as_str() == Some(c.name()))
+            .ok_or_else(|| {
+                EngineError::InvalidParams("chip must be \"atmega328p\" or \"stm32f103c8\"".into())
+            })
+    }
+
+    fn pin(self, name: &str) -> Option<PinId> {
+        match self {
+            ChipKind::Atmega328p => avr::pin_by_name(name),
+            ChipKind::Stm32f103c8 => mcu_arm::pin_by_name(name),
+        }
+    }
+
+    fn pin_name(self, pin: PinId) -> String {
+        match self {
+            ChipKind::Atmega328p => avr::pin_name(pin),
+            ChipKind::Stm32f103c8 => mcu_arm::pin_name(pin),
+        }
+    }
+
+    fn pins(self) -> Vec<PinId> {
+        match self {
+            ChipKind::Atmega328p => (0..24u16)
+                .map(PinId)
+                .filter(|p| avr::pin_by_name(&avr::pin_name(*p)) == Some(*p))
+                .collect(),
+            ChipKind::Stm32f103c8 => mcu_arm::pins(),
+        }
+    }
+}
+
+/// The processor of a session microcontroller.
+#[derive(Debug, Clone)]
+pub enum Chip {
+    Avr(Box<Atmega328p>),
+    Stm32(Box<Stm32f103>),
+}
+
+impl Chip {
+    pub fn kind(&self) -> ChipKind {
+        match self {
+            Chip::Avr(_) => ChipKind::Atmega328p,
+            Chip::Stm32(_) => ChipKind::Stm32f103c8,
+        }
+    }
+
+    fn processor(&self) -> &dyn Processor {
+        match self {
+            Chip::Avr(c) => c.as_ref(),
+            Chip::Stm32(c) => c.as_ref(),
+        }
+    }
+
+    fn processor_mut(&mut self) -> &mut dyn Processor {
+        match self {
+            Chip::Avr(c) => c.as_mut(),
+            Chip::Stm32(c) => c.as_mut(),
+        }
+    }
+
+    fn drive(&self, pin: PinId) -> PinDrive {
+        match self {
+            Chip::Avr(c) => c.drive(pin),
+            Chip::Stm32(c) => c.drive(pin),
+        }
+    }
+}
+
 /// A microcontroller kept in the session.
 #[derive(Debug, Clone)]
 pub struct McuRun {
-    pub cpu: Atmega328p,
+    pub cpu: Chip,
     pub pins: DigitalPins,
-    /// Word address → source line, when loaded from assembly.
-    pub lines: Vec<(u16, usize)>,
+    /// Program address (of a word on the ATmega328P, of a byte on the
+    /// STM32) → source line, when loaded from assembly.
+    pub lines: Vec<(u32, usize)>,
     /// The fault that stopped the program, until a reset.
     pub fault: Option<String>,
     /// Pin changes already reported.
@@ -325,16 +420,69 @@ pub struct McuRun {
 }
 
 impl McuRun {
-    fn new(cpu: Atmega328p, lines: Vec<(u16, usize)>) -> Self {
+    fn new(cpu: Chip, lines: Vec<(u32, usize)>) -> Self {
+        let pins = match cpu.kind() {
+            ChipKind::Atmega328p => DigitalPins::new(5.0, MAX_CHANGES),
+            ChipKind::Stm32f103c8 => mcu_arm::pin_bus(MAX_CHANGES),
+        };
         Self {
             cpu,
-            pins: DigitalPins::new(5.0, MAX_CHANGES),
+            pins,
             lines,
             fault: None,
             seen: 0,
             serial_seen: 0,
         }
     }
+
+    /// The source line of a program address.
+    pub(super) fn line(&self, address: u32) -> Option<usize> {
+        self.lines
+            .iter()
+            .find(|(a, _)| *a == address)
+            .map(|(_, l)| *l)
+    }
+}
+
+/// The program of a run: the chip with it in its flash, or its errors.
+enum Build {
+    Chip(Chip, Vec<(u32, usize)>, usize),
+    Errors(Vec<AsmError>),
+}
+
+/// Builds the chip a command describes, with its program loaded.
+fn build(p: &Value) -> Result<Build> {
+    let invalid = |e: cc_mcu_vsm::VsmError| EngineError::InvalidParams(e.to_string());
+    Ok(match ChipKind::given(p)? {
+        ChipKind::Atmega328p => match program(p)? {
+            Loaded::Program(words, lines) => {
+                let cpu = Atmega328p::from_words(&words, clock(p)).map_err(invalid)?;
+                let lines = lines.iter().map(|(a, l)| (u32::from(*a), *l)).collect();
+                Build::Chip(Chip::Avr(Box::new(cpu)), lines, words.len() * 2)
+            }
+            Loaded::Errors(e) => Build::Errors(e),
+        },
+        ChipKind::Stm32f103c8 => {
+            if p.get("clock_hz").is_some() {
+                return Err(EngineError::InvalidParams(
+                    "the STM32 has no clock_hz: it starts at 8 MHz and the program sets its clock"
+                        .into(),
+                ));
+            }
+            match mcu_arm::load_program(&given_program(p)?)? {
+                mcu_arm::Loaded::Program(image, lines) => {
+                    let cpu = Stm32f103::new(&image).map_err(invalid)?;
+                    Build::Chip(Chip::Stm32(Box::new(cpu)), lines, image.len())
+                }
+                mcu_arm::Loaded::Errors(e) => Build::Errors(e),
+            }
+        }
+    })
+}
+
+fn chip_schema() -> Value {
+    let names: Vec<&str> = ChipKind::ALL.iter().map(|c| c.name()).collect();
+    json!({ "type": "string", "enum": names })
 }
 
 fn source_schema() -> Value {
@@ -358,6 +506,7 @@ const MAX_SERIAL_TEXT: usize = 4096;
 
 pub fn specs() -> Vec<CommandSpec> {
     let program = json!({
+        "chip": chip_schema(),
         "source": source_schema(),
         "hex": hex_schema(),
         "clock_hz": { "type": "integer", "minimum": 1000, "maximum": 32_000_000 }
@@ -391,24 +540,24 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.assemble",
             category: "mcu",
-            summary: "Assemble an ATmega328P (Arduino Uno) program written in AVR assembly (Atmel syntax: labels, .org/.equ/.def/.db/.dw, register names like PORTB and bit names like PB5; code addresses in words). Returns the program as Intel HEX (to flash a real board), the listing and labels, or every error with its line.",
+            summary: "Assemble a program for `chip`: atmega328p (Arduino Uno, the default) in AVR assembly (Atmel syntax: labels, .org/.equ/.def/.db/.dw, register names like PORTB and bit names like PB5; code addresses in words), or stm32f103c8 (Blue Pill, Cortex-M3) in ARM unified syntax with GNU directives (@ comments, .word/.equ/.thumb_func/.bss, `ldr r0, =value`, register names like GPIOC_ODR; the program begins with its vector table, in byte addresses). Returns the program as Intel HEX (to flash a real board), the listing and labels, or every error with its line.",
             mutates: false,
             input_schema: json!({
                 "type": "object", "required": ["source"],
-                "properties": { "source": source_schema() },
+                "properties": { "chip": chip_schema(), "source": source_schema() },
                 "additionalProperties": false
             }),
-            output_schema: json!({ "type": "object", "properties": { "ok": { "type": "boolean" }, "errors": { "type": "array" }, "hex": { "type": "string" }, "words": { "type": "integer" } } }),
+            output_schema: json!({ "type": "object", "properties": { "ok": { "type": "boolean" }, "errors": { "type": "array" }, "hex": { "type": "string" }, "bytes": { "type": "integer" } } }),
             handler: assemble,
         },
         CommandSpec {
             id: "mcu.disassemble",
             category: "mcu",
-            summary: "List the instructions of an ATmega328P program given as Intel HEX (or assembly `source`), with word and byte addresses.",
+            summary: "List the instructions of a program given as Intel HEX (or assembly `source`) for `chip` (atmega328p by default, or stm32f103c8), with their addresses.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
-                "properties": { "source": source_schema(), "hex": hex_schema() },
+                "properties": { "chip": chip_schema(), "source": source_schema(), "hex": hex_schema() },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object", "properties": { "lines": { "type": "array" } } }),
@@ -417,7 +566,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.run",
             category: "mcu",
-            summary: "Run an ATmega328P program (assembly `source` or Intel `hex`, e.g. exported from the Arduino IDE) on its own, without a circuit, from reset: until a BREAK instruction (default), `max_cycles` (default 1 000 000 = 62.5 ms at 16 MHz), a sleep nothing can wake, or a fault. Timers (PWM), the USART, the ADC, the EEPROM and the watchdog are modelled. `inputs` act at given times: a pin level (a button on PD2 at 100 µs: {\"pin\": \"PD2\", \"at_us\": 100, \"level\": \"low\"}), a voltage for the ADC ({\"pin\": \"PC0\", \"at_us\": 0, \"volts\": 2.5}) or text for the serial receiver ({\"at_us\": 0, \"serial\": \"hello\\n\"}). Returns registers, flags, ports, pin drives, every pin change with its time, the serial output, timers and PWM waves.",
+            summary: "Run a program (assembly `source` or Intel `hex`, e.g. exported from the Arduino IDE) on its own, without a circuit, from reset: until a BREAK (BKPT) instruction (default), `max_cycles` (default 1 000 000 = 62.5 ms at 16 MHz), a sleep nothing can wake, or a fault. `chip` is atmega328p (default; timers with PWM, USART, ADC, EEPROM and watchdog are modelled) or stm32f103c8 (Cortex-M3 core with NVIC and SysTick, clock tree, GPIO ports and external interrupts so far). `inputs` act at given times: a pin level (a button on PD2 at 100 µs: {\"pin\": \"PD2\", \"at_us\": 100, \"level\": \"low\"}), a voltage for the ADC ({\"pin\": \"PC0\", \"at_us\": 0, \"volts\": 2.5}) or text for the serial receiver ({\"at_us\": 0, \"serial\": \"hello\\n\"}). Returns registers, flags, ports, pin drives, every pin change with its time, the serial output, timers and PWM waves; for the STM32 also its clocks, interrupts, SysTick and `notes` on common slips such as a port whose clock is off.",
             mutates: false,
             input_schema: json!({ "type": "object", "properties": run_props, "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "stop": { "type": "string" }, "cycles": { "type": "integer" }, "registers": { "type": "array" }, "changes": { "type": "array" } } }),
@@ -426,7 +575,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.load",
             category: "mcu",
-            summary: "Load a program (assembly `source` or Intel `hex`) into the session's ATmega328P and reset it, for mcu.step. Assembly errors are listed with their lines and nothing is loaded.",
+            summary: "Load a program (assembly `source` or Intel `hex`) into the session's microcontroller, a `chip` atmega328p (default) or stm32f103c8, and reset it, for mcu.step. Assembly errors are listed with their lines and nothing is loaded.",
             mutates: false,
             input_schema: json!({ "type": "object", "properties": program, "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "ok": { "type": "boolean" }, "errors": { "type": "array" } } }),
@@ -470,7 +619,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.state",
             category: "mcu",
-            summary: "The session microcontroller's registers, flags, stack pointer, ports, pin drives, next instruction, timers, PWM waves, serial port and ADC; `memory` adds a range of data memory and `eeprom` a range of the EEPROM.",
+            summary: "The session microcontroller's registers, flags, stack pointer, ports, pin drives and next instruction; on the ATmega328P timers, PWM waves, serial port and ADC, on the STM32 clocks, interrupts and SysTick. `memory` adds a range of data memory (on the STM32 of flash or SRAM, by address) and `eeprom` a range of the EEPROM.",
             mutates: false,
             input_schema: json!({
                 "type": "object",
@@ -554,14 +703,14 @@ fn memory_schema() -> Value {
     json!({
         "type": "object", "required": ["from", "count"],
         "properties": {
-            "from": { "type": "integer", "minimum": 0, "maximum": io::RAMEND },
+            "from": { "type": "integer", "minimum": 0, "maximum": u32::MAX },
             "count": { "type": "integer", "minimum": 1, "maximum": 2304 }
         },
         "additionalProperties": false
     })
 }
 
-fn errors_json(errors: &[AsmError]) -> Value {
+pub(super) fn errors_json(errors: &[AsmError]) -> Value {
     Value::Array(
         errors
             .iter()
@@ -652,8 +801,8 @@ enum Event {
 }
 
 /// A level or a voltage for a pin, from `level` or `volts`.
-fn pin_input(p: &Value) -> Result<Event> {
-    let pin = pin(p)?;
+fn pin_input(chip: ChipKind, p: &Value) -> Result<Event> {
+    let pin = pin(chip, p)?;
     match (p.get("level"), p.get("volts").and_then(Value::as_f64)) {
         (Some(_), None) => Ok(Event::Level(pin, level(p)?)),
         (None, Some(v)) if v.is_finite() && (-0.5..=5.5).contains(&v) => Ok(Event::Volts(pin, v)),
@@ -670,7 +819,11 @@ fn apply(run: &mut McuRun, e: &Event) -> std::result::Result<(), String> {
     match e {
         Event::Level(pin, l) => run.pins.set_input(*pin, *l),
         Event::Volts(pin, v) => run.pins.set_voltage(*pin, *v),
-        Event::Serial(bytes) => run.cpu.serial_receive(bytes).map_err(|e| e.to_string())?,
+        Event::Serial(bytes) => run
+            .cpu
+            .processor_mut()
+            .serial_receive(bytes)
+            .map_err(|e| e.to_string())?,
     }
     Ok(())
 }
@@ -686,17 +839,22 @@ fn level(p: &Value) -> Result<Logic> {
     }
 }
 
-fn pin(p: &Value) -> Result<PinId> {
+fn pin(chip: ChipKind, p: &Value) -> Result<PinId> {
     let name = p.get("pin").and_then(Value::as_str).unwrap_or_default();
-    avr::pin_by_name(name).ok_or_else(|| {
-        EngineError::InvalidParams(format!(
-            "no general I/O pin {name:?} (PB0..PB5, PC0..PC5, PD0..PD7)"
-        ))
+    chip.pin(name).ok_or_else(|| {
+        let there = match chip {
+            ChipKind::Atmega328p => "PB0..PB5, PC0..PC5, PD0..PD7",
+            ChipKind::Stm32f103c8 => "PA0..PA15, PB0..PB15, PC13..PC15",
+        };
+        EngineError::InvalidParams(format!("no general I/O pin {name:?} ({there})"))
     })
 }
 
 fn assemble(_: &mut Session, p: &Value) -> Result<Value> {
     let source = super::str_param(p, "source")?;
+    if ChipKind::given(p)? == ChipKind::Stm32f103c8 {
+        return Ok(mcu_arm::assemble(source));
+    }
     Ok(match asm::assemble(source) {
         Ok(prog) => {
             let listing: Vec<Value> = prog
@@ -722,6 +880,9 @@ fn assemble(_: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn disassemble(_: &mut Session, p: &Value) -> Result<Value> {
+    if ChipKind::given(p)? == ChipKind::Stm32f103c8 {
+        return mcu_arm::disassemble(&given_program(p)?);
+    }
     let words = match program(p)? {
         Loaded::Program(w, _) => w,
         Loaded::Errors(e) => return Err(EngineError::InvalidParams(errors_text(&e))),
@@ -742,6 +903,7 @@ fn drive_name(d: PinDrive) -> &'static str {
         PinDrive::High => "high",
         PinDrive::Low => "low",
         PinDrive::PullUp => "pullup",
+        PinDrive::PullDown => "pulldown",
         PinDrive::HighZ => "input",
     }
 }
@@ -754,25 +916,65 @@ fn logic_name(l: Logic) -> &'static str {
     }
 }
 
-fn gpio_pins() -> impl Iterator<Item = PinId> {
-    (0..24u16)
-        .map(PinId)
-        .filter(|p| avr::pin_by_name(&avr::pin_name(*p)) == Some(*p))
-}
-
 /// The state of a microcontroller as JSON.
 fn state_json(run: &McuRun, memory: Option<&Value>, eeprom: Option<&Value>) -> Result<Value> {
-    let c = &run.cpu;
     let mut out = Map::new();
-    let us = |cycles: u64| cycles as f64 * 1e6 / c.clock_hz() as f64;
+    let kind = run.cpu.kind();
+    let c = run.cpu.processor();
+    out.insert("chip".into(), json!(kind.name()));
+    out.insert("clock_hz".into(), json!(c.clock_hz()));
+    out.insert("cycles".into(), json!(c.cycles()));
+    out.insert("time_us".into(), json!(c.time().0 as f64 / 1e6));
+    out.insert("instructions".into(), json!(c.instructions()));
+    out.insert("sleeping".into(), json!(c.is_sleeping()));
+    let mut pins = Map::new();
+    let mut levels = Map::new();
+    let mut inputs = Map::new();
+    for p in kind.pins() {
+        let name = kind.pin_name(p);
+        pins.insert(name.clone(), json!(drive_name(run.cpu.drive(p))));
+        levels.insert(name.clone(), json!(logic_name(run.pins.read(p))));
+        match run.pins.input(p) {
+            Some(Input::Level(l)) => {
+                inputs.insert(name, json!(logic_name(l)));
+            }
+            Some(Input::Volts(v)) => {
+                inputs.insert(name, json!(v));
+            }
+            None => {}
+        }
+    }
+    out.insert("pins".into(), Value::Object(pins));
+    out.insert("levels".into(), Value::Object(levels));
+    out.insert("inputs".into(), Value::Object(inputs));
+    if let Some(f) = &run.fault {
+        out.insert("fault".into(), json!(f));
+    }
+    match &run.cpu {
+        Chip::Avr(c) => avr_state(run, c, &mut out, memory, eeprom)?,
+        Chip::Stm32(c) => {
+            if eeprom.is_some() {
+                return Err(EngineError::InvalidParams(
+                    "the STM32F103 has no EEPROM".into(),
+                ));
+            }
+            mcu_arm::state(run, c, &mut out, memory)?;
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// What only the ATmega328P has.
+fn avr_state(
+    run: &McuRun,
+    c: &Atmega328p,
+    out: &mut Map<String, Value>,
+    memory: Option<&Value>,
+    eeprom: Option<&Value>,
+) -> Result<()> {
     out.insert("pc".into(), json!(c.pc()));
     out.insert("pc_bytes".into(), json!(u32::from(c.pc()) * 2));
-    let line = run
-        .lines
-        .iter()
-        .find(|(a, _)| *a == c.pc())
-        .map(|(_, l)| *l);
-    out.insert("line".into(), json!(line));
+    out.insert("line".into(), json!(run.line(c.pc().into())));
     let w = c.flash_word(c.pc());
     let next = c.flash_word(c.pc().wrapping_add(1));
     let text = cc_mcu_vsm::avr::instr::Instr::decode(w, next)
@@ -788,10 +990,6 @@ fn state_json(run: &McuRun, memory: Option<&Value>, eeprom: Option<&Value>) -> R
         .map(|(ch, k)| if sreg >> k & 1 != 0 { *ch } else { '-' })
         .collect();
     out.insert("flags".into(), json!(letters));
-    out.insert("cycles".into(), json!(c.cycles()));
-    out.insert("time_us".into(), json!(us(c.cycles())));
-    out.insert("instructions".into(), json!(c.instructions()));
-    out.insert("sleeping".into(), json!(c.is_sleeping()));
     let regs: Vec<u8> = (0..32).map(|r| c.reg(r)).collect();
     out.insert("registers".into(), to_json(&regs)?);
     let mut ports = Map::new();
@@ -806,25 +1004,6 @@ fn state_json(run: &McuRun, memory: Option<&Value>, eeprom: Option<&Value>) -> R
         );
     }
     out.insert("ports".into(), Value::Object(ports));
-    let mut pins = Map::new();
-    let mut levels = Map::new();
-    let mut inputs = Map::new();
-    for p in gpio_pins() {
-        pins.insert(avr::pin_name(p), json!(drive_name(c.drive(p))));
-        levels.insert(avr::pin_name(p), json!(logic_name(run.pins.read(p))));
-        match run.pins.input(p) {
-            Some(Input::Level(l)) => {
-                inputs.insert(avr::pin_name(p), json!(logic_name(l)));
-            }
-            Some(Input::Volts(v)) => {
-                inputs.insert(avr::pin_name(p), json!(v));
-            }
-            None => {}
-        }
-    }
-    out.insert("pins".into(), Value::Object(pins));
-    out.insert("levels".into(), Value::Object(levels));
-    out.insert("inputs".into(), Value::Object(inputs));
     if c.is_sleeping() {
         let mode = match c.sleep_mode() {
             0 => "idle",
@@ -870,9 +1049,6 @@ fn state_json(run: &McuRun, memory: Option<&Value>, eeprom: Option<&Value>) -> R
     );
     out.insert("adc".into(), json!(c.adc_result()));
     out.insert("resets".into(), json!(c.resets()));
-    if let Some(f) = &run.fault {
-        out.insert("fault".into(), json!(f));
-    }
     if let Some(m) = memory {
         let from = m.get("from").and_then(Value::as_u64).unwrap_or(0);
         let count = m.get("count").and_then(Value::as_u64).unwrap_or(0);
@@ -887,12 +1063,15 @@ fn state_json(run: &McuRun, memory: Option<&Value>, eeprom: Option<&Value>) -> R
         let bytes: Vec<u8> = c.eeprom().iter().skip(from).take(count).copied().collect();
         out.insert("eeprom".into(), json!({ "from": from, "bytes": bytes }));
     }
-    Ok(Value::Object(out))
+    Ok(())
 }
 
 /// The serial bytes sent since the last report, as text.
 fn serial_json(run: &mut McuRun) -> Value {
-    let all = run.cpu.serial_sent();
+    let Chip::Avr(cpu) = &run.cpu else {
+        return json!("");
+    };
+    let all = cpu.serial_sent();
     let new: Vec<u8> = all.iter().skip(run.serial_seen).map(|(_, b)| *b).collect();
     run.serial_seen = all.len();
     json!(String::from_utf8_lossy(&new))
@@ -920,7 +1099,7 @@ impl Ended {
 
 /// Runs until `cycles` / `instructions` are used up, a BREAK (when
 /// `until_break`), a sleep nothing can wake, or a fault. `inputs` are
-/// (cycle, event), sorted. A sleeping chip with interrupts enabled sleeps
+/// (time, event), sorted. A sleeping chip with interrupts enabled sleeps
 /// on while a peripheral is busy (it may wake it); with `wait_inputs` it
 /// sleeps out the cycle budget (levels may still come from outside,
 /// between calls) instead of stopping.
@@ -929,69 +1108,89 @@ fn execute(
     max_cycles: u64,
     max_instructions: u64,
     until_break: bool,
-    inputs: &[(u64, Event)],
+    inputs: &[(SimTime, Event)],
     wait_inputs: bool,
 ) -> Ended {
     if run.fault.is_some() {
         return Ended::Fault;
     }
-    let start_cycles = run.cpu.cycles();
-    let start_instr = run.cpu.instructions();
-    let mut next_input = inputs
-        .iter()
-        .position(|(at, _)| *at >= start_cycles)
-        .unwrap_or(inputs.len());
-    loop {
-        let now = run.cpu.cycles();
-        while let Some((at, event)) = inputs.get(next_input)
-            && *at <= now
-        {
-            if let Err(e) = apply(run, event) {
-                run.fault = Some(e);
-                return Ended::Fault;
-            }
-            next_input += 1;
-        }
-        if now - start_cycles >= max_cycles
-            || run.cpu.instructions() - start_instr >= max_instructions
-        {
-            return Ended::Limit;
-        }
-        let was_sleeping = run.cpu.is_sleeping();
-        if let Err(e) = run.cpu.step(&mut run.pins) {
-            run.fault = Some(e.to_string());
-            return Ended::Fault;
-        }
-        run.pins.commit(run.cpu.cycles());
-        if run.cpu.take_stop().is_some() && until_break {
-            return Ended::Break;
-        }
-        if was_sleeping && run.cpu.is_sleeping() {
-            // Nothing woke it: sleep on to the next input or peripheral
-            // event, if any.
-            let end = start_cycles.saturating_add(max_cycles);
-            let wakeable = run.cpu.sreg() >> avr::I & 1 != 0;
-            let busy = run.cpu.next_event() != u64::MAX;
-            let cycle_limited = max_instructions == u64::MAX;
-            match inputs.get(next_input) {
-                Some((at, _)) => {
-                    let to = (*at).min(end);
-                    run.cpu
-                        .idle(to.saturating_sub(run.cpu.cycles()), &mut run.pins);
+    let budget = Budget {
+        max_cycles,
+        max_instructions,
+        until_break,
+        wait_inputs,
+    };
+    // One copy of the loop for each chip: it runs for every instruction.
+    let ended = match &mut run.cpu {
+        Chip::Avr(c) => budget.spend(c.as_mut(), &mut run.pins, inputs),
+        Chip::Stm32(c) => budget.spend(c.as_mut(), &mut run.pins, inputs),
+    };
+    ended.unwrap_or_else(|fault| {
+        run.fault = Some(fault);
+        Ended::Fault
+    })
+}
+
+/// How long [`execute`] may go on.
+struct Budget {
+    max_cycles: u64,
+    max_instructions: u64,
+    until_break: bool,
+    wait_inputs: bool,
+}
+
+impl Budget {
+    fn spend<P: Processor>(
+        &self,
+        cpu: &mut P,
+        pins: &mut DigitalPins,
+        inputs: &[(SimTime, Event)],
+    ) -> std::result::Result<Ended, String> {
+        let end = cpu.cycles().saturating_add(self.max_cycles);
+        let last = cpu.instructions().saturating_add(self.max_instructions);
+        let mut inputs = inputs.iter().peekable();
+        loop {
+            while let Some((_, event)) = inputs.next_if(|(at, _)| *at <= cpu.time()) {
+                match event {
+                    Event::Level(pin, l) => pins.set_input(*pin, *l),
+                    Event::Volts(pin, v) => pins.set_voltage(*pin, *v),
+                    Event::Serial(bytes) => cpu.serial_receive(bytes).map_err(|e| e.to_string())?,
                 }
-                None if wakeable && cycle_limited && (busy || wait_inputs) => {
-                    run.cpu
-                        .idle(end.saturating_sub(run.cpu.cycles()), &mut run.pins);
-                }
-                None => return Ended::Sleep,
             }
-            run.pins.commit(run.cpu.cycles());
+            if cpu.cycles() >= end || cpu.instructions() >= last {
+                return Ok(Ended::Limit);
+            }
+            let was_sleeping = cpu.is_sleeping();
+            cpu.step(pins).map_err(|e| e.to_string())?;
+            pins.commit(cpu.cycles(), cpu.time());
+            if cpu.take_break() && self.until_break {
+                return Ok(Ended::Break);
+            }
+            if was_sleeping && cpu.is_sleeping() {
+                // Nothing woke it: sleep on to the next input or peripheral
+                // event, if any.
+                let left = end.saturating_sub(cpu.cycles());
+                let busy = cpu.next_event() != u64::MAX;
+                let cycle_limited = self.max_instructions == u64::MAX;
+                let sleep = match inputs.peek() {
+                    Some((at, _)) => {
+                        let wait = at.0.saturating_sub(cpu.time().0);
+                        let cycles = u128::from(wait) * u128::from(cpu.clock_hz());
+                        let cycles = cycles.div_ceil(u128::from(SimTime::PS_PER_S));
+                        u64::try_from(cycles).unwrap_or(u64::MAX).min(left)
+                    }
+                    None if cpu.can_wake() && cycle_limited && (busy || self.wait_inputs) => left,
+                    None => return Ok(Ended::Sleep),
+                };
+                cpu.idle(sleep, pins);
+                pins.commit(cpu.cycles(), cpu.time());
+            }
         }
     }
 }
 
 fn changes_json(run: &mut McuRun) -> Value {
-    let clock = run.cpu.clock_hz() as f64;
+    let kind = run.cpu.kind();
     let all = run.pins.changes();
     let new: Vec<Value> = all
         .iter()
@@ -1000,8 +1199,8 @@ fn changes_json(run: &mut McuRun) -> Value {
         .map(|ch| {
             json!({
                 "cycle": ch.cycle,
-                "t_us": ch.cycle as f64 * 1e6 / clock,
-                "pin": avr::pin_name(ch.pin),
+                "t_us": ch.time.0 as f64 / 1e6,
+                "pin": kind.pin_name(ch.pin),
                 "drive": drive_name(ch.drive),
             })
         })
@@ -1024,13 +1223,11 @@ fn finish(run: &mut McuRun, ended: Ended, p: &Value) -> Result<Value> {
 }
 
 fn run(_: &mut Session, p: &Value) -> Result<Value> {
-    let (words, lines) = match program(p)? {
-        Loaded::Program(w, l) => (w, l),
-        Loaded::Errors(e) => return Err(EngineError::InvalidParams(errors_text(&e))),
+    let (cpu, lines) = match build(p)? {
+        Build::Chip(c, l, _) => (c, l),
+        Build::Errors(e) => return Err(EngineError::InvalidParams(errors_text(&e))),
     };
-    let hz = clock(p);
-    let cpu = Atmega328p::from_words(&words, hz)
-        .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+    let kind = cpu.kind();
     let mut inputs = Vec::new();
     let mut serial_bytes = 0;
     for item in p
@@ -1043,7 +1240,7 @@ fn run(_: &mut Session, p: &Value) -> Result<Value> {
         if !(at_us.is_finite() && (0.0..=1e9).contains(&at_us)) {
             return Err(EngineError::InvalidParams("at_us must be 0..1e9 µs".into()));
         }
-        let at = (at_us * hz as f64 / 1e6).round() as u64;
+        let at = SimTime((at_us * 1e6).round() as u64);
         let event = match item.get("serial").and_then(Value::as_str) {
             Some(text) => {
                 if item.get("pin").is_some() || item.get("level").is_some() {
@@ -1054,7 +1251,7 @@ fn run(_: &mut Session, p: &Value) -> Result<Value> {
                 serial_bytes += text.len();
                 Event::Serial(text.as_bytes().to_vec())
             }
-            None => pin_input(item)?,
+            None => pin_input(kind, item)?,
         };
         inputs.push((at, event));
     }
@@ -1080,18 +1277,20 @@ fn run(_: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn load(s: &mut Session, p: &Value) -> Result<Value> {
-    match program(p)? {
-        Loaded::Errors(e) => Ok(json!({ "ok": false, "errors": errors_json(&e) })),
-        Loaded::Program(words, lines) => {
-            let cpu = Atmega328p::from_words(&words, clock(p))
-                .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+    match build(p)? {
+        Build::Errors(e) => Ok(json!({ "ok": false, "errors": errors_json(&e) })),
+        Build::Chip(cpu, lines, bytes) => {
+            let words = (cpu.kind() == ChipKind::Atmega328p).then_some(bytes / 2);
             let run = McuRun::new(cpu, lines);
             let mut out = state_json(&run, None, None)?;
             s.mcu = Some(Box::new(run));
             if let Value::Object(m) = &mut out {
                 m.insert("ok".into(), json!(true));
                 m.insert("errors".into(), json!([]));
-                m.insert("words".into(), json!(words.len()));
+                m.insert("bytes".into(), json!(bytes));
+                if let Some(w) = words {
+                    m.insert("words".into(), json!(w));
+                }
             }
             Ok(out)
         }
@@ -1118,15 +1317,16 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn set_input(s: &mut Session, p: &Value) -> Result<Value> {
-    let event = pin_input(p)?;
     let run = session_mcu(s)?;
+    let kind = run.cpu.kind();
+    let event = pin_input(kind, p)?;
     apply(run, &event).map_err(EngineError::InvalidParams)?;
     let pin = match event {
         Event::Level(pin, _) | Event::Volts(pin, _) => pin,
         Event::Serial(_) => PinId(0),
     };
     Ok(json!({
-        "pin": avr::pin_name(pin),
+        "pin": kind.pin_name(pin),
         "level": logic_name(run.pins.read(pin)),
         "volts": run.pins.voltage(pin)
     }))
@@ -1143,10 +1343,14 @@ fn serial_send(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({ "waiting": live.boards.serial_send(r, text)? }));
     }
     let run = session_mcu(s)?;
-    run.cpu
-        .serial_receive(text.as_bytes())
+    let cpu = run.cpu.processor_mut();
+    cpu.serial_receive(text.as_bytes())
         .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
-    Ok(json!({ "waiting": run.cpu.serial_waiting() }))
+    let waiting = match &run.cpu {
+        Chip::Avr(c) => c.serial_waiting(),
+        Chip::Stm32(_) => 0,
+    };
+    Ok(json!({ "waiting": waiting }))
 }
 
 fn flash(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1202,7 +1406,7 @@ fn state(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn reset(s: &mut Session, _: &Value) -> Result<Value> {
     let run = session_mcu(s)?;
-    run.cpu.reset();
+    run.cpu.processor_mut().reset();
     run.fault = None;
     run.pins.reset_drives();
     run.seen = 0;

@@ -5,6 +5,7 @@ mod document;
 mod fab;
 pub mod live;
 pub mod mcu;
+pub mod mcu_arm;
 pub mod monte_carlo;
 mod mos_models;
 mod noise;

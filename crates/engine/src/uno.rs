@@ -119,6 +119,7 @@ fn resistances(d: PinDrive) -> (f64, f64) {
         PinDrive::High => (PIN_OHMS, OFF_OHMS),
         PinDrive::Low => (OFF_OHMS, PIN_OHMS),
         PinDrive::PullUp => (PULL_UP_OHMS, OFF_OHMS),
+        PinDrive::PullDown => (OFF_OHMS, PULL_UP_OHMS),
         PinDrive::HighZ => (OFF_OHMS, OFF_OHMS),
     }
 }
@@ -276,7 +277,7 @@ impl PinBus for Wires {
         let high = match (self.wire(pin), self.driven(pin)) {
             (Some(w), _) => w.high,
             (None, PinDrive::High | PinDrive::PullUp) => true,
-            (None, PinDrive::Low) => false,
+            (None, PinDrive::Low | PinDrive::PullDown) => false,
             // Nothing is connected: a floating input.
             (None, PinDrive::HighZ) => return Logic::Unknown,
         };
@@ -313,7 +314,7 @@ impl PinBus for Wires {
                 w.v0 + (w.v1 - w.v0) * f
             }
             (None, PinDrive::High | PinDrive::PullUp) => SUPPLY,
-            (None, PinDrive::Low) => 0.0,
+            (None, PinDrive::Low | PinDrive::PullDown) => 0.0,
             (None, PinDrive::HighZ) => SUPPLY / 2.0,
         }
     }
@@ -509,6 +510,7 @@ impl Boards {
                         PinDrive::High => "high",
                         PinDrive::Low => "low",
                         PinDrive::PullUp => "pullup",
+                        PinDrive::PullDown => "pulldown",
                         PinDrive::HighZ => "input",
                     };
                     ((*name).to_owned(), json!(drive))
