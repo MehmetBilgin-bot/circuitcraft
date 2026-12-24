@@ -6,12 +6,13 @@
 //! parts are called in the flat schematic is their path: `SH1.R1` is `R1`
 //! on the sheet that block `SH1` opens. Net names are local to a sheet
 //! (`SH1.MID`), except ground and power ports, which are the same net on
-//! every sheet; a [`ComponentKind::SheetPort`] joins its net, or all lines
+//! every sheet; values are the sheet's unless a block has its own (see
+//! [`super::own`]); a [`ComponentKind::SheetPort`] joins its net, or all lines
 //! of its bus, to the pin of the same name on the block.
 
 use super::{
     Component, ComponentKind, Connection, MAX_COMPONENTS, MAX_CONNECTIONS, PinRef, Schematic,
-    bus_lines, bus_width, check_value_text, is_bus_name, is_ground_name, stored_value,
+    bus_lines, bus_width, check_value_text, is_bus_name, is_ground_name, own, stored_value,
     valid_subcircuit_name,
 };
 use crate::{DocError, Result};
@@ -318,6 +319,8 @@ impl Schematic {
     /// Takes back sheet `name` from [`Self::open_sheet`]. The wires to its
     /// blocks follow its ports: a renamed port keeps them, a removed one
     /// loses them, and so does one that now has another number of lines.
+    /// The blocks' own values follow parts that moved onto a new sheet and
+    /// go with those that were removed.
     pub fn close_sheet(&mut self, name: &str, edited: Schematic) -> Result<()> {
         let key = self.sheet_name(name)?;
         let old = self.sheets.get(&key).cloned().unwrap_or_default();
@@ -325,11 +328,22 @@ impl Schematic {
             components: edited.components,
             connections: edited.connections,
         };
+        let moves = own::moved_parts(&old, &new, &self.sheets, &edited.sheets);
+        let own = self.follow_moves(&key, &moves);
         self.subcircuits = edited.subcircuits;
         self.mos_models = edited.mos_models;
         self.sheets = edited.sheets;
         let renames = port_changes(&old, &new);
         self.sheets.insert(key.clone(), new);
+        for (sheet, block, own) in own {
+            let components = match sheet {
+                Some(s) => self.sheets.get_mut(&s).map(|s| &mut s.components),
+                None => Some(&mut self.components),
+            };
+            if let Some(c) = components.and_then(|c| c.get_mut(&block)) {
+                c.own = own;
+            }
+        }
         if !renames.is_empty() {
             for (components, connections) in self.levels_mut() {
                 let block = |p: &PinRef| {
@@ -355,27 +369,6 @@ impl Schematic {
         self.check_hierarchy()
     }
 
-    /// Runs `edit` on the sheet that holds the part at `path` (`SH1.R1`),
-    /// with the part's reference there. The change shows in every place of
-    /// that sheet.
-    pub fn edit_part<T, E: From<DocError>>(
-        &mut self,
-        path: &str,
-        edit: impl FnOnce(&mut Schematic, &str) -> std::result::Result<T, E>,
-    ) -> std::result::Result<T, E> {
-        let (sheet, r) = self
-            .locate(path)
-            .map(|(s, r)| (s.map(str::to_owned), r.to_owned()))
-            .ok_or_else(|| DocError::NotFound(format!("component {path}")))?;
-        let Some(sheet) = sheet else {
-            return edit(self, &r);
-        };
-        let mut open = self.open_sheet(&sheet)?;
-        let out = edit(&mut open, &r)?;
-        self.close_sheet(&sheet, open)?;
-        Ok(out)
-    }
-
     /// The sheet (`None` = the top sheet) and the reference on it of the
     /// part at `path`, if there is one.
     pub fn locate<'a>(&'a self, path: &'a str) -> Option<(Option<&'a str>, &'a str)> {
@@ -392,15 +385,6 @@ impl Schematic {
             rest = inner;
         }
         components.contains_key(rest).then_some((sheet, rest))
-    }
-
-    /// The part at `path` (`R1`, or `SH1.R1` inside block `SH1`).
-    pub fn component_at(&self, path: &str) -> Option<&Component> {
-        let (sheet, r) = self.locate(path)?;
-        match sheet {
-            Some(s) => self.sheets.get(s)?.components.get(r),
-            None => self.components.get(r),
-        }
     }
 
     /// Checks every stored sheet and the hierarchy they form.
@@ -429,6 +413,7 @@ impl Schematic {
     /// Checks that no sheet holds itself and that the flat schematic stays
     /// within the limits, without making it.
     pub fn check_hierarchy(&self) -> Result<()> {
+        self.check_own()?;
         if self.sheets.is_empty() {
             return Ok(());
         }
@@ -668,7 +653,7 @@ impl Schematic {
                     .ok_or_else(|| {
                         DocError::NotFound(format!("the sheet of {path}{}", c.reference))
                     })?;
-                blocks.push((c.reference.as_str(), sheet));
+                blocks.push((c.reference.as_str(), sheet, &c.own));
                 continue;
             }
             let reference = format!("{path}{}", c.reference);
@@ -699,7 +684,7 @@ impl Schematic {
         // once per block, no more work than expanding the block.)
         let ports: BTreeMap<&str, BTreeMap<String, &str>> = blocks
             .iter()
-            .map(|(r, sheet)| (*r, sheet.port_references()))
+            .map(|(r, sheet, _)| (*r, sheet.port_references()))
             .collect();
         let pin = |p: &PinRef| -> Option<PinRef> {
             Some(match ports.get(p.component.as_str()) {
@@ -727,10 +712,10 @@ impl Schematic {
                 });
             }
         }
-        for (r, sheet) in &blocks {
+        for (r, sheet, own) in &blocks {
             self.expand(
                 &format!("{path}{r}."),
-                &sheet.components,
+                &own::placed(sheet, own),
                 &sheet.connections,
                 depth + 1,
                 flat,
@@ -888,6 +873,7 @@ fn port(reference: &str, name: &str, right: bool, at: (f32, f32)) -> Result<Comp
         pad_map: BTreeMap::new(),
         program: None,
         path: Vec::new(),
+        own: own::OwnMap::new(),
     })
 }
 
@@ -920,7 +906,7 @@ impl Sheet {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use ComponentKind as K;
 
@@ -928,12 +914,12 @@ mod tests {
         PinRef::parse(s).unwrap()
     }
 
-    fn put(s: &mut Schematic, k: K, r: &str, v: Option<&str>) {
+    pub(in crate::schematic) fn put(s: &mut Schematic, k: K, r: &str, v: Option<&str>) {
         s.add_component(k, Some(r), v.map(str::to_owned), None)
             .unwrap();
     }
 
-    fn wire(s: &mut Schematic, pairs: &[(&str, &str)]) {
+    pub(in crate::schematic) fn wire(s: &mut Schematic, pairs: &[(&str, &str)]) {
         for (a, b) in pairs {
             s.connect(pr(a), pr(b), None).unwrap();
         }
@@ -941,7 +927,7 @@ mod tests {
 
     /// Sheet `div` (IN and OUT ports, R1 over R2 to ground, label MID on
     /// the output) placed twice in a row: V1 -> SH1 -> SH2 -> R9.
-    fn two_dividers() -> Schematic {
+    pub(in crate::schematic) fn two_dividers() -> Schematic {
         let mut top = Schematic::default();
         top.add_sheet("DIV", Sheet::with_ports(&["IN"], &["OUT"]).unwrap())
             .unwrap();
@@ -1114,7 +1100,11 @@ mod tests {
             s.set_param(r, "tol", Some(5.0)).map(|_| ())
         })
         .unwrap();
-        assert_eq!(top.sheets["div"].components["R1"].params["tol"], 5.0);
+        let tol = |at: &str| top.component_at(at).unwrap().params.get("tol").copied();
+        assert_eq!(
+            (tol("SH3.SH1.R1"), tol("SH1.R1"), tol("SH2.R1")),
+            (Some(5.0), None, None)
+        );
         // div may not open outer, which opens div.
         let mut s = top.open_sheet("div").unwrap();
         put(&mut s, K::Sheet, "SH1", Some("outer"));

@@ -6,12 +6,14 @@ use serde::{Deserialize, Serialize};
 
 mod bus;
 mod edit;
+mod own;
 mod sheets;
 pub use bus::{
     BusSlip, MAX_BUS_NAME_LEN, MAX_BUS_WIDTH, bus_lines, bus_width, check_bus_name, is_bus_name,
     line_pairs,
 };
 pub use edit::{CLIP_FORMAT, Fragment};
+pub use own::{OwnEntry, OwnFootprint, OwnMap, OwnValues};
 pub use sheets::{MAX_PATH_LEN, MAX_SHEET_DEPTH, MAX_SHEET_INSTANCES, MAX_SHEETS, Sheet, SheetPin};
 use std::collections::BTreeMap;
 
@@ -590,6 +592,11 @@ pub struct Component {
     /// [`Self::position`]; relative to it and turned by [`Self::rotation`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<(f32, f32)>,
+    /// Values that parts behind this [`ComponentKind::Sheet`] block have
+    /// in this place alone, by their path below the block (`R1`,
+    /// `SH2.R1`). Every other value is the sheet's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub own: OwnMap,
 }
 
 /// Longest footprint name a component may carry.
@@ -998,6 +1005,7 @@ impl Schematic {
                 pad_map: BTreeMap::new(),
                 program: None,
                 path,
+                own: OwnMap::new(),
             },
         );
         Ok(reference)
@@ -1392,11 +1400,14 @@ impl Schematic {
     }
 
     /// References of the MOSFET parts that use model `name`, on every
-    /// sheet (`stage/M1` for a part of sheet `stage`).
+    /// sheet (`stage/M1` for a part of sheet `stage`, `SH1.M1` where only
+    /// block `SH1` says so).
     pub fn mos_model_users(&self, name: &str) -> Vec<String> {
+        let uses = |c: &Component| c.kind.is_mosfet() && c.value.as_deref() == Some(name);
         self.every_component()
-            .filter(|(_, c)| c.kind.is_mosfet() && c.value.as_deref() == Some(name))
+            .filter(|(_, c)| uses(c))
             .map(|(sheet, c)| sheets::located(sheet, c))
+            .chain(self.own_users(uses))
             .collect()
     }
 
@@ -1409,13 +1420,15 @@ impl Schematic {
     }
 
     /// References of the blocks that use definition `name`, on every sheet
-    /// (`stage/X1` for a block on sheet `stage`).
+    /// (`stage/X1` for a block on sheet `stage`, `SH1.X1` where only block
+    /// `SH1` says so).
     pub fn subcircuit_users(&self, name: &str) -> Vec<String> {
+        let uses =
+            |c: &Component| c.kind == ComponentKind::Subcircuit && c.value.as_deref() == Some(name);
         self.every_component()
-            .filter(|(_, c)| {
-                c.kind == ComponentKind::Subcircuit && c.value.as_deref() == Some(name)
-            })
+            .filter(|(_, c)| uses(c))
             .map(|(sheet, c)| sheets::located(sheet, c))
+            .chain(self.own_users(uses))
             .collect()
     }
 
@@ -1476,16 +1489,6 @@ impl Schematic {
         connections: &[Connection],
     ) -> Result<()> {
         for (k, c) in components {
-            if c.kind == ComponentKind::Subcircuit
-                && !c
-                    .value
-                    .as_ref()
-                    .is_some_and(|v| self.subcircuits.contains_key(v))
-            {
-                return Err(DocError::Invalid(format!(
-                    "{k}: subcircuit block without a stored definition"
-                )));
-            }
             if c.kind == ComponentKind::Sheet
                 && !c
                     .value
@@ -1503,22 +1506,10 @@ impl Schematic {
             }
             check_coord(c.position)?;
             c.check_path()?;
-            check_value_text(c.kind, c.value.as_deref())
-                .map_err(|e| DocError::Invalid(format!("{k}: {e}")))?;
             if !ROTATIONS.contains(&c.rotation) {
                 return Err(DocError::Invalid(format!(
                     "{k}: rotation {} must be 0, 90, 180 or 270",
                     c.rotation
-                )));
-            }
-            if c.footprint
-                .as_ref()
-                .is_some_and(|f| f.len() > MAX_FOOTPRINT_NAME)
-                || c.pad_map.len() > MAX_PAD_MAP
-                || c.pad_map.iter().any(|(a, b)| a.len() > 32 || b.len() > 32)
-            {
-                return Err(DocError::Invalid(format!(
-                    "{k}: footprint name over {MAX_FOOTPRINT_NAME} characters or pad map too large"
                 )));
             }
             if let Some(p) = &c.program {
@@ -1529,14 +1520,7 @@ impl Schematic {
                 }
                 p.check()?;
             }
-            let accepted = self.param_names_of(c);
-            for (name, v) in &c.params {
-                if !accepted.contains(&name.as_str()) || !v.is_finite() {
-                    return Err(DocError::Invalid(format!(
-                        "{k}: invalid parameter {name}={v}"
-                    )));
-                }
-            }
+            self.check_values(k, c)?;
         }
         // Each part's pins, once: a block's come from its whole sheet.
         let pins: BTreeMap<&str, Vec<&str>> = components
@@ -1572,6 +1556,42 @@ impl Schematic {
             return Err(DocError::Limit(format!(
                 "more than {MAX_CONNECTIONS} lines in bus wires"
             )));
+        }
+        Ok(())
+    }
+
+    /// Checks what may differ between the places of a sheet: the value,
+    /// parameters and footprint of part `k`.
+    fn check_values(&self, k: &str, c: &Component) -> Result<()> {
+        if c.kind == ComponentKind::Subcircuit
+            && !c
+                .value
+                .as_ref()
+                .is_some_and(|v| self.subcircuits.contains_key(v))
+        {
+            return Err(DocError::Invalid(format!(
+                "{k}: subcircuit block without a stored definition"
+            )));
+        }
+        check_value_text(c.kind, c.value.as_deref())
+            .map_err(|e| DocError::Invalid(format!("{k}: {e}")))?;
+        if c.footprint
+            .as_ref()
+            .is_some_and(|f| f.len() > MAX_FOOTPRINT_NAME)
+            || c.pad_map.len() > MAX_PAD_MAP
+            || c.pad_map.iter().any(|(a, b)| a.len() > 32 || b.len() > 32)
+        {
+            return Err(DocError::Invalid(format!(
+                "{k}: footprint name over {MAX_FOOTPRINT_NAME} characters or pad map too large"
+            )));
+        }
+        let accepted = self.param_names_of(c);
+        for (name, v) in &c.params {
+            if !accepted.contains(&name.as_str()) || !v.is_finite() {
+                return Err(DocError::Invalid(format!(
+                    "{k}: invalid parameter {name}={v}"
+                )));
+            }
         }
         Ok(())
     }

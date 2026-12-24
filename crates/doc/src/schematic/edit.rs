@@ -236,7 +236,12 @@ impl Schematic {
                 .iter()
                 .chain(sheets.values().flat_map(|s: &Sheet| s.components.values()))
         };
+        // Also where only a block's own values name them.
+        let own: Vec<Component> = all()
+            .flat_map(|c| self.own_parts(c).map(|(_, part)| part))
+            .collect();
         let subcircuits = all()
+            .chain(&own)
             .filter(|c| c.kind == ComponentKind::Subcircuit)
             .filter_map(|c| {
                 let name = c.value.as_ref()?;
@@ -244,6 +249,7 @@ impl Schematic {
             })
             .collect();
         let mos_models = all()
+            .chain(&own)
             .filter_map(|c| Some((c.value.clone()?, self.mos_model_of(c)?.clone())))
             .collect();
         Ok(Fragment {
