@@ -320,7 +320,6 @@ fn stand_in(name: &str) -> Option<&'static str> {
         "fgisl" => "fgidl",
         "ckappad" => "ckappas",
         "dsub" => "drout",
-        "minvcv" => "minv",
         "jsd" => "jss",
         "jswd" => "jsws",
         "jswgd" => "jswgs",

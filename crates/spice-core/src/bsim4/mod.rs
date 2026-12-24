@@ -710,7 +710,13 @@ struct Stress {
 impl Stress {
     fn new(card: &Bsim4Card, g: &Bsim4Geometry, (l, w): (f64, f64), t_rise: f64) -> Stress {
         let none = Stress { mobility: 1.0, vsat: 1.0, vth0: 0.0, k2: 0.0, eta0: 0.0 };
-        if !(g.sa > 0.0 && g.sb > 0.0 && (g.nf == 1.0 || g.sd > 0.0)) {
+        // Fingers without a stated distance have a contact between them.
+        let spacing = if g.sd > 0.0 {
+            g.sd
+        } else {
+            2.0 * card.fixed("dmcg")
+        };
+        if !(g.sa > 0.0 && g.sb > 0.0 && (g.nf == 1.0 || spacing > 0.0)) {
             return none;
         }
         // The reciprocal distance averaged over the fingers.
@@ -720,7 +726,7 @@ impl Stress {
             let mut k = 0.0;
             // At most 10⁴ fingers (see `Bsim4Geometry::validate`).
             while k < g.nf {
-                sum += 1.0 / (edge + half + k * (g.sd + g.l));
+                sum += 1.0 / (edge + half + k * (spacing + g.l));
                 k += 1.0;
             }
             sum / g.nf

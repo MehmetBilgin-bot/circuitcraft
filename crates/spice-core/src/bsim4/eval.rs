@@ -591,12 +591,8 @@ impl Device {
             (p.moin * self.vtm * self.k1ox * self.k1ox, self.k1ox * self.sqrt_phi)
         };
         let delta_phi = ((vgsteff + 2.0 * t0) * vgsteff / den + 1.0).ln() * self.vtm;
-        let lift = (c.vth - vfb - self.phi) * 4.0;
-        let field = if lift.v >= 0.0 {
-            vgsteff + lift + 1e-20
-        } else {
-            vgsteff + 1e-20
-        } * (1.0 / (2e8 * self.toxp));
+        let lift = 4.0 * (self.vth0 - self.vfb - self.phi);
+        let field = (vgsteff + lift.max(0.0) + 1e-20) * (1.0 / (2e8 * self.toxp));
         let tcen = (field.powf(0.7 * self.bdos) + 1.0).recip() * (1.9e-9 * self.ados);
         let cap = series(tcen);
         // The drive stays positive by a smooth bound.
