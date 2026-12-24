@@ -124,4 +124,9 @@ and its connections leave the ratsnest. `pcb.remove_pour {"pour"?}`
 removes them. `pcb.export_fab {"path": "board.zip"}` writes the Gerber
 files, the Excellon drill file and a README as one ZIP (without `path`
 it returns `data_base64`); it lists `warnings` for unrouted connections
-or rule violations.
+or rule violations. `pcb.export_ipc2581 {"path": "board.xml", "date":
+"2026-12-24T09:30:00Z", "revision": "A"}` writes the whole board as one
+IPC-2581 revision C file instead: stackup, copper with nets, paste, holes,
+part positions, netlist and parts list, which an assembler needs too. Give
+the `date`: without one the file says 1980. It also warns when the board is
+behind the schematic (`outdated`).

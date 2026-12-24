@@ -1511,3 +1511,44 @@ are reversible; anything that changes the product's goal goes to the owner.
   sheet (a deck has no drawing); decks name nets `sh1_out` where the program
   says `SH1.OUT`, since a dot means "inside" in SPICE.
 * 92 commands, 31 examples, 112 goldens, 441 tests; exercise 36.
+
+## D54. The board as one IPC-2581 file (round 47)
+* **IPC-2581, not ODB++.** Both carry a whole board. IPC-2581 is an open
+  standard whose XML schema the IPC publishes, so a file can be checked
+  against the official definition. ODB++ belongs to one vendor and its
+  specification comes with that vendor's terms.
+* `pcb.export_ipc2581` (93 commands) writes revision C: stackup, copper with
+  nets, solder mask, paste, silkscreen, holes, padstacks, packages, part
+  positions, netlist and parts list. Lengths are exact millimetres: a whole
+  number of nanometres needs six decimals and gets no more.
+* The writer (`pcb-geom/src/ipc2581.rs`) reads the same board functions as the
+  Gerber writer, so the two cannot drift. `scripts/check-ipc2581.py` checks
+  from outside: the official schema with its keys and references, every layer
+  against the Gerber package pixel by pixel (drawn by pygerber), the holes
+  against the drill file, and each package pin against its copper pad.
+  All 31 example boards pass, each also with parts turned and on the bottom,
+  and a surface-mount board.
+* **Turn, then mirror.** The file turns a component first and mirrors it then;
+  our boards mirror first. The angle of a part on the bottom is therefore
+  written backwards. The standard's wording was not enough to be sure, so the
+  consortium's public test cases were measured: all 2672 pins of bottom parts
+  at 90 or 270 degrees agree.
+* Layers all have positive polarity, solder mask openings included, as in
+  those test cases. Pours are contours with cutouts, so nothing has to be
+  cleared in order as in Gerber.
+* Net `0` is called `GND`. Copper of a net that no pad is on keeps its shape
+  but has no net name: the file's netlist cannot hold a net without pins.
+* **A source is a connector** in the parts list, because that is what is
+  soldered to the board. A part's order name is made from its kind, value,
+  parameters and footprint, since the design holds no manufacturer numbers.
+* The engine has no clock (rule 4), so the caller gives the date; the UI gives
+  the computer's time in UTC, and without one the file says 1980-01-01, as the
+  ZIP does.
+* The command compares the board with the schematic and warns when it is
+  behind (`outdated`), because the parts list follows the schematic.
+* Found on the way: the command schema check ignored `minLength`; the board
+  check did not look at the stackup.
+* Known gaps: tolerances are written as 0; no surface finish, mask colour or
+  manufacturer numbers; no `PhyNet` test points; no reduced files for a
+  fabricator alone; no import. Gerber packages still have no paste layers.
+* 93 commands, 31 examples, 112 goldens, 453 tests; exercise 37.

@@ -994,7 +994,8 @@ impl<'a> Writer<'a> {
     }
 
     fn silkscreen(&self, x: &mut Xml, side: &Side) {
-        let parts: Vec<(&Placement, Vec<Silk>, Vec<Vec<Point>>)> = self
+        type Drawn<'p> = (&'p Placement, Vec<Silk>, Vec<Vec<Point>>);
+        let parts: Vec<Drawn> = self
             .board
             .placements
             .iter()

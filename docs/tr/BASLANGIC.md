@@ -2535,6 +2535,68 @@ dolguların netini, katmanını ve alanını listeler. Dolgu kartın tamamını
 değil yalnızca bir bölgesini kaplasın isterseniz köşelerini verin:
 `pcb.add_pour {"net": "0", "points": [[5, 5], [30, 5], [30, 20], [5, 20]]}`.
 
+### Alıştırma 37: Kartın tamamı tek dosyada (IPC-2581)
+
+**Amaç:** Kartı üretecek ve parçaları dizecek firmaya her şeyi tek dosyada
+vermek.
+
+Gerber paketi 9 dosyadır ve yalnızca *çizim* taşır: hangi pedin hangi
+parçanın hangi bacağı olduğunu, hangi bakırın toprak olduğunu bilmez.
+**IPC-2581** aynı kartı tek bir XML dosyasında, anlamıyla birlikte yazar:
+katman yığını, bakır ve netleri, delikler, kılıflar, parçaların yeri ve
+açısı, bağlantı listesi ve malzeme listesi. Açık bir standarttır; birçok
+kart üreticisi Gerber'in yanında ya da yerine bunu kabul eder.
+
+**Adımlar:**
+
+1. Alıştırma 24'teki kartı açın: `ce_amplifier` örneği, otomatik
+   yönlendirilmiş, alt yüzünde toprak dolgusu var.
+2. **Dosya → Kart dosyası (IPC-2581)…** ile kaydedin (tarayıcıda
+   indirilir). Çıktı panelinde "IPC-2581 dosyası yazıldı: … (8 parça, 6
+   net, 17 delik)" yazar.
+3. Dosyayı bir metin düzenleyicide ya da tarayıcıda açın ve şunları bulun:
+
+   | Aranacak metin | Ne anlatır |
+   |---|---|
+   | `<StackupLayer` | üç katman: 0,035 mm bakır, 1,53 mm FR-4, 0,035 mm bakır; toplam 1,6 mm |
+   | `<LogicalNet name="GND"` | toprağa bağlı dört bacak: R2, RE, V1 ve V2'nin 2 numaralı pedleri |
+   | `<Component refDes="Q1"` | Q1'in kılıfı (TO-92), yüzü (TOP) ve milimetre olarak yeri |
+   | `<BomItem` | malzeme listesi: 7 satır, 8 parça |
+
+4. Kart sekmesinde Q1'i seçip alt yüze alın ve 90° çevirin, dosyayı yeniden
+   yazın. Q1'in satırında artık `rotation="270" mirror="true"` vardır:
+   parça önce çevrilir, sonra aynalanır. Alttaki parçanın açısı bu yüzden
+   ters yönde yazılır. **Ctrl+Z** ile geri alın.
+5. Şemada RC'yi `5.6k` yapın ama kartı güncellemeyin. Dosyayı yazınca panel
+   "karttaki 1 parça şemadan farklı" diye uyarır. **Şemadan güncelle**
+   uyarıyı giderir.
+
+Konsoldan: `pcb.export_ipc2581 {"path": "kart.xml", "revision": "A", "date":
+"2026-12-24T09:30:00Z"}`. Tarih verilmezse dosyaya 1980 yılı yazılır (aynı
+kart her zaman aynı dosyayı versin diye); menü bilgisayarın saatini kullanır.
+
+![IPC-2581 dosyasını kaydetmek](../screenshots/desktop-tr-pcb-ipc2581.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| Parça, kılıf çeşidi | 8 parça, 4 kılıf |
+| Net, delik | 6 net, 17 delik (Alıştırma 24'teki delik dosyasıyla aynı) |
+| Malzeme listesi | 7 satır: V1 ve V2 aynı klemens olduğu için tek satırdır |
+
+**Sorular:**
+
+1. V1 ve V2 neden malzeme listesinde gerilim kaynağı değil de klemens
+   (`TERMINAL-2`)? (Kartta kaynağın kendisi yoktur; kablolarının
+   bağlandığı klemens vardır.)
+2. Üretici bağlantı listesini ne için kullanır? (Boş kartta her netin
+   gerçekten bağlı, komşusundan gerçekten ayrı olduğunu elektriksel olarak
+   ölçmek için.)
+3. Dosyada `TOP_PASTE` katmanı var ama içi neden boş? (Lehim pastası
+   yalnızca yüzey montaj pedlerine sürülür; bu kartın bütün parçaları
+   deliklidir. Bir direncin ayak izini `CHIP-0805` yapıp deneyin.)
+
 ## 10. Mikrodenetleyici: Arduino Uno'nun işlemcisi
 
 Arduino Uno kartının beyni **ATmega328P** mikrodenetleyicisidir: 16 MHz'te
@@ -2928,6 +2990,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   olarak açılmaz; SPICE'a aktarılan sayfalar da geri açıldığında alt devre
   bloğu olur (Alıştırma 36). 256'dan fazla pini olan bir sayfa varsa netlist
   açılmış olarak yazılır.
+* IPC-2581 dosyasında (Alıştırma 37) delik ve kalınlık toleransları 0
+  yazılır, yüzey kaplaması ve maske rengi yazılmaz: program bunları
+  bilmez, siparişte üreticiye ayrıca söyleyin. Malzeme listesinde üretici
+  parça numarası da yoktur. IPC-2581 dosyası açılamaz, yalnızca yazılır.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Anahtarlar ve butonlar canlı simülasyonda (F6) şemada tıklanarak,
   diğer analizlerde denetçideki **Kapalı** / **Basılı** parametresiyle
@@ -2975,6 +3041,9 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Isıl bağlantı (termal kollar) | thermal relief |
 | Lehim maskesi | solder mask |
 | Gerber dosyaları, delik dosyası | Gerber (RS-274X), Excellon drill (`pcb.export_fab`) |
+| Kart dosyası (tek dosyada kart) | IPC-2581 (`pcb.export_ipc2581`) |
+| Katman yığını | stackup |
+| Lehim pastası | solder paste |
 | Mikrodenetleyici | microcontroller, MCU (`mcu.*`) |
 | Kayıt | register |
 | Çevrim (saat tıkı) | clock cycle |

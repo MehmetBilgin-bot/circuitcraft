@@ -42,6 +42,12 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
 * Excellon drill format (the publicly documented NC drill subset: M48
   header, METRIC, tool table, G05, decimal coordinates) —
   `crates/pcb-geom/src/export.rs`
+* IPC-2581 revision C (the XML schema `IPC-2581C.xsd`, namespace
+  `http://webstds.ipc.org/2581`, published by the IPC for implementers; the
+  order of a component's turn and mirror from section 3.3 of the standard's
+  public draft) — `crates/pcb-geom/src/ipc2581.rs`. The schema itself is not
+  in this repository. The consortium's public revision C test cases were
+  measured to confirm that order; nothing from them is copied.
 * ZIP archive (PKWARE APPNOTE.TXT, stored/deflate entries, CRC-32) —
   `crates/engine/src/zip.rs`; deflate itself comes from `miniz_oxide`.
 * The stroke font for silkscreen references (`crates/pcb-geom/src/font.rs`)

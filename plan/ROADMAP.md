@@ -277,6 +277,13 @@ else here.
 * Decks with sheets open again; nets only an expression reads survive import.
 * Guide exercise 36, two goldens.
 
+## Done (round 47)
+* The whole board as one IPC-2581 revision C file (D54):
+  `pcb.export_ipc2581` (93 commands) and File → Board file (IPC-2581)…, with
+  stackup, copper and nets, paste, holes, packages, part positions, netlist
+  and parts list; checked against the official schema and the Gerber output.
+* Guide exercise 37.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -303,8 +310,9 @@ round 33 is provisional. Large rounds may be split.
 | 44 | Buses (done) |
 | 45 | Own values of a sheet block (done) |
 | 46 | SPICE export with nested `.subckt` (done) |
+| 47 | The board as one IPC-2581 file (done) |
 
 The numbered list ends here; later (in this order unless the maintainer
 chooses otherwise):
-* IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement scripting.
+* Cortex-M; distortion (.four); measurement scripting.
   All file formats from public specifications.
