@@ -806,7 +806,7 @@ impl Reader<'_> {
                     (s.at.take().map(Place::At), s)
                 };
                 match (head.as_str(), place) {
-                    ("find", None) if self.domain.has_curves() => {
+                    ("find", None) if signal.varies => {
                         return Err(self.err("FIND needs AT=… or WHEN …"));
                     }
                     ("find", place) => (Kind::Find(signal, place), s),
@@ -1787,7 +1787,7 @@ impl Evaluator {
                 };
                 let c = self.curve(signal, Some(data), axis)?;
                 let y = c.value(axis.sample(&c.ys, u))?;
-                let marks = if m.domain.has_curves() {
+                let marks = if place.is_some() {
                     vec![mark(axis, u, y, signal)]
                 } else {
                     Vec::new()

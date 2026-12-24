@@ -114,7 +114,7 @@ fn results_feed_later_statements_across_analyses() {
          .meas product PARAM='twice(seen*corner)'\n\
          .dc V1 0 2 0.1\n.meas dc slope DERIV v(out) AT=1\n.meas dc at1 WHEN v(out)=1\n\
          .noise v(out) V1 dec 10 1 1meg\n\
-         .meas noise low FIND onoise AT=10\n.meas noise all FIND onoise_total AT=1\n\
+         .meas noise low FIND onoise AT=10\n.meas noise all FIND onoise_total\n\
          .meas noise band INTEG 'onoise^2'\n.meas noise again PARAM='sqrt(band)'\n",
     )
     .unwrap();

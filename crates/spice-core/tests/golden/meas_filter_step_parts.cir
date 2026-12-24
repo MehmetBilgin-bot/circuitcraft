@@ -1,0 +1,28 @@
+The filter_spec example: data sheet of a Sallen-Key low-pass (.tran)
+* golden-tol: 5e-5
+* golden-ref-tmax: 0.5u
+* golden-options: reltol=1e-6 vntol=1e-9 abstol=1e-12
+VP vp 0 DC 12
+VN 0 vn DC 12
+V1 in 0 AC 1 PULSE(0 1 0.5m 1u 1u 10m 20m)
+R1 in mid 10k
+R2 mid plus 10k
+C1 mid out 22n
+C2 plus 0 10n
+Grin plus out plus out 1e-12
+Ibp plus vn DC 6.5e-11
+Ibn out vn DC 6.5e-11
+Bgm 0 a I=0.013000000000000001*(1.449965840118366*v(plus,out))/sqrt(1+(1.449965840118366*v(plus,out))*(1.449965840118366*v(plus,out)))
+Cc a 0 1n
+Blim a 0 I=9.42477796076938e-08*(v(a)-0.5*(v(vp)+v(vn)))+0.013000000000000001/0.01*(uramp(v(a)-v(vp)+1.5)-uramp(v(vn)+1.5-v(a)))
+Bsrc vp out I=0.5*(sqrt((((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*625.0))*(((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*625.0))+1.6000000000000003e-09)+(((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*625.0)))
+Bsnk out vn I=0.5*(sqrt((((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*625.0))*(((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*625.0))+1.6000000000000003e-09)-(((v(a)-v(out))*0.013333333333333334)/sqrt(1+((v(a)-v(out))*0.013333333333333334)*((v(a)-v(out))*0.013333333333333334)*625.0)))
+Biq vp vn I=0.00138*tanh(v(vp,vn))
+RL out 0 10k
+.tran 1u 5m
+.meas tran final FIND v(out) AT=4.5m
+.meas tran top MAX v(out)
+.meas tran overshoot PARAM='100*(top-final)/final'
+.meas tran rise TRIG v(out) VAL=0.1 RISE=1 TARG v(out) VAL=0.9 RISE=1
+.meas tran settling TRIG AT=0.5m TARG v(out) VAL=1.01 CROSS=LAST
+.end

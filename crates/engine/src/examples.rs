@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 33] = [
+pub const NAMES: [&str; 34] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -30,6 +30,7 @@ pub const NAMES: [&str; 33] = [
     "opamp_slew",
     "noise_preamp",
     "tolerance_filter",
+    "filter_spec",
     "sheet_filter",
     "filter_bank",
     "param_lowpass",
@@ -46,6 +47,25 @@ pub const NAMES: [&str; 33] = [
     "uno_bus_dac",
     "blue_pill_panel",
 ];
+
+/// The measurement script of `filter_spec`: the data sheet of the filter.
+pub const FILTER_SPEC: &str = "\
+* Data sheet of the filter: LOW= and HIGH= are its limits.
+* Step response: the input jumps from 0 V to 1 V at 0.5 ms.
+.tran 2u 5m
+.meas tran final     FIND v(out) AT=4.5m  LOW=0.99 HIGH=1.01
+.meas tran top       MAX v(out)
+.meas tran overshoot PARAM='100*(top-final)/final'  HIGH=5
+.meas tran rise      TRIG v(out) VAL='0.1*final' RISE=1
++                    TARG v(out) VAL='0.9*final' RISE=1  HIGH=400u
+.meas tran settling  TRIG AT=0.5m TARG v(out) VAL='1.01*final' CROSS=LAST  HIGH=1m
+
+* Frequency response.
+.ac dec 50 10 100k
+.meas ac gain        FIND vdb(out) AT=20  LOW=-0.1 HIGH=0.1
+.meas ac corner      WHEN vdb(out)='gain-3.0103' FALL=1  LOW=1k HIGH=1.2k
+.meas ac stopband    FIND vdb(out) AT=10k  HIGH=-35
+";
 
 /// Topics the examples are grouped by in menus, in order.
 pub const TOPICS: [&str; 6] = [
@@ -69,9 +89,8 @@ pub fn topic(name: &str) -> &'static str {
         "ce_amplifier" | "class_ab_stage" | "cmos_inverter" | "mos_body_effect"
         | "mos_short_channel" | "mos_model_card" | "mos_leakage" => "transistors",
         "opamp_inverting" | "opamp_bandwidth" | "opamp_slew" | "noise_preamp"
-        | "tolerance_filter" | "sheet_filter" | "filter_bank" | "am_modulator" | "soft_limiter" => {
-            "analog"
-        }
+        | "tolerance_filter" | "filter_spec" | "sheet_filter" | "filter_bank" | "am_modulator"
+        | "soft_limiter" => "analog",
         "relay_lamp" | "live_panel" => "electromech",
         "uno_panel" | "uno_bus_dac" | "blue_pill_panel" => "mcu",
         _ => "basics",
@@ -255,6 +274,11 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_noise",
             json!({ "output": "v(out)", "input": "V1", "sweep": "dec", "points": 20,
                     "fstart": 1.0, "fstop": 1e6 }),
+        ),
+        "filter_spec" => (
+            "Measurements: a low-pass filter tested against its data sheet with a script; one requirement is not met",
+            crate::commands::measure::ID,
+            json!({}),
         ),
         "tolerance_filter" => (
             "Tolerances: Sallen-Key low-pass with 1 % resistors and 10 % capacitors (Monte Carlo)",
@@ -948,11 +972,23 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("V1.2", "GND2.1", None)?
                 .wire("RL.2", "GND4.1", None)?;
         }
-        "tolerance_filter" => {
+        "tolerance_filter" | "filter_spec" => {
             // Unity-gain Sallen-Key low-pass: f0 = 1/(2 pi R sqrt(C1 C2))
             // = 1.07 kHz and Q = sqrt(C1/C2)/2 = 0.74 when every part has
             // its nominal value.
-            let signal = Some(SourceWave::Dc { value: 0.0 });
+            let signal = Some(if name == "filter_spec" {
+                SourceWave::Pulse {
+                    v1: 0.0,
+                    v2: 1.0,
+                    delay: 0.5e-3,
+                    rise: 1e-6,
+                    fall: 1e-6,
+                    width: 10e-3,
+                    period: 20e-3,
+                }
+            } else {
+                SourceWave::Dc { value: 0.0 }
+            });
             b.rails(12.0, (-14.0, 0.0))?
                 .part(K::VoltageSource, "V1", None, signal, (-4.0, 6.0), 0)?
                 .part(K::Resistor, "R1", Some("10k"), None, (2.0, 1.0), 270)?
@@ -1591,6 +1627,9 @@ pub fn build(name: &str) -> Result<Document> {
                 "unknown example {other:?}"
             )));
         }
+    }
+    if name == "filter_spec" {
+        b.doc.measure_script = FILTER_SPEC.to_owned();
     }
     Ok(b.doc)
 }

@@ -267,6 +267,8 @@ mod ipc2581_tests;
 #[cfg(test)]
 mod mcu_arm_tests;
 #[cfg(test)]
+mod measure_tests;
+#[cfg(test)]
 mod mos_model_tests;
 #[cfg(test)]
 mod own_tests;

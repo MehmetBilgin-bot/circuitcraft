@@ -2262,6 +2262,7 @@ fn spice_export_round_trips_through_import() {
                 "opamp_slew",
                 "noise_preamp",
                 "tolerance_filter",
+                "filter_spec",
                 "sheet_filter",
             ]
             .contains(&name)

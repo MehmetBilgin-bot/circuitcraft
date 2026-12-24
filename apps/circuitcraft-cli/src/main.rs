@@ -55,6 +55,7 @@ enum Example {
     OpampSlew,
     NoisePreamp,
     ToleranceFilter,
+    FilterSpec,
     SheetFilter,
     FilterBank,
     ParamLowpass,
@@ -94,6 +95,7 @@ impl Example {
             Self::OpampSlew => "opamp_slew",
             Self::NoisePreamp => "noise_preamp",
             Self::ToleranceFilter => "tolerance_filter",
+            Self::FilterSpec => "filter_spec",
             Self::SheetFilter => "sheet_filter",
             Self::FilterBank => "filter_bank",
             Self::ParamLowpass => "param_lowpass",
@@ -166,6 +168,18 @@ enum Cmd {
         /// Restrict output to these signals (repeatable).
         #[arg(long = "signal")]
         signals: Vec<String>,
+    },
+    /// Run a measurement script (SPICE .meas statements with limits) and
+    /// print the results as JSON (exit 1 when a limit is not met).
+    Measure {
+        #[command(flatten)]
+        source: Source,
+        /// File with the script; default: the script kept in the design.
+        #[arg(long)]
+        script: Option<PathBuf>,
+        /// Circuit temperature in °C, unless the script has a `.temp`.
+        #[arg(long, allow_negative_numbers = true)]
+        temp: Option<f64>,
     },
     /// Run ERC and DRC and print findings as JSON (exit 1 on failure).
     Drc {
@@ -328,6 +342,28 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 "analysis": if analysis == Analysis::Op { "op" } else { "tran" },
                 "result": result
             }));
+        }
+        Cmd::Measure {
+            source,
+            script,
+            temp,
+        } => {
+            load(&reg, &mut s, &source)?;
+            require_design(&s)?;
+            let mut p = serde_json::Map::new();
+            if let Some(path) = script {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| CliError::Io(format!("{}: {e}", path.display())))?;
+                p.insert("script".into(), json!(text));
+            }
+            if let Some(t) = temp {
+                p.insert("temp".into(), json!(t));
+            }
+            let v = reg.call(&mut s, "sim.measure", &Value::Object(p))?;
+            if field(&v, "passed") != true {
+                return Err(CliError::Failed(v));
+            }
+            print(&v);
         }
         Cmd::Drc { source } => {
             load(&reg, &mut s, &source)?;
