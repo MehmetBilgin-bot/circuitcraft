@@ -355,7 +355,7 @@ fn swatch(ui: &mut egui::Ui, c: Color32) {
 impl CircuitCraftApp {
     /// Nets a signal can be read on, as `v(net)`.
     pub(super) fn voltage_signals(&self) -> Vec<String> {
-        let sch = &self.session.doc.schematic;
+        let sch = self.flat();
         sch.nets()
             .into_iter()
             .filter(|n| {
@@ -386,9 +386,7 @@ impl CircuitCraftApp {
         }
         let nets = self.voltage_signals();
         let sources: Vec<String> = self
-            .session
-            .doc
-            .schematic
+            .flat()
             .components
             .values()
             .filter(|c| c.kind.is_source())
@@ -603,7 +601,7 @@ impl CircuitCraftApp {
         }
         use cc_doc::ComponentKind as K;
         let mut signals = self.voltage_signals();
-        let parts = &self.session.doc.schematic.components;
+        let parts = &self.flat().components;
         signals.extend(
             parts
                 .values()
@@ -766,9 +764,7 @@ impl CircuitCraftApp {
             super::set_field(&mut params, "temp", json!(self.temp_c));
         }
         let vary: Vec<Value> = self
-            .session
-            .doc
-            .schematic
+            .flat()
             .components
             .values()
             .filter(|c| c.kind == cc_doc::ComponentKind::OpAmpReal && f.offset != 0.0)

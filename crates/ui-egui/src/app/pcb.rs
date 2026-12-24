@@ -439,18 +439,17 @@ impl CircuitCraftApp {
     }
 
     fn pcb_selected(&self) -> Option<String> {
-        match &self.selection {
-            Some(Selection::Component(r)) if self.session.doc.board.placement(r).is_some() => {
-                Some(r.clone())
-            }
-            _ => None,
-        }
+        let Some(Selection::Component(r)) = &self.selection else {
+            return None;
+        };
+        self.part_path(r)
+            .filter(|p| self.session.doc.board.placement(p).is_some())
     }
 
     /// Whether the board lags behind the schematic (parts, footprints,
     /// values or nets).
     fn board_outdated(&self) -> bool {
-        let (assigned, _) = cc_engine::pcb::assignments(&self.session.doc.schematic);
+        let (assigned, _) = cc_engine::pcb::assignments(self.flat());
         let board = &self.session.doc.board;
         assigned.len() != board.placements.len()
             || assigned.iter().any(|a| {
@@ -914,7 +913,7 @@ impl CircuitCraftApp {
         {
             let (x, y) = board_at(&view, at);
             let origin = (part.at.x.to_mm(), part.at.y.to_mm());
-            self.selection = Selection::of([r.clone()]);
+            self.select_path(&r);
             self.pcb.drag = Some(PcbDrag {
                 reference: r,
                 grab: (x - origin.0, y - origin.1),
@@ -947,11 +946,12 @@ impl CircuitCraftApp {
             let xy = board_at(&view, at);
             let tol = 3.0 / f64::from(view.scale.max(1e-3));
             self.pcb.pick = pick_at(&self.session.doc.board, xy, active, tol);
-            self.selection = if self.pcb.pick.is_some() {
-                None
-            } else {
-                hit(&self.session.doc.board, &view, at).and_then(|r| Selection::of([r]))
-            };
+            self.selection = None;
+            if self.pcb.pick.is_none()
+                && let Some(r) = hit(&self.session.doc.board, &view, at)
+            {
+                self.select_path(&r);
+            }
         }
         if resp.hovered() && !typing {
             self.pcb_keys(ui, grid);
@@ -1407,7 +1407,7 @@ pub(super) fn footprint_choices(
     app: &CircuitCraftApp,
     c: &cc_doc::Component,
 ) -> Vec<(String, String)> {
-    let sch = &app.session.doc.schematic;
+    let sch = app.sch();
     let mut out = Vec::new();
     match cc_engine::pcb::default_footprint(c) {
         Some(d) => out.push((

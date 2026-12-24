@@ -65,11 +65,9 @@ impl UnoSerial {
 }
 
 impl CircuitCraftApp {
-    /// The boards on the schematic, by reference.
+    /// The boards of the design, by reference (`SH1.U1` on a sheet).
     pub(super) fn uno_refs(&self) -> Vec<String> {
-        self.session
-            .doc
-            .schematic
+        self.flat()
             .components
             .values()
             .filter(|c| c.kind == cc_doc::ComponentKind::ArduinoUno)
@@ -83,7 +81,7 @@ impl CircuitCraftApp {
         if let Value::Object(m) = &mut params {
             m.insert("ref".to_owned(), json!(r));
         }
-        if let Some(out) = self.exec("mcu.flash", params) {
+        if let Some(out) = self.exec_design("mcu.flash", params) {
             let words = field(&out, "words").as_u64().unwrap_or(0).to_string();
             let text = self.tr.tf("uno.flashed", &[("ref", r), ("words", &words)]);
             self.log_line(true, text);
@@ -93,7 +91,7 @@ impl CircuitCraftApp {
     /// Opens board `r`'s program in the microcontroller tab (the tab as it
     /// is when the board has none yet).
     fn uno_edit_program(&mut self, r: &str) {
-        let Some(out) = self.exec("mcu.read_program", json!({ "ref": r })) else {
+        let Some(out) = self.exec_design("mcu.read_program", json!({ "ref": r })) else {
             return;
         };
         let text = field(&out, "text").as_str().unwrap_or_default().to_owned();
@@ -109,9 +107,7 @@ impl CircuitCraftApp {
     pub(super) fn uno_inspector(&mut self, ui: &mut egui::Ui, r: &str) {
         let pal = self.pal();
         let program = self
-            .session
-            .doc
-            .schematic
+            .flat()
             .components
             .get(r)
             .and_then(|c| c.program.as_ref());
@@ -142,7 +138,7 @@ impl CircuitCraftApp {
                     .on_hover_text(self.t("uno.erase_hint"))
                     .clicked()
             {
-                self.exec("mcu.flash", json!({ "ref": r, "erase": true }));
+                self.exec_design("mcu.flash", json!({ "ref": r, "erase": true }));
             }
         });
         if has {

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 mod mcu;
 mod pcb;
+mod sheets;
 mod stats;
 mod uno;
 
@@ -404,13 +405,12 @@ fn paint_live_state(
     p: &egui::Painter,
     pal: &Palette,
     live: &LiveView,
-    c: &cc_doc::Component,
+    (r, kind): (&str, cc_doc::ComponentKind),
     to: &dyn Fn(f32, f32) -> Pos2,
     scale: f32,
     width: f32,
 ) {
-    let r = c.reference.as_str();
-    match c.kind {
+    match kind {
         cc_doc::ComponentKind::Relay if live.flag(r, "energised") => {
             let coil = vec![to(-3.8, -1.2), to(-2.2, -1.2), to(-2.2, 1.2), to(-3.8, 1.2)];
             p.add(egui::Shape::convex_polygon(
@@ -641,6 +641,8 @@ struct SheetLabels {
     parts: String,
     software: String,
     doc_title: String,
+    /// `1 / 3`: this sheet and how many there are.
+    page: String,
     part_count: usize,
 }
 
@@ -775,7 +777,7 @@ fn paint_sheet(
     );
     let fields = [
         (labels.size.as_str(), sheet.size.name().to_owned()),
-        (labels.sheet.as_str(), "1 / 1".to_owned()),
+        (labels.sheet.as_str(), labels.page.clone()),
         (labels.parts.as_str(), labels.part_count.to_string()),
         (labels.software.as_str(), "CircuitCraft".to_owned()),
     ];
@@ -850,7 +852,10 @@ pub struct CircuitCraftApp {
     console: String,
     log: Vec<LogLine>,
     tr: Catalog,
+    /// Selected on the shown sheet, by the names used there.
     selection: Option<Selection>,
+    /// The sheet the schematic tab shows.
+    sheets: sheets::SheetState,
     /// Inspector shows every transistor model parameter, not only the
     /// common ones.
     all_params: bool,
@@ -979,7 +984,7 @@ impl DcForm {
             return Some("°C");
         }
         // A parameter sweep's operating points plot against a part value.
-        match doc.schematic.components.get(&self.source)?.kind {
+        match doc.schematic.component_at(&self.source)?.kind {
             cc_doc::ComponentKind::CurrentSource => Some("A"),
             cc_doc::ComponentKind::VoltageSource => Some("V"),
             other => Some(step_unit(other)),
@@ -1141,6 +1146,7 @@ impl CircuitCraftApp {
             log: Vec::new(),
             tr: Catalog::new(lang),
             selection: None,
+            sheets: Default::default(),
             all_params: false,
             drag: Drag::None,
             routing: None,
@@ -1216,9 +1222,12 @@ impl CircuitCraftApp {
         }
     }
 
-    /// Every UI action goes through the command registry.
-    fn exec(&mut self, id: &str, params: Value) -> Option<Value> {
-        match self.registry.call(&mut self.session, id, &params) {
+    /// Every UI action goes through the command registry. This runs `id`
+    /// on the whole design; [`Self::exec`] on the shown sheet.
+    fn exec_design(&mut self, id: &str, params: Value) -> Option<Value> {
+        let out = self.registry.call(&mut self.session, id, &params);
+        self.refresh_sheets(id);
+        match out {
             Ok(v) => {
                 self.log.push(LogLine {
                     hint: false,
@@ -1287,7 +1296,7 @@ impl CircuitCraftApp {
     fn stop_live(&mut self) {
         if let Some(live) = self.live.take() {
             if let Some(r) = live.held {
-                self.exec("schematic.toggle", json!({ "ref": r, "state": 0 }));
+                self.exec_design("schematic.toggle", json!({ "ref": r, "state": 0 }));
             }
             self.exec("sim.live_stop", json!({}));
         }
@@ -1361,7 +1370,7 @@ impl CircuitCraftApp {
         };
         match params {
             Ok(p) => {
-                if let Some(v) = self.exec(id, p) {
+                if let Some(v) = self.exec_design(id, p) {
                     let mut s = v.to_string();
                     if s.len() > 400 {
                         s.truncate(s.char_indices().nth(400).map_or(s.len(), |(i, _)| i));
@@ -1387,17 +1396,16 @@ impl CircuitCraftApp {
     fn tree(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal();
         ui.label(egui::RichText::new(&self.session.doc.title).strong());
+        self.sheet_tree(ui);
         egui::CollapsingHeader::new(self.tr.tf(
             "tree.components",
-            &[(
-                "count",
-                &self.session.doc.schematic.components.len().to_string(),
-            )],
+            &[("count", &self.sch().components.len().to_string())],
         ))
         .default_open(true)
         .show(ui, |ui| {
             let mut pick = None;
-            for c in self.session.doc.schematic.components.values() {
+            let mut open = None;
+            for c in self.sch().components.values() {
                 let icon = match c.kind.as_str() {
                     "resistor" => Icon::Resistor,
                     "inductor" => Icon::Inductor,
@@ -1405,6 +1413,8 @@ impl CircuitCraftApp {
                     "ground" => Icon::Ground,
                     "power_port" => Icon::Power,
                     "net_label" => Icon::NetLabel,
+                    "sheet" => Icon::SheetBlock,
+                    "sheet_port" => Icon::SheetPort,
                     "diode" => Icon::Diode,
                     "led" => Icon::Led,
                     "zener" => Icon::Zener,
@@ -1434,16 +1444,23 @@ impl CircuitCraftApp {
                     let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
                     icons::paint(ui.painter(), r, icon, pal.text);
                     let text = format!("{}  {}", c.reference, c.value.as_deref().unwrap_or(""));
-                    if ui.selectable_label(selected, text).clicked() {
+                    let resp = ui.selectable_label(selected, text);
+                    if resp.clicked() {
                         pick = Some(c.reference.clone());
+                    }
+                    if resp.double_clicked() && c.kind == cc_doc::ComponentKind::Sheet {
+                        open = Some(c.reference.clone());
                     }
                 });
             }
             if let Some(r) = pick {
                 self.selection = Some(Selection::Component(r));
             }
+            if let Some(r) = open {
+                self.open_block(&r);
+            }
         });
-        let nets = self.session.doc.schematic.nets();
+        let nets = &self.sheets.nets;
         egui::CollapsingHeader::new(
             self.tr
                 .tf("tree.nets", &[("count", &nets.len().to_string())]),
@@ -1451,9 +1468,11 @@ impl CircuitCraftApp {
         .default_open(true)
         .show(ui, |ui| {
             for n in nets {
-                ui.label(format!("{} — {}", n.name, n.pins.len()))
+                let name = n.sim.as_ref().unwrap_or(&n.net.name);
+                ui.label(format!("{name} — {}", n.net.pins.len()))
                     .on_hover_text(
-                        n.pins
+                        n.net
+                            .pins
                             .iter()
                             .map(ToString::to_string)
                             .collect::<Vec<_>>()
@@ -1481,7 +1500,7 @@ impl CircuitCraftApp {
         let p = ui.painter_at(rect);
         let pal = self.pal();
         p.rect_filled(rect, 0.0, pal.desk);
-        let sheet = editor::sheet_for(&self.session.doc.schematic);
+        let sheet = editor::sheet_for(self.sch());
         if std::mem::take(&mut self.fit_sheet) {
             self.frozen_view = None;
             self.user_view = Some(View::fit_rect(rect, sheet.rect));
@@ -1489,7 +1508,7 @@ impl CircuitCraftApp {
         let mut view = self
             .user_view
             .or(self.frozen_view)
-            .unwrap_or_else(|| View::fit(rect, &self.session.doc.schematic));
+            .unwrap_or_else(|| View::fit(rect, self.sch()));
         // Zoom (wheel / pinch) around the pointer, pan with the right or
         // middle button. Any of these switches off auto-fit until "Fit".
         if let Some(at) = resp.hover_pos() {
@@ -1545,13 +1564,14 @@ impl CircuitCraftApp {
         // Such a press neither drags nor selects.
         let mut grabbed = self.live.as_ref().is_some_and(|l| l.grabbed);
         if self.live.is_some() && placing.is_none() && self.routing.is_none() {
-            let sch = &self.session.doc.schematic;
+            let sch = self.sch();
             let hit = resp
                 .hover_pos()
                 .and_then(|at| editor::hit_component(sch, &view, at))
                 .and_then(|r| {
                     let kind = sch.components.get(&r)?.kind;
-                    cc_engine::toggle_param(kind).map(|_| (r, kind))
+                    cc_engine::toggle_param(kind)?;
+                    Some((self.part_path(&r)?, kind))
                 });
             if let Some((r, kind)) = hit {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1563,7 +1583,7 @@ impl CircuitCraftApp {
                     } else {
                         json!({ "ref": r })
                     };
-                    self.exec("schematic.toggle", params);
+                    self.exec_design("schematic.toggle", params);
                     if let Some(l) = self.live.as_mut() {
                         l.grabbed = true;
                         l.held = button.then_some(r);
@@ -1624,7 +1644,7 @@ impl CircuitCraftApp {
                 l.held.take()
             });
             if let Some(r) = held {
-                self.exec("schematic.toggle", json!({ "ref": r, "state": 0 }));
+                self.exec_design("schematic.toggle", json!({ "ref": r, "state": 0 }));
             }
         }
         // Double click on a bend point of the selected wire removes it.
@@ -1632,7 +1652,7 @@ impl CircuitCraftApp {
             && resp.double_clicked()
             && let Some(at) = resp.interact_pointer_pos()
             && let Some(Selection::Wire(a, b)) = &self.selection
-            && let Some(k) = find_wire(&self.session.doc.schematic, a, b)
+            && let Some(k) = find_wire(self.sch(), a, b)
             && let Some(i) = editor::hit_corner(&view, &k.corners, at, 7.0)
         {
             let (a, b) = (k.a.to_string(), k.b.to_string());
@@ -1644,6 +1664,23 @@ impl CircuitCraftApp {
                 "schematic.set_wire_corners",
                 json!({ "a": a, "b": b, "corners": corners_json(&corners) }),
             );
+        }
+        // Double click on a sheet block opens its sheet.
+        if placing.is_none()
+            && !adding
+            && resp.double_clicked()
+            && let Some(at) = resp.interact_pointer_pos()
+            && let Some(r) = editor::hit_component(self.sch(), &view, at)
+            && self
+                .sch()
+                .components
+                .get(&r)
+                .is_some_and(|c| c.kind == cc_doc::ComponentKind::Sheet)
+        {
+            self.open_block(&r);
+            // The other sheet is drawn from the next frame on.
+            ui.ctx().request_repaint();
+            return;
         }
         if resp.hovered() && !typing && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
             self.delete_selection();
@@ -1657,7 +1694,7 @@ impl CircuitCraftApp {
         }
 
         // --- drawing ---
-        let sch = &self.session.doc.schematic;
+        let sch = self.sch();
         if sch.components.is_empty() {
             p.text(
                 rect.center(),
@@ -1779,14 +1816,20 @@ impl CircuitCraftApp {
                 }
             }
         }
-        let live = self.live.as_ref();
+        // Results call a part of a sheet by its path (`SH1.R1`); a sheet
+        // in no place has none.
+        let prefix = self.sheet_prefix();
+        let live = self.live.as_ref().filter(|_| prefix.is_some());
+        let last_op = self.session.last_op.as_ref().filter(|_| prefix.is_some());
+        let prefix = prefix.unwrap_or_default();
         for c in sch.components.values() {
             let Some(sym) = cc_engine::component_symbol(sch, c) else {
                 continue;
             };
+            let path = format!("{prefix}{}", c.reference);
             // A relay pulled in during a live run draws its blade on NO.
             let energised = c.kind == cc_doc::ComponentKind::Relay
-                && live.is_some_and(|l| l.flag(&c.reference, "energised"));
+                && live.is_some_and(|l| l.flag(&path, "energised"));
             let sym = if energised { symbol::relay(true) } else { sym };
             let (cx, cy) = pos_of(c);
             let rot = c.rotation;
@@ -1814,17 +1857,17 @@ impl CircuitCraftApp {
             // temperature in the live run.
             let glow = match c.kind {
                 cc_doc::ComponentKind::Led => match live {
-                    Some(l) => l.number(&c.reference, "level"),
-                    None => self.session.last_op.as_ref().and_then(|op| {
+                    Some(l) => l.number(&path, "level"),
+                    None => last_op.and_then(|op| {
                         op.branch_currents
-                            .get(&c.reference.to_ascii_lowercase())
+                            .get(&path.to_ascii_lowercase())
                             .map(|i| i / cc_engine::LED_FULL_CURRENT)
                     }),
                 }
                 .filter(|k| *k > 0.025)
                 .map(|k| (pal.led_glow, k.clamp(0.15, 1.0) as f32, 2.2)),
                 cc_doc::ComponentKind::Lamp => live
-                    .and_then(|l| l.number(&c.reference, "level"))
+                    .and_then(|l| l.number(&path, "level"))
                     .filter(|k| *k > 0.02)
                     .map(|k| (pal.lamp_glow, k.clamp(0.0, 1.0) as f32, 2.6)),
                 _ => None,
@@ -1843,7 +1886,7 @@ impl CircuitCraftApp {
             }
             paint_shapes(&p, &sym, &to, view.scale, ink, rot);
             if let Some(l) = live {
-                paint_live_state(&p, pal, l, c, &to, view.scale, w);
+                paint_live_state(&p, pal, l, (&path, c.kind), &to, view.scale, w);
             }
             for pin in &sym.pins {
                 p.circle_stroke(
@@ -1861,7 +1904,9 @@ impl CircuitCraftApp {
             // a block's sit above its top-left corner.
             let at = if matches!(
                 c.kind,
-                cc_doc::ComponentKind::Subcircuit | cc_doc::ComponentKind::ArduinoUno
+                cc_doc::ComponentKind::Subcircuit
+                    | cc_doc::ComponentKind::ArduinoUno
+                    | cc_doc::ComponentKind::Sheet
             ) {
                 let b = editor::component_bounds(sch, c);
                 view.to_screen(b.min.x + 1.0, b.min.y - 1.2)
@@ -1890,7 +1935,7 @@ impl CircuitCraftApp {
                 );
             }
             // A motor's speed left of its body while the live run goes on.
-            if let Some(rpm) = live.and_then(|l| l.number(&c.reference, "rpm")) {
+            if let Some(rpm) = live.and_then(|l| l.number(&path, "rpm")) {
                 p.text(
                     to(-1.9, 0.0),
                     Align2::RIGHT_CENTER,
@@ -1903,25 +1948,26 @@ impl CircuitCraftApp {
         // Net voltages of the live run, or of the operating point (cleared
         // on any edit). The box sits at a real part's pin, so it never
         // covers the flag of a net label or power port.
-        let volts = match &self.live {
+        let volts = match live {
             Some(l) => Some(&l.voltages),
-            None => self.session.last_op.as_ref().map(|op| &op.node_voltages),
+            None => last_op.map(|op| &op.node_voltages),
         };
         if let Some(volts) = volts {
-            for net in sch.nets() {
+            for sheets::ShownNet { net, sim } in &self.sheets.nets {
+                let Some(name) = sim else { continue };
                 let real = net.pins.iter().find(|pin| {
                     sch.components
                         .get(&pin.component)
                         .is_some_and(|c| !c.kind.is_net_symbol())
                 });
                 let (Some(v), Some(first)) = (
-                    volts.get(&net.name.to_ascii_lowercase()),
+                    volts.get(&name.to_ascii_lowercase()),
                     real.or(net.pins.first()),
                 ) else {
                     continue;
                 };
                 if let Some(at) = pin_screen(first) {
-                    let text = format!("{} = {}", net.name, si_unit(*v, "V"));
+                    let text = format!("{name} = {}", si_unit(*v, "V"));
                     let galley = p.layout_no_wrap(text, FontId::monospace(12.0), pal.probe_text);
                     let r = Rect::from_min_size(at + vec2(6.0, 6.0), galley.size()).expand(3.0);
                     p.rect_filled(r, theme::RADIUS, pal.probe_fill);
@@ -2031,11 +2077,16 @@ impl CircuitCraftApp {
             sheet: self.t("sheet.sheet"),
             parts: self.t("sheet.parts"),
             software: self.t("sheet.software"),
-            doc_title: self.session.doc.title.clone(),
+            doc_title: match self.open_sheet_name() {
+                Some(name) => format!("{} · {name}", self.session.doc.title),
+                None => self.session.doc.title.clone(),
+            },
+            page: {
+                let (page, count) = self.sheet_page();
+                format!("{page} / {count}")
+            },
             part_count: self
-                .session
-                .doc
-                .schematic
+                .sch()
                 .components
                 .values()
                 .filter(|c| !c.kind.is_net_symbol())
@@ -2404,7 +2455,7 @@ impl CircuitCraftApp {
         if refs.is_empty() {
             return;
         }
-        let sch = &self.session.doc.schematic;
+        let sch = self.sch();
         let height = refs
             .iter()
             .filter_map(|r| sch.components.get(r))
@@ -2420,7 +2471,7 @@ impl CircuitCraftApp {
     }
 
     fn select_all(&mut self) {
-        let refs = self.session.doc.schematic.components.keys().cloned();
+        let refs: Vec<String> = self.sch().components.keys().cloned().collect();
         self.selection = Selection::of(refs);
         self.tab = Tab::Schematic;
     }
@@ -2430,7 +2481,7 @@ impl CircuitCraftApp {
     /// a part (or the selected parts), add a bend point to the selected
     /// wire, or else open a selection box.
     fn start_drag(&mut self, view: &View, at: Pos2, adding: bool) -> Drag {
-        let sch = &self.session.doc.schematic;
+        let sch = self.sch();
         let selected_wire = match &self.selection {
             Some(Selection::Wire(a, b)) => find_wire(sch, a, b),
             _ => None,
@@ -2490,7 +2541,7 @@ impl CircuitCraftApp {
 
     /// Turns a finished drag into an engine command (or a selection).
     fn finish_drag(&mut self, view: &View, drag: Drag, at: Pos2) {
-        let sch = &self.session.doc.schematic;
+        let sch = self.sch();
         let (wx, wy) = view.to_world(at);
         match drag {
             Drag::Move { r, grab } => {
@@ -2553,7 +2604,7 @@ impl CircuitCraftApp {
     /// the end of a wire drawn by clicks, the start of one on a pin, or a
     /// selection (`adding` toggles a part in it).
     fn click(&mut self, view: &View, at: Pos2, adding: bool) {
-        let sch = &self.session.doc.schematic;
+        let sch = self.sch();
         let pin = editor::hit_pin(sch, view, at, 9.0);
         if let Some(mut route) = self.routing.take() {
             match pin {
@@ -2592,6 +2643,7 @@ impl CircuitCraftApp {
             self.frozen_view = Some(*view);
             return;
         }
+        let sch = self.sch();
         let part = editor::hit_component(sch, view, at);
         if adding {
             if let Some(r) = part {
@@ -2657,6 +2709,16 @@ impl CircuitCraftApp {
                 let pins: Vec<&str> = def.pins.iter().map(String::as_str).collect();
                 Some(symbol::block(&pins))
             }
+            Some(name) if pl.part == "sheet" => {
+                let pins = self.session.doc.schematic.sheets.get(name)?.pins();
+                let side = |right: bool| -> Vec<&str> {
+                    pins.iter()
+                        .filter(|p| p.right == right)
+                        .map(|p| p.name)
+                        .collect()
+                };
+                Some(symbol::sheet_block(&side(false), &side(true)))
+            }
             _ => crate::library::Part::find(pl.part)?.symbol(),
         }
     }
@@ -2676,11 +2738,10 @@ impl CircuitCraftApp {
             o.insert("rotation".into(), json!(placing.rotation));
             // Each new net label gets a name no net has yet (rename it in
             // the inspector to join another net).
-            if o.get("kind").and_then(Value::as_str) == Some("net_label") {
-                o.insert(
-                    "value".into(),
-                    json!(free_label_name(&self.session.doc.schematic)),
-                );
+            if o.get("kind").and_then(Value::as_str) == Some("net_label")
+                || o.get("kind").and_then(Value::as_str) == Some("sheet_port")
+            {
+                o.insert("value".into(), json!(free_label_name(self.sch())));
             }
         }
         if let Some(v) = self.exec("schematic.add_component", params)
@@ -2818,6 +2879,7 @@ impl CircuitCraftApp {
                                 });
                             }
                         }
+                        self.sheet_library(ui, &query);
                         // The document's own subcircuit and MOSFET models,
                         // and a way to add one.
                         ui.label(
@@ -2909,6 +2971,7 @@ impl CircuitCraftApp {
         match sel {
             None => {
                 ui.label(egui::RichText::new(self.t("inspector.none")).color(pal.text_dim));
+                self.sheet_inspector(ui);
             }
             Some(Selection::Wire(a, b)) => {
                 ui.label(self.tr.tf(
@@ -2920,9 +2983,7 @@ impl CircuitCraftApp {
                 let key = format!("{a} {b}");
                 if self.edit.for_ref != key || self.edit.revision != self.session.revision {
                     let name = self
-                        .session
-                        .doc
-                        .schematic
+                        .sch()
                         .nets()
                         .into_iter()
                         .find(|n| n.pins.contains(&a))
@@ -2945,9 +3006,7 @@ impl CircuitCraftApp {
                     if resp.lost_focus() {
                         let text = self.edit.value.trim().to_owned();
                         let current = self
-                            .session
-                            .doc
-                            .schematic
+                            .sch()
                             .nets()
                             .into_iter()
                             .find(|n| n.pins.contains(&a))
@@ -2967,8 +3026,22 @@ impl CircuitCraftApp {
                         }
                     }
                 });
-                let corners =
-                    find_wire(&self.session.doc.schematic, &a, &b).map_or(0, |k| k.corners.len());
+                // What the simulation calls it, where that is another name.
+                let sim = self
+                    .sheets
+                    .nets
+                    .iter()
+                    .find(|n| n.net.pins.contains(&a))
+                    .filter(|n| n.sim.as_ref() != Some(&n.net.name))
+                    .and_then(|n| n.sim.clone());
+                if let Some(name) = sim {
+                    ui.label(
+                        egui::RichText::new(self.tr.tf("sheets.sim_name", &[("name", &name)]))
+                            .small()
+                            .color(pal.text_dim),
+                    );
+                }
+                let corners = find_wire(self.sch(), &a, &b).map_or(0, |k| k.corners.len());
                 ui.label(
                     self.tr
                         .tf("wire.corners", &[("count", &corners.to_string())]),
@@ -3014,13 +3087,20 @@ impl CircuitCraftApp {
                     if ui.button(self.t("edit.duplicate")).clicked() {
                         self.duplicate_selection();
                     }
+                    if ui
+                        .button(self.t("sheets.make"))
+                        .on_hover_text(self.t("sheets.make_help"))
+                        .clicked()
+                    {
+                        self.make_sheet_form();
+                    }
                     if ui.button(self.t("menu.delete")).clicked() {
                         self.delete_selection();
                     }
                 });
             }
             Some(Selection::Component(r)) => {
-                let Some(c) = self.session.doc.schematic.components.get(&r).cloned() else {
+                let Some(c) = self.sch().components.get(&r).cloned() else {
                     self.selection = None;
                     return;
                 };
@@ -3048,7 +3128,7 @@ impl CircuitCraftApp {
                 let mut footprint_pick: Option<String> = None;
                 egui::Grid::new("inspector").num_columns(2).show(ui, |ui| {
                     if c.kind == cc_doc::ComponentKind::Subcircuit {
-                        let sch = &self.session.doc.schematic;
+                        let sch = self.sch();
                         let current = c.value.clone().unwrap_or_default();
                         let pins = sch.pins_of(&c).join(", ");
                         // Other stored definitions with the same pins.
@@ -3129,7 +3209,7 @@ impl CircuitCraftApp {
                     } else if c.kind.is_mosfet() {
                         // The part's own parameters or a stored model of
                         // its channel.
-                        let sch = &self.session.doc.schematic;
+                        let sch = self.sch();
                         let models: Vec<String> = sch
                             .mos_models
                             .iter()
@@ -3175,8 +3255,15 @@ impl CircuitCraftApp {
                         edit_model = c.value.clone();
                     } else if c.kind.names_net() {
                         // A power port or net label: its value is a net name.
-                        ui.label(self.t("field.net_name"));
-                        let help = self.t("inspector.port_name_help");
+                        // A sheet port's is the name of the block's pin.
+                        let port = c.kind == cc_doc::ComponentKind::SheetPort;
+                        let (label, help) = if port {
+                            ("sheets.pin_name", "sheets.port_hint")
+                        } else {
+                            ("field.net_name", "inspector.port_name_help")
+                        };
+                        ui.label(self.t(label));
+                        let help = self.t(help);
                         let resp = ui
                             .add(
                                 egui::TextEdit::singleline(&mut self.edit.value)
@@ -3307,7 +3394,7 @@ impl CircuitCraftApp {
                             }
                         }
                     }
-                    let with_model = self.session.doc.schematic.mos_model_of(&c).is_some();
+                    let with_model = self.sch().mos_model_of(&c).is_some();
                     let accepted: &[&str] = if with_model {
                         &cc_doc::schematic::MOS_SIZE_PARAMS
                     } else {
@@ -3395,7 +3482,7 @@ impl CircuitCraftApp {
                             });
                         ui.end_row();
                     }
-                    if let Some(text) = self.board_place_text(&r) {
+                    if let Some(text) = self.part_path(&r).and_then(|p| self.board_place_text(&p)) {
                         ui.label(self.t("inspector.on_board"));
                         ui.label(text);
                         ui.end_row();
@@ -3412,16 +3499,27 @@ impl CircuitCraftApp {
                 {
                     self.open_subckt_form(Some(&name), c.kind.is_mosfet());
                 }
-                if c.kind == cc_doc::ComponentKind::ArduinoUno {
-                    self.uno_inspector(ui, &r);
+                if c.kind == cc_doc::ComponentKind::Sheet
+                    && let Some(name) = &c.value
+                {
+                    self.block_inspector(ui, &r, name);
+                }
+                if c.kind == cc_doc::ComponentKind::ArduinoUno
+                    && let Some(path) = self.part_path(&r)
+                {
+                    self.uno_inspector(ui, &path);
                 }
                 ui.horizontal(|ui| {
                     if ui.button(self.t("tool.rotate")).clicked() {
                         // On the board the button turns the part there.
-                        match self.session.doc.board.placement(&r) {
+                        let path = self.part_path(&r).unwrap_or_default();
+                        match self.session.doc.board.placement(&path) {
                             Some(part) if self.tab == Tab::Pcb => {
                                 let rotation = (part.rotation + 90) % 360;
-                                self.exec("pcb.place", json!({ "ref": r, "rotation": rotation }));
+                                self.exec(
+                                    "pcb.place",
+                                    json!({ "ref": path, "rotation": rotation }),
+                                );
                             }
                             _ => self.rotate_selection(),
                         }
@@ -3541,9 +3639,7 @@ impl CircuitCraftApp {
             return;
         }
         let sources: Vec<String> = self
-            .session
-            .doc
-            .schematic
+            .flat()
             .components
             .values()
             .filter(|c| c.kind.is_source() || c.kind == cc_doc::ComponentKind::Resistor)
@@ -3626,7 +3722,7 @@ impl CircuitCraftApp {
             return;
         }
         use cc_doc::ComponentKind as K;
-        let doc = &self.session.doc.schematic;
+        let doc = self.flat();
         let parts: Vec<(String, &'static str)> = doc
             .components
             .values()
@@ -3930,6 +4026,7 @@ impl eframe::App for CircuitCraftApp {
         self.noise_window(ui.ctx());
         self.monte_carlo_window(ui.ctx());
         self.subckt_window(ui.ctx());
+        self.sheet_window(ui.ctx());
         self.about_window(ui.ctx());
         let pal = self.pal();
         let bare = |fill: Color32| egui::Frame::new().fill(fill);
@@ -3980,7 +4077,10 @@ impl eframe::App for CircuitCraftApp {
             .show(ui, |ui| {
                 self.doc_tabs(ui);
                 match self.tab {
-                    Tab::Schematic => self.schematic(ui),
+                    Tab::Schematic => {
+                        self.sheet_bar(ui);
+                        self.schematic(ui);
+                    }
                     Tab::Scope => self.scope(ui),
                     Tab::Bode => self.bode(ui),
                     Tab::Dc => self.dc(ui),
@@ -4640,7 +4740,7 @@ impl CircuitCraftApp {
         let Some(tran) = &self.session.last_tran else {
             return;
         };
-        let parts = &self.session.doc.schematic.components;
+        let parts = &self.flat().components;
         let live = self.live.is_some();
         let inner: Vec<String> = tran
             .signals
@@ -4649,24 +4749,25 @@ impl CircuitCraftApp {
                 let Some((_, rest)) = name.split_once('(') else {
                     return false;
                 };
-                let Some((owner, leaf)) = rest.trim_end_matches(')').split_once('.') else {
+                // `sh1.k1.lcoil`: `lcoil` of the part SH1.K1.
+                let rest = rest.trim_end_matches(')');
+                let Some((kind, leaf)) = parts.iter().find_map(|(r, c)| {
+                    let head = rest.get(..r.len())?;
+                    let leaf = rest.get(r.len()..)?.strip_prefix('.')?;
+                    head.eq_ignore_ascii_case(r).then_some((c.kind, leaf))
+                }) else {
                     return false;
                 };
-                let built = parts.iter().any(|(r, c)| {
-                    r.eq_ignore_ascii_case(owner)
-                        && matches!(
-                            c.kind,
-                            cc_doc::ComponentKind::Relay
-                                | cc_doc::ComponentKind::Lamp
-                                | cc_doc::ComponentKind::DcMotor
-                                | cc_doc::ComponentKind::OpAmpReal
-                        )
-                });
+                let built = matches!(
+                    kind,
+                    cc_doc::ComponentKind::Relay
+                        | cc_doc::ComponentKind::Lamp
+                        | cc_doc::ComponentKind::DcMotor
+                        | cc_doc::ComponentKind::OpAmpReal
+                );
                 // An Uno's pin currents stay; its supply rails are inner.
-                let rail = matches!(leaf, "5v" | "3v3")
-                    && parts.iter().any(|(r, c)| {
-                        r.eq_ignore_ascii_case(owner) && c.kind == cc_doc::ComponentKind::ArduinoUno
-                    });
+                let rail =
+                    matches!(leaf, "5v" | "3v3") && kind == cc_doc::ComponentKind::ArduinoUno;
                 rail || (built && (leaf != "rpm" || live))
             })
             .cloned()
@@ -4732,6 +4833,15 @@ impl CircuitCraftApp {
             }
             if pressed(Modifiers::COMMAND, Key::D) {
                 self.duplicate_selection();
+            }
+            if pressed(Modifiers::COMMAND, Key::G) {
+                self.make_sheet_form();
+            }
+            if pressed(Modifiers::NONE, Key::PageDown) {
+                self.open_selected_block();
+            }
+            if pressed(Modifiers::NONE, Key::PageUp) {
+                self.sheet_up();
             }
             // The platform turns Ctrl+C/X/V into clipboard events.
             let events = ctx.input(|i| {
@@ -4846,7 +4956,10 @@ impl CircuitCraftApp {
                 if item(ui, parts, self.t("edit.duplicate"), "Ctrl+D") {
                     self.duplicate_selection();
                 }
-                let any = !self.session.doc.schematic.components.is_empty();
+                if item(ui, parts, self.t("sheets.make"), "Ctrl+G") {
+                    self.make_sheet_form();
+                }
+                let any = !self.sch().components.is_empty();
                 if item(ui, any, self.t("edit.select_all"), "Ctrl+A") {
                     self.select_all();
                 }
@@ -4880,6 +4993,27 @@ impl CircuitCraftApp {
                     self.tab = Tab::Schematic;
                 }
                 ui.separator();
+                let block = matches!(&self.selection, Some(Selection::Component(r))
+                    if self.sch().components.get(r).is_some_and(|c| c.kind == cc_doc::ComponentKind::Sheet));
+                if ui
+                    .add_enabled(
+                        block,
+                        egui::Button::new(self.t("sheets.open")).shortcut_text("PgDn"),
+                    )
+                    .clicked()
+                {
+                    self.open_selected_block();
+                }
+                if ui
+                    .add_enabled(
+                        self.open_sheet_name().is_some(),
+                        egui::Button::new(self.t("sheets.up")).shortcut_text("PgUp"),
+                    )
+                    .clicked()
+                {
+                    self.sheet_up();
+                }
+                ui.separator();
                 let mut theme = self.theme;
                 ui.menu_button(self.t("menu.theme"), |ui| {
                     for t in ThemeKind::ALL {
@@ -4909,6 +5043,10 @@ impl CircuitCraftApp {
                     });
                 }
                 ui.separator();
+                if ui.button(self.t("sheets.new")).clicked() {
+                    self.new_sheet_form();
+                    ui.close();
+                }
                 if ui.button(self.t("lib.subckt.add")).clicked() {
                     self.open_subckt_form(None, false);
                     ui.close();
@@ -5128,7 +5266,7 @@ impl CircuitCraftApp {
                 )));
                 if let Some(sel) = &self.selection {
                     let what = match sel {
-                        Selection::Component(r) => r.clone(),
+                        Selection::Component(r) => self.part_path(r).unwrap_or_else(|| r.clone()),
                         Selection::Wire(a, b) => format!("{a} – {b}"),
                         Selection::Many(set) => self
                             .tr
@@ -5152,7 +5290,7 @@ impl CircuitCraftApp {
                     };
                     ui.label(small(self.tr.tf("status.grid", &[("mm", &mm)])));
                     if let Some((x, y)) = self.cursor_world {
-                        let sheet = editor::sheet_for(&self.session.doc.schematic);
+                        let sheet = editor::sheet_for(self.sch());
                         let zone = sheet.zone_of((x, y)).unwrap_or_else(|| "–".to_owned());
                         ui.separator();
                         ui.label(
@@ -5806,6 +5944,7 @@ mod tests {
             include_str!("app.rs"),
             include_str!("app/pcb.rs"),
             include_str!("app/mcu.rs"),
+            include_str!("app/sheets.rs"),
             include_str!("app/stats.rs"),
             include_str!("app/uno.rs"),
             include_str!("lib.rs")

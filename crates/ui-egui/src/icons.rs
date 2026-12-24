@@ -13,6 +13,12 @@ pub enum Icon {
     Power,
     /// A net label: a flag.
     NetLabel,
+    /// A block that opens a sheet: a double-edged box with pins.
+    SheetBlock,
+    /// A sheet's port: a flag pointed at both ends, on a wire.
+    SheetPort,
+    /// Out of a sheet, to the one around it.
+    SheetUp,
     Diode,
     Led,
     Zener,
@@ -134,6 +140,30 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
                 (0.3, 0.7),
                 (0.05, 0.5),
             ]);
+        }
+        Icon::SheetBlock => {
+            for (x0, y0, x1, y1) in [(0.2, 0.12, 0.8, 0.88), (0.34, 0.27, 0.66, 0.73)] {
+                line(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]);
+            }
+            line(&[(0.0, 0.5), (0.2, 0.5)]);
+            line(&[(0.8, 0.5), (1.0, 0.5)]);
+        }
+        Icon::SheetPort => {
+            line(&[
+                (0.0, 0.5),
+                (0.15, 0.28),
+                (0.6, 0.28),
+                (0.75, 0.5),
+                (0.6, 0.72),
+                (0.15, 0.72),
+                (0.0, 0.5),
+            ]);
+            line(&[(0.75, 0.5), (1.0, 0.5)]);
+        }
+        Icon::SheetUp => {
+            line(&[(0.1, 0.55), (0.1, 0.9), (0.9, 0.9), (0.9, 0.55)]);
+            line(&[(0.5, 0.7), (0.5, 0.1)]);
+            line(&[(0.28, 0.34), (0.5, 0.1), (0.72, 0.34)]);
         }
         Icon::Diode => {
             line(&[(0.0, 0.5), (0.35, 0.5)]);

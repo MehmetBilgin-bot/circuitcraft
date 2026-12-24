@@ -33,7 +33,7 @@ pub const CATEGORIES: [&str; 8] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 41] = [
+pub const PARTS: [Part; 42] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -321,6 +321,13 @@ pub const PARTS: [Part; 41] = [
         icon: Icon::NetLabel,
         keywords: "net label name tag flag port",
     },
+    Part {
+        id: "sheet_port",
+        category: "reference",
+        kind: "sheet_port",
+        icon: Icon::SheetPort,
+        keywords: "sheet port pin hierarchy hierarchical block",
+    },
 ];
 
 impl Part {
@@ -366,6 +373,7 @@ impl Part {
             "power_12v" => json!({ "value": "+12V" }),
             "power_m12v" => json!({ "value": "-12V" }),
             "net_label" => json!({ "value": "NET1" }),
+            "sheet_port" => json!({ "value": "NET1" }),
             _ => json!({}),
         };
         if let (Some(p), Some(extra)) = (p.as_object_mut(), extra.as_object()) {
@@ -387,6 +395,7 @@ impl Part {
         match self.kind {
             "power_port" => Some(cc_pcb_geom::symbol::power_port(name)),
             "net_label" => Some(cc_pcb_geom::symbol::net_label(name)),
+            "sheet_port" => Some(cc_pcb_geom::symbol::sheet_port(name)),
             kind => cc_pcb_geom::symbol::builtin(kind),
         }
     }

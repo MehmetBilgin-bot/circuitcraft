@@ -722,8 +722,12 @@ impl Schematic {
     /// paths (`SH1.IN`).
     pub fn unwired_sheet_pins(&self) -> Vec<PinRef> {
         let mut out = Vec::new();
-        let mut todo: Vec<(String, &BTreeMap<String, Component>, &[Connection], usize)> =
-            vec![(String::new(), &self.components, &self.connections, 0)];
+        let mut todo = vec![(
+            String::new(),
+            &self.components,
+            self.connections.as_slice(),
+            0,
+        )];
         let mut visited = 0;
         while let Some((path, components, connections, depth)) = todo.pop() {
             visited += 1;
@@ -751,7 +755,7 @@ impl Schematic {
                     todo.push((
                         format!("{path}{}.", c.reference),
                         &s.components,
-                        &s.connections,
+                        s.connections.as_slice(),
                         depth + 1,
                     ));
                 }
