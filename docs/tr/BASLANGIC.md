@@ -234,6 +234,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Zener regülatör | DC tarama, 0 V … 20 V | DC tarama sekmesi |
 | Seri dirençli LED | Çalışma noktası | Şema (mavi kutucuklar) |
 | Ortak emetörlü yükselteç | Geçici durum, 3 ms | Osiloskop |
+| Geçiş distorsiyonu: B ve AB sınıfı çıkış katı | Distorsiyon analizi, 9 harmonik | Distorsiyon sekmesi, Alıştırma 41 |
 | CMOS evirici | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Eviren op-amp yükselteç | Geçici durum, 2 ms | Osiloskop |
 | Op-amp bant genişliği | AC tarama, 10 Hz … 10 MHz | Bode sekmesi |
@@ -2045,6 +2046,93 @@ Konsoldan: `document.export_spice {}` alt devrelerle,
 `document.export_spice {"flat": true}` açılmış olarak verir; `"path":
 "suzgec.cir"` eklerseniz dosyaya da yazar.
 
+### Alıştırma 41: Geçiş distorsiyonu (harmonikler ve THD)
+
+Bir yükselteç sinyalin biçimini bozarsa çıkışta girişte olmayan frekanslar
+belirir. 1 kHz'lik bir sinüsün bozulmuş hâli 1 kHz'lik **temel bileşen** ile
+2, 3, 4 … kHz'teki **harmoniklerin** toplamıdır. Bozulmanın tek sayıyla ölçüsü
+**toplam harmonik distorsiyondur** (THD): harmoniklerin kareleri toplanır,
+karekökü alınır ve temel bileşene bölünür.
+
+**Dosya → Örnekler → Transistörler → Geçiş distorsiyonu: B ve AB sınıfı çıkış
+katı (distorsiyon analizi)** devresini açın. Aynı sinüs (2 V, 1 kHz) iki çıkış
+katını sürer:
+
+* **B sınıfı** (Q1, Q2, çıkışı `b`): giriş doğrudan bazlara gider. Giriş
+  yaklaşık ±0,6 V'un içindeyken iki transistör de kapalıdır.
+* **AB sınıfı** (Q3, Q4, çıkışı `ab`): D1 ve D2 bazların arasında iki diyot
+  gerilimi tutar, transistörler sıfır geçişinde de biraz iletir.
+
+**Distorsiyon** sekmesi kendiliğinden açılır.
+
+![Harmonikler ve dalga biçimleri](../screenshots/desktop-tr-distortion.png)
+
+Alttaki grafik incelenen periyottur: `b` sıfır geçişlerinde düz kalır, buna
+**geçiş distorsiyonu** denir. Üstteki çubuklar harmoniklerdir. **Temel
+bileşene göre dB** seçiliyken 1 kHz çubuğu 0 dB'dir ve her −20 dB on kat
+küçük demektir.
+
+**Beklenen sonuç:**
+
+| | v(b), B sınıfı | v(ab), AB sınıfı |
+|---|---|---|
+| Temel bileşen (1 kHz) | 1,111 V | 1,922 V |
+| 3. harmonik (3 kHz) | 225 mV | 5,78 mV |
+| THD | %22,0 | %0,313 |
+
+**Genlik değişince:** **Simülasyon → Parametre taraması…** penceresinde
+**Değişen parça** olarak **V1: Genlik**, **Değerler** için `0.5 1 2 5 10`,
+**Analiz** için **Değere göre distorsiyon (THD)** ve **Sinyal** için `v(b)`
+seçip **Taramayı çalıştır**'a basın. Sonra aynı taramayı `v(ab)` için yapın.
+
+![Genliğe göre THD](../screenshots/desktop-tr-distortion-sweep.png)
+
+| V1 genliği | THD, v(b) | THD, v(ab) |
+|---|---|---|
+| 0,5 V | %101 | %0,0985 |
+| 1 V | %49,1 | %0,219 |
+| 2 V | %22,0 | %0,313 |
+| 5 V | %8,56 | %0,276 |
+| 10 V | %4,21 | %9,52 |
+
+**Sorular:**
+
+1. B sınıfında THD neden sinyal küçüldükçe büyür? (Düz kalan bölge hep
+   aynı genişliktedir, yaklaşık ±0,6 V. Küçük sinyalin daha büyük bölümü
+   onun içinde kalır. Bu yüzden böyle bir yükselteç kısık seste daha kötü
+   duyulur.)
+2. AB sınıfı 10 V'ta neden birden bozulur? (Giriş 10 V iken R1'in üstünde
+   2 V'tan az kalır; R1 artık Q3'ün bazını besleyemez ve tepeler kesilir. Bu
+   geçiş distorsiyonu değil, **kırpılmadır**. **Distorsiyon** sekmesindeki
+   dalga biçiminde görebilirsiniz.)
+3. V1'i yeniden 2 V yapın. R1 ve R2'yi `47k`, sonra `1k` yapıp **Simülasyon →
+   Distorsiyon analizi…** ile tekrarlayın. `v(ab)` nasıl değişir? (47 kΩ ile
+   %1,55; 1 kΩ ile %0,0111. Bedeli boşta akan akımdır: 1 kΩ ile diyotlardan
+   yaklaşık 10 mA akar ve transistörler sinyal yokken de ısınır.)
+4. Çift harmonikler (2, 4, 6 kHz) neden yok denecek kadar küçüktür? (Devrenin
+   üst ve alt yarısı aynıdır. Artı ve eksi yarım dalga aynı biçimde
+   bozulunca yalnız tek harmonikler oluşur.)
+
+İpuçları:
+
+* Program devreyi, dalga biçimi her periyotta kendini tekrarlayana kadar
+  çalıştırır ve son periyodu inceler. **En çok (periyot)** sınırına
+  ulaşılırsa sekmede bir uyarı çıkar.
+* **Temel frekans** 0 ise sinüs ve darbe kaynaklarından alınır. Kaynakların
+  frekansları farklıysa kendiniz yazın.
+* THD yalnız istediğiniz harmonikleri sayar (**En yüksek harmonik**,
+  başlangıçta 9). Keskin köşeli dalgalarda daha yüksek bir sayı seçin.
+* SPICE dosyasındaki `.four 1k v(b) v(ab)` kartı, bir `.tran` kartıyla birlikte
+  okunur ve distorsiyon analizi olarak önerilir. SPICE'ta olduğu gibi `.tran`
+  süresinin son periyodu incelenir.
+
+Konsoldan aynı işler:
+
+```
+sim.run_fourier {"signals": ["v(b)", "v(ab)"]}
+sim.step {"ref": "V1", "param": "amplitude", "values": [0.5, 1, 2, 5, 10], "analysis": "sim.run_fourier", "signals": ["v(b)"]}
+```
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -3200,6 +3288,12 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 * Gürültü analizi (Alıştırma 30) MOSFET'te kanal ve 1/f gürültüsünü,
   dirençlerde yalnızca ısıl gürültüyü hesaplar. Bir devrede Arduino Uno
   ya da Blue Pill varsa gürültü analizi yapılmaz.
+* Distorsiyon analizi (Alıştırma 41) tek frekanslı sinyaller içindir: iki
+  tonlu ölçüm (intermodülasyon) ve `.disto` kartı henüz yok. THD için Monte
+  Carlo yapılamaz ve bir kart pininin akımı incelenemez. Yavaş oturan
+  devrelerde (büyük kuplaj kondansatörleri) hesap uzun sürebilir; o sırada
+  pencere yanıt vermez. Yaklaşık %0,00001'den küçük THD
+  değerleri hesap hatasından ayırt edilemez.
 * Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
@@ -3260,6 +3354,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Tolerans, verim | tolerance (`tol`), yield |
 | Monte Carlo analizi | `sim.monte_carlo` |
 | Gürültü analizi | noise analysis (`sim.run_noise`, `.noise`) |
+| Distorsiyon analizi | distortion, Fourier analysis (`sim.run_fourier`, `.four`) |
+| Temel bileşen, harmonik | fundamental, harmonic |
+| Toplam harmonik distorsiyon | total harmonic distortion (`thd`) |
+| Geçiş distorsiyonu | crossover distortion |
+| Kırpılma | clipping |
 | 1/f gürültüsü | flicker noise (`kf`, `af`, op-amp'ta `enc`) |
 | Gerilim/akım kontrollü kaynak | vcvs (E) / vccs (G) |
 | Gerilim kaynağı | voltage_source |

@@ -812,6 +812,38 @@ fn golden(name: &str) -> (Vec<String>, Vec<Vec<f64>>) {
     (header, rows)
 }
 
+/// Compares the harmonics of `sim.run_fourier` with those of a `.four`
+/// golden; the error is against the fundamental. Returns the rows checked.
+fn check_harmonics(name: &str, res: &Value, tol: f64) -> usize {
+    let path = format!(
+        "{}/../spice-core/tests/golden/{name}.ngspice.txt",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    for row in &rows {
+        let signal = &res["signals"][row[0].to_ascii_lowercase()];
+        assert!(signal.is_object(), "{name}: no {}", row[0]);
+        let first = signal["harmonics"][0]["magnitude"].as_f64().unwrap();
+        let (order, expected): (usize, f64) = (row[1].parse().unwrap(), row[3].parse().unwrap());
+        let got = match order {
+            0 => &signal["dc"],
+            k => &signal["harmonics"][k - 1]["magnitude"],
+        };
+        let got = got.as_f64().unwrap();
+        assert!(
+            (got - expected).abs() <= tol * first,
+            "{name} {} harmonic {order}: {got} vs {expected}",
+            row[0]
+        );
+    }
+    rows.len()
+}
+
 fn interp(xs: &[f64], ys: &[f64], x: f64) -> f64 {
     if xs.len() > 1 && xs[0] > xs[xs.len() - 1] {
         // A falling sweep: the same points, rising.
@@ -860,6 +892,7 @@ fn examples_match_ngspice_goldens() {
         ("diode_recovery", Some("diode_recovery"), "time"),
         ("zener_regulator", Some("zener_regulator"), "sweep"),
         ("ce_amplifier", Some("bjt_ce_amplifier"), "time"),
+        ("class_ab_stage", Some("four_class_ab_parts"), ""),
         ("cmos_inverter", Some("cmos_inverter_parts"), "sweep"),
         ("opamp_inverting", Some("opamp_inverting_tran"), "time"),
         ("opamp_slew", Some("opamp_slew_parts"), "time"),
@@ -896,6 +929,10 @@ fn examples_match_ngspice_goldens() {
         let res = reg
             .call(&mut s, &cmd, &params)
             .unwrap_or_else(|e| panic!("{example}: {e}"));
+        if cmd == "sim.run_fourier" {
+            check_harmonics(golden_name.unwrap(), &res, 1e-5);
+            continue;
+        }
         let Some(g) = golden_name else {
             if example == "led_resistor" {
                 // Default LED model against ngspice (`led_op.cir`).
@@ -2093,6 +2130,10 @@ fn spice_import_reproduces_every_golden_netlist() {
         let res = reg
             .call(&mut s, &cmd, &params)
             .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        if cmd == "sim.run_fourier" {
+            checked += check_harmonics(&stem, &res, 1e-4);
+            continue;
+        }
         let (header, rows) = golden(&stem);
         for (col, name) in header.iter().enumerate().skip(1) {
             let Some(node) = name.strip_prefix("v(").and_then(|n| n.strip_suffix(')')) else {

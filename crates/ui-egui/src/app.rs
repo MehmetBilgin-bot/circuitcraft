@@ -5963,9 +5963,15 @@ fn trim_decimal(v: f64) -> String {
 /// `si_unit(0.00316, "V")` → `"3.16 mV"`.
 fn si_unit(v: f64, unit: &str) -> String {
     if unit == "%" {
-        // Percentages take no prefixes; seven digits are enough.
-        let text = format!("{v:.7}");
-        let text = text.trim_end_matches('0').trim_end_matches('.');
+        // Percentages take no prefixes: five digits, at most seven decimals.
+        let whole = v.abs().max(1e-3).log10().floor() as i32;
+        let decimals = usize::try_from(4 - whole).unwrap_or(0).min(7);
+        let text = format!("{v:.decimals$}");
+        let text = if decimals == 0 {
+            text.as_str()
+        } else {
+            text.trim_end_matches('0').trim_end_matches('.')
+        };
         return format!("{} %", if text == "-0" { "0" } else { text });
     }
     let s = format_si(v);
@@ -6277,6 +6283,9 @@ mod tests {
         assert_eq!(si_unit(0.25, "%"), "0.25 %");
         assert_eq!(si_unit(100.0, "%"), "100 %");
         assert_eq!(si_unit(-1e-9, "%"), "0 %");
+        assert_eq!(si_unit(21.994_149_8, "%"), "21.994 %");
+        assert_eq!(si_unit(0.000_086_61, "%"), "0.0000866 %");
+        assert_eq!(si_unit(200_000.0, "%"), "200000 %");
         let xs = [0.0, 1.0, 2.0, 4.0];
         assert_eq!(nearest_index(&xs, -3.0), Some(0));
         assert_eq!(nearest_index(&xs, 1.4), Some(1));
