@@ -1429,4 +1429,4 @@ are reversible; anything that changes the product's goal goes to the owner.
   all its lines; no wire from the middle of a bus (a second bus with the same
   lines does it); SPICE has no buses, so export writes single nets and import
   draws single wires.
-* 90 commands, 30 examples; exercise 34.
+* 90 commands, 30 examples; 411 tests; exercise 34.

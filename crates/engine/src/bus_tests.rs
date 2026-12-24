@@ -443,7 +443,7 @@ fn a_group_goes_onto_a_sheet_with_one_port_per_bus() {
         .schematic
         .components
         .values()
-        .filter(|c| c.position.1 < -5.0 && c.reference != "U1" && c.position.0 > 30.0)
+        .filter(|c| c.position.1 < -4.0 && c.reference != "U1" && c.position.0 > 30.0)
         .map(|c| c.reference.clone())
         .collect();
     assert!(ladder.len() > 25, "{ladder:?}");

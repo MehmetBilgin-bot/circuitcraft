@@ -637,7 +637,9 @@ impl Schematic {
                 Some(_) => {}
             }
         }
-        let buses: Vec<(&Component, Vec<(f32, f32)>, BTreeSet<String>)> = self
+        /// A bus with its points and its lines in lower case.
+        type Drawn<'a> = (&'a Component, Vec<(f32, f32)>, BTreeSet<String>);
+        let buses: Vec<Drawn> = self
             .buses()
             .map(|b| {
                 let name = b.value.as_deref().unwrap_or_default();
