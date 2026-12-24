@@ -365,7 +365,11 @@ impl Processor for Stm32f103 {
     }
 
     fn serial_receive(&mut self, bytes: &[u8]) -> Result<()> {
-        self.serial_receive_any(bytes)
+        self.receive_any(bytes)
+    }
+
+    fn serial_receive_on(&mut self, port: u8, bytes: &[u8]) -> Result<()> {
+        self.receive_on(port, bytes)
     }
 }
 

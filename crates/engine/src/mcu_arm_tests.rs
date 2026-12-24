@@ -1,7 +1,10 @@
 //! The STM32F103C8 through the `mcu.*` commands. The numbers of guide
 //! exercise 38 are pinned here.
 
-use crate::{BLINK_ASM, Registry, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM, Session};
+use crate::{
+    BLINK_ASM, Registry, STM32_ADC_ASM, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM,
+    STM32_SERIAL_ASM, STM32_TIMER_ASM, Session,
+};
 use serde_json::{Value, json};
 
 const CHIP: &str = "stm32f103c8";
@@ -144,8 +147,6 @@ fn the_session_chip_steps_and_resets() {
         json!({ "pin": "PD0", "level": "low" }),
     );
     assert!(e.contains("PC13..PC15"), "{e}");
-    let e = error(&mut s, "mcu.serial_send", json!({ "text": "x" }));
-    assert!(e.contains("not yet supported"), "{e}");
     let e = error(
         &mut s,
         "mcu.state",
@@ -216,11 +217,109 @@ fn wrong_programs_and_parameters_are_refused() {
     assert!(error(&mut s, "mcu.run", p).contains("sets its clock"));
     let p = json!({ "chip": CHIP, "hex": ":0100000000FF\n" });
     assert!(error(&mut s, "mcu.load", p).contains("end-of-file"));
+    let source = ".word _estack, main+1\nmain: nop\nbkpt";
+    let run = |input: Value| json!({ "chip": CHIP, "source": source, "inputs": [input] });
+    let p = run(json!({ "at_us": 0, "serial": "x", "port": 4 }));
+    assert!(error(&mut s, "mcu.run", p).contains("port"));
+    let p = run(json!({ "at_us": 0, "pin": "PA0", "level": "low", "port": 1 }));
+    assert!(error(&mut s, "mcu.run", p).contains("`port`"));
+    let p = json!({ "source": "break", "inputs": [{ "at_us": 0, "serial": "x", "port": 1 }] });
+    assert!(error(&mut s, "mcu.run", p).contains("one serial port"));
+}
+
+#[test]
+fn exercise_39_blinks_and_dims_with_timers() {
+    let mut s = Session::new();
+    let p = json!({ "chip": CHIP, "source": STM32_TIMER_ASM });
+    call(&mut s, "mcu.load", p);
+    // In steps: one answer holds 1000 changes, and the wave makes many.
+    let (mut e, mut v) = (Vec::new(), Value::Null);
+    for _ in 0..13 {
+        v = call(&mut s, "mcu.step", json!({ "cycles": 1_000_000 }));
+        assert_eq!(v["changes_dropped"], 0);
+        e.extend(edges(&v, "PC13"));
+    }
+    // An output, low at once; then a toggle every 4 000 000 cycles.
+    assert_eq!(e.len(), 4, "{e:?}");
+    for w in e.windows(2).skip(1) {
+        assert!((w[1].0 - w[0].0 - 500_000.0).abs() < 1e-3, "{e:?}");
+    }
+    assert_eq!(v["sleeping"], true);
+    assert_eq!(
+        v["pwm"],
+        json!([{ "pin": "PA6", "signal": "TIM3_CH1", "hz": 1000.0, "duty": 0.3, "blocked": null }])
+    );
+    // PA6 is high for 300 of every 1000 microseconds.
+    let e = edges(&v, "PA6");
+    let [.., a, b, c] = e.as_slice() else {
+        panic!("{e:?}")
+    };
+    let high = if a.1 == "high" { b.0 - a.0 } else { c.0 - b.0 };
+    assert!(
+        (c.0 - a.0 - 1000.0).abs() < 0.3 && (high - 300.0).abs() < 0.3,
+        "{e:?}"
+    );
+    let t = &v["timers"];
+    assert_eq!(t[0]["name"], "TIM2");
+    assert_eq!(
+        (&t[0]["prescaler"], &t[0]["top"]),
+        (&json!(8000), &json!(499))
+    );
+    assert_eq!(t[1]["mode"], "up");
+    assert_eq!(v["interrupts"]["enabled"], json!(["TIM2 (IRQ 28)"]));
+    assert_eq!(v["notes"], json!([]));
+    // With PA6 left as it was, the wave stays inside.
+    let src = STM32_TIMER_ASM.replace("0x4B444444", "0x44444444");
+    let p = json!({ "chip": CHIP, "source": src, "max_cycles": 13_000_000 });
+    let v = call(&mut s, "mcu.run", p);
+    assert_eq!(v["pwm"][0]["blocked"], "pin_mode");
+}
+
+#[test]
+fn exercise_39_prints_the_potentiometer() {
+    let mut s = Session::new();
+    let p = json!({
+        "chip": CHIP, "source": STM32_ADC_ASM, "max_cycles": 2_600_000,
+        "inputs": [{ "pin": "PA0", "at_us": 0, "volts": 1.65 },
+                   { "pin": "PA0", "at_us": 150_000, "volts": 2.5 }]
+    });
+    let v = call(&mut s, "mcu.run", p);
+    assert_eq!(
+        v["serial"],
+        "2048 1650\r\n2048 1650\r\n3103 2499\r\n3103 2499\r\n"
+    );
+    assert_eq!(v["serials"], json!({ "USART1": v["serial"] }));
+    assert_eq!(
+        (&v["usart"]["name"], &v["usart"]["tx_pin"]),
+        (&json!("USART1"), &json!("PA9"))
+    );
+    assert!((v["usart"]["baud"].as_f64().unwrap() - 9603.8).abs() < 0.1);
+    assert!((v["pwm"][0]["duty"].as_f64().unwrap() - 3103.0 / 4096.0).abs() < 1e-9);
+    assert_eq!(v["adcs"][0]["value"], 3103);
+    assert_eq!(v["adcs"][0]["calibrated"], true);
+    assert_eq!(v["notes"], json!([]));
+}
+
+#[test]
+fn exercise_39_dims_from_the_terminal() {
+    let mut s = Session::new();
     let v = call(
         &mut s,
-        "mcu.run",
-        json!({ "chip": CHIP, "source": ".word _estack, main+1\nmain: nop\nbkpt",
-                "inputs": [{ "at_us": 0, "serial": "x" }] }),
+        "mcu.load",
+        json!({ "chip": CHIP, "source": STM32_SERIAL_ASM }),
     );
-    assert_eq!(v["stop"], "fault");
+    assert_eq!(v["usarts"], json!([]));
+    let v = call(&mut s, "mcu.step", json!({ "cycles": 80_000 }));
+    assert_eq!(v["serial"], "Brightness 0-9?\r\n");
+    assert_eq!(v["pwm"][0]["duty"], 0.0);
+    let v = call(&mut s, "mcu.serial_send", json!({ "text": "x3" }));
+    assert_eq!(v["waiting"], 2);
+    let v = call(&mut s, "mcu.step", json!({ "cycles": 80_000 }));
+    assert_eq!(v["serial"], "x3");
+    assert!((v["pwm"][0]["duty"].as_f64().unwrap() - 1.0 / 3.0).abs() < 1e-9);
+    // Another port, which this program does not use.
+    let p = json!({ "text": "9", "port": 2 });
+    assert_eq!(call(&mut s, "mcu.serial_send", p)["waiting"], 1);
+    let v = call(&mut s, "mcu.step", json!({ "cycles": 80_000 }));
+    assert_eq!((&v["serial"], &v["serials"]), (&json!(""), &json!({})));
 }

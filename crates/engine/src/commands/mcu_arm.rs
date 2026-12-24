@@ -8,7 +8,8 @@ use cc_mcu_vsm::cortex_m::{exception_name, instr};
 use cc_mcu_vsm::hex::{parse_intel_hex_at, write_intel_hex_at};
 use cc_mcu_vsm::pins::DigitalPins;
 pub(super) use cc_mcu_vsm::stm32f1::io::{pin_by_name, pin_name};
-use cc_mcu_vsm::stm32f1::{Stm32f103, io};
+use cc_mcu_vsm::stm32f1::timer::Count;
+use cc_mcu_vsm::stm32f1::{Blocked, Stm32f103, io};
 use cc_mcu_vsm::{PinBus, PinId};
 use serde_json::{Map, Value, json};
 
@@ -154,6 +155,256 @@ button:
         str r1, [r0]
         dsb
         bx lr
+";
+
+/// TIM2 interrupts every 0.5 s and its handler toggles the LED (1 Hz) and
+/// moves the PWM duty of TIM3 on PA6 by a tenth: 0, 10 ... 100 %, 0
+/// (exercise 39).
+pub const STM32_TIMER_ASM: &str =
+    "@ STM32F103 (Blue Pill): TIM2 blinks PC13, TIM3 makes a PWM wave on PA6
+        .syntax unified
+        .word _estack, main
+        .space (14 + TIM2_IRQn) * 4
+        .word tick              @ the vector of TIM2's interrupt
+
+        .thumb_func
+main:
+        ldr r4, =RCC_BASE
+        movs r1, #RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPCEN
+        str r1, [r4, #RCC_APB2ENR - RCC_BASE]
+        movs r1, #RCC_APB1ENR_TIM2EN | RCC_APB1ENR_TIM3EN
+        str r1, [r4, #RCC_APB1ENR - RCC_BASE] @ clocks of the ports and timers
+        ldr r0, =GPIOC_CRH
+        ldr r1, =0x44244444
+        str r1, [r0]            @ PC13 is a push-pull output
+        ldr r0, =GPIOA_CRL
+        ldr r1, =0x4B444444
+        str r1, [r0]            @ PA6 belongs to TIM3: alternate function
+
+        ldr r5, =TIM3_BASE
+        movs r1, #7
+        str r1, [r5, #TIMx_PSC] @ 8 MHz / 8 = 1 MHz
+        ldr r1, =999
+        str r1, [r5, #TIMx_ARR] @ 1000 counts: a 1 kHz wave
+        movs r1, #TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE
+        str r1, [r5, #TIMx_CCMR1] @ channel 1: PWM mode 1
+        movs r1, #TIM_CCER_CC1E
+        str r1, [r5, #TIMx_CCER] @ its output is on
+        str r1, [r5, #TIMx_EGR] @ load the prescaler now
+        str r1, [r5, #TIMx_CR1] @ and count
+
+        ldr r6, =TIM2_BASE
+        ldr r1, =7999
+        str r1, [r6, #TIMx_PSC] @ 8 MHz / 8000 = 1 kHz
+        ldr r1, =499
+        str r1, [r6, #TIMx_ARR] @ 500 counts: 0.5 s
+        movs r1, #TIM_EGR_UG
+        str r1, [r6, #TIMx_EGR] @ load the prescaler now
+        movs r1, #0
+        str r1, [r6, #TIMx_SR]  @ that set the flag: clear it
+        movs r1, #TIM_DIER_UIE
+        str r1, [r6, #TIMx_DIER] @ interrupt at each overflow
+        ldr r0, =NVIC_ISER0
+        ldr r1, =1 << TIM2_IRQn
+        str r1, [r0]            @ let the interrupt through
+        movs r1, #TIM_CR1_CEN
+        str r1, [r6, #TIMx_CR1] @ count
+sleep:
+        wfi                     @ the timers work while the core sleeps
+        b sleep
+
+        .thumb_func
+tick:
+        ldr r0, =TIM2_SR
+        movs r1, #0
+        str r1, [r0]            @ clear the request
+        ldr r0, =GPIOC_ODR
+        ldr r1, [r0]
+        eor r1, #1 << 13
+        str r1, [r0]            @ toggle the LED
+        ldr r0, =TIM3_CCR1
+        ldr r1, [r0]
+        adds r1, #100           @ a tenth more
+        cmp r1, #1000
+        it hi
+        movhi r1, #0            @ after 100 % comes 0
+        str r1, [r0]
+        dsb
+        bx lr
+";
+
+/// Ten times a second: converts the voltage on PA0, sets the PWM duty of
+/// PA6 to it and prints the value and the millivolts (exercise 39).
+pub const STM32_ADC_ASM: &str =
+    "@ STM32F103 (Blue Pill): potentiometer on PA0 -> serial port and LED on PA6
+        .syntax unified
+        .word _estack, main
+
+        .thumb_func
+main:
+        ldr r4, =RCC_BASE
+        ldr r1, =RCC_APB2ENR_IOPAEN | RCC_APB2ENR_ADC1EN | RCC_APB2ENR_USART1EN
+        str r1, [r4, #RCC_APB2ENR - RCC_BASE]
+        movs r1, #RCC_APB1ENR_TIM2EN | RCC_APB1ENR_TIM3EN
+        str r1, [r4, #RCC_APB1ENR - RCC_BASE]
+        ldr r4, =GPIOA_BASE
+        ldr r1, =0x4B444440
+        str r1, [r4, #GPIOx_CRL] @ PA0 analog, PA6 alternate function (TIM3)
+        ldr r1, =0x444444B4
+        str r1, [r4, #GPIOx_CRH] @ PA9 alternate function (USART1 TX)
+
+        ldr r8, =USART1_BASE
+        ldr r1, =833
+        str r1, [r8, #USARTx_BRR] @ 8 MHz / 833 = 9600 baud
+        ldr r1, =USART_CR1_UE | USART_CR1_TE
+        str r1, [r8, #USARTx_CR1] @ transmitter on
+
+        ldr r5, =TIM3_BASE
+        ldr r1, =4095
+        str r1, [r5, #TIMx_ARR] @ as many steps as the converter: 1953 Hz
+        movs r1, #TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE
+        str r1, [r5, #TIMx_CCMR1] @ channel 1: PWM mode 1
+        movs r1, #1
+        str r1, [r5, #TIMx_CCER]
+        str r1, [r5, #TIMx_CR1]
+
+        ldr r6, =TIM2_BASE
+        ldr r1, =7999
+        str r1, [r6, #TIMx_PSC]
+        movs r1, #99
+        str r1, [r6, #TIMx_ARR] @ TIM2 overflows every 0.1 s
+        movs r1, #1
+        str r1, [r6, #TIMx_EGR]
+        str r1, [r6, #TIMx_CR1]
+
+        ldr r7, =ADC1_BASE
+        movs r1, #ADC_CR2_ADON
+        str r1, [r7, #ADCx_CR2] @ wake the converter
+        movs r1, #ADC_CR2_ADON | ADC_CR2_CAL
+        str r1, [r7, #ADCx_CR2]
+1:      ldr r1, [r7, #ADCx_CR2]
+        tst r1, #ADC_CR2_CAL
+        bne 1b                  @ wait for its calibration
+        movs r1, #7
+        str r1, [r7, #ADCx_SMPR2] @ channel 0: sample for 239.5 clocks
+
+loop:
+        ldr r1, [r6, #TIMx_SR]
+        tst r1, #TIM_SR_UIF
+        beq loop                @ wait for TIM2
+        movs r1, #0
+        str r1, [r6, #TIMx_SR]
+        ldr r1, =ADC_CR2_ADON | ADC_CR2_EXTTRIG | ADC_CR2_EXTSEL | ADC_CR2_SWSTART
+        str r1, [r7, #ADCx_CR2] @ start a conversion
+1:      ldr r1, [r7, #ADCx_SR]
+        tst r1, #ADC_SR_EOC
+        beq 1b                  @ wait for its end
+        ldr r9, [r7, #ADCx_DR]  @ 0 .. 4095
+        str r9, [r5, #TIMx_CCR1] @ the duty is the value
+        mov r0, r9
+        bl print
+        movs r0, #' '
+        bl send
+        movw r1, #3300
+        mul r0, r9, r1
+        lsrs r0, #12            @ value x 3300 mV / 4096
+        bl print
+        movs r0, #13
+        bl send
+        movs r0, #10
+        bl send
+        b loop
+
+print:                          @ r0 in decimal
+        push {r4, lr}
+        movs r4, #0             @ number of digits
+        movs r3, #10
+1:      udiv r1, r0, r3
+        mls r2, r1, r3, r0      @ remainder: the last digit
+        adds r2, #'0'
+        push {r2}
+        adds r4, #1
+        movs r0, r1
+        bne 1b
+2:      pop {r0}
+        bl send
+        subs r4, #1
+        bne 2b
+        pop {r4, pc}
+
+send:                           @ send r0 when the transmitter is free
+        ldr r1, [r8, #USARTx_SR]
+        tst r1, #USART_SR_TXE
+        beq send
+        str r0, [r8, #USARTx_DR]
+        bx lr
+";
+
+/// An interrupt for each byte received: it is sent back, and a digit sets
+/// the brightness of the LED on PA6, 0 to 9 ninths (exercise 39).
+pub const STM32_SERIAL_ASM: &str =
+    "@ STM32F103 (Blue Pill): digits from the serial port dim the LED on PA6
+        .syntax unified
+        .word _estack, main
+        .space (14 + USART1_IRQn) * 4
+        .word received          @ the vector of USART1's interrupt
+
+        .thumb_func
+main:
+        ldr r4, =RCC_BASE
+        ldr r1, =RCC_APB2ENR_IOPAEN | RCC_APB2ENR_USART1EN
+        str r1, [r4, #RCC_APB2ENR - RCC_BASE]
+        movs r1, #RCC_APB1ENR_TIM3EN
+        str r1, [r4, #RCC_APB1ENR - RCC_BASE]
+        ldr r4, =GPIOA_BASE
+        ldr r1, =0x4B444444
+        str r1, [r4, #GPIOx_CRL] @ PA6: TIM3 channel 1
+        ldr r1, =0x444444B4
+        str r1, [r4, #GPIOx_CRH] @ PA9: USART1 TX; PA10, its RX, is an input
+
+        ldr r5, =TIM3_BASE
+        ldr r1, =899
+        str r1, [r5, #TIMx_ARR] @ 900 steps: 8.9 kHz
+        movs r1, #TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE
+        str r1, [r5, #TIMx_CCMR1]
+        movs r1, #1
+        str r1, [r5, #TIMx_CCER]
+        str r1, [r5, #TIMx_CR1]
+
+        ldr r7, =USART1_BASE
+        movs r1, #69
+        str r1, [r7, #USARTx_BRR] @ 8 MHz / 69 = 115 942: 115 200 baud
+        ldr r1, =USART_CR1_UE | USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE
+        str r1, [r7, #USARTx_CR1] @ an interrupt for each byte received
+        ldr r0, =NVIC_ISER1
+        movs r1, #1 << (USART1_IRQn - 32)
+        str r1, [r0]
+
+        ldr r6, =hello
+1:      ldrb r1, [r6], #1       @ the next letter
+        cbz r1, sleep
+2:      ldr r2, [r7, #USARTx_SR]
+        tst r2, #USART_SR_TXE
+        beq 2b                  @ wait until the transmitter is free
+        str r1, [r7, #USARTx_DR]
+        b 1b
+sleep:
+        wfi
+        b sleep
+
+        .thumb_func
+received:
+        ldr r1, [r7, #USARTx_DR] @ reading it clears the request
+        str r1, [r7, #USARTx_DR] @ send it back
+        subs r1, #'0'
+        cmp r1, #9
+        bhi 1f                  @ not a digit
+        movs r2, #100
+        muls r1, r2
+        str r1, [r5, #TIMx_CCR1] @ brightness 0 to 9
+1:      bx lr
+
+hello:  .asciz \"Brightness 0-9?\\r\\n\"
 ";
 
 pub(super) fn pins() -> Vec<PinId> {
@@ -311,6 +562,7 @@ pub(super) fn state(
             "divisor": if systick.core_clock { 1 } else { 8 },
         }),
     );
+    peripherals(c, out);
     out.insert("notes".into(), json!(c.notes()));
     out.insert("resets".into(), json!(core.resets()));
     if let Some(m) = memory {
@@ -329,4 +581,77 @@ pub(super) fn state(
         out.insert("memory".into(), json!({ "from": from, "bytes": bytes }));
     }
     Ok(())
+}
+
+/// Timers, PWM waves, serial ports and converters.
+fn peripherals(c: &Stm32f103, out: &mut Map<String, Value>) {
+    let timers: Vec<Value> = c
+        .timers()
+        .iter()
+        .map(|t| {
+            let mode = match t.info.count {
+                Count::Up => "up",
+                Count::Down => "down",
+                Count::Center => "center",
+                Count::Encoder => "encoder",
+                Count::External => "external",
+            };
+            json!({
+                "name": t.name, "running": t.info.enabled, "mode": mode, "clock_hz": t.clock_hz,
+                "prescaler": t.info.prescaler, "counter": t.info.counter, "top": t.info.top,
+            })
+        })
+        .collect();
+    out.insert("timers".into(), Value::Array(timers));
+    let pwm: Vec<Value> = c
+        .waves()
+        .iter()
+        .map(|w| {
+            let blocked = w.blocked.map(|b| match b {
+                Blocked::PinMode => "pin_mode",
+                Blocked::MainOutput => "main_output",
+                Blocked::NoPin => "no_pin",
+            });
+            json!({
+                "pin": w.pin.map(pin_name), "signal": w.signal, "hz": w.hz, "duty": w.duty,
+                "blocked": blocked,
+            })
+        })
+        .collect();
+    out.insert("pwm".into(), Value::Array(pwm));
+    let mut usarts: Vec<Value> = c
+        .serial_ports()
+        .iter()
+        .map(|p| {
+            json!({
+                "name": p.name, "baud": p.baud, "tx": p.transmits, "rx": p.receives,
+                "tx_pin": p.pins.map(|p| pin_name(p.0)), "rx_pin": p.pins.map(|p| pin_name(p.1)),
+                "sent": p.sent, "dropped": p.dropped, "waiting": p.waiting,
+            })
+        })
+        .collect();
+    // The port in use, under the name the other chip has for its only one.
+    let used = usarts.get(usize::from(c.serial_port())).cloned();
+    out.insert("usart".into(), used.unwrap_or(Value::Null));
+    usarts.retain(|u| ["tx", "rx"].iter().any(|k| u.get(k) == Some(&json!(true))));
+    out.insert("usarts".into(), Value::Array(usarts));
+    let adcs: Vec<Value> = c
+        .converters()
+        .iter()
+        .filter(|a| a.enabled || a.last.is_some())
+        .map(|a| {
+            json!({
+                "name": a.name, "enabled": a.enabled, "converting": a.converting,
+                "calibrated": a.calibrated, "channel": a.last.map(|l| l.0),
+                "value": a.last.map(|l| l.1),
+            })
+        })
+        .collect();
+    out.insert("adcs".into(), Value::Array(adcs));
+}
+
+/// The serial port a command names, from 0.
+pub(super) fn port(p: &Value) -> Option<u8> {
+    let n = p.get("port").and_then(Value::as_u64)?;
+    u8::try_from(n.checked_sub(1)?).ok()
 }

@@ -38,7 +38,10 @@ pub use commands::mcu::{
     ADC_SERIAL_ASM, BLINK_ASM, CLOCK_HZ, Chip, ChipKind, McuRun, TIMER_BLINK_ASM, UNO_PANEL_ASM,
     UNO_RAMP_ASM,
 };
-pub use commands::mcu_arm::{STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM};
+pub use commands::mcu_arm::{
+    STM32_ADC_ASM, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM, STM32_SERIAL_ASM,
+    STM32_TIMER_ASM,
+};
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
 };

@@ -133,8 +133,13 @@ pub trait Processor: ClockedDevice {
     /// Returns the cycles slept.
     fn idle(&mut self, cycles: u64, pins: &mut dyn PinBus) -> u64;
     /// Queues bytes that arrive on the chip's serial receiver.
+    /// With several ports, on the one the program uses first.
     fn serial_receive(&mut self, _bytes: &[u8]) -> Result<()> {
         Err(VsmError::Unsupported("the serial port of this chip".into()))
+    }
+    /// The same on the port with this index, from 0.
+    fn serial_receive_on(&mut self, _port: u8, _bytes: &[u8]) -> Result<()> {
+        Err(VsmError::Limit("this chip has one serial port".into()))
     }
 }
 

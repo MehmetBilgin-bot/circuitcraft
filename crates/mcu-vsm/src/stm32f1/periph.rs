@@ -832,7 +832,7 @@ impl Stm32f103 {
 
     /// Queues bytes for the receiver of USART `port` (from 0), as a serial
     /// terminal sends them.
-    pub fn serial_receive_on(&mut self, port: u8, bytes: &[u8]) -> Result<()> {
+    pub(super) fn receive_on(&mut self, port: u8, bytes: &[u8]) -> Result<()> {
         let Some(u) = self.chip.periph.usarts.get_mut(usize::from(port)) else {
             return Err(VsmError::Limit("the chip has USART1 to USART3".into()));
         };
@@ -844,9 +844,9 @@ impl Stm32f103 {
     }
 
     /// Queues bytes for the USART the program uses, or will use first.
-    pub(super) fn serial_receive_any(&mut self, bytes: &[u8]) -> Result<()> {
+    pub(super) fn receive_any(&mut self, bytes: &[u8]) -> Result<()> {
         if let Some(port) = self.chip.periph.port {
-            return self.serial_receive_on(port, bytes);
+            return self.receive_on(port, bytes);
         }
         let early = &mut self.chip.periph.early;
         if early.len().saturating_add(bytes.len()) > MAX_INCOMING {
