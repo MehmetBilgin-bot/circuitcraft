@@ -313,6 +313,14 @@ fn draw_plot(cv: &mut Canvas, xs: &[f64], series: &[Vec<f64>]) {
     }
 }
 
+/// A bus: three lines side by side.
+fn thick_line(cv: &mut Canvas, a: (f64, f64), b: (f64, f64), c: Rgba) {
+    for d in [-1.0, 0.0, 1.0] {
+        cv.line(a.0 + d, a.1, b.0 + d, b.1, c);
+        cv.line(a.0, a.1 + d, b.0, b.1 + d, c);
+    }
+}
+
 fn draw_schematic(cv: &mut Canvas, doc: &Document) {
     let comps: Vec<_> = doc.schematic.components.values().collect();
     if comps.is_empty() {
@@ -325,6 +333,13 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
         maxx = maxx.max(x + 4.0);
         miny = miny.min(y - 4.0);
         maxy = maxy.max(y + 4.0);
+        for (x, y) in c.bus_points() {
+            let (x, y) = (f64::from(x), f64::from(y));
+            minx = minx.min(x - 4.0);
+            maxx = maxx.max(x + 4.0);
+            miny = miny.min(y - 4.0);
+            maxy = maxy.max(y + 4.0);
+        }
     }
     let scale = ((cv.w as f64 - 40.0) / (maxx - minx))
         .min((cv.h as f64 - 40.0) / (maxy - miny))
@@ -350,10 +365,16 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
                     .map(|&(x, y)| to(f64::from(x), f64::from(y))),
             );
             points.push(b);
+            let bus = doc.schematic.bus_at(&conn.a).is_some();
             for leg in points.windows(2) {
                 if let (Some(p), Some(q)) = (leg.first(), leg.get(1)) {
-                    cv.line(p.0, p.1, q.0, p.1, WIRE);
-                    cv.line(q.0, p.1, q.0, q.1, WIRE);
+                    for (a, b) in [((p.0, p.1), (q.0, p.1)), ((q.0, p.1), (q.0, q.1))] {
+                        if bus {
+                            thick_line(cv, a, b, WIRE);
+                        } else {
+                            cv.line(a.0, a.1, b.0, b.1, WIRE);
+                        }
+                    }
                 }
             }
         }
@@ -373,7 +394,11 @@ fn draw_schematic(cv: &mut Canvas, doc: &Document) {
                         if let (Some(a), Some(b)) = (pair.first(), pair.get(1)) {
                             let (pa, pb) = (place(a.x, a.y), place(b.x, b.y));
                             let (a, b) = (to(pa.0, pa.1), to(pb.0, pb.1));
-                            cv.line(a.0, a.1, b.0, b.1, INK);
+                            if c.kind == cc_doc::ComponentKind::Bus {
+                                thick_line(cv, a, b, WIRE);
+                            } else {
+                                cv.line(a.0, a.1, b.0, b.1, INK);
+                            }
                         }
                     }
                 }

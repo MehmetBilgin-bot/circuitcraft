@@ -169,6 +169,23 @@ pa1:    sbis TIFR0, TOV0
         ret
 ";
 
+/// Program of the `uno_bus_dac` example: PORTD counts up, one step every
+/// 128 clock cycles (8 µs), 256 steps make a 488 Hz ramp.
+pub const UNO_RAMP_ASM: &str = "; Count on PORTD (D0 to D7), one step every 8 us
+        ldi r16, 0xFF
+        out DDRD, r16       ; D0 .. D7 are outputs
+        clr r17
+loop:
+        out PORTD, r17      ; all eight lines change at once
+        inc r17             ; after 255 comes 0
+        ldi r18, 41
+wait:
+        dec r18
+        brne wait           ; 41 rounds: 122 cycles
+        nop
+        rjmp loop           ; 128 cycles in all
+";
+
 /// The `uno_panel` example's program (exercise 27): Timer1 blinks the LED
 /// on D13 at 1 Hz, the button on D2 (INT0, internal pull-up) lights the
 /// LED on D8 while it is held, and the voltage on A0 sets the PWM duty of

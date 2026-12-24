@@ -3,7 +3,7 @@ use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
 use cc_doc::ComponentKind;
 use cc_pcb_geom::drc::run_drc;
-use cc_pcb_geom::erc::{ErcNet, ErcPin, PinKind, run_erc};
+use cc_pcb_geom::erc::{ErcFinding, ErcNet, ErcPin, PinKind, run_erc};
 use serde_json::{Value, json};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -187,7 +187,21 @@ fn erc(s: &mut Session, _p: &Value) -> Result<Value> {
                 .map(ToString::to_string),
         )
         .collect();
-    let findings = run_erc(&nets, &unconnected);
+    let mut findings = run_erc(&nets, &unconnected);
+    // Slips in drawing buses, sheet by sheet (a stored sheet once).
+    let sch = &s.doc.schematic;
+    let mut slips = super::buses::slips(sch, "");
+    for (name, _) in sch.placed_sheets() {
+        slips.extend(super::buses::slips(
+            &sch.open_sheet(&name)?,
+            &format!("{name}/"),
+        ));
+    }
+    findings.extend(slips.into_iter().map(|(rule, message)| ErcFinding {
+        severity: "warning".into(),
+        rule: rule.into(),
+        message,
+    }));
     Ok(
         json!({ "passed": findings.iter().all(|f| f.severity != "error"), "findings": to_json(&findings)? }),
     )

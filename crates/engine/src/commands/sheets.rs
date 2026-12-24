@@ -13,8 +13,8 @@ const MAX_LISTED: usize = 256;
 fn pin_names_schema(side: &str) -> Value {
     json!({
         "type": "array", "maxItems": 256,
-        "items": { "type": "string", "maxLength": 32 },
-        "description": format!("Port names for the {side} side of the sheet's blocks, top to bottom.")
+        "items": { "type": "string", "maxLength": cc_doc::schematic::MAX_BUS_NAME_LEN },
+        "description": format!("Port names for the {side} side of the sheet's blocks, top to bottom; a bus name (D[0..7]) is one pin for all its lines.")
     })
 }
 

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bom;
+pub mod bus;
 pub mod capture;
 mod commands;
 mod convert;
@@ -33,7 +34,7 @@ pub mod examples;
 pub use cc_spice_core::{DEFAULT_TEMP_C, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
 pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
 pub use commands::mcu::{
-    ADC_SERIAL_ASM, BLINK_ASM, CLOCK_HZ, McuRun, TIMER_BLINK_ASM, UNO_PANEL_ASM,
+    ADC_SERIAL_ASM, BLINK_ASM, CLOCK_HZ, McuRun, TIMER_BLINK_ASM, UNO_PANEL_ASM, UNO_RAMP_ASM,
 };
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
@@ -239,6 +240,8 @@ impl Session {
 
 #[cfg(test)]
 mod analog_tests;
+#[cfg(test)]
+mod bus_tests;
 #[cfg(test)]
 mod mos_model_tests;
 #[cfg(test)]

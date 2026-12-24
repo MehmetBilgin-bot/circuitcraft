@@ -382,6 +382,8 @@ pub fn component_symbol(sch: &Schematic, c: &Component) -> Option<Symbol> {
         ComponentKind::SheetPort => Some(symbol::sheet_port(name)),
         ComponentKind::PowerPort => Some(symbol::power_port(name)),
         ComponentKind::NetLabel => Some(symbol::net_label(name)),
+        ComponentKind::Bus => Some(crate::bus::symbol(sch, c)),
+        ComponentKind::BusEntry => Some(crate::bus::entry_symbol(name, c.rotation)),
         // Hand switches are drawn in their state.
         ComponentKind::Switch => Some(symbol::switch(c.params.get("closed") == Some(&1.0))),
         ComponentKind::PushButton => {
@@ -869,6 +871,8 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             | ComponentKind::NetLabel
             | ComponentKind::Sheet
             | ComponentKind::SheetPort
+            | ComponentKind::Bus
+            | ComponentKind::BusEntry
             | ComponentKind::Switch
             | ComponentKind::SwitchSpdt
             | ComponentKind::PushButton

@@ -42,16 +42,19 @@ pub const MAX_BATCH: usize = 10_000;
 
 /// Commands that take a `sheet` parameter: they see that sheet as the
 /// document's schematic (see [`on_sheet`]).
-const ON_SHEET: [&str; 20] = [
+const ON_SHEET: [&str; 24] = [
     "capture.render",
     "design.inspect",
     "mcu.flash",
     "mcu.read_program",
+    "schematic.add_bus",
     "schematic.add_component",
     "schematic.connect",
+    "schematic.connect_bus",
     "schematic.copy",
     "schematic.disconnect",
     "schematic.label_wire",
+    "schematic.list_buses",
     "schematic.make_sheet",
     "schematic.move_component",
     "schematic.move_components",
@@ -63,6 +66,7 @@ const ON_SHEET: [&str; 20] = [
     "schematic.set_footprint",
     "schematic.set_value",
     "schematic.set_wire_corners",
+    "schematic.shape_bus",
 ];
 
 /// Whether command `id` takes a `sheet` parameter.

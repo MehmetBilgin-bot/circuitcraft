@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 29] = [
+pub const NAMES: [&str; 30] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -41,6 +41,7 @@ pub const NAMES: [&str; 29] = [
     "relay_lamp",
     "live_panel",
     "uno_panel",
+    "uno_bus_dac",
 ];
 
 /// Topics the examples are grouped by in menus, in order.
@@ -67,7 +68,7 @@ pub fn topic(name: &str) -> &'static str {
         "opamp_inverting" | "opamp_bandwidth" | "opamp_slew" | "noise_preamp"
         | "tolerance_filter" | "sheet_filter" | "am_modulator" | "soft_limiter" => "analog",
         "relay_lamp" | "live_panel" => "electromech",
-        "uno_panel" => "mcu",
+        "uno_panel" | "uno_bus_dac" => "mcu",
         _ => "basics",
     }
 }
@@ -307,6 +308,11 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_tran",
             json!({ "tstop": 0.01, "tstep": 1e-5 }),
         ),
+        "uno_bus_dac" => (
+            "Buses: an Arduino Uno counts on the 8-line bus D[0..7], a resistor ladder on its own sheet turns the number into a voltage",
+            "sim.run_tran",
+            json!({ "tstop": 0.005, "tstep": 2e-6 }),
+        ),
         "relay_lamp" => (
             "Relay: a 5 V pulse on the coil moves the changeover contact from lamp LA2 to lamp LA1 (inrush, fuse)",
             "sim.run_tran",
@@ -384,6 +390,26 @@ impl Builder {
             .wire("VP.2", "GND1.1", None)?
             .wire("VN.1", "GND1.1", None)?
             .wire("VN.2", "PWR2.1", None)
+    }
+
+    fn bus(&mut self, r: &str, name: &str, points: &[(f32, f32)]) -> Result<&mut Self> {
+        self.doc.schematic.add_bus(Some(r), name, points)?;
+        Ok(self)
+    }
+
+    /// Joins pin `pin` to line `line` of bus `bus`.
+    fn tap(&mut self, bus: &str, pin: &str, line: &str) -> Result<&mut Self> {
+        let pin = PinRef::parse(pin)
+            .ok_or_else(|| EngineError::InvalidParams(format!("bad pin {pin}")))?;
+        let line = [line.to_owned()];
+        crate::bus::connect(
+            &mut self.doc.schematic,
+            bus,
+            &[pin],
+            Some(&line),
+            &Default::default(),
+        )?;
+        Ok(self)
     }
 
     fn param(&mut self, r: &str, name: &str, v: f64) -> Result<&mut Self> {
@@ -1196,6 +1222,57 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("S1.2", "GND6.1", None)?;
             let program = cc_doc::Program::Asm {
                 text: crate::UNO_PANEL_ASM.to_owned(),
+            };
+            b.doc.schematic.set_program("U1", Some(program))?;
+        }
+        "uno_bus_dac" => {
+            // An R-2R ladder as an 8-bit converter: line k of the bus adds
+            // 5 V · 2^k / 256 at OUT, whose source resistance is R = 10k.
+            // The ladder has a sheet of its own with one port for its bus.
+            let ports = cc_doc::Sheet::with_ports(&["B[0..7]"], &["OUT"])?;
+            let name = b.doc.schematic.add_sheet("ladder", ports)?;
+            let mut s = Builder {
+                doc: Document::new(""),
+            };
+            s.doc.schematic = b.doc.schematic.open_sheet(&name)?;
+            s.doc.schematic.move_component("PORT1", (6.0, 5.0))?;
+            s.doc.schematic.move_component("PORT2", (62.0, 15.0))?;
+            s.bus("BUS1", "B[0..7]", &[(10.0, 5.0), (58.0, 5.0)])?
+                .wire("PORT1.1", "BUS1.1", None)?
+                .part(K::Resistor, "R19", Some("20k"), None, (12.0, 18.0), 0)?
+                .part(K::Ground, "GND1", None, None, (12.0, 23.0), 0)?
+                .wire("R19.2", "GND1.1", None)?;
+            for k in 0..8u8 {
+                // R1 … R8 = 2R from the lines, R11 … R17 = R between them.
+                let x = 12.0 + 6.0 * f32::from(k);
+                let leg = format!("R{}", k + 1);
+                s.part(K::Resistor, &leg, Some("20k"), None, (x, 12.0), 0)?
+                    .tap("BUS1", &format!("{leg}.1"), &format!("B{k}"))?;
+                if k > 0 {
+                    let rung = format!("R{}", k + 10);
+                    s.part(K::Resistor, &rung, Some("10k"), None, (x - 3.0, 15.0), 270)?
+                        .wire(&format!("R{k}.2"), &format!("{rung}.1"), None)?
+                        .wire(&format!("{rung}.2"), &format!("{leg}.2"), None)?;
+                }
+            }
+            s.wire("R19.1", "R1.2", None)?
+                .wire("R8.2", "PORT2.1", None)?;
+            b.doc.schematic.close_sheet(&name, s.doc.schematic)?;
+            b.part(K::ArduinoUno, "U1", None, None, (0.0, 0.0), 0)?
+                .part(K::Ground, "GND1", None, None, (-12.0, -8.0), 0)?
+                .part(K::Sheet, "SH1", Some("ladder"), None, (28.0, -5.0), 0)?
+                .part(K::Capacitor, "C1", Some("47p"), None, (38.0, 0.0), 0)?
+                .part(K::Ground, "GND2", None, None, (38.0, 5.0), 0)?
+                .bus("BUS1", "D[0..7]", &[(16.0, 16.0), (16.0, -5.0)])?
+                .wire("BUS1.2", "SH1.B[0..7]", None)?
+                .wire("U1.GND", "GND1.1", None)?
+                .wire("SH1.OUT", "C1.1", Some("out"))?
+                .wire("C1.2", "GND2.1", None)?;
+            for k in 0..8 {
+                b.tap("BUS1", &format!("U1.D{k}"), &format!("D{k}"))?;
+            }
+            let program = cc_doc::Program::Asm {
+                text: crate::UNO_RAMP_ASM.to_owned(),
             };
             b.doc.schematic.set_program("U1", Some(program))?;
         }

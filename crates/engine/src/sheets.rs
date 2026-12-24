@@ -3,13 +3,14 @@
 //! The group's parts keep their places relative to each other. Every net
 //! that leaves the group gets a port on the sheet and a pin on the block
 //! that takes the group's place; ground and supplies, which are the same
-//! net on every sheet, get their symbol on both sides instead. The result
+//! net on every sheet, get their symbol on both sides instead; a bus that
+//! leaves the group is drawn on both sides and gets one port. The result
 //! is checked against the netlist before the move: which part's pins are
 //! connected to which stays exactly the same.
 
 use crate::layout::{Bounds, component_bounds, pin_world};
 use crate::{EngineError, Result};
-use cc_doc::schematic::{is_ground_name, valid_net_name};
+use cc_doc::schematic::{bus_lines, is_ground_name, valid_net_name};
 use cc_doc::{Component, ComponentKind, Connection, PinRef, Schematic, Sheet};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +21,9 @@ const SHEET_MIDDLE: (f32, f32) = (38.0, 18.0);
 const PORT_GAP: f32 = 6.0;
 /// Least distance between two ports of one side.
 const PORT_STEP: f32 = 3.0;
+
+/// Most ports named by number for buses that leave a group.
+const MAX_BUS_PORTS: usize = 256;
 
 /// What [`make_sheet`] did.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +126,7 @@ fn component(
         footprint: None,
         pad_map: BTreeMap::new(),
         program: None,
+        path: Vec::new(),
     }
 }
 
@@ -153,10 +158,35 @@ fn wire(a: &PinRef, component: &str, pin: &str) -> Connection {
     }
 }
 
-/// Which pins of real parts share a net, in the flat schematic, with some
-/// of the parts under a new name.
+/// Which pins of real parts, and which ports of this sheet, share a net, in
+/// the flat schematic, with some of the parts under a new name.
 fn partition(sch: &Schematic, renamed: &BTreeMap<String, String>) -> Result<BTreeSet<Vec<String>>> {
-    let flat = sch.flat()?;
+    // The lines of a port with a bus name are on no pin: a probe on each.
+    let mut probed = sch.clone();
+    let bus_ports = sch
+        .components
+        .values()
+        .filter(|c| c.kind == ComponentKind::SheetPort && !lower_lines(c).is_empty());
+    for port in bus_ports {
+        for line in lower_lines(port) {
+            let part = format!("{}/{line}", port.reference);
+            let label = format!("{part}/");
+            let at = PinRef {
+                component: part.clone(),
+                pin: "1".into(),
+            };
+            probed.connections.push(wire(&at, &label, "1"));
+            probed.components.insert(
+                label.clone(),
+                component(&label, ComponentKind::NetLabel, Some(&line), (0.0, 0.0)),
+            );
+            probed.components.insert(
+                part.clone(),
+                component(&part, ComponentKind::Resistor, None, (0.0, 0.0)),
+            );
+        }
+    }
+    let flat = probed.flat()?;
     Ok(flat
         .nets()
         .into_iter()
@@ -165,9 +195,10 @@ fn partition(sch: &Schematic, renamed: &BTreeMap<String, String>) -> Result<BTre
                 .pins
                 .iter()
                 .filter(|p| {
-                    flat.components
-                        .get(&p.component)
-                        .is_some_and(|c| !c.kind.is_net_symbol())
+                    flat.components.get(&p.component).is_some_and(|c| {
+                        !c.kind.is_net_symbol()
+                            || (c.kind == ComponentKind::SheetPort && !p.component.contains('.'))
+                    })
                 })
                 .map(|p| {
                     // `R1` or, inside a block that moved, `SH1.R1`.
@@ -295,19 +326,203 @@ pub fn make_sheet(sch: &mut Schematic, refs: &[String], name: &str) -> Result<Ma
         ));
     }
     check_names(sch, &group)?;
+    let made = match build(sch, &group, &name, true) {
+        // Where one port for a whole bus would join something else, each
+        // of its lines gets a port.
+        Err(_) if sch.buses().next().is_some() => build(sch, &group, &name, false),
+        made => made,
+    };
+    let (outer, made) = made?;
+    *sch = outer;
+    Ok(made)
+}
 
+/// Lower-case names given to nets outside (`[0]`) and inside (`[1]`) of
+/// `group`.
+fn names_by_side(sch: &Schematic, group: &BTreeSet<String>) -> [BTreeSet<String>; 2] {
     let inside = |p: &PinRef| group.contains(&p.component);
+    let (mut outs, mut ins) = (BTreeSet::new(), BTreeSet::new());
+    for c in sch.components.values().filter(|c| c.kind.names_net()) {
+        if let Some(n) = &c.value {
+            let side = if group.contains(&c.reference) {
+                &mut ins
+            } else {
+                &mut outs
+            };
+            side.insert(n.to_ascii_lowercase());
+        }
+    }
+    for k in &sch.connections {
+        if let Some(n) = &k.net {
+            match (inside(&k.a), inside(&k.b)) {
+                (true, true) => ins.insert(n.to_ascii_lowercase()),
+                (false, false) => outs.insert(n.to_ascii_lowercase()),
+                _ => false,
+            };
+        }
+    }
+    [outs, ins]
+}
+
+fn lower_lines(c: &Component) -> Vec<String> {
+    bus_lines(c.value.as_deref().unwrap_or_default())
+        .iter()
+        .map(|l| l.to_ascii_lowercase())
+        .collect()
+}
+
+/// The buses that leave `group`, to be drawn on both sides of the cut:
+/// those with a wire that is cut, those wired to something with a line on
+/// the other side, and those with several lines on both sides.
+fn shared_buses(sch: &Schematic, group: &BTreeSet<String>) -> BTreeSet<String> {
+    let inside = |p: &PinRef| group.contains(&p.component);
+    let [outs, ins] = names_by_side(sch, group);
+    let is_bus = |p: &PinRef| {
+        sch.components
+            .get(&p.component)
+            .is_some_and(|c| c.kind == ComponentKind::Bus)
+    };
+    let port_lines: BTreeSet<String> = sch
+        .components
+        .values()
+        .filter(|c| c.kind == ComponentKind::SheetPort)
+        .flat_map(lower_lines)
+        .collect();
+    sch.buses()
+        .filter(|b| {
+            let mut wired = false;
+            let mut cut = false;
+            for k in &sch.connections {
+                let (inner, outer) = if inside(&k.a) {
+                    (&k.a, &k.b)
+                } else {
+                    (&k.b, &k.a)
+                };
+                let (at_inner, at_outer) = (
+                    inner.component == b.reference,
+                    outer.component == b.reference,
+                );
+                wired |= at_inner || at_outer;
+                // Of two buses wired across the cut the outer one is enough.
+                cut |= inside(&k.a) != inside(&k.b) && (at_outer || (at_inner && !is_bus(outer)));
+            }
+            let lines = lower_lines(b);
+            wired |= lines.iter().any(|l| port_lines.contains(l));
+            let (here, there) = if group.contains(&b.reference) {
+                (&ins, &outs)
+            } else {
+                (&outs, &ins)
+            };
+            let away = || lines.iter().filter(|l| there.contains(*l));
+            cut || (wired && away().next().is_some())
+                || away().filter(|l| here.contains(*l)).count() > 1
+        })
+        .map(|b| b.reference.clone())
+        .collect()
+}
+
+/// A port of the new sheet.
+struct Port {
+    name: String,
+    right: bool,
+    y: f32,
+    inner: Vec<PinRef>,
+    outer: Vec<PinRef>,
+    /// The net's name, if no outer label says it.
+    label: Option<String>,
+}
+
+/// Puts `ports` on `sheet`, whose parts lie within `bounds`, and wires them
+/// there and to block `block` on `outer`.
+fn add_ports(
+    ports: &[Port],
+    bounds: Bounds,
+    block: &str,
+    sheet: &mut Sheet,
+    outer: &mut Schematic,
+) {
+    for p in ports {
+        let x = if p.right {
+            (bounds.max.0 + PORT_GAP).ceil()
+        } else {
+            (bounds.min.0 - PORT_GAP).floor()
+        };
+        let mut c = component("", ComponentKind::SheetPort, Some(&p.name), (x, p.y));
+        c.rotation = if p.right { 180 } else { 0 };
+        let r = insert(&mut sheet.components, c);
+        sheet
+            .connections
+            .extend(p.inner.iter().map(|end| wire(end, &r, "1")));
+        for (k, end) in p.outer.iter().enumerate() {
+            let mut w = wire(end, block, &p.name);
+            w.net = p.label.clone().filter(|_| k == 0);
+            outer.connections.push(w);
+        }
+    }
+}
+
+/// Which net each pin of the design is on once `sheet` is in the place of
+/// `block`, by the pins' old references.
+fn joined(
+    outer: &Schematic,
+    sheet: &Sheet,
+    (name, block): (&str, &str),
+) -> Result<BTreeMap<PinRef, usize>> {
+    let mut all = outer.clone();
+    all.sheets.insert(name.to_owned(), sheet.clone());
+    let prefix = format!("{block}.");
+    let nets = all.flat()?.nets();
+    Ok(nets
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, n)| n.pins.into_iter().map(move |p| (p, i)))
+        .map(|(mut p, i)| {
+            if let Some(inner) = p.component.strip_prefix(&prefix) {
+                p.component = inner.to_owned();
+            }
+            (p, i)
+        })
+        .collect())
+}
+
+/// [`make_sheet`] on a checked group: the schematic it leads to. With
+/// `buses` a bus that leaves the group goes through one port.
+fn build(
+    sch: &Schematic,
+    group: &BTreeSet<String>,
+    name: &str,
+    buses: bool,
+) -> Result<(Schematic, Made)> {
+    let inside = |p: &PinRef| group.contains(&p.component);
+    let shared = if buses {
+        shared_buses(sch, group)
+    } else {
+        BTreeSet::new()
+    };
+    // A cut wire of a shared bus stays on the side of its other end.
+    let side = |k: &Connection| -> Option<bool> {
+        let (a, b) = (inside(&k.a), inside(&k.b));
+        if a == b {
+            Some(a)
+        } else if shared.contains(&k.a.component) {
+            Some(b)
+        } else if shared.contains(&k.b.component) {
+            Some(a)
+        } else {
+            None
+        }
+    };
     let nets = sch.nets();
     let all: Vec<&PinRef> = nets.iter().flat_map(|n| &n.pins).collect();
     let wires_in: Vec<&Connection> = sch
         .connections
         .iter()
-        .filter(|k| inside(&k.a) && inside(&k.b))
+        .filter(|k| side(k) == Some(true))
         .collect();
     let wires_out: Vec<&Connection> = sch
         .connections
         .iter()
-        .filter(|k| !inside(&k.a) && !inside(&k.b))
+        .filter(|k| side(k) == Some(false))
         .collect();
     let pieces_in = Pieces::new(sch, all.iter().copied().filter(|p| inside(p)), &wires_in);
     let pieces_out = Pieces::new(sch, all.iter().copied().filter(|p| !inside(p)), &wires_out);
@@ -337,6 +552,7 @@ pub fn make_sheet(sch: &mut Schematic, refs: &[String], name: &str) -> Result<Ma
     let mut sheet = Sheet {
         components: group
             .iter()
+            .chain(&shared)
             .filter_map(|r| Some((r.clone(), sch.components.get(r)?.clone())))
             .collect(),
         connections: wires_in.into_iter().cloned().collect(),
@@ -345,7 +561,7 @@ pub fn make_sheet(sch: &mut Schematic, refs: &[String], name: &str) -> Result<Ma
         components: sch
             .components
             .iter()
-            .filter(|(r, _)| !group.contains(*r))
+            .filter(|(r, _)| !group.contains(*r) || shared.contains(*r))
             .map(|(r, c)| (r.clone(), c.clone()))
             .collect(),
         connections: wires_out.into_iter().cloned().collect(),
@@ -376,16 +592,114 @@ pub fn make_sheet(sch: &mut Schematic, refs: &[String], name: &str) -> Result<Ma
         .collect();
     let mut used = given.clone();
 
-    struct Port {
-        name: String,
-        right: bool,
-        y: f32,
-        inner: Vec<PinRef>,
-        outer: Vec<PinRef>,
-        /// The net's name, if no outer label says it.
-        label: Option<String>,
-    }
     let mut ports: Vec<Port> = Vec::new();
+    // One port per shared bus name, at a free end of the bus.
+    let mut bus_ports: BTreeSet<String> = BTreeSet::new();
+    for bus in shared.iter().filter_map(|r| sch.components.get(r)) {
+        let value = bus.value.clone().unwrap_or_default();
+        let end = |wires: &[Connection]| {
+            let pins = ["1", "2"].map(|pin| PinRef {
+                component: bus.reference.clone(),
+                pin: pin.into(),
+            });
+            let free = |p: &&PinRef| !wires.iter().any(|k| k.a == **p || k.b == **p);
+            let [first, _] = &pins;
+            pins.iter().find(free).unwrap_or(first).clone()
+        };
+        if bus_ports.insert(value.to_ascii_lowercase()) {
+            let inner = end(&sheet.connections);
+            let (x, y) = at(&inner);
+            ports.push(Port {
+                name: value.clone(),
+                right: x > middle.0,
+                y: y.round(),
+                inner: vec![inner],
+                outer: vec![end(&outer.connections)],
+                label: None,
+            });
+        }
+    }
+    // A port of this sheet with a bus name, read inside by its names alone.
+    let [_, ins] = names_by_side(sch, group);
+    for c in sch.components.values() {
+        let value = c.value.as_deref().unwrap_or_default();
+        if buses
+            && c.kind == ComponentKind::SheetPort
+            && lower_lines(c).iter().any(|l| ins.contains(l))
+            && bus_ports.insert(value.to_ascii_lowercase())
+        {
+            ports.push(Port {
+                name: value.to_owned(),
+                right: c.position.0 > middle.0,
+                y: c.position.1.round(),
+                inner: Vec::new(),
+                outer: vec![PinRef {
+                    component: c.reference.clone(),
+                    pin: "1".into(),
+                }],
+                label: None,
+            });
+        }
+    }
+    // Bus wires cut between two blocks, or a block and a port: the port is
+    // called like the bus on the outside if that name is free.
+    for k in sch.connections.iter().filter(|k| side(k).is_none()) {
+        let (inner, outer_end) = if inside(&k.a) {
+            (&k.a, &k.b)
+        } else {
+            (&k.b, &k.a)
+        };
+        let Some(value) = sch.bus_at(outer_end) else {
+            continue;
+        };
+        let own = sch
+            .components
+            .get(&outer_end.component)
+            .is_some_and(|c| c.kind == ComponentKind::SheetPort);
+        let taken = |v: &str| {
+            bus_ports.contains(&v.to_ascii_lowercase())
+                || (!own
+                    && bus_lines(v)
+                        .iter()
+                        .any(|l| used.contains(&l.to_ascii_lowercase())))
+        };
+        let last = bus_lines(value).len().saturating_sub(1);
+        let port_name = std::iter::once(value.to_owned())
+            .chain((1..=MAX_BUS_PORTS).map(|i| format!("P{i}_[0..{last}]")))
+            .find(|v| !taken(v))
+            .ok_or_else(|| EngineError::Unsupported("more buses that leave the group".into()))?;
+        bus_ports.insert(port_name.to_ascii_lowercase());
+        ports.push(Port {
+            name: port_name,
+            right: at(outer_end).0 > middle.0,
+            y: at(inner).1.round(),
+            inner: vec![inner.clone()],
+            outer: vec![outer_end.clone()],
+            label: None,
+        });
+    }
+    let block = insert(
+        &mut outer.components,
+        component(
+            "",
+            ComponentKind::Sheet,
+            Some(name),
+            (middle.0.round(), middle.1.round()),
+        ),
+    );
+    // The nets those ports already carry through whole.
+    let carried = if ports.is_empty() {
+        BTreeMap::new()
+    } else {
+        let (mut sheet, mut outer) = (sheet.clone(), outer.clone());
+        add_ports(&ports, bounds, &block, &mut sheet, &mut outer);
+        joined(&outer, &sheet, (name, &block))?
+    };
+    let by_bus = |net: &[PinRef]| {
+        let mut on = net.iter().map(|p| carried.get(p));
+        let first = on.next().flatten();
+        first.is_some() && on.all(|n| n == first)
+    };
     for net in &nets {
         let (ins, outs) = (pieces_in.split(&net.pins), pieces_out.split(&net.pins));
         if ins.is_empty() {
@@ -440,7 +754,7 @@ pub fn make_sheet(sch: &mut Schematic, refs: &[String], name: &str) -> Result<Ma
             }
             continue;
         }
-        if outs.is_empty() {
+        if outs.is_empty() || by_bus(&net.pins) {
             continue;
         }
         let known = given.contains(&net.name.to_ascii_lowercase());
@@ -492,33 +806,7 @@ pub fn make_sheet(sch: &mut Schematic, refs: &[String], name: &str) -> Result<Ma
         }
         last = Some((p.right, p.y));
     }
-    let block = insert(
-        &mut outer.components,
-        component(
-            "",
-            ComponentKind::Sheet,
-            Some(&name),
-            (middle.0.round(), middle.1.round()),
-        ),
-    );
-    for p in &ports {
-        let x = if p.right {
-            (bounds.max.0 + PORT_GAP).ceil()
-        } else {
-            (bounds.min.0 - PORT_GAP).floor()
-        };
-        let mut c = component("", ComponentKind::SheetPort, Some(&p.name), (x, p.y));
-        c.rotation = if p.right { 180 } else { 0 };
-        let r = insert(&mut sheet.components, c);
-        sheet
-            .connections
-            .extend(p.inner.iter().map(|end| wire(end, &r, "1")));
-        for (k, end) in p.outer.iter().enumerate() {
-            let mut w = wire(end, &block, &p.name);
-            w.net = p.label.clone().filter(|_| k == 0);
-            outer.connections.push(w);
-        }
-    }
+    add_ports(&ports, bounds, &block, &mut sheet, &mut outer);
 
     // To the middle of the new sheet, on the grid.
     let shift = (
@@ -536,7 +824,7 @@ pub fn make_sheet(sch: &mut Schematic, refs: &[String], name: &str) -> Result<Ma
     }
 
     let count = group.len();
-    outer.sheets.insert(name.clone(), sheet);
+    outer.sheets.insert(name.to_owned(), sheet);
     outer.validate()?;
     let renamed: BTreeMap<String, String> = group
         .iter()
@@ -548,10 +836,10 @@ pub fn make_sheet(sch: &mut Schematic, refs: &[String], name: &str) -> Result<Ma
             "putting this group on a sheet (its connections would change)".into(),
         ));
     }
-    *sch = outer;
-    Ok(Made {
-        name,
+    let made = Made {
+        name: name.to_owned(),
         reference: block,
         moved: count,
-    })
+    };
+    Ok((outer, made))
 }

@@ -877,6 +877,7 @@ fn examples_match_ngspice_goldens() {
         ("relay_lamp", None, "time"),
         ("live_panel", None, ""),
         ("uno_panel", None, "time"),
+        ("uno_bus_dac", None, "time"),
     ] {
         let mut s = Session::new();
         let out = reg
@@ -923,6 +924,9 @@ fn examples_match_ngspice_goldens() {
                 assert_eq!(board["serial"], "512\r\n", "{board}");
                 assert_eq!(board["pins"]["D2"], "pullup");
                 assert_eq!(board["pins"]["D8"], "low");
+            } else if example == "uno_bus_dac" {
+                // PORTD at 5 ms / 8 us = 625 = 2 · 256 + 113 steps.
+                assert_eq!(res["mcu"]["U1"]["pins"]["D0"], "low", "{}", res["mcu"]);
             } else if example == "split_supply" {
                 // Thevenin 4 V behind 10k || 20k, loaded by 10k: 2.4 V.
                 let v = &res["node_voltages"];
@@ -2129,7 +2133,7 @@ fn spice_export_round_trips_through_import() {
         let out = reg
             .call(&mut s, "document.load_example", &json!({ "name": name }))
             .unwrap();
-        if name == "uno_panel" {
+        if name.starts_with("uno_") {
             // A processor running a program has no SPICE netlist.
             let e = reg
                 .call(&mut s, "document.export_spice", &json!({}))

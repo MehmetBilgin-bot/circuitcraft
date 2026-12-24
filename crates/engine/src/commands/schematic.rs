@@ -220,7 +220,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "properties": {
                     "kind": { "type": "string", "enum": kinds },
                     "ref": { "type": "string", "maxLength": 32, "description": "Reference designator; auto-assigned if omitted." },
-                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a sheet block takes its sheet's name, and a sheet_port (on a sheet; rotation 180 puts the pin on the right side of the sheet's blocks) its pin name; a behavioural source takes an expression such as \"2*v(in)\"; a power_port or net_label takes its net name (letters, digits, _, + and -, at most 32 characters; GND or 0 is ground); an opamp_real takes a type name (LM741, LM358, TL072, NE5532, MCP6002; any other name keeps the LM741's figures where no parameter is given); a MOSFET takes the name of a stored model (schematic.define_mosfet_model) or none (at most 64 characters for other parts)." },
+                    "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN, "description": "Engineering value, e.g. \"4.7k\", \"100n\"; sources accept a DC value; a subcircuit block takes its definition's name; a sheet block takes its sheet's name, and a sheet_port (on a sheet; rotation 180 puts the pin on the right side of the sheet's blocks) its pin name, or a bus name such as D[0..7] for all lines of a bus on one pin; a bus takes the nets it carries (D[0..7], SCK,MOSI,MISO or A[0..3],WR; draw one with schematic.add_bus) and a bus_entry the line it joins (D3); a behavioural source takes an expression such as \"2*v(in)\"; a power_port or net_label takes its net name (letters, digits, _, + and -, at most 32 characters; GND or 0 is ground); an opamp_real takes a type name (LM741, LM358, TL072, NE5532, MCP6002; any other name keeps the LM741's figures where no parameter is given); a MOSFET takes the name of a stored model (schematic.define_mosfet_model) or none (at most 64 characters for other parts)." },
                     "source": source_schema(),
                     "params": params_schema(),
                     "x": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Grid position; automatic if omitted." },
@@ -257,14 +257,14 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.connect",
             category: "schematic",
-            summary: "Connect two component pins (\"R1.2\" to \"C1.1\"), optionally labelling the resulting net and routing the wire through bend points.",
+            summary: "Connect two component pins (\"R1.2\" to \"C1.1\"), optionally labelling the resulting net and routing the wire through bend points. Two bus pins (an end of a bus, a sheet block's pin D[0..7]) with as many lines join all their lines.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
                 "required": ["a", "b"],
                 "properties": {
-                    "a": { "type": "string", "maxLength": 64, "description": "Pin reference COMPONENT.PIN" },
-                    "b": { "type": "string", "maxLength": 64 },
+                    "a": { "type": "string", "maxLength": 200, "description": "Pin reference COMPONENT.PIN" },
+                    "b": { "type": "string", "maxLength": 200 },
                     "net": { "type": "string", "maxLength": 32, "description": "Optional net label" },
                     "corners": corners_schema()
                 },
@@ -327,8 +327,8 @@ pub fn specs() -> Vec<CommandSpec> {
             input_schema: json!({
                 "type": "object", "required": ["a", "b"],
                 "properties": {
-                    "a": { "type": "string", "maxLength": 64 },
-                    "b": { "type": "string", "maxLength": 64 }
+                    "a": { "type": "string", "maxLength": 200 },
+                    "b": { "type": "string", "maxLength": 200 }
                 },
                 "additionalProperties": false
             }),
@@ -343,8 +343,8 @@ pub fn specs() -> Vec<CommandSpec> {
             input_schema: json!({
                 "type": "object", "required": ["a", "b", "net"],
                 "properties": {
-                    "a": { "type": "string", "maxLength": 64 },
-                    "b": { "type": "string", "maxLength": 64 },
+                    "a": { "type": "string", "maxLength": 200 },
+                    "b": { "type": "string", "maxLength": 200 },
                     "net": { "type": ["string", "null"], "maxLength": 32 }
                 },
                 "additionalProperties": false
@@ -360,8 +360,8 @@ pub fn specs() -> Vec<CommandSpec> {
             input_schema: json!({
                 "type": "object", "required": ["a", "b", "corners"],
                 "properties": {
-                    "a": { "type": "string", "maxLength": 64 },
-                    "b": { "type": "string", "maxLength": 64 },
+                    "a": { "type": "string", "maxLength": 200 },
+                    "b": { "type": "string", "maxLength": 200 },
                     "corners": corners_schema()
                 },
                 "additionalProperties": false
@@ -543,7 +543,7 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
                 message: e,
             })?;
         } else if !matches!(kind, ComponentKind::Subcircuit | ComponentKind::Sheet)
-            && !kind.names_net()
+            && !kind.is_net_symbol()
             && !kind.names_type()
             && !kind.is_mosfet()
         {
@@ -619,10 +619,15 @@ fn rotate_component(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Bend points `[[x, y], ...]` of a wire.
 fn corners_schema() -> Value {
+    points_schema("Bend points [[x, y], ...] in grid units, in order from a to b.")
+}
+
+/// Points `[[x, y], ...]` on the sheet.
+pub fn points_schema(description: &str) -> Value {
     json!({
         "type": "array",
         "maxItems": cc_doc::schematic::MAX_CORNERS,
-        "description": "Bend points [[x, y], ...] in grid units, in order from a to b.",
+        "description": description,
         "items": {
             "type": "array", "minItems": 2, "maxItems": 2,
             "items": { "type": "number", "minimum": -10000, "maximum": 10000 }
@@ -730,7 +735,7 @@ fn label_wire(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "net": name }))
 }
 
-fn pin(p: &Value, key: &str) -> Result<PinRef> {
+pub fn pin(p: &Value, key: &str) -> Result<PinRef> {
     let s = str_param(p, key)?;
     PinRef::parse(s).ok_or_else(|| {
         EngineError::InvalidParams(format!("{key}: expected COMPONENT.PIN, got {s:?}"))
@@ -923,15 +928,23 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
                 message: format!("{r}: {e}"),
             })?;
             Some(v.to_owned())
+        } else if kind == ComponentKind::Bus {
+            // Its entries and branches follow.
+            s.doc.schematic.rename_bus(&r, v)?;
+            Some(cc_doc::schematic::stored_value(kind, v.to_owned()))
         } else if kind.names_net() || kind.names_type() {
             // A name, checked by `check_value_text`.
-            Some(v.to_owned())
+            Some(cc_doc::schematic::stored_value(kind, v.to_owned()))
         } else {
             crate::convert::check_value(v)?;
             Some(v.to_owned())
         };
         if let Some(c) = s.doc.schematic.components.get_mut(&r) {
             c.value = v;
+        }
+        if kind.is_net_symbol() {
+            // A port that turned from one net into a bus, or back.
+            s.doc.schematic.check_wires_of(&r)?;
         }
     }
     if let Some(src) = p.get("source") {

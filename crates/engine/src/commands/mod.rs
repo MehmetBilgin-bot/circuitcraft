@@ -1,3 +1,4 @@
+mod buses;
 mod capture;
 mod design;
 mod document;
@@ -22,6 +23,7 @@ pub fn all() -> Vec<CommandSpec> {
     let mut v = Vec::new();
     v.extend(schematic::specs());
     v.extend(sheets::specs());
+    v.extend(buses::specs());
     v.extend(mos_models::specs());
     v.extend(sim::specs());
     v.extend(live::specs());

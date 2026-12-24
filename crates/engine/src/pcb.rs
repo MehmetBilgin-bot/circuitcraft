@@ -81,6 +81,8 @@ pub fn default_footprint(c: &Component) -> Option<&'static str> {
         | K::Subcircuit
         | K::Sheet
         | K::SheetPort
+        | K::Bus
+        | K::BusEntry
         | K::BehaviouralVoltage
         | K::BehaviouralCurrent
         | K::Vswitch => return None,

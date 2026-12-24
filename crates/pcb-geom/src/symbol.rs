@@ -390,6 +390,48 @@ pub fn sheet_port(name: &str) -> Symbol {
     }
 }
 
+/// Bus drawn through `points` (at least two), its name at `at` with the
+/// alignment of [`SymShape::Text`]. Its ends are pins `1` and `2`.
+pub fn bus(points: &[(f32, f32)], name: &str, at: (f32, f32), align: i8) -> Symbol {
+    let line: Vec<SymPoint> = points.iter().map(|&(x, y)| p(x, y)).collect();
+    let end = |name: &str, at: Option<&SymPoint>| {
+        at.map(|&at| SymbolPin {
+            name: name.into(),
+            at,
+        })
+    };
+    let pins = [end("1", line.first()), end("2", line.last())];
+    Symbol {
+        name: "bus".into(),
+        pins: pins.into_iter().flatten().collect(),
+        shapes: vec![
+            SymShape::Polyline(line),
+            SymShape::Text {
+                at: p(at.0, at.1),
+                text: name.to_owned(),
+                align,
+            },
+        ],
+    }
+}
+
+/// Bus entry: a slanted stroke from its pin to the bus at (1, 1), with the
+/// name of the line centred at `at`.
+pub fn bus_entry(name: &str, at: (f32, f32)) -> Symbol {
+    Symbol {
+        name: "bus_entry".into(),
+        shapes: vec![
+            SymShape::Polyline(vec![p(0.0, 0.0), p(1.0, 1.0)]),
+            SymShape::Text {
+                at: p(at.0, at.1),
+                text: name.to_owned(),
+                align: 0,
+            },
+        ],
+        pins: vec![pin("1", 0.0, 0.0)],
+    }
+}
+
 fn pin(name: &str, x: f32, y: f32) -> SymbolPin {
     SymbolPin {
         name: name.into(),

@@ -150,6 +150,8 @@ pub fn route(sch: &Schematic, a: (f32, f32), b: (f32, f32)) -> [(f32, f32); 3] {
     let bodies: Vec<Bounds> = sch
         .components
         .values()
+        // Wires cross a bus and end at its entries.
+        .filter(|c| !matches!(c.kind, ComponentKind::Bus | ComponentKind::BusEntry))
         .map(|c| component_bounds(sch, c).shrink(0.4))
         .filter(Bounds::is_positive)
         .collect();
@@ -211,6 +213,9 @@ pub fn junctions(sch: &Schematic) -> Vec<(f32, f32)> {
         })
         .collect()
 }
+
+/// Width of a bus line in grid units (about 0.8 mm).
+pub const BUS_WIDTH: f32 = 0.32;
 
 /// Height of part and net labels in grid units (about 2 mm).
 pub const LABEL_SIZE: f32 = 0.8;

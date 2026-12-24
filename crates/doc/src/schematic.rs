@@ -330,6 +330,11 @@ impl ComponentKind {
         )
     }
 
+    /// Symbols drawn with their value alone, without a reference beside it.
+    pub fn shows_only_name(self) -> bool {
+        self == Self::Bus || self.names_net()
+    }
+
     /// MOSFET parts, with or without a bulk pin.
     pub fn is_mosfet(self) -> bool {
         matches!(self, Self::Nmos | Self::Pmos | Self::Nmos4 | Self::Pmos4)

@@ -512,6 +512,7 @@ mod tests {
             footprint: None,
             pad_map: Default::default(),
             program: None,
+            path: Vec::new(),
         }
     }
 

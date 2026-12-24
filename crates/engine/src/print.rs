@@ -206,6 +206,8 @@ fn sheet_page(
         };
         let path = layout::wire_path(sch, a, b, &conn.corners);
         let pts: Vec<(f32, f32)> = path.iter().copied().map(mm).collect();
+        let bus = sch.bus_at(&conn.a).is_some();
+        p.line_width(u(if bus { layout::BUS_WIDTH } else { 0.11 }));
         p.polyline(&pts);
         if let Some(name) = &conn.net {
             let longest = path
@@ -247,7 +249,10 @@ fn sheet_page(
         let Some(sym) = component_symbol(sch, c) else {
             continue;
         };
-        let colour = if c.kind.names_net() {
+        let bus = c.kind == cc_doc::ComponentKind::Bus;
+        let colour = if bus {
+            inks.wire
+        } else if c.kind.names_net() {
             inks.net
         } else {
             inks.ink
@@ -259,6 +264,7 @@ fn sheet_page(
             match shape {
                 SymShape::Polyline(pts) => {
                     let pts: Vec<(f32, f32)> = pts.iter().map(|q| at(q.x, q.y)).collect();
+                    p.line_width(u(if bus { layout::BUS_WIDTH } else { 0.1 }));
                     p.polyline(&pts);
                 }
                 SymShape::Fill(pts) => {
@@ -279,8 +285,8 @@ fn sheet_page(
                 }
             }
         }
-        // Power ports and net labels show only their name.
-        if c.kind.names_net() {
+        // Power ports, net labels and buses show only their name.
+        if c.kind.shows_only_name() {
             continue;
         }
         let anchor = layout::label_anchor(sch, c);
