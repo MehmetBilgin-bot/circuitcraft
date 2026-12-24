@@ -454,9 +454,7 @@ fn lex(line: usize, text: &str) -> Result<Vec<Tok>> {
             out.push(Tok::Word(std::mem::take(word)));
         }
     };
-    // A blank between a word and `(` does not separate: `v (out)`.
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    for c in text.chars() {
         if open.last() == Some(&c) {
             open.pop();
             word.push(c);
@@ -1063,7 +1061,8 @@ pub enum Data<'a> {
     Four(&'a FourierResult),
 }
 
-/// A point of a curve that a measurement found.
+/// A point of a curve that a measurement found, itself or in the results
+/// it is computed from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Mark {
     /// Time, sweep value or frequency.
@@ -1487,10 +1486,22 @@ fn unit_of_read(read: &Read) -> Unit {
     }
 }
 
+/// Most points a computed result takes over from those it is made of.
+const MAX_ORIGINS: usize = 8;
+
+/// A result later statements may use.
+struct Earlier {
+    /// `None` when it could not be measured.
+    value: Option<f64>,
+    unit: Unit,
+    domain: Domain,
+    run: Option<usize>,
+    marks: Vec<Mark>,
+}
+
 /// Evaluates the statements of one script in order.
 struct Evaluator {
-    /// Earlier results; `None` for one that could not be measured.
-    results: BTreeMap<String, (Option<f64>, Unit)>,
+    results: BTreeMap<String, Earlier>,
     work: usize,
 }
 
@@ -1514,8 +1525,8 @@ impl Evaluator {
             if let Some(k) = placeholder_index(name) {
                 return term.reads.get(k).map_or(Unit::Unknown, unit_of_read);
             }
-            if let Some((_, u)) = self.results.get(name) {
-                return *u;
+            if let Some(r) = self.results.get(name) {
+                return r.unit;
             }
             match (name, data) {
                 ("onoise", _) => Unit::Known(Dims::VOLT_DENSITY),
@@ -1533,6 +1544,22 @@ impl Evaluator {
         })
     }
 
+    /// The points behind the earlier results `term` uses, as far as they
+    /// come from the analysis `m` looks at.
+    fn origins(&self, m: &Measure, term: &Term) -> Vec<Mark> {
+        let mut out: Vec<Mark> = Vec::new();
+        for name in term.expr.names() {
+            let r = self.results.get(&name);
+            let r = r.filter(|r| r.domain == m.domain && r.run == m.run);
+            for mark in r.into_iter().flat_map(|r| &r.marks) {
+                if out.len() < MAX_ORIGINS && !out.contains(mark) {
+                    out.push(mark.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// The values of `term` at every point of `data`.
     fn curve(&mut self, term: &Term, data: Option<&Data<'_>>, axis: &Axis) -> Found<Curve> {
         let n = axis.u.len();
@@ -1544,8 +1571,11 @@ impl Evaluator {
                     return Err("there is no result to read".into());
                 };
                 Slot::PerPoint(column(data, read)?)
-            } else if let Some((v, _)) = self.results.get(&name) {
-                Slot::Same(v.ok_or_else(|| format!("needs {name}, which was not measured"))?)
+            } else if let Some(r) = self.results.get(&name) {
+                Slot::Same(
+                    r.value
+                        .ok_or_else(|| format!("needs {name}, which was not measured"))?,
+                )
             } else {
                 match (name.as_str(), data) {
                     ("pi", _) => continue,
@@ -1765,7 +1795,7 @@ impl Evaluator {
     ) -> Found<(f64, Unit, Vec<Mark>)> {
         if let Kind::Param(t) = &m.kind {
             let v = self.constant(t, data)?;
-            return Ok((v, self.unit(t, axis, data), Vec::new()));
+            return Ok((v, self.unit(t, axis, data), self.origins(m, t)));
         }
         let data = data.ok_or("there is no result to measure")?;
         match &m.kind {
@@ -1926,7 +1956,14 @@ fn evaluate_within<'d>(
             Ok((v, unit, marks)) => (Some(v), unit, marks, None),
             Err(e) => (None, Unit::Unknown, Vec::new(), Some(e)),
         };
-        e.results.insert(m.name.clone(), (value, unit));
+        let earlier = Earlier {
+            value,
+            unit,
+            domain: m.domain,
+            run: m.run,
+            marks: marks.clone(),
+        };
+        e.results.insert(m.name.clone(), earlier);
         out.push(Outcome {
             name: m.name.clone(),
             line: m.line,

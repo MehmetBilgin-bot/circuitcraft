@@ -43,6 +43,16 @@ fn a_marked_signal_can_be_drawn() {
         (t.unit.as_str(), t.x_unit.as_str(), t.log),
         ("V", "s", false)
     );
+    // A computed result shows where its parts come from, once each.
+    let r = ramp();
+    let all = on(
+        Data::Tran(&r),
+        ".meas tran a FIND v(a) AT=2\n.meas tran b MIN v(a)\n.meas tran c PARAM='a+b+a'\n\
+         .meas tran d PARAM='c*2'\n.meas ac e PARAM='c'\n",
+    );
+    let marks = |k: usize| all[k].marks.iter().map(|m| m.x).collect::<Vec<_>>();
+    assert_eq!((marks(2), marks(3)), (vec![2.0, 4.0], vec![2.0, 4.0]));
+    assert!(marks(4).is_empty(), "another kind of analysis");
     for bad in ["v(zz)", "", "v(a) FROM=1 .meas", "1", "\n.include x"] {
         assert!(
             trace(bad, &Data::Tran(&r)).is_err() || bad == "1",

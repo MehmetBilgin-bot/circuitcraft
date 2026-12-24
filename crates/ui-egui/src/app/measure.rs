@@ -247,8 +247,9 @@ fn template(name: &str, s: &Subject) -> (Domain, String) {
             Domain::Tran,
             format!(
                 ".meas tran middle# AVG {out}\n\
-                 .meas tran period# TRIG {out} VAL='middle#' RISE=1 TARG {out} VAL='middle#' RISE=2\n\
-                 .meas tran repeats# PARAM='1/period#'"
+                 .meas tran period# TRIG {out} VAL='middle#' RISE=1\n\
+                 + TARG {out} VAL='middle#' RISE=2\n\
+                 .meas tran frequency# PARAM='1/period#'"
             ),
         ),
         "power" => (
@@ -532,27 +533,16 @@ impl CircuitCraftApp {
             .and_then(|all| all.get(self.measure.picked))
             .map(|o| o.line);
         let wrong = self.measure.problem.as_ref().and_then(|p| p.0);
-        if let Some((line, what)) = &self.measure.problem {
-            padded(ui, |ui| {
-                let text = match line {
-                    Some(n) => {
-                        let args = [("line", &*n.to_string()), ("message", what.as_str())];
-                        self.tr.tf("measure.problem", &args)
-                    }
-                    None => what.clone(),
-                };
-                ui.colored_label(pal.error, text);
-                let note = egui::RichText::new(self.tr.t("measure.not_kept")).small();
-                ui.label(note.color(pal.text_dim));
-            });
-        }
         let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
             let mut job = egui::text::LayoutJob::default();
+            let mut in_picked = false;
             for (k, line) in buf.as_str().split_inclusive('\n').enumerate() {
                 let n = Some(k + 1);
+                // `+` goes on with the statement above.
+                in_picked = n == picked || (in_picked && line.trim_start().starts_with('+'));
                 let background = if n == wrong {
                     pal.error.gamma_multiply(0.25)
-                } else if n == picked {
+                } else if in_picked {
                     pal.select.gamma_multiply(0.3)
                 } else {
                     Color32::TRANSPARENT
@@ -587,6 +577,26 @@ impl CircuitCraftApp {
             job.wrap.max_width = f32::INFINITY;
             ui.fonts_mut(|f| f.layout_job(job))
         };
+        // Below the text, which so stays where it is while one types.
+        if let Some((line, what)) = &self.measure.problem {
+            egui::Panel::bottom("measure_problem")
+                .resizable(false)
+                .frame(egui::Frame::new().fill(pal.panel))
+                .show(ui, |ui| {
+                    padded(ui, |ui| {
+                        let text = match line {
+                            Some(n) => {
+                                let args = [("line", &*n.to_string()), ("message", what.as_str())];
+                                self.tr.tf("measure.problem", &args)
+                            }
+                            None => what.clone(),
+                        };
+                        ui.colored_label(pal.error, text);
+                        let note = egui::RichText::new(self.tr.t("measure.not_kept")).small();
+                        ui.label(note.color(pal.text_dim));
+                    });
+                });
+        }
         let hint = self.tr.t("measure.empty");
         let scroll = egui::ScrollArea::both()
             .id_salt("measure_source")
@@ -596,6 +606,8 @@ impl CircuitCraftApp {
             let blank = self.measure.text.is_empty();
             let r = ui.add(
                 egui::TextEdit::multiline(&mut self.measure.text)
+                    // Its own id: it keeps the keyboard when a message appears.
+                    .id(egui::Id::new("measure_text"))
                     .code_editor()
                     .desired_width(f32::INFINITY)
                     .min_size(size)
@@ -779,8 +791,11 @@ fn draw(
                 swatch(ui, *c);
                 ui.label(name);
             }
-            // Two events: what lies between them is the result.
-            let mut xs = marked().map(|(k, _)| short(k.x, &first.x_unit));
+            // Two events: the result lies between them.
+            let mut xs: Vec<f64> = marked().map(|(k, _)| k.x).collect();
+            xs.sort_by(f64::total_cmp);
+            xs.dedup();
+            let mut xs = xs.into_iter().map(|x| short(x, &first.x_unit));
             if let Some(from) = xs.next() {
                 let to = xs.next().map(|t| format!(" … {t}")).unwrap_or_default();
                 let text = egui::RichText::new(format!("@ {from}{to}"));

@@ -53,7 +53,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         "high": { "type": ["number", "null"] },
                         "ok": { "type": "boolean" },
                         "error": { "type": ["string", "null"], "description": "Why there is no value" },
-                        "marks": { "type": "array", "description": "Points of the curves it found (x, y, signal)" }
+                        "marks": { "type": "array", "description": "Points of the curves it found, or that the results it is computed from did (x, y, signal)" }
                     } } }
                 }
             }),

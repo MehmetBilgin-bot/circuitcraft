@@ -50,21 +50,24 @@ pub const NAMES: [&str; 34] = [
 
 /// The measurement script of `filter_spec`: the data sheet of the filter.
 pub const FILTER_SPEC: &str = "\
-* Data sheet of the filter: LOW= and HIGH= are its limits.
-* Step response: the input jumps from 0 V to 1 V at 0.5 ms.
+* Data sheet: LOW= and HIGH= are the limits.
+* The input jumps from 0 V to 1 V at 0.5 ms.
 .tran 2u 5m
-.meas tran final     FIND v(out) AT=4.5m  LOW=0.99 HIGH=1.01
-.meas tran top       MAX v(out)
-.meas tran overshoot PARAM='100*(top-final)/final'  HIGH=5
-.meas tran rise      TRIG v(out) VAL='0.1*final' RISE=1
-+                    TARG v(out) VAL='0.9*final' RISE=1  HIGH=400u
-.meas tran settling  TRIG AT=0.5m TARG v(out) VAL='1.01*final' CROSS=LAST  HIGH=1m
+.meas tran final FIND v(out) AT=4.5m LOW=0.99 HIGH=1.01
+.meas tran top MAX v(out)
+.meas tran overshoot PARAM='100*(top-final)/final'
++ HIGH=5
+.meas tran rise TRIG v(out) VAL='0.1*final' RISE=1
++ TARG v(out) VAL='0.9*final' RISE=1 HIGH=400u
+.meas tran settling TRIG AT=0.5m
++ TARG v(out) VAL='1.01*final' CROSS=LAST HIGH=1m
 
 * Frequency response.
 .ac dec 50 10 100k
-.meas ac gain        FIND vdb(out) AT=20  LOW=-0.1 HIGH=0.1
-.meas ac corner      WHEN vdb(out)='gain-3.0103' FALL=1  LOW=1k HIGH=1.2k
-.meas ac stopband    FIND vdb(out) AT=10k  HIGH=-35
+.meas ac gain FIND vdb(out) AT=20 LOW=-0.1 HIGH=0.1
+.meas ac corner WHEN vdb(out)='gain-3.0103' FALL=1
++ LOW=1k HIGH=1.2k
+.meas ac stopband FIND vdb(out) AT=10k HIGH=-35
 ";
 
 /// Topics the examples are grouped by in menus, in order.
