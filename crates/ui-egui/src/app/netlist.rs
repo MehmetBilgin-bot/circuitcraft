@@ -2,7 +2,7 @@
 //! and save. The text comes from `document.export_spice`.
 
 use super::{CircuitCraftApp, FileMode, field};
-use egui::{Align2, Color32, vec2};
+use egui::{Align2, Color32, pos2};
 use serde_json::{Value, json};
 
 /// The netlist window; its text follows the design.
@@ -107,7 +107,9 @@ impl CircuitCraftApp {
         let mut open = true;
         let (mut copy, mut save) = (false, false);
         egui::Window::new(self.t("netlist.title"))
-            .anchor(Align2::CENTER_TOP, vec2(0.0, 80.0))
+            // Movable: the text follows edits of the drawing behind it.
+            .pivot(Align2::CENTER_TOP)
+            .default_pos(pos2(ctx.content_rect().center().x, 80.0))
             .collapsible(false)
             .resizable(true)
             .default_width(640.0)

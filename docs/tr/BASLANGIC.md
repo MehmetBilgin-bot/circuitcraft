@@ -1996,11 +1996,11 @@ Sayfalar: tek bant geçiren süzgeç, üç ayrı frekans** devresini açın, son
 
 **2. Açılmış hâli.** Pencerenin üstünde **Açılmış**'ı seçin. Şimdi her bloğun
 her parçası tek tek yazılır (`rsh1.r1`, `rsh2.r1`, `rsh3.r1`). Devre aynıdır,
-ama parça ve blok kartları 13'ten 22'ye çıkar ve üç bloğun aynı çizim olduğu artık görünmez.
-**Alt devre olarak** seçeneğine dönün.
+ama parça ve blok kartları 13'ten 22'ye çıkar ve üç bloğun aynı çizim olduğu
+artık görünmez. **Alt devre olarak** seçeneğine dönün.
 
-**3. Değiştirin ve izleyin.** Pencereyi kapatın, her adımdan sonra yeniden
-açıp bakın:
+**3. Değiştirin ve izleyin.** Pencereyi başlığından tutup kenara çekin. Açık
+kalabilir: metin her değişiklikten sonra kendiliğinden yenilenir.
 
 | Şemada | Netlist'te değişen satırlar |
 |---|---|
@@ -2036,9 +2036,9 @@ aynı çıkar, ama çizim geri gelmez: netlist parçaların yerini bilmez, her
    silinir? (`c1=1e-9`. Söylenmeyen değer sayfanınkidir.)
 2. `band` sayfasına bir direnç daha çizerseniz iki yazımda kaçar satır
    eklenir? (Alt devre olarak 1, açılmış 3.)
-3. SH2'nin V kaynağı gibi bir parçasına başka bir **dalga biçimi** verilseydi
-   ne olurdu? (Dalga biçimi tek bir sayı değildir, parametre olamaz. O blok
-   için `band_2` adlı ikinci bir `.subckt` yazılırdı.)
+3. Sayfada bir gerilim kaynağı olsaydı ve yalnız SH2'de sinüs üretseydi ne
+   olurdu? (Dalga biçimi tek bir sayı değildir, parametre olamaz. O blok için
+   `band_2` adlı ikinci bir `.subckt` yazılırdı.)
 
 Konsoldan: `document.export_spice {}` alt devrelerle,
 `document.export_spice {"flat": true}` açılmış olarak verir; `"path":
