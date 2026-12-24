@@ -932,4 +932,6 @@ const OUTSIDE: &str = "the chip has no memory there (flash from 0x08000000 to 0x
                        from 0x20000000 to 0x20004fff)";
 
 #[cfg(test)]
+mod periph_tests;
+#[cfg(test)]
 mod tests;
