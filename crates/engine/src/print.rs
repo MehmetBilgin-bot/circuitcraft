@@ -250,15 +250,19 @@ fn sheet_page(
             continue;
         };
         let bus = c.kind == cc_doc::ComponentKind::Bus;
-        let colour = if bus {
-            inks.wire
-        } else if c.kind.names_net() {
+        // Net names in the net ink; buses and their entries are wires.
+        let text = if c.kind.shows_only_name() {
             inks.net
         } else {
             inks.ink
         };
-        p.stroke_colour(colour);
-        p.fill_colour(colour);
+        let line = if bus || c.kind == cc_doc::ComponentKind::BusEntry {
+            inks.wire
+        } else {
+            text
+        };
+        p.stroke_colour(line);
+        p.fill_colour(text);
         let at = |x: f32, y: f32| mm(c.place((x, y)));
         for shape in &sym.shapes {
             match shape {
