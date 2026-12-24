@@ -1737,3 +1737,43 @@ are reversible; anything that changes the product's goal goes to the owner.
   script (`sim.step` does it); the UI can draw only the last run of each
   kind of analysis; error details are English.
 * 96 commands, 34 examples, 122 goldens, 582 tests; exercise 42.
+
+## D60. Simulations beside the window (round 53)
+* The UI runs analysis commands as an `engine::job::Job`: the same registry
+  call on a copy of the session in a thread. The document stays with the
+  window, so editing, plots and the board go on working. The result comes
+  back only if the circuit is still the same; an edit of the circuit ends the
+  run (board edits do not, as with stored results, see D41).
+* `spice_core::RunControl` carries the stop request and the progress. It
+  travels with the `Circuit` instead of being a parameter of every analysis,
+  because every analysis, sweep and Monte Carlo run already hands the circuit
+  (and its copies) down to the solver. It takes no part in equality,
+  serialisation or the mathematics: a watched run gives the same bits
+  (tested). The solver looks at it before every Newton iteration.
+* A stopped command fails with the error code `stopped` and leaves no
+  result. Showing the part of the curve that was done is left for later.
+* Progress is the simulated time, the point of a sweep, or the number of
+  finished Monte Carlo runs; sweeps and scripts share it out by part. The
+  distortion analysis cannot know how many periods it needs, so it reports
+  none rather than a wrong one.
+* One run at a time. A new one replaces the old one; the same command again
+  while it runs changes nothing (an impatient second F5 loses no work).
+* A run shorter than 30 ms ends within the frame that started it, and the
+  progress panel shows after 0.25 s, so short runs look as before.
+* Live simulation stays in the frame loop, since each frame needs its
+  answer. `sim.live_advance` takes `max_steps`, a budget of solver steps, not
+  of time, so that the command stays deterministic; the UI sets the budget
+  from the time the last segment took. A circuit too fast for the set speed
+  falls behind, and the status bar says by how much.
+* Plots draw the first, lowest, highest and last point of every pixel column
+  instead of every n-th point: a long curve keeps its peaks, and drawing it
+  no longer copies all points per frame.
+* The browser has no threads without cross-origin isolation, which GitHub
+  Pages cannot set: there the run says so on the screen and then holds the
+  window up as before. A web worker with a second copy of the program could
+  change that.
+* `web-time` (MIT/Apache-2.0, already a dependency of winit) is the clock
+  that also works in the browser.
+* Known gaps: no partial result of a stopped run; the browser; the
+  autorouter still runs in the window; no cancelling over MCP.
+* 96 commands, 34 examples, 122 goldens, 603 tests; exercise 43.

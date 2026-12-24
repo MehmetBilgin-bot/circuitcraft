@@ -323,6 +323,14 @@ else here.
 * Measurements tab with templates and the measured points on the curve;
   `filter_spec` example; six goldens against ngspice (122); exercise 42.
 
+## Done (round 53)
+* The window stays usable during long simulations (D60): analyses run beside
+  it with progress, remaining time and a Stop button (Shift+F5); an edit of
+  the circuit ends the run of the old one.
+* Live simulation of a fast circuit keeps the frame rate and tells how far it
+  falls behind (`max_steps` of `sim.live_advance`).
+* Plots of long runs keep every peak. Guide exercise 43.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -355,7 +363,9 @@ round 33 is provisional. Large rounds may be split.
 | 50 | Blue Pill part on the schematic, in transient and live simulation (done) |
 | 51 | Distortion (`.four`) (done) |
 | 52 | Measurement scripting (done) |
+| 53 | Simulations beside the window, progress, Stop (done) |
 
-Later, unnumbered: STM32 SPI, I2C, DMA, watchdogs, low-power modes, flash
+Later, unnumbered: the curve of a stopped run so far; simulations beside the
+window in the browser (web worker); the autorouter beside the window; STM32 SPI, I2C, DMA, watchdogs, low-power modes, flash
 wait states in the cycle count and fault handlers; Cortex-M4 (STM32F407).
 All file formats from public specifications.

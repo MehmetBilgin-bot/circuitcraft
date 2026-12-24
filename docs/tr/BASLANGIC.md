@@ -1379,7 +1379,8 @@ akımları (motorda ≈ 6 A, lambada 3–4 A) görürsünüz.
 * Başka bir analiz (çalışma noktası, geçici durum, AC, DC tarama)
   başlatmak ya da başka bir örnek açmak canlı simülasyonu durdurur.
 * Hız 1:1 iken simülasyon zamanı gerçek zamanla birlikte ilerler;
-  bilgisayar yetişemezse bir karede en fazla 0,1 s ilerler.
+  bilgisayar yetişemezse bir karede en fazla 0,1 s ilerler ve durum
+  çubuğu seçilen hızın yüzde kaçına ulaşıldığını yazar.
 
 ### Alıştırma 28: Gerçek op-amp (yükselme hızı, çıkış sınırı)
 
@@ -2233,6 +2234,41 @@ sim.step {"ref": "C1", "values": [15e-9, 18e-9, 20e-9, 22e-9, 27e-9], "analysis"
 Komut satırından `circuitcraft-cli measure --doc devre.json` bir sınır
 tutmazsa hata koduyla biter; böylece her değişiklikten sonra kendiliğinden
 çalıştırılabilir.
+
+### Alıştırma 43: Uzun simülasyonlar (ilerleme ve durdurma)
+
+Uzun bir hesap sürerken pencere çalışmaya devam eder: şemada gezebilir,
+eski grafiklere bakabilir, hesabı durdurabilirsiniz.
+
+1. **Dosya → Örnekler → Transistörler → Ortak emetörlü yükselteç** devresini
+   açın. Araç çubuğunda **Bitiş zamanı** kutusuna `10` yazıp Enter'a basın ve
+   F5 ile geçici durum analizini başlatın. Kaynak 1 kHz olduğu için bu 10 000
+   periyot demektir.
+2. Altta açılan küçük pencerede hesabın yüzde kaçının bittiği, geçen süre ve
+   yaklaşık kalan süre yazar. Bu sırada **Şema** sekmesine geçin, tekerlekle
+   yakınlaştırın.
+
+   ![Hesap sürerken şema kullanılabilir](../screenshots/desktop-tr-run-progress.png)
+
+3. **Durdur** düğmesine (ya da Shift+F5'e) basın. Osiloskopta ne görüyorsunuz?
+   (Bir önceki analizin eğrisini: durdurulan hesap sonuç bırakmaz.)
+4. Hesabı yeniden başlatın ve bitmeden `RC` direncinin değerini değiştirin.
+   Çıktı panelinde ne yazar, neden? (Hesap eski devre içindi; sonucu yeni
+   şemayla karıştırılmasın diye durdurulur.)
+5. Bitiş zamanını `2` yapıp hesabın bitmesini bekleyin. `v(c)` neden düz bir
+   şerit gibi görünür? (2000 periyot birkaç yüz piksele sığar. Şeridin alt ve
+   üst kenarı gerçek tepe değerleridir: 4,6 V ile 6,4 V arası.)
+
+İpuçları:
+
+* Aynı anda tek hesap yürür. Yeni bir analiz başlatmak öncekini durdurur;
+  aynı analizi bir daha başlatmak ise süren hesabı bozmaz.
+* Kart üzerinde parça taşımak hesabı durdurmaz, çünkü devre değişmez.
+* Distorsiyon analizinde yüzde görünmez: devrenin kaç periyotta oturacağı
+  önceden bilinemez. Geçen süre ve **Durdur** yine vardır.
+* Canlı simülasyonda çok hızlı bir devre (örneğin MHz'lik bir kaynak) gerçek
+  zamana yetişemez. Pencere donmaz; durum çubuğu simülasyonun seçilen hızın
+  yüzde kaçıyla ilerlediğini söyler. Hızı 1:100 ya da 1:1000 yapın.
 
 ## 8. Fareyle devre kurmak
 
@@ -3393,9 +3429,12 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   tonlu ölçüm (intermodülasyon) ve `.disto` kartı henüz yok. THD için Monte
   Carlo bir ölçüm betiğiyle yapılır (`.four` ve `.meas four`, Alıştırma 42).
   Bir kart pininin akımı incelenemez. Yavaş oturan
-  devrelerde (büyük kuplaj kondansatörleri) hesap uzun sürebilir; o sırada
-  pencere yanıt vermez. Yaklaşık %0,00001'den küçük THD
+  devrelerde (büyük kuplaj kondansatörleri) hesap uzun sürebilir (Alıştırma
+  43). Yaklaşık %0,00001'den küçük THD
   değerleri hesap hatasından ayırt edilemez.
+* Durdurulan bir simülasyon (Alıştırma 43) o ana kadarki eğriyi göstermez.
+  Tarayıcı sürümünde hesap bitene kadar pencere yanıt vermez ve hesap
+  durdurulamaz. Kartta otomatik yönlendirme de pencereyi bekletir.
 * Ölçüm betiği (Alıştırma 42) SPICE dosyasına yazılmaz; `.meas` satırları
   yalnız okunur. Betikte `.step` yoktur (parametre taraması penceresi aynı işi
   yapar). Grafikte yalnız aynı türden son analizin eğrisi gösterilir. Hata

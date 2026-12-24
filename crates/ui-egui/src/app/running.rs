@@ -88,12 +88,22 @@ impl CircuitCraftApp {
         }
         self.end_run("run.replaced");
         self.stop_live();
+        let job = Job::start(&self.registry, &self.session, id, &params);
+        self.follow(job, then);
+    }
+
+    fn follow(&mut self, job: Job, then: Then) {
+        // Without threads the next frames say first that the window will
+        // stand still; see `run_tick`.
+        let here = job.holds_up();
         self.running = Some(Running {
-            job: Job::start(&self.registry, &self.session, id, &params),
+            job,
             then,
             since: None,
         });
-        self.look_in(AT_ONCE);
+        if !here {
+            self.look_in(AT_ONCE);
+        }
     }
 
     /// Ends the simulation under way, if there is one, and says why.
@@ -260,7 +270,12 @@ impl CircuitCraftApp {
     /// One frame of the simulation under way: its result, else how far it
     /// is, over the bottom of the plots.
     pub(super) fn run_tick(&mut self, ctx: &egui::Context) {
-        self.look_in(Duration::ZERO);
+        // egui measures a new panel in its first frame and draws it in the
+        // second, which has to come before the window stands still.
+        let first = |r: &Running| r.since.is_none() && r.job.holds_up();
+        if !self.running.as_ref().is_some_and(first) {
+            self.look_in(Duration::ZERO);
+        }
         let Some(r) = &mut self.running else { return };
         ctx.request_repaint_after(LOOK_IN);
         let now = ctx.input(|i| i.time);
@@ -284,20 +299,21 @@ impl CircuitCraftApp {
             .show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0).color(pal.accent));
                     ui.label(egui::RichText::new(tr.tf("run.title", &[("name", &name)])).strong());
+                    if progress > 0.0 {
+                        let percent = format!("{:.0}", (100.0 * progress).floor());
+                        let text = tr.tf("run.percent", &[("percent", &percent)]);
+                        let right = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.with_layout(right, |ui| ui.label(text));
+                    }
                 });
                 if here {
                     ui.label(tr.t("run.here"));
                     return;
                 }
                 if progress > 0.0 {
-                    let percent = format!("{:.0}", (100.0 * progress).floor());
-                    ui.add(
-                        egui::ProgressBar::new(progress as f32)
-                            .fill(pal.accent)
-                            .text(tr.tf("run.percent", &[("percent", &percent)])),
-                    );
+                    let bar = egui::ProgressBar::new(progress as f32);
+                    ui.add(bar.desired_height(8.0).fill(pal.accent));
                 }
                 ui.horizontal(|ui| {
                     let mut text = tr.tf("run.elapsed", &[("time", &clock(elapsed))]);

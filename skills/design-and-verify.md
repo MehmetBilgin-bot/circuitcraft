@@ -91,6 +91,8 @@ motor `rpm`, fuse `blown`, relay `energised`, switch states), the last
 with `schematic.toggle {"ref": "S1"}` (or `"state": 1`), press and release
 push buttons, or change values: the next step uses them. Adding a part or a
 wire restarts the run at t = 0 (`"restarted": true`). `sim.live_stop` ends it.
+A circuit much faster than `dt` can take long: `"max_steps": 5000` ends the
+segment early (`"partial": true`, `time` tells how far it came).
 
 Board: every part gets a footprint by kind (`pcb.footprints` lists the
 library; `schematic.set_footprint {"ref": "Q1", "footprint": "SOT-23"}`

@@ -110,6 +110,27 @@ fn the_window_goes_on_while_a_long_run_shows_its_progress_and_stops() {
 }
 
 #[test]
+fn without_threads_the_window_says_so_before_it_stands_still() {
+    let mut w = Headless::new();
+    let params = json!({ "tstop": 1e-3 });
+    let job = Job::start_in(
+        &w.app.registry,
+        &w.app.session,
+        "sim.run_tran",
+        &params,
+        true,
+    );
+    w.app.follow(job, Then::Tran);
+    w.frame(vec![]);
+    let texts = w.frame(vec![]);
+    assert!(texts.contains("stands still"), "{texts}");
+    assert!(w.app.session.last_tran.is_none());
+    w.frame(vec![]);
+    assert!(w.app.running.is_none() && w.app.session.last_tran.is_some());
+    assert_eq!(w.app.tab, Tab::Scope);
+}
+
+#[test]
 fn an_edit_ends_the_run_of_the_old_circuit() {
     let mut w = Headless::new();
     w.app.simulate("sim.run_tran", long(), Then::Tran);

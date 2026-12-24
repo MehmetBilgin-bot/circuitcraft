@@ -101,7 +101,8 @@ impl Job {
         Self::start_in(registry, session, id, params, cfg!(target_arch = "wasm32"))
     }
 
-    pub(crate) fn start_in(
+    /// [`Job::start`], without a thread if `here`.
+    pub fn start_in(
         registry: &Arc<Registry>,
         session: &Session,
         id: &str,
