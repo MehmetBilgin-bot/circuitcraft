@@ -2270,6 +2270,43 @@ eski grafiklere bakabilir, hesabı durdurabilirsiniz.
   zamana yetişemez. Pencere donmaz; durum çubuğu simülasyonun seçilen hızın
   yüzde kaçıyla ilerlediğini söyler. Hızı 1:100 ya da 1:1000 yapın.
 
+### Alıştırma 44: Hata mesajlarını okumak
+
+Bir şey çalışmadığında ilk bakılacak yer **Çıktı** panelidir. Arayüz
+Türkçeyse hatanın nedeni de Türkçe yazar.
+
+1. **Dosya → Örnekler → Temel devreler** altından **RC alçak geçiren
+   süzgeç** devresini açın. Kütüphaneden bir direnç alıp boş bir yere bırakın, hiçbir
+   yere bağlamayın ve F5'e basın. Kırmızı satır ne diyor?
+   (`hata  sim.run_tran [geçersiz parametre]: R2.1 pini bağlı değil`)
+
+   ![Hata nedeni ve ipucu Türkçe](../screenshots/desktop-tr-errors.png)
+
+2. Satırı parça parça okuyun: önce çalışmayan komut (`sim.run_tran`), köşeli
+   ayraçta hatanın türü, iki noktadan sonra nedeni. Altındaki sarı **İpucu**
+   ne yapabileceğinizi söyler. Direnci silin, F5 yeniden çalışır.
+3. **Simülasyon → Ölçümler…** ile açılan sekmede betiğe şu üç satırı yazın:
+
+   ```
+   .tran 10u 5m
+   .meas tran vmax max v(out)
+   .meas tran t find q(out)
+   ```
+
+   Hangi satır kırmızı, neden? (`3. satır: henüz desteklenmiyor: q() işlevi`.
+   `q` yerine `v` ve sonuna `at=1m` yazınca düzelir.)
+4. **Görünüm → Dil** menüsünden English'i seçin. Betiğin altındaki açıklama
+   nasıl değişti? (`Line 3: not yet supported: function q()`)
+
+İpuçları:
+
+* Mesajdaki parça, düğüm ve dosya adları çevrilmez; onları şemada aynen
+  arayabilirsiniz.
+* İnternette ararken İngilizce karşılığı işe yarar: dili değiştirip işlemi
+  yineleyin.
+* `circuitcraft-cli` ve yapay zekâ ajanları (MCP) hataları her zaman İngilizce
+  alır; böylece yazdığınız betikler dil ayarından etkilenmez.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -3299,8 +3336,8 @@ Bu bir gerilim bölücüdür. **Beklenen sonuç:** v(out) = 5 · 10 / (4,7 + 10)
 GND1 ...) eklenme sırasına göre kendiliğinden verilir.
 
 **Kullanılabilir komutlar** başlığını açınca tüm komutlar Türkçe
-açıklamalarıyla listelenir. Hatalı komutlarda hata türü Türkçe gösterilir
-(örneğin "geçersiz parametre"); ayrıntı metni İngilizcedir.
+açıklamalarıyla listelenir. Hatalı komutlarda hatanın türü de (örneğin
+"geçersiz parametre") nedeni de Türkçe gösterilir (Alıştırma 44).
 
 ### Hata ipuçları
 
@@ -3437,8 +3474,9 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   durdurulamaz. Kartta otomatik yönlendirme de pencereyi bekletir.
 * Ölçüm betiği (Alıştırma 42) SPICE dosyasına yazılmaz; `.meas` satırları
   yalnız okunur. Betikte `.step` yoktur (parametre taraması penceresi aynı işi
-  yapar). Grafikte yalnız aynı türden son analizin eğrisi gösterilir. Hata
-  açıklamaları İngilizcedir.
+  yapar). Grafikte yalnız aynı türden son analizin eğrisi gösterilir.
+* Hata açıklamaları arayüzde Türkçedir (Alıştırma 44); CSV ve PDF malzeme
+  listesindeki kılıf açıklamaları ise İngilizce yazılır.
 * Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.

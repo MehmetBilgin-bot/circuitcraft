@@ -122,3 +122,32 @@ fn the_board_check_and_the_netlist_window_explain_in_turkish() {
     let why = "No netlist for this design yet: pin R2.1 is not connected";
     assert!(english.contains(why), "{english}");
 }
+
+/// Exercise 44 of the guide quotes these lines.
+#[test]
+fn the_messages_of_the_guide() {
+    let mut w = Headless::speaking(Lang::Tr);
+    let loose = json!({ "kind": "resistor", "value": "1k" });
+    w.app.exec("schematic.add_component", loose);
+    let from = w.app.log.len();
+    w.app.exec("sim.run_tran", json!({ "tstop": 5e-3 }));
+    let line = "hata  sim.run_tran [geçersiz parametre]: R2.1 pini bağlı değil";
+    assert_eq!(errors(&w, from), [line]);
+
+    let script = |last: &str| format!(".tran 10u 5m\n.meas tran vmax max v(out)\n{last}\n");
+    w.app.tab = Tab::Measure;
+    w.app.measure.text = script(".meas tran t find q(out)");
+    w.frame(vec![]);
+    let texts = w.frame(vec![]);
+    let line = "3. satır: henüz desteklenmiyor: q() işlevi";
+    assert!(texts.contains(line), "{texts}");
+    w.app.set_language(Lang::En);
+    w.frame(vec![]);
+    let texts = w.frame(vec![]);
+    assert!(
+        texts.contains("Line 3: not yet supported: function q()"),
+        "{texts}"
+    );
+    let good = script(".meas tran t find v(out) at=1m");
+    assert!(cc_engine::parse_measure_script(&good).is_ok());
+}

@@ -1777,3 +1777,30 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Known gaps: no partial result of a stopped run; the browser; the
   autorouter still runs in the window; no cancelling over MCP.
 * 96 commands, 34 examples, 122 goldens, 603 tests; exercise 43.
+
+## D61. Error explanations in the language of the interface (round 54)
+* The core crates keep writing their messages in English, and CLI, scripts and
+  MCP get exactly that text: agents and scripts must not depend on a language
+  setting. The UI translates the finished text (`cc_i18n::Catalog::explain`).
+* The translator recognises the template a text was made from
+  (`pin {1} is not connected`) and writes the same values into the Turkish
+  sentence, again for an explanation inside an explanation. The alternative, a
+  key and arguments in every error of six crates, would have changed about
+  1200 places and every error type for the same result, and messages of
+  libraries and the operating system would still have come as text.
+* Of several templates that fit, the one that explains most of the text wins,
+  then the one with the outer context. Text nobody has translated stays as it
+  is. Length, depth and work are bounded, since a message can hold parts of
+  hostile input.
+* `cargo xtask messages` reads the string literals of the core crates and fails
+  if one that reads like an explanation has no translation, or if a
+  translation has no message any more. Prose that is no explanation is listed in
+  `xtask/not-messages.txt`; templates marked `ext:` are texts of libraries or
+  put together from pieces, which no literal shows.
+* `EngineError::detail` leaves out the category that the log line names in its
+  brackets already.
+* Lines already in the output panel keep the language they were written in.
+* Known gaps: footprint descriptions in the CSV and PDF bill of materials stay
+  English; an `ext:` text of a new library version falls back to English
+  without notice.
+* 96 commands, 34 examples, 122 goldens; exercise 44.

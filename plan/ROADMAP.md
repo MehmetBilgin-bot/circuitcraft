@@ -331,6 +331,14 @@ else here.
   falls behind (`max_steps` of `sim.live_advance`).
 * Plots of long runs keep every peak. Guide exercise 43.
 
+## Done (round 54)
+* Explanations of errors in the language of the interface (D61): 1199 messages
+  of the core in Turkish, in the output panel, the measurement script, the
+  assembler, the board check, the netlist window and the board warnings; CLI,
+  scripts and MCP keep the English text.
+* `cargo xtask messages` fails when a message has no translation. Guide
+  exercise 44.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -364,6 +372,7 @@ round 33 is provisional. Large rounds may be split.
 | 51 | Distortion (`.four`) (done) |
 | 52 | Measurement scripting (done) |
 | 53 | Simulations beside the window, progress, Stop (done) |
+| 54 | Error explanations in Turkish (done) |
 
 Later, unnumbered: the curve of a stopped run so far; simulations beside the
 window in the browser (web worker); the autorouter beside the window; STM32 SPI, I2C, DMA, watchdogs, low-power modes, flash

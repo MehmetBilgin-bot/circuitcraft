@@ -76,6 +76,7 @@ Nothing below `ui-egui` may depend — even transitively — on `egui`,
 | `cargo xtask licences [--check]` | SPDX policy; regenerate / verify `THIRD-PARTY-LICENSES.txt` |
 | `cargo xtask assets` | no bundled image/font/icon files in crates (icons are drawn in code) |
 | `cargo xtask colours` | no Claude/Anthropic brand-like colour literal (orange/tan hues, warm neutrals, brand tones) in crates or apps |
+| `cargo xtask messages` | every explanation the core crates can give has a translation in `crates/i18n/locales/errors.*.txt`, and none is left over |
 | `cargo xtask wasm` | `cargo check --target wasm32-unknown-unknown` for core, UI and web app |
 | `cargo xtask skills` | `.agents/skills/*/SKILL.md` front matter; `skills/*.md` served over MCP |
 
@@ -94,6 +95,7 @@ in your hand-off note.
 | PCB, DRC/ERC, Gerber | `plan/units/pcb-geom.md` | same |
 | MCP tools / agent workflows | `skills/*.md`, `crates/mcp/src/tools.rs` | `plan/units/mcp.md` |
 | UI | `crates/ui-egui/src/theme.rs`, `icons.rs` | `plan/units/ui.md` |
+| error messages of any crate | module docs of `crates/i18n/src/explain.rs` | `crates/i18n/locales/errors.*.txt` (`cargo xtask messages`) |
 | UI text / translations | `crates/i18n/locales/*.txt` | every locale file, `docs/tr/` if user-facing steps change |
 
 ## 5. Working conventions
@@ -106,7 +108,11 @@ in your hand-off note.
 * **Every user-visible UI string goes through `cc_i18n::Catalog`** (`self.t("key")`
   / `tf`). Add the key to *every* file in `crates/i18n/locales/`; tests fail on
   missing keys, missing `cmd.<id>` summaries and mismatched `{placeholders}`.
-  Command ids, JSON field names, units and engine error details stay English.
+  Command ids, JSON field names and units stay English.
+* **Error messages are written in English in the core** and stay English for
+  CLI, scripts and MCP. The UI shows them through `Catalog::explain` (D61):
+  after adding or changing one, run `cargo xtask messages` and add the pair it
+  asks for to `crates/i18n/locales/errors.tr.txt`.
 * Prefer returning `Result` with context over logging and continuing.
 * New file formats are implemented from public specifications only; cite the
   specification in the module doc comment and in `ATTRIBUTION.md`.
