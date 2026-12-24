@@ -593,10 +593,7 @@ fn decode_narrow(w: u16) -> Option<Instr> {
                 _ => Instr::Blx { rm },
             }
         }
-        9 => with_rt(
-            mem(true, Size::Word, false, PC, at(imm8 * 4)),
-            low(w, 8),
-        ),
+        9 => with_rt(mem(true, Size::Word, false, PC, at(imm8 * 4)), low(w, 8)),
         10 | 11 => {
             let (load, size, signed) = match bits(w, 9, 3) {
                 0 => (false, Size::Word, false),
@@ -623,10 +620,7 @@ fn decode_narrow(w: u16) -> Option<Instr> {
             };
             with_rt(mem(k & 1 == 1, size, false, low(w, 3), at(n)), low(w, 0))
         }
-        k @ (18 | 19) => with_rt(
-            mem(k == 19, Size::Word, false, SP, at(imm8 * 4)),
-            low(w, 8),
-        ),
+        k @ (18 | 19) => with_rt(mem(k == 19, Size::Word, false, SP, at(imm8 * 4)), low(w, 8)),
         20 => Instr::AddWide {
             sub: false,
             rd: low(w, 8),
@@ -1447,10 +1441,11 @@ fn r16(r: u8) -> u16 {
 
 /// A multiple of `step` up to `max`, divided by `step`.
 fn scaled(v: u32, step: u32, max: u32) -> Option<u16> {
-    (v <= max && v % step == 0).then_some((v / step) as u16)
+    (v <= max && v.is_multiple_of(step)).then_some((v / step) as u16)
 }
 
-/// `adds rdn, #imm8` / `subs rdn, #imm8`.
+/// `adds rdn, #imm8` / `subs rdn, #imm8`, and `add rdn, rm` inside an IT
+/// block.
 pub fn narrow_two(i: &Instr, in_it: bool) -> Option<u16> {
     match *i {
         Instr::Dp {
@@ -1462,6 +1457,13 @@ pub fn narrow_two(i: &Instr, in_it: bool) -> Option<u16> {
         } if s != in_it && rd == rn && v < 256 => {
             Some(if op == Dp::Add { 0x3000 } else { 0x3800 } | lo(rd)? << 8 | v as u16)
         }
+        Instr::Dp {
+            op: Dp::Add,
+            s: false,
+            rd,
+            rn,
+            op2: Op2::Reg(rm, Shift::Lsl, 0),
+        } if in_it && rd == rn => Some(0x4400 | lo(rm)? << 3 | lo(rd)?),
         _ => None,
     }
 }
@@ -1533,12 +1535,7 @@ pub fn narrow(i: &Instr, in_it: bool) -> Option<u16> {
             };
             k | lo(rm)? << 3 | lo(rd)?
         }
-        Instr::Ext {
-            op,
-            rd,
-            rm,
-            rot: 0,
-        } => {
+        Instr::Ext { op, rd, rm, rot: 0 } => {
             let k = match op {
                 Extend::Sxth => 0xB200,
                 Extend::Sxtb => 0xB240,
@@ -1620,16 +1617,7 @@ fn narrow_dp(op: Dp, s: bool, rd: u8, rn: u8, op2: Op2, flags: bool, in_it: bool
                     let k = if op == Dp::Add { 0x1C00 } else { 0x1E00 };
                     return Some(k | (v as u16) << 6 | lo(rn)? << 3 | lo(rd)?);
                 }
-                narrow_two(
-                    &Instr::Dp {
-                        op,
-                        s,
-                        rd,
-                        rn,
-                        op2,
-                    },
-                    in_it,
-                )
+                narrow_two(&Instr::Dp { op, s, rd, rn, op2 }, in_it)
             }
             Dp::Add | Dp::Sub if !s && rn == SP && rd == SP => {
                 let k = if op == Dp::Add { 0xB000 } else { 0xB080 };
@@ -1640,7 +1628,9 @@ fn narrow_dp(op: Dp, s: bool, rd: u8, rn: u8, op2: Op2, flags: bool, in_it: bool
             _ => None,
         },
         Op2::Reg(rm, Shift::Lsl, 0) => {
-            if op == Dp::Add && !s && (rd == rn || rd == rm) {
+            // Inside an IT block three low registers have the form of ADDS.
+            let three = in_it && rd < 8 && rn < 8 && rm < 8;
+            if op == Dp::Add && !s && !three && (rd == rn || rd == rm) {
                 // Any registers; ADD to PC branches.
                 let other = if rd == rn { rm } else { rn };
                 if rd == PC && other == PC {
@@ -1746,7 +1736,10 @@ pub fn wide(i: &Instr) -> Option<(u16, u16)> {
 }
 
 fn split12(field: u16) -> (u16, u16) {
-    ((field >> 11 & 1) << 10, (field >> 8 & 7) << 12 | field & 0xFF)
+    (
+        (field >> 11 & 1) << 10,
+        (field >> 8 & 7) << 12 | field & 0xFF,
+    )
 }
 
 fn dp_wide(op: Dp, s: bool, rd: u8, rn: u8, op2: Op2) -> Option<(u16, u16)> {
@@ -1778,9 +1771,10 @@ fn mem_wide(base: u16, rt: u8, rn: u8, addr: Addr, user: bool) -> Option<(u16, u
     let t = r16(rt) << 12;
     Some(match addr {
         Addr::Reg { rm, shift } => (a, t | u16::from(shift & 3) << 4 | r16(rm)),
-        Addr::Imm { offset, add, .. } if rn == PC => {
-            (a | u16::from(add) << 7, t | (offset <= 4095).then_some(offset)?)
-        }
+        Addr::Imm { offset, add, .. } if rn == PC => (
+            a | u16::from(add) << 7,
+            t | (offset <= 4095).then_some(offset)?,
+        ),
         Addr::Imm {
             offset,
             add: true,
@@ -1831,7 +1825,9 @@ fn wide_raw(i: &Instr) -> Option<(u16, u16)> {
         }
         Instr::MovW { rd, imm } => movw(0xF240, rd, imm),
         Instr::MovT { rd, imm } => movw(0xF2C0, rd, imm),
-        Instr::Bfi { rd, rn, lsb, width } => bit_field(0xF360, rd, rn, lsb, (lsb + width).checked_sub(1)?),
+        Instr::Bfi { rd, rn, lsb, width } => {
+            bit_field(0xF360, rd, rn, lsb, (lsb + width).checked_sub(1)?)
+        }
         Instr::Bfx {
             signed,
             rd,
@@ -1876,10 +1872,7 @@ fn wide_raw(i: &Instr) -> Option<(u16, u16)> {
                 Extend::Sxtb => 0xFA4F,
                 Extend::Uxtb => 0xFA5F,
             };
-            (
-                a,
-                0xF080 | r16(rd) << 8 | u16::from(rot / 8) << 4 | r16(rm),
-            )
+            (a, 0xF080 | r16(rd) << 8 | u16::from(rot / 8) << 4 | r16(rm))
         }
         Instr::Mul {
             s: false,
@@ -2114,7 +2107,26 @@ fn op2_text(o: Op2) -> String {
     }
 }
 
-fn addr_text(rn: u8, a: Addr) -> String {
+fn addr_text(rn: u8, a: Addr, address: u32) -> String {
+    if let (
+        PC,
+        Addr::Imm {
+            offset,
+            add,
+            index: Index::Offset,
+        },
+    ) = (rn, a)
+        && (add || offset > 0)
+    {
+        let base = address.wrapping_add(4) & !3;
+        let offset = u32::from(offset);
+        let to = if add {
+            base.wrapping_add(offset)
+        } else {
+            base.wrapping_sub(offset)
+        };
+        return format!("{to:#010x}");
+    }
     let rn = reg_name(rn);
     match a {
         Addr::Reg { rm, shift: 0 } => format!("[{rn}, {}]", reg_name(rm)),
@@ -2148,7 +2160,12 @@ fn list_text(list: u16) -> String {
         }
         out.push_str(&reg_name(r));
         if end > r {
-            let _ = write!(out, "{}{}", if end == r + 1 { ", " } else { "-" }, reg_name(end));
+            let _ = write!(
+                out,
+                "{}{}",
+                if end == r + 1 { ", " } else { "-" },
+                reg_name(end)
+            );
         }
         r = end + 1;
     }
@@ -2172,13 +2189,19 @@ pub fn text(op: &Op, address: u32, it: Option<u8>) -> String {
     let in_it = it.is_some();
     let r = reg_name;
     // `s` of a 16-bit data-processing instruction is off inside IT.
-    let fl = |s: bool| if s && (op.is_wide() || !in_it) { "s" } else { "" };
-    let target = |offset: i32| {
-        address
-            .wrapping_add(4)
-            .wrapping_add(offset as u32)
+    let fl = |s: bool| {
+        if s && (op.is_wide() || !in_it) {
+            "s"
+        } else {
+            ""
+        }
     };
-    let two = op.width == Width::NarrowTwo;
+    let target = |offset: i32| address.wrapping_add(4).wrapping_add(offset as u32);
+    let two = op.width == Width::NarrowTwo
+        || !op.is_wide()
+            && matches!(op.instr, Instr::Dp { s: false, .. })
+            && in_it
+            && narrow_two(&op.instr, true).is_some();
     let (name, args): (String, String) = match op.instr {
         Instr::Dp {
             op: d,
@@ -2207,14 +2230,22 @@ pub fn text(op: &Op, address: u32, it: Option<u8>) -> String {
             (format!("{name}{}", fl(s)), args)
         }
         Instr::Mov { s, rd, op2 } => match op2 {
-            Op2::Reg(rm, Shift::Ror, 0) => (format!("rrx{}", fl(s)), format!("{}, {}", r(rd), r(rm))),
+            Op2::Reg(rm, Shift::Ror, 0) => {
+                (format!("rrx{}", fl(s)), format!("{}, {}", r(rd), r(rm)))
+            }
             Op2::Reg(rm, sh, n) if n != 0 => (
                 format!("{}{}", shift_name(sh), fl(s)),
                 format!("{}, {}, #{n}", r(rd), r(rm)),
             ),
-            _ => (format!("mov{}", fl(s)), format!("{}, {}", r(rd), op2_text(op2))),
+            _ => (
+                format!("mov{}", fl(s)),
+                format!("{}, {}", r(rd), op2_text(op2)),
+            ),
         },
-        Instr::Mvn { s, rd, op2 } => (format!("mvn{}", fl(s)), format!("{}, {}", r(rd), op2_text(op2))),
+        Instr::Mvn { s, rd, op2 } => (
+            format!("mvn{}", fl(s)),
+            format!("{}, {}", r(rd), op2_text(op2)),
+        ),
         Instr::Cmp { op: c, rn, op2 } => {
             let name = match c {
                 CmpOp::Tst => "tst",
@@ -2330,7 +2361,13 @@ pub fn text(op: &Op, address: u32, it: Option<u8>) -> String {
             if sub { "mls" } else { "mla" }.into(),
             format!("{}, {}, {}, {}", r(rd), r(rn), r(rm), r(ra)),
         ),
-        Instr::Long { op: l, lo, hi, rn, rm } => {
+        Instr::Long {
+            op: l,
+            lo,
+            hi,
+            rn,
+            rm,
+        } => {
             let name = match l {
                 LongOp::Smull => "smull",
                 LongOp::Umull => "umull",
@@ -2362,7 +2399,7 @@ pub fn text(op: &Op, address: u32, it: Option<u8>) -> String {
                 size_name(size),
                 if user { "t" } else { "" }
             ),
-            format!("{}, {}", r(rt), addr_text(rn, addr)),
+            format!("{}, {}", r(rt), addr_text(rn, addr, address)),
         ),
         Instr::Dual {
             load,
@@ -2378,7 +2415,7 @@ pub fn text(op: &Op, address: u32, it: Option<u8>) -> String {
                 "{}, {}, {}",
                 r(rt),
                 r(rt2),
-                addr_text(rn, Addr::Imm { offset, add, index })
+                addr_text(rn, Addr::Imm { offset, add, index }, address)
             ),
         ),
         Instr::LoadEx {
@@ -2403,7 +2440,7 @@ pub fn text(op: &Op, address: u32, it: Option<u8>) -> String {
         Instr::Clrex => ("clrex".into(), String::new()),
         Instr::Preload { data, rn, addr } => (
             if data { "pld" } else { "pli" }.into(),
-            addr_text(rn, addr),
+            addr_text(rn, addr, address),
         ),
         Instr::Block {
             load,
@@ -2413,10 +2450,7 @@ pub fn text(op: &Op, address: u32, it: Option<u8>) -> String {
             list,
         } => {
             if rn == SP && wback && load != before {
-                (
-                    if load { "pop" } else { "push" }.into(),
-                    list_text(list),
-                )
+                (if load { "pop" } else { "push" }.into(), list_text(list))
             } else {
                 (
                     format!(
@@ -2519,6 +2553,7 @@ fn ex_addr(rn: u8, offset: u16) -> String {
             add: true,
             index: Index::Offset,
         },
+        0,
     )
 }
 
@@ -2530,6 +2565,21 @@ pub fn allowed_in_it(i: &Instr, last: bool) -> bool {
         Instr::B { cond, .. } => last && *cond == AL,
         _ => last || !changes_pc(i),
     }
+}
+
+/// A 16-bit instruction as it is written inside an IT block, where the
+/// flag-setting forms leave the flags alone.
+pub fn quiet(i: &Instr) -> Instr {
+    let mut i = *i;
+    if let Instr::Dp { s, .. }
+    | Instr::Mov { s, .. }
+    | Instr::Mvn { s, .. }
+    | Instr::ShiftReg { s, .. }
+    | Instr::Mul { s, .. } = &mut i
+    {
+        *s = false;
+    }
+    i
 }
 
 /// Whether an instruction may continue somewhere else than after itself.

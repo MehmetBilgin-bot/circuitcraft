@@ -31,9 +31,7 @@ pub mod rcc;
 
 use crate::cortex_m::instr::{self, Op, Size};
 use crate::cortex_m::{Core, System, Trap};
-use crate::{
-    ClockedDevice, Logic, PinBus, PinDrive, PinId, Processor, Result, SimTime, VsmError,
-};
+use crate::{ClockedDevice, Logic, PinBus, PinDrive, PinId, Processor, Result, SimTime, VsmError};
 use std::sync::Arc;
 
 type Access<T> = std::result::Result<T, Trap>;
@@ -505,6 +503,9 @@ impl Chip {
                 return Trap::Unsupported(format!("{name} ({address:#010x})"));
             }
         }
+        if (io::SRAM_BASE - 0x1000..io::SRAM_BASE).contains(&address) {
+            return Trap::Bus("this is just below the SRAM: the stack has grown too far".into());
+        }
         Trap::Bus("the chip has nothing at this address".into())
     }
 
@@ -577,7 +578,7 @@ impl Chip {
             io::DBGMCU => return Ok(0x2003_6410),
             0xE004_2004 => return Ok(0),
             // Flash size in KiB and the unique ID.
-            0x1FFF_F7E0 => return Ok(0xFFFF_0000 | io::FLASH_BYTES as u32 / 1024),
+            0x1FFF_F7E0 => return Ok(0xFFFF_0000 | (io::FLASH_BYTES as u32 / 1024)),
             0x1FFF_F7E8 | 0x1FFF_F7EC | 0x1FFF_F7F0 => return Ok(0),
             _ => {}
         }
@@ -753,6 +754,10 @@ impl Chip {
 }
 
 impl System for Chip {
+    fn irq_names(&self) -> &'static [&'static str] {
+        &io::IRQS
+    }
+
     #[inline]
     fn op(&self, address: u32) -> Access<Op> {
         if let Some(off) = Self::flash_offset(address) {
@@ -764,13 +769,22 @@ impl System for Chip {
                 "the program ran into erased flash".into()
             } else {
                 let w = self.memory(address, 2).map_or(0, little_endian);
-                format!("{w:#06x} is no instruction of the Cortex-M3")
+                if w & 0xEC00 == 0xEC00 {
+                    format!(
+                        "{w:#06x} starts a coprocessor or floating-point instruction, and the \
+                         Cortex-M3 has none: compile the program for the Cortex-M3"
+                    )
+                } else {
+                    format!("{w:#06x} is no instruction of the Cortex-M3")
+                }
             }));
         }
         let Some(first) = self.memory(address, 2).map(little_endian) else {
             return Err(Trap::Bus("no program memory at this address".into()));
         };
-        let second = self.memory(address.wrapping_add(2), 2).map_or(0, little_endian);
+        let second = self
+            .memory(address.wrapping_add(2), 2)
+            .map_or(0, little_endian);
         instr::decode(first as u16, second as u16).ok_or_else(|| {
             Trap::Usage(format!(
                 "{first:#06x} is no instruction of the Cortex-M3 (the program runs in SRAM)"
@@ -784,7 +798,7 @@ impl System for Chip {
             return Ok(little_endian(b));
         }
         if address >> 28 == 4 || address >> 20 == 0xE00 || address >> 16 == 0x1FFF {
-            if address as usize % n != 0 {
+            if !(address as usize).is_multiple_of(n) {
                 return Err(Trap::Bus(format!(
                     "a peripheral register needs an address that is a multiple of {n}"
                 )));
@@ -824,7 +838,7 @@ impl System for Chip {
         if address >> 28 != 4 && address >> 20 != 0xE00 && address >> 16 != 0x1FFF {
             return Err(Trap::Bus(OUTSIDE.into()));
         }
-        if address as usize % n != 0 {
+        if !(address as usize).is_multiple_of(n) {
             return Err(Trap::Bus(format!(
                 "a peripheral register needs an address that is a multiple of {n}"
             )));
@@ -858,3 +872,6 @@ impl System for Chip {
 
 const OUTSIDE: &str = "the chip has no memory there (flash from 0x08000000 to 0x0800ffff, SRAM \
                        from 0x20000000 to 0x20004fff)";
+
+#[cfg(test)]
+mod tests;

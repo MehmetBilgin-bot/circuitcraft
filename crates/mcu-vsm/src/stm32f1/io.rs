@@ -4,6 +4,7 @@
 //! (ST PM0056) and the STM32F103x8/xB datasheet (ST DS5319).
 
 use crate::PinId;
+use crate::cortex_m::asm::Target;
 use crate::cortex_m::nvic::CORE_REGISTERS;
 
 pub const FLASH_BASE: u32 = 0x0800_0000;
@@ -14,6 +15,15 @@ pub const SRAM_BASE: u32 = 0x2000_0000;
 pub const SRAM_BYTES: usize = 20 * 1024;
 /// The first address after the SRAM: the usual initial stack pointer.
 pub const RAM_END: u32 = SRAM_BASE + SRAM_BYTES as u32;
+
+/// This chip for the assembler.
+pub const TARGET: Target = Target {
+    flash: FLASH_BASE,
+    flash_bytes: FLASH_BYTES,
+    ram: SRAM_BASE,
+    ram_bytes: SRAM_BYTES,
+    symbol,
+};
 
 pub const AFIO: u32 = 0x4001_0000;
 pub const EXTI: u32 = 0x4001_0400;
@@ -452,7 +462,9 @@ pub fn pin_by_name(name: &str) -> Option<PinId> {
 
 /// Every general I/O pin, port by port.
 pub fn pins() -> impl Iterator<Item = PinId> {
-    (0..u16::from(PORTS) * 16).map(PinId).filter(|p| has_pin(*p))
+    (0..u16::from(PORTS) * 16)
+        .map(PinId)
+        .filter(|p| has_pin(*p))
 }
 
 #[cfg(test)]

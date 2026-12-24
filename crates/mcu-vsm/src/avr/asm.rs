@@ -1096,4 +1096,3 @@ fn split_assign(text: &str) -> R<(&str, &str)> {
         .ok_or_else(|| format!("expected `name = value`, found `{}`", text.trim()))?;
     Ok((a.trim(), b.trim()))
 }
-

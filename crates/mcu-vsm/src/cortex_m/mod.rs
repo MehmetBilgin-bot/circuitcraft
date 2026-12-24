@@ -86,6 +86,8 @@ pub trait System {
     fn irq_lines(&self) -> u64;
     /// Takes an event for WFE, if a peripheral signalled one.
     fn take_event(&mut self) -> bool;
+    /// The names of the interrupt requests, by number.
+    fn irq_names(&self) -> &'static [&'static str];
 }
 
 /// Why the processor sleeps.
@@ -129,8 +131,8 @@ pub struct Core {
     /// The last instruction was a load or store the next can overlap, and
     /// the register it loaded (16: none).
     overlap: Option<u8>,
-    /// A fault met on reset, told at the first step.
-    boot_error: Option<VsmError>,
+    /// The fault that stopped the program, told at every step.
+    fault_met: Option<VsmError>,
 }
 
 /// Where execution goes after an instruction.
@@ -206,7 +208,7 @@ impl Core {
             stopped: false,
             reset_wanted: false,
             overlap: None,
-            boot_error: None,
+            fault_met: None,
         }
     }
 
@@ -224,13 +226,13 @@ impl Core {
         self.set(LR, 0xFFFF_FFFF);
         self.pc = start & !1;
         if start == 0xFFFF_FFFF && sp == 0xFFFF_FFFF {
-            self.boot_error = Some(self.fault(
+            self.fault_met = Some(self.fault(
                 "no program",
                 "the flash is erased: it must start with the vector table (the first stack \
                  pointer, then the address of the reset handler)",
             ));
         } else if start & 1 == 0 {
-            self.boot_error = Some(self.fault(
+            self.fault_met = Some(self.fault(
                 "UsageFault",
                 &format!(
                     "the reset vector {start:#010x} has no Thumb bit (bit 0): mark the handler \
@@ -520,7 +522,10 @@ impl Core {
         if address & mask != 0 {
             return Err(self.fault(
                 "UsageFault",
-                &format!("the address {address:#010x} is not a multiple of {}", mask + 1),
+                &format!(
+                    "the address {address:#010x} is not a multiple of {}",
+                    mask + 1
+                ),
             ));
         }
         Ok(())
@@ -548,7 +553,7 @@ impl Core {
                 &format!(
                     "{} has no handler: its vector at {at:#010x} is {to:#010x} (a handler \
                      address with bit 0 set is needed there)",
-                    exception_name(n)
+                    exception_name(n, sys.irq_names())
                 ),
             ));
         }
@@ -590,7 +595,7 @@ impl Core {
                     "BusFault",
                     &format!(
                         "no room on the stack to enter {}: SP is {sp:#010x}",
-                        exception_name(n)
+                        exception_name(n, sys.irq_names())
                     ),
                 ));
             }
@@ -714,10 +719,21 @@ impl Core {
     /// Runs one instruction, enters one exception, or sleeps one cycle.
     /// Returns the cycles it took. When the program asked for a reset, the
     /// chip finds out with [`Self::take_reset`].
+    ///
+    /// After an error the processor stays stopped, with the same error, until
+    /// it is reset.
     pub fn step<S: System>(&mut self, sys: &mut S, pins: &mut dyn PinBus) -> Result<u32> {
-        if let Some(e) = &self.boot_error {
+        if let Some(e) = &self.fault_met {
             return Err(e.clone());
         }
+        let result = self.advance_program(sys, pins);
+        if let Err(e) = &result {
+            self.fault_met = Some(e.clone());
+        }
+        result
+    }
+
+    fn advance_program<S: System>(&mut self, sys: &mut S, pins: &mut dyn PinBus) -> Result<u32> {
         let lines = sys.irq_lines();
         self.nvic.set_lines(lines);
         if sys.take_event() {
@@ -759,12 +775,7 @@ impl Core {
         1 + u32::from(!known) + u32::from(split)
     }
 
-    fn execute<S: System>(
-        &mut self,
-        sys: &mut S,
-        pins: &mut dyn PinBus,
-        op: &Op,
-    ) -> Result<u32> {
+    fn execute<S: System>(&mut self, sys: &mut S, pins: &mut dyn PinBus, op: &Op) -> Result<u32> {
         let len = op.len();
         let overlap = self.overlap.take();
         let in_it = self.it & 15 != 0;
@@ -1060,7 +1071,13 @@ impl Core {
                 );
                 Ok((2, Flow::Next))
             }
-            Instr::Long { op: l, lo, hi, rn, rm } => {
+            Instr::Long {
+                op: l,
+                lo,
+                hi,
+                rn,
+                rm,
+            } => {
                 let (a, b) = (self.get(rn), self.get(rm));
                 let signed = matches!(l, LongOp::Smull | LongOp::Smlal);
                 let (p, small) = if signed {
@@ -1086,18 +1103,13 @@ impl Core {
                     return Err(self.fault("UsageFault", "division by zero"));
                 }
                 let v = if signed {
-                    (a as i32).checked_div(b as i32).map_or(
-                        if b == 0 { 0 } else { a },
-                        |q| q as u32,
-                    )
+                    (a as i32)
+                        .checked_div(b as i32)
+                        .map_or(if b == 0 { 0 } else { a }, |q| q as u32)
                 } else {
                     a.checked_div(b).unwrap_or(0)
                 };
-                let size = if signed {
-                    (v as i32).unsigned_abs()
-                } else {
-                    v
-                };
+                let size = if signed { (v as i32).unsigned_abs() } else { v };
                 self.set(rd, v);
                 let bits = 32 - size.leading_zeros();
                 Ok((2 + (bits * 10).div_ceil(32), Flow::Next))
@@ -1484,8 +1496,9 @@ impl Core {
     }
 }
 
-/// The name of an exception of the core; interrupt requests are `IRQ n`.
-pub fn exception_name(n: u8) -> String {
+/// The name of an exception. Interrupt requests are called by their names in
+/// `irqs`.
+pub fn exception_name(n: u8, irqs: &[&str]) -> String {
     match n {
         0 => "thread mode".into(),
         1 => "Reset".into(),
@@ -1498,7 +1511,10 @@ pub fn exception_name(n: u8) -> String {
         12 => "DebugMonitor".into(),
         14 => "PendSV".into(),
         15 => "SysTick".into(),
-        16.. => format!("IRQ {}", n - 16),
+        16.. => match irqs.get(usize::from(n - 16)) {
+            Some(name) => format!("{name} (IRQ {})", n - 16),
+            None => format!("IRQ {}", n - 16),
+        },
         _ => format!("exception {n}"),
     }
 }

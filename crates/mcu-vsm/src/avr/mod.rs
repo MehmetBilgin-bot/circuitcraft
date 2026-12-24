@@ -32,9 +32,7 @@ pub mod timer;
 pub mod usart;
 pub mod wdt;
 
-use crate::{
-    ClockedDevice, Logic, PinBus, PinDrive, PinId, Processor, Result, SimTime, VsmError,
-};
+use crate::{ClockedDevice, Logic, PinBus, PinDrive, PinId, Processor, Result, SimTime, VsmError};
 use instr::{Instr, Mode, Op1, Op2, OpBit, OpI, OpMul, OpRegBit, Ptr};
 
 pub const FLASH_BYTES: usize = 32 * 1024;

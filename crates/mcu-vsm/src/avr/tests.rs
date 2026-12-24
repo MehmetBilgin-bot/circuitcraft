@@ -445,3 +445,16 @@ fn same_program_same_state() {
     );
     assert_eq!(a.cycles(), 1 + 65536 * (1 + 1 + 2 + 2) - 1 + 1);
 }
+
+#[test]
+fn deeply_nested_expressions_are_an_error() {
+    // The reader calls itself; this used to overflow the stack.
+    for src in [
+        format!(".dw {}1{}", "(".repeat(100_000), ")".repeat(100_000)),
+        format!(".dw {}1", "-".repeat(100_000)),
+        format!(".dw {}1{}", "low(".repeat(50_000), ")".repeat(50_000)),
+    ] {
+        assert!(assemble(&src).is_err());
+    }
+    assert_eq!(assemble(".dw ((((1 + 2)) * 3))").unwrap().words, [9]);
+}

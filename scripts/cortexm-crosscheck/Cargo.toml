@@ -1,0 +1,19 @@
+# Not part of the workspace: the emulator it compares with is no dependency
+# of CircuitCraft.
+[workspace]
+
+[package]
+name = "cortexm-crosscheck"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+circuitcraft-mcu-vsm = { path = "../../crates/mcu-vsm" }
+# MIT OR Apache-2.0, used as a black box.
+microsim-arm = "0.1.0"
+microsim-loader = "0.1.0"
+
+[profile.release]
+debug-assertions = true

@@ -261,7 +261,7 @@ impl Rcc {
             }
             let need = match sysclk {
                 0..=24_000_000 => 0,
-                ..=48_000_000 => 1,
+                24_000_001..=48_000_000 => 1,
                 _ => 2,
             };
             if self.wait_states() < need {
@@ -311,8 +311,8 @@ impl Rcc {
             .map(|s| s.ready_at.saturating_sub(t))
             .min();
         self.event_at = next.map_or(u64::MAX, |ps| {
-            let cycles = (u128::from(ps) * u128::from(self.hclk))
-                .div_ceil(u128::from(SimTime::PS_PER_S));
+            let cycles =
+                (u128::from(ps) * u128::from(self.hclk)).div_ceil(u128::from(SimTime::PS_PER_S));
             now.saturating_add(u64::try_from(cycles).unwrap_or(u64::MAX).max(1))
         });
     }

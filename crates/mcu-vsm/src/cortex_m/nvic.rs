@@ -63,11 +63,19 @@ const SEVONPEND: u32 = 1 << 4;
 /// `NAME:bit:width`), for the assembler. SysTick has ARM's names and the
 /// STM32 programming manual's.
 pub const CORE_REGISTERS: [(&str, u32, &str); 33] = [
-    ("SYST_CSR", SYST_CSR, "ENABLE:0 TICKINT:1 CLKSOURCE:2 COUNTFLAG:16"),
+    (
+        "SYST_CSR",
+        SYST_CSR,
+        "ENABLE:0 TICKINT:1 CLKSOURCE:2 COUNTFLAG:16",
+    ),
     ("SYST_RVR", SYST_RVR, ""),
     ("SYST_CVR", SYST_CVR, ""),
     ("SYST_CALIB", SYST_CALIB, ""),
-    ("STK_CTRL", SYST_CSR, "ENABLE:0 TICKINT:1 CLKSOURCE:2 COUNTFLAG:16"),
+    (
+        "STK_CTRL",
+        SYST_CSR,
+        "ENABLE:0 TICKINT:1 CLKSOURCE:2 COUNTFLAG:16",
+    ),
     ("STK_LOAD", SYST_RVR, ""),
     ("STK_VAL", SYST_CVR, ""),
     ("STK_CALIB", SYST_CALIB, ""),
@@ -95,11 +103,7 @@ pub const CORE_REGISTERS: [(&str, u32, &str); 33] = [
         AIRCR,
         "VECTCLRACTIVE:1 SYSRESETREQ:2 PRIGROUP:8:3 ENDIANESS:15 VECTKEY:16:16",
     ),
-    (
-        "SCB_SCR",
-        SCR,
-        "SLEEPONEXIT:1 SLEEPDEEP:2 SEVONPEND:4",
-    ),
+    ("SCB_SCR", SCR, "SLEEPONEXIT:1 SLEEPDEEP:2 SEVONPEND:4"),
     (
         "SCB_CCR",
         CCR,
@@ -108,7 +112,11 @@ pub const CORE_REGISTERS: [(&str, u32, &str); 33] = [
     ("SCB_SHPR1", SHPR1, ""),
     ("SCB_SHPR2", SHPR1 + 4, ""),
     ("SCB_SHPR3", SHPR1 + 8, ""),
-    ("SCB_SHCSR", SHCSR, "MEMFAULTENA:16 BUSFAULTENA:17 USGFAULTENA:18"),
+    (
+        "SCB_SHCSR",
+        SHCSR,
+        "MEMFAULTENA:16 BUSFAULTENA:17 USGFAULTENA:18",
+    ),
     ("DEMCR", DEMCR, "TRCENA:24"),
     ("DWT_CTRL", DWT_CTRL, "CYCCNTENA:0"),
     ("DWT_CYCCNT", DWT_CYCCNT, ""),
@@ -146,7 +154,7 @@ impl SysTick {
     }
 
     /// Ticks from the last update until the counter next reaches zero.
-    fn to_zero(&self) -> Option<u64> {
+    fn cycles_to_zero(&self) -> Option<u64> {
         if !self.enabled {
             None
         } else if self.value > 0 {
@@ -163,7 +171,7 @@ impl SysTick {
         let t = self.ticks(now);
         let n = t.saturating_sub(self.base);
         self.base = t;
-        let Some(zero) = self.to_zero() else {
+        let Some(zero) = self.cycles_to_zero() else {
             return false;
         };
         if n < zero {
@@ -192,7 +200,7 @@ impl SysTick {
 
     /// The cycle the counter next reaches zero at.
     fn next_zero(&self) -> u64 {
-        self.to_zero().map_or(u64::MAX, |n| {
+        self.cycles_to_zero().map_or(u64::MAX, |n| {
             (self.base.saturating_add(n)).saturating_mul(self.divisor())
         })
     }
@@ -554,13 +562,7 @@ impl Nvic {
     }
 
     /// Writes a register of the private peripheral bus.
-    pub fn write(
-        &mut self,
-        address: u32,
-        size: Size,
-        v: u32,
-        now: u64,
-    ) -> Result<Effect, Trap> {
+    pub fn write(&mut self, address: u32, size: Size, v: u32, now: u64) -> Result<Effect, Trap> {
         if self.priority_index(address).is_some() {
             let n = match size {
                 Size::Byte => 1,

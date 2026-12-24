@@ -9,6 +9,13 @@ pub const MAX_IMAGE: usize = 1 << 20;
 /// Parses Intel HEX text into a flat byte image starting at address 0.
 /// Unwritten bytes are `0xFF` (erased flash).
 pub fn parse_intel_hex(text: &str) -> Result<Vec<u8>> {
+    parse_intel_hex_at(text, 0)
+}
+
+/// Parses Intel HEX text of a flash that starts at `base` into a flat
+/// image. Files for STM32 chips place the program either there
+/// (0x08000000) or at address 0, where the flash shows as well; both work.
+pub fn parse_intel_hex_at(text: &str, base: u32) -> Result<Vec<u8>> {
     let mut image: Vec<u8> = Vec::new();
     let mut upper: u32 = 0;
     let mut saw_eof = false;
@@ -55,7 +62,10 @@ pub fn parse_intel_hex(text: &str) -> Result<Vec<u8>> {
         }
         match kind {
             0x00 => {
-                let addr = upper + (u32::from(hi) << 8 | u32::from(lo));
+                let addr = upper
+                    .checked_add(u32::from(hi) << 8 | u32::from(lo))
+                    .ok_or_else(|| err("address overflow"))?;
+                let addr = addr.checked_sub(base).unwrap_or(addr);
                 let start = usize::try_from(addr).map_err(|_| err("address overflow"))?;
                 let end = start + data.len();
                 if end > MAX_IMAGE {
@@ -95,6 +105,11 @@ pub fn parse_intel_hex(text: &str) -> Result<Vec<u8>> {
 /// linear address record above 64 KiB, and the end-of-file record.
 /// Trailing erased bytes (0xFF) are left out.
 pub fn write_intel_hex(image: &[u8]) -> String {
+    write_intel_hex_at(image, 0)
+}
+
+/// Writes the image of a flash that starts at `base`, a multiple of 16.
+pub fn write_intel_hex_at(image: &[u8], base: u32) -> String {
     use std::fmt::Write as _;
     let used = image.iter().rposition(|b| *b != 0xFF).map_or(0, |k| k + 1);
     let mut out = String::new();
@@ -113,7 +128,7 @@ pub fn write_intel_hex(image: &[u8]) -> String {
         let _ = writeln!(out, "{:02X}", sum.wrapping_neg());
     };
     for (k, chunk) in image.get(..used).unwrap_or(&[]).chunks(16).enumerate() {
-        let address = (k * 16) as u32;
+        let address = base.wrapping_add((k * 16) as u32);
         if address >> 16 != upper {
             upper = address >> 16;
             record(&mut out, 4, 0, &(upper as u16).to_be_bytes());

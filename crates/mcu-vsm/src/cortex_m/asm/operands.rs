@@ -45,7 +45,11 @@ impl Assembler<'_> {
         let (v, constant) = self.eval_with(text, true, guessed)?;
         let v = Self::word(v)?;
         if constant && !matches!(rt, SP | PC) && m.wide != Some(false) {
-            let mov = |op2| Instr::Mov { s: false, rd: rt, op2 };
+            let mov = |op2| Instr::Mov {
+                s: false,
+                rd: rt,
+                op2,
+            };
             if instr::thumb_imm(v).is_some() {
                 return Ok(mov(Op2::Imm(v)).into());
             }
@@ -318,7 +322,11 @@ impl Reading<'_, '_> {
 
     fn offset(&self, text: &str, index: Index) -> R<Addr> {
         let v = self.constant(text)?;
-        let minus = text.trim().trim_start_matches('#').trim_start().starts_with('-');
+        let minus = text
+            .trim()
+            .trim_start_matches('#')
+            .trim_start()
+            .starts_with('-');
         let offset = u16::try_from(v.unsigned_abs())
             .map_err(|_| format!("the offset {v} is out of range"))?;
         Ok(Addr::Imm {
@@ -373,8 +381,7 @@ impl Reading<'_, '_> {
                     register(t).is_none()
                         && (t.eq_ignore_ascii_case("rrx")
                             || t.get(..3).and_then(shift_by_name).is_some()
-                                && t.get(3..)
-                                    .is_some_and(|r| r.starts_with([' ', '\t', '#'])))
+                                && t.get(3..).is_some_and(|r| r.starts_with([' ', '\t', '#'])))
                 }));
         if long {
             Ok((rd, self.reg(1)?, 2))
@@ -515,7 +522,7 @@ impl Reading<'_, '_> {
     fn compare(&self, op: CmpOp) -> R<Built> {
         self.count(2..=3)?;
         let rn = self.reg(0)?;
-        let (op2, negative) = self.op2(1)?;
+        let (op2, _) = self.op2(1)?;
         if let Op2::Imm(v) = op2 {
             let other = match op {
                 CmpOp::Cmp => Some(CmpOp::Cmn),
@@ -524,9 +531,8 @@ impl Reading<'_, '_> {
             };
             let w = v.wrapping_neg();
             if let Some(op) = other
-                && v != 0x8000_0000
+                && instr::thumb_imm(v).is_none()
                 && instr::thumb_imm(w).is_some()
-                && (negative || instr::thumb_imm(v).is_none())
             {
                 return Ok(Instr::Cmp {
                     op,
@@ -562,8 +568,19 @@ impl Reading<'_, '_> {
         if !load && rn == PC {
             return Err("a store cannot use an address relative to pc".into());
         }
-        if user && !matches!(addr, Addr::Imm { index: Index::Offset, .. }) {
-            return Err(format!("`{}` takes an address such as [r0, #4]", self.m.base));
+        if user
+            && !matches!(
+                addr,
+                Addr::Imm {
+                    index: Index::Offset,
+                    ..
+                }
+            )
+        {
+            return Err(format!(
+                "`{}` takes an address such as [r0, #4]",
+                self.m.base
+            ));
         }
         Ok(Instr::Mem {
             load,
@@ -845,7 +862,11 @@ impl Reading<'_, '_> {
                     s: m.s,
                     rd,
                     rn,
-                    rm: if self.ops.len() == 3 { self.reg(2)? } else { rd },
+                    rm: if self.ops.len() == 3 {
+                        self.reg(2)?
+                    } else {
+                        rd
+                    },
                 }
             }
             "mla" | "mls" => {
@@ -943,7 +964,11 @@ impl Reading<'_, '_> {
             "b" => {
                 self.count(1..=1)?;
                 I::B {
-                    cond: if self.in_it() { AL } else { m.cond.unwrap_or(AL) },
+                    cond: if self.in_it() {
+                        AL
+                    } else {
+                        m.cond.unwrap_or(AL)
+                    },
                     offset: self.branch(0)?,
                 }
             }

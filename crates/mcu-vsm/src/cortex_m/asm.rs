@@ -312,7 +312,13 @@ fn without_block_comments(source: &str) -> R<String> {
             .find("*/")
             .ok_or_else(|| "a comment opened with /* is never closed".to_owned())?;
         out.push(' ');
-        out.extend(inside.get(..end).unwrap_or("").chars().filter(|c| *c == '\n'));
+        out.extend(
+            inside
+                .get(..end)
+                .unwrap_or("")
+                .chars()
+                .filter(|c| *c == '\n'),
+        );
         rest = inside.get(end + 2..).unwrap_or("");
     }
     out.push_str(rest);
@@ -441,9 +447,7 @@ impl<'a> Reader<'a> {
 
 /// Assembles `source` for a chip, or lists every error found (up to 50).
 pub fn assemble(source: &str, target: &Target) -> Result<Program, Vec<AsmError>> {
-    let one = |message: String| {
-        Err(vec![AsmError { line: 0, message }])
-    };
+    let one = |message: String| Err(vec![AsmError { line: 0, message }]);
     if source.len() > MAX_SOURCE {
         return one(format!(
             "the source is larger than {} KiB",
@@ -625,7 +629,10 @@ impl Symbols for Names<'_, '_> {
         {
             return None;
         }
-        let n: u32 = std::str::from_utf8(text.get(..digits)?).ok()?.parse().ok()?;
+        let n: u32 = std::str::from_utf8(text.get(..digits)?)
+            .ok()?
+            .parse()
+            .ok()?;
         self.address.set(true);
         let a = self.a;
         // This round has passed `done` local labels so far.
@@ -813,7 +820,7 @@ impl<'t> Assembler<'t> {
         if self.in_bss {
             return Err("instructions go to .text, not .bss".into());
         }
-        if self.text % 2 != 0 {
+        if !self.text.is_multiple_of(2) {
             return Err("an instruction at an odd address: put `.align 1` before it".into());
         }
         if m.base == "it" {
@@ -846,7 +853,7 @@ impl<'t> Assembler<'t> {
         let built = self.instruction(k, line, m, ops, &guessed);
         let result = built.and_then(|b| {
             if in_it && !instr::allowed_in_it(&b.instr, self.it.is_empty()) {
-                return Err(if instr::changes_pc(&b.instr) {
+                return Err(if instr::allowed_in_it(&b.instr, true) {
                     "a jump must be the last instruction of an IT block".into()
                 } else {
                     format!("`{}` cannot stand in an IT block", m.base)
@@ -856,7 +863,8 @@ impl<'t> Assembler<'t> {
         });
         match result {
             Ok(w) => {
-                if w.len() == 2 && !guessed.get()
+                if w.len() == 2
+                    && !guessed.get()
                     && let Some(x) = self.wide.get_mut(k)
                 {
                     *x = true;
@@ -1202,9 +1210,27 @@ impl<'t> Assembler<'t> {
 
 /// Directives that only tell a linker or a debugger something.
 const LINKER_ONLY: [&str; 21] = [
-    "syntax", "thumb", "cpu", "arch", "fpu", "global", "globl", "extern", "weak", "type", "size",
-    "file", "ident", "cfi_startproc", "cfi_endproc", "fnstart", "fnend", "cantunwind",
-    "eabi_attribute", "loc", "end",
+    "syntax",
+    "thumb",
+    "cpu",
+    "arch",
+    "fpu",
+    "global",
+    "globl",
+    "extern",
+    "weak",
+    "type",
+    "size",
+    "file",
+    "ident",
+    "cfi_startproc",
+    "cfi_endproc",
+    "fnstart",
+    "fnend",
+    "cantunwind",
+    "eabi_attribute",
+    "loc",
+    "end",
 ];
 
 const NO_DATA: &str = "not yet supported: .data (variables with a start value). Keep constants in \
@@ -1230,9 +1256,7 @@ pub fn disassemble(image: &[u8], base: u32) -> Vec<Line> {
         let b = image.get(2 * k..2 * k + 2)?;
         Some(b.iter().rev().fold(0u16, |v, b| v << 8 | u16::from(*b)))
     };
-    let word = |k: usize| {
-        Some(u32::from(half(k)?) | u32::from(half(k + 1)?) << 16)
-    };
+    let word = |k: usize| Some(u32::from(half(k)?) | u32::from(half(k + 1)?) << 16);
     let count = image.len() / 2;
     let table = vector_table(image, base);
     // Halfwords that instructions load as literals.
@@ -1245,7 +1269,9 @@ pub fn disassemble(image: &[u8], base: u32) -> Vec<Line> {
         let address = base.wrapping_add(2 * k as u32);
         let mut push = |text: String| out.push(Line { address, text });
         let is_data = |k: usize| data.get(k).copied().unwrap_or(false);
-        if (k < table || is_data(k) && is_data(k + 1)) && k % 2 == 0 && it.is_empty()
+        if (k < table || is_data(k) && is_data(k + 1))
+            && k % 2 == 0
+            && it.is_empty()
             && let Some(w) = word(k)
         {
             push(format!(".word {w:#010x}"));
@@ -1273,7 +1299,11 @@ pub fn disassemble(image: &[u8], base: u32) -> Vec<Line> {
             k += 1;
             continue;
         }
-        let cond = if it.is_empty() { None } else { Some(it.remove(0)) };
+        let cond = if it.is_empty() {
+            None
+        } else {
+            Some(it.remove(0))
+        };
         if cond.is_none() && !reads_back(&op, false) {
             push(format!(".hword {first:#06x}"));
             k += 1;
@@ -1281,14 +1311,20 @@ pub fn disassemble(image: &[u8], base: u32) -> Vec<Line> {
         }
         if let Instr::Mem {
             rn: PC,
-            addr: Addr::Imm { offset, add: true, .. },
+            addr: Addr::Imm {
+                offset, add: true, ..
+            },
             size,
             ..
         } = op.instr
         {
             let at = (address.wrapping_add(4) & !3).wrapping_add(u32::from(offset));
             let k = (at.wrapping_sub(base) / 2) as usize;
-            for x in data.iter_mut().skip(k).take(if size == Size::Word { 2 } else { 1 }) {
+            for x in data
+                .iter_mut()
+                .skip(k)
+                .take(if size == Size::Word { 2 } else { 1 })
+            {
                 *x = true;
             }
         }
@@ -1310,7 +1346,9 @@ pub fn disassemble(image: &[u8], base: u32) -> Vec<Line> {
 /// look like one.
 fn vector_table(image: &[u8], base: u32) -> usize {
     let words = image
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| c.iter().rev().fold(0u32, |v, b| v << 8 | u32::from(*b)));
     let mut first_code = u32::MAX;
     let mut n = 0;
@@ -1334,19 +1372,28 @@ fn vector_table(image: &[u8], base: u32) -> usize {
         }
         n = 2 * (k + 1);
     }
+    if n < 4 {
+        return 0;
+    }
     n.min(first_code as usize / 2)
 }
 
 /// Whether the text of an instruction assembles back to it.
 fn reads_back(op: &instr::Op, in_it: bool) -> bool {
-    let i = &op.instr;
-    match op.width {
-        // The assembler prefers the other 16-bit form.
-        Width::Narrow => {
-            instr::narrow(i, in_it).and_then(|w| instr::decode(w, 0)) == Some(*op)
-        }
-        Width::NarrowTwo => true,
-        Width::Wide => !matches!(i, Instr::Udf(_)),
+    if op.is_wide() {
+        return !matches!(op.instr, Instr::Udf(_));
+    }
+    // Where two 16-bit forms do the same, the assembler has its own choice.
+    let word = instr::encode(&op.instr, op.width, false);
+    let short = |i: &Instr, in_it| {
+        [Width::NarrowTwo, Width::Narrow]
+            .into_iter()
+            .any(|w| instr::encode(i, w, in_it) == word)
+    };
+    if in_it {
+        short(&instr::quiet(&op.instr), true)
+    } else {
+        short(&op.instr, false)
     }
 }
 
@@ -1378,3 +1425,6 @@ fn it_block(
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod tests;

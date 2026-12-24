@@ -267,10 +267,9 @@ impl<S: Symbols> Expr<'_, S> {
             }
             Some(c) if c.is_ascii_alphabetic() || c == b'_' || (c == b'.' && S::DOT) => {
                 let start = self.k;
-                while self
-                    .peek()
-                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_' || (c == b'.' && S::DOT))
-                {
+                while self.peek().is_some_and(|c| {
+                    c.is_ascii_alphanumeric() || c == b'_' || (c == b'.' && S::DOT)
+                }) {
                     self.k += 1;
                 }
                 let name = std::str::from_utf8(self.s.get(start..self.k).unwrap_or(&[]))
