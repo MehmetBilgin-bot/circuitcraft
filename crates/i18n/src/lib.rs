@@ -6,7 +6,12 @@
 //! back to English, and a key missing everywhere is shown as the key itself.
 //! Tests guarantee that every catalog has exactly the English key set with the
 //! same placeholders.
+//!
+//! Error explanations come from the lower layers in English; [`explain`]
+//! translates the finished texts.
 #![forbid(unsafe_code)]
+
+pub mod explain;
 
 use std::collections::BTreeMap;
 
@@ -62,6 +67,15 @@ impl Lang {
         match self {
             Self::En => include_str!("../locales/en.txt"),
             Self::Tr => include_str!("../locales/tr.txt"),
+        }
+    }
+
+    /// The translated error explanations ([`explain`]); empty for English,
+    /// the language they are written in.
+    pub fn explanations(self) -> &'static str {
+        match self {
+            Self::En => "",
+            Self::Tr => include_str!("../locales/errors.tr.txt"),
         }
     }
 }
@@ -124,6 +138,7 @@ pub struct Catalog {
     lang: Lang,
     messages: BTreeMap<String, String>,
     fallback: BTreeMap<String, String>,
+    explainer: explain::Explainer,
 }
 
 impl Catalog {
@@ -132,6 +147,7 @@ impl Catalog {
             lang,
             messages: parse(lang.source()),
             fallback: parse(Lang::En.source()),
+            explainer: explain::Explainer::new(lang.explanations()),
         }
     }
 
@@ -159,6 +175,12 @@ impl Catalog {
             s = s.replace(&format!("{{{name}}}"), value);
         }
         s
+    }
+
+    /// An error explanation of the lower layers in this catalog's language.
+    /// Names, numbers and texts nobody has translated stay as they are.
+    pub fn explain(&self, message: &str) -> String {
+        self.explainer.explain(message)
     }
 }
 

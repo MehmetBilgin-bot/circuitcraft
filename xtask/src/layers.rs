@@ -46,7 +46,7 @@ const ALLOWED: [(&str, &[&str]); 13] = [
         "circuitcraft-cli",
         &["circuitcraft-engine", "circuitcraft-mcp"],
     ),
-    ("xtask", &[]),
+    ("xtask", &["circuitcraft-i18n"]),
 ];
 
 /// External crates that only the UI layer and GUI apps may (transitively) use.

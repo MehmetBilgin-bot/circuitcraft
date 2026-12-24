@@ -6,12 +6,14 @@
 //! * `assets`           no bundled third-party images/fonts/icons in our crates
 //! * `wasm`             cargo check of every browser-capable crate for wasm32
 //! * `skills`           agent skill files are well-formed
+//! * `messages`         every error explanation of the core crates is translated
 //! * `colours`          no Claude/Anthropic brand colours in code, web page or plots
 #![forbid(unsafe_code)]
 
 mod colours;
 mod layers;
 mod licences;
+mod messages;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -29,10 +31,11 @@ fn main() -> ExitCode {
         "assets" => assets(&root()),
         "wasm" => wasm(),
         "skills" => skills(&root()),
+        "messages" => messages::run(&root()),
         "colours" | "colors" => colours::run(&root()),
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci|layers|licences [--check]|assets|wasm|skills|colours>"
+                "usage: cargo xtask <ci|layers|licences [--check]|assets|wasm|skills|messages|colours>"
             );
             Err(format!("unknown task {task:?}"))
         }
@@ -100,6 +103,7 @@ fn ci() -> Result {
     step("layers", || layers::run(&r), &mut failures);
     step("licences", || licences::run(&r, true), &mut failures);
     step("skills", || skills(&r), &mut failures);
+    step("messages", || messages::run(&r), &mut failures);
     step("assets", || assets(&r), &mut failures);
     step("colours", || colours::run(&r), &mut failures);
     step("wasm", wasm, &mut failures);
