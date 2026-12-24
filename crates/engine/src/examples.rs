@@ -1252,8 +1252,8 @@ pub fn build(name: &str) -> Result<Document> {
             s.doc.schematic.move_component("PORT2", (62.0, 15.0))?;
             s.bus("BUS1", "B[0..7]", &[(10.0, 5.0), (58.0, 5.0)])?
                 .wire("PORT1.1", "BUS1.1", None)?
-                .part(K::Resistor, "R19", Some("20k"), None, (12.0, 18.0), 0)?
-                .part(K::Ground, "GND1", None, None, (12.0, 23.0), 0)?
+                .part(K::Resistor, "R19", Some("20k"), None, (12.0, 20.0), 0)?
+                .part(K::Ground, "GND1", None, None, (12.0, 25.0), 0)?
                 .wire("R19.2", "GND1.1", None)?;
             for k in 0..8u8 {
                 // R1 … R8 = 2R from the lines, R11 … R17 = R between them.

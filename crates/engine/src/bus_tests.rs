@@ -307,6 +307,90 @@ fn the_bus_exercise_matches_the_guide() {
     );
 }
 
+/// v(out) of the example at the end of count `n`.
+fn count(s: &mut Session, n: &[usize]) -> Vec<f64> {
+    let out = call(
+        s,
+        "sim.run_tran",
+        json!({ "tstop": 1e-4, "tstep": 1e-6, "max_points": 100_000 }),
+    );
+    let t = floats(&out["time"]);
+    let v = floats(&out["signals"]["v(out)"]);
+    n.iter()
+        .map(|&n| {
+            let x = 3.0 / 16e6 + 8e-6 * (n as f64 + 0.9);
+            v[t.partition_point(|&a| a < x).min(t.len() - 1)]
+        })
+        .collect()
+}
+
+#[test]
+fn the_exercise_reverses_and_redraws_the_bus() {
+    let mut s = Session::new();
+    call(
+        &mut s,
+        "document.load_example",
+        json!({ "name": "uno_bus_dac" }),
+    );
+    let near = |got: Vec<f64>, want: &[f64]| {
+        assert_eq!(got.len(), want.len());
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 0.012, "{got:?} {want:?}");
+        }
+    };
+    let bit = 5.0 / 256.0;
+    near(
+        count(&mut s, &[0, 1, 2, 3]),
+        &[0.0, bit, 2.0 * bit, 3.0 * bit],
+    );
+    // Written the other way round, D7 meets the block's B0: bits reversed.
+    let set = |s: &mut Session, name: &str| {
+        call(
+            s,
+            "schematic.set_value",
+            json!({ "ref": "BUS1", "value": name }),
+        );
+    };
+    set(&mut s, "D[7:0]");
+    near(count(&mut s, &[0, 1, 2, 3]), &[0.0, 2.5, 1.25, 3.75]);
+    set(&mut s, "D[0..7]");
+    // Without the bus the block's lines hang in the air.
+    call(
+        &mut s,
+        "schematic.remove_component",
+        json!({ "ref": "BUS1" }),
+    );
+    let e = Registry::builtin()
+        .call(&mut s, "sim.run_tran", &json!({ "tstop": 1e-4 }))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("SH1.R1.1"), "{e}");
+    // Drawn again from the block it is called like the block's pin; with
+    // its old name the entries meet it.
+    let out = call(
+        &mut s,
+        "schematic.add_bus",
+        json!({ "points": [[22, -5], [16, -5], [16, 17]], "start": "SH1.B[0..7]" }),
+    );
+    assert_eq!(out["name"], "B[0..7]");
+    assert!(!rules(&mut s).is_empty());
+    set(&mut s, "D[0..7]");
+    assert_eq!(rules(&mut s), Vec::<String>::new());
+    near(count(&mut s, &[1, 2, 10]), &[bit, 2.0 * bit, 10.0 * bit]);
+    // A wire from D7 alone finds its line by the pin's name.
+    call(
+        &mut s,
+        "schematic.remove_component",
+        json!({ "ref": "BE8" }),
+    );
+    let out = call(
+        &mut s,
+        "schematic.connect_bus",
+        json!({ "bus": "BUS1", "pins": ["U1.D7"], "at": [16, -1] }),
+    );
+    assert_eq!(out["connected"][0]["line"], "D7");
+}
+
 /// The example with its ladder drawn on the top sheet.
 fn flat_example() -> Session {
     let mut s = Session::new();

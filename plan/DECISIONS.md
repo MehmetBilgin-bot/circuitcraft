@@ -1397,3 +1397,36 @@ are reversible; anything that changes the product's goal goes to the owner.
   unchanged. Replacing a model by one that does not take a parameter some part
   sets is refused.
 * 86 commands, 29 examples, 109 goldens, 387 tests; exercise 33.
+
+## D51. Buses (round 44)
+* A bus is a drawing over nets that connect by name. Its value lists its
+  lines: a range `D[0..7]` (`D[7:0]` is read and stored as `D[7..0]`), a list
+  `SCK,MOSI,MISO` or both, 128 lines at most, no ground, no name twice. Two
+  kinds of component carry it: `bus` (its points in `Component::path`, its ends
+  pins `1` and `2`) and `bus_entry` (one pin, one line's name). Both are net
+  symbols: no circuit element, not in the BOM, not on the board.
+* **Names decide, geometry never does.** An entry is a net label with a
+  slanted stroke, so a file whose drawing is a hair off still means the same
+  circuit. Where drawing and names disagree ERC warns: `bus_entry_off_bus`,
+  `bus_entry_line`, `buses_touch`.
+* The one thing a bus adds to the netlist is a wire between two **bus pins**
+  (an end of a bus, a sheet port or a sheet block's pin with a bus name). It
+  joins all lines: by name if both sides list the same names, else the first
+  with the first, so `D[7..0]` on `B[0..7]` reverses the bits. Both sides need
+  the same width; a bus pin and an ordinary pin never meet, and such a wire
+  takes no label. Each line counts towards the limit of connections, so a
+  small hostile file cannot expand into a huge netlist.
+* Renaming a bus renames the entries on it and the buses of the same name that
+  touch it: same letters keep their numbers, other letters keep the number
+  where the new range has it, else the place in the list. The width of a wired
+  bus cannot change.
+* Moving or turning a bus takes its entries along; removing it leaves them,
+  because the circuit has not changed.
+* `schematic.connect_bus` picks lines like a person would: the ones called
+  like the pins, else the least used. A sheet made of parts on a bus gets one
+  bus port when all lines leave the group, else a port per line.
+* Known gaps: no value lane (hex) for a bus in the plots, only a switch for
+  all its lines; no wire from the middle of a bus (a second bus with the same
+  lines does it); SPICE has no buses, so export writes single nets and import
+  draws single wires.
+* 90 commands, 30 examples; exercise 34.

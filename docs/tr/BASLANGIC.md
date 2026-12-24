@@ -252,6 +252,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Röle ve iki lamba (sigorta, ani akım) | Geçici durum, 200 ms | Osiloskop (Akımlar), Alıştırma 20 |
 | Canlı panel (anahtarlar, buton, röle, lamba, motor) | Çalışma noktası; sonra canlı simülasyon (F6) | Şema, Alıştırma 21 |
 | Arduino Uno (yanıp sönen LED, buton, analog giriş, PWM) | Geçici durum, 10 ms; sonra canlı simülasyon (F6) | Osiloskop ve Şema, Alıştırma 27 |
+| Veri yolu: Arduino Uno portunda 8 bit merdiven DAC | Geçici durum, 5 ms | Osiloskop ve Şema, Alıştırma 34 |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -1771,6 +1772,112 @@ BSIM4 kartı kullanan bir transistörde boyutlara şunlar eklenir:
   kılavuzundaki formülü uygular. KU0 içeren kartlarda iki programın sonucu
   bu yüzden farklı olabilir.
 
+### Alıştırma 34: Veri yolu (sekiz hat, tek çizgi)
+
+Mikrodenetleyicili bir devrede sekiz veri hattını tek tek çizmek şemayı
+okunmaz yapar. Bunun yerine hatlar kalın tek bir çizgide, bir **veri
+yolunda** (bus) toplanır. Veri yolu yalnızca bir çizimdir: içindeki her hat,
+adı olan sıradan bir nettir.
+
+**1. Hazır örnek.** **Dosya → Örnekler → Arduino Uno → Veri yolu: Arduino Uno
+portunda 8 bit merdiven DAC** devresini açın. Uno'nun programı D0–D7
+pinlerinde (PORTD) 0'dan 255'e kadar sayar, sonra yeniden 0'dan başlar; her
+sayı 8 µs sürer. SH1 bloğunun içindeki direnç merdiveni bu sayıyı gerilime
+çevirir (sayısal-analog çevirici, **DAC**): v(out) = 5 V · sayı / 256.
+
+![Merdivenin çıkışı ve D7 hattı](../screenshots/desktop-tr-bus-scope.png)
+
+**Beklenen sonuç** (**Osiloskop** sekmesi):
+
+| Büyüklük | Değer | Nasıl hesaplanır? |
+|---|---|---|
+| Bir basamak | ≈ 19,5 mV | 5 V / 256 |
+| Tepe değer | ≈ 4,98 V | 5 V · 255 / 256 |
+| Periyot | 2,048 ms (≈ 488 Hz) | 256 · 8 µs |
+| D7 hattı | sayı 128 olunca 5 V | en ağır bit: 128 = 2⁷ |
+
+Grafiğin üstündeki **D[0..7]** düğmesi veri yolunun bütün hatlarını birden
+gizler ya da gösterir.
+
+**2. Veri yoluna bakın.** **Şema** sekmesine geçip kalın dikey çizgiye
+tıklayın.
+
+![Seçili veri yolu ve hatları](../screenshots/desktop-tr-bus.png)
+
+* **Veri yolu adı** `D[0..7]` sekiz hattı anlatır: D0, D1, … D7. Panel her
+  hattın bağlı olduğu pinleri listeler. Aralık yerine liste de yazılabilir:
+  `SCK,MOSI,MISO`; ikisi birlikte: `A[0..3],WR`. En çok 128 hat olur.
+* Hatlara giden kısa eğik çizgiler **veri yolu girişleridir**. Girişin adı,
+  hangi hatta bağlandığını söyler; girişe tıklayınca **Hat** listesinden
+  değiştirilebilir.
+* **Bağlantıyı çizginin yeri değil, ad belirler.** Aynı adlı bir net etiketi
+  de o hatta bağlıdır (bölüm 8, net etiketleri).
+* Veri yolunun ucu bir bloğun veri yolu pinine tek kalın kabloyla bağlanır.
+  SH1'e çift tıklayın: `B[0..7]` adlı tek bir **sayfa ucu** sekiz hattı
+  birden içeri alır. Burada adlar farklıdır (D ve B); o zaman ilk hat ilk
+  hatta, ikinci hat ikinciye bağlanır: D0–B0, D1–B1, … (**PgUp** ile geri
+  çıkın.)
+
+**3. Hatları ters çevirin.** Veri yolunu seçin, adını `D[7..0]` yapıp Enter'a
+basın. Araç çubuğunda bitiş zamanına `100u` yazın ve **F5**'e basın.
+
+![Ters bağlanan veri yolu: ilk on üç sayı](../screenshots/desktop-tr-bus-reversed.png)
+
+**Beklenen sonuç:** çıkış düzgün artmaz. Artık ilk hat D7'dir ve merdivenin en
+hafif girişine (B0), D0 ise en ağır girişine (B7) gider:
+
+| Sayı | İkili (D7 … D0) | Doğru bağlantıda | Ters bağlantıda |
+|---|---|---|---|
+| 1 | 0000 0001 | 0,02 V | 2,5 V |
+| 2 | 0000 0010 | 0,04 V | 1,25 V |
+| 3 | 0000 0011 | 0,06 V | 3,75 V |
+
+Gerçek kartlarda sık yapılan bir hatadır. Adı yeniden `D[0..7]`, bitiş
+zamanını yeniden `5m` yapın.
+
+**4. Kendiniz çizin.** Veri yolunu seçip **Delete** ile silin. Girişler yerinde
+kalır, ama **F5** artık "SH1.R1.1 pininde kablo yok" der.
+
+1. **B** tuşuna basın (ya da kütüphanede `veri yolu` arayın).
+2. Önce SH1'in `B[0..7]` pinine, sonra girişlerin eğik uçlarının hizasında
+   bir köşeye, sonra D0 girişinin biraz altına tıklayın.
+3. **Enter**'a basın (ya da son noktaya yeniden tıklayın). **Backspace** son
+   noktayı siler, **Esc** vazgeçer.
+
+![Veri yolu çizilirken](../screenshots/desktop-tr-bus-draw.png)
+
+4. Yeni veri yolu, bağlandığı pinin adını alır: `B[0..7]`. Girişler ise D0 …
+   D7 adındadır; adı `D[0..7]` yapın. **F5**: rampa geri gelir.
+5. D7'nin girişini silin. Sonra Uno'nun **D7** pinine, ardından veri yolunun
+   üstüne tıklayın: yeni giriş kendiliğinden gelir ve pinin adına uyan hattı
+   (D7) alır. Uyan ad yoksa en az kullanılan ilk hattı alır.
+
+Seçili bir veri yolunun köşelerindeki kareleri sürükleyerek biçimini
+değiştirebilir, çizgiye çift tıklayarak köşe ekleyip silebilirsiniz. Çizginin
+kendisini sürüklerseniz girişler de birlikte gelir.
+
+**Sorular:**
+
+1. OUT ucundaki kaynak direnci 10 kΩ, C1 = 47 pF'tır. Çıkış yeni değerine
+   yaklaşık ne kadar sürede oturur? (τ = 0,47 µs; 5τ ≈ 2,4 µs. Basamak 8 µs
+   sürdüğü için yeterlidir.)
+2. C1'i `1n` yaparsanız ne olur? (τ = 10 µs, bir basamaktan uzundur: basamaklar
+   kaybolur, rampanın düşüşü yavaşlar. DAC'ların çıkışına bu yüzden bilerek
+   bir süzgeç konur.)
+3. On bitlik bir merdivende bir basamak kaç volt olur? (5 V / 1024 ≈ 4,9 mV.)
+
+Konsoldan: `schematic.add_bus`, `schematic.shape_bus`,
+`schematic.connect_bus`, `schematic.list_buses`. Örneğin sekiz pini bir
+kerede bağlamak:
+
+```
+schematic.connect_bus {"bus": "BUS1", "pins": ["U1.D0", "U1.D1", "U1.D2", "U1.D3"], "lines": ["D[0..3]"]}
+```
+
+`verify.erc` çizim hatalarını da bulur: hiçbir veri yolunun üstünde olmayan
+bir giriş, veri yolunda bulunmayan bir hat adı ya da birbirine değdiği hâlde
+ortak hattı olmayan iki veri yolu.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1812,6 +1919,7 @@ dönüş açısıyla birlikte); **Geri al** bir tıkla geri alır.
 | Parçayı döndürmek | Parçaya tıklayıp **R** tuşuna basın (ya da paneldeki **Döndür**); her basışta 90° döner. Birden çok parça seçiliyse hepsi birlikte döner |
 | Yakınlaştırmak / kaydırmak | Fare tekerleği yakınlaştırır; sağ (veya orta) tuşla sürükleyince şema kayar; **Parçaları sığdır** (Home) tüm devreyi, **Sayfayı sığdır** bütün sayfayı gösterir |
 | Kablo çekmek | Bir pinin üzerine gelin (mavi halka ve pin adı görünür), basılı tutup başka bir pine sürükleyin; ya da pine tıklayın, köşe istediğiniz yerlere tıklayın ve öbür pine tıklayın (aşağıya bakın) |
+| Veri yolu çizmek | **B**'ye basın, noktalarına tıklayın, **Enter** ile bitirin; bir pini hatta bağlamak için pinden veri yoluna kablo çekin (Alıştırma 34) |
 | Birden çok parça seçmek | Boş bir yerden kutu çizin (sağa doğru: tamamen içindekiler, sola doğru: kutunun değdiği her parça); **Shift**+tık bir parçayı ekler ya da çıkarır; **Ctrl+A** hepsini seçer |
 | Kopyalamak / yapıştırmak | **Ctrl+C** / **Ctrl+X** / **Ctrl+V** (yapıştırılan parçalar farenin olduğu yere gelir); **Ctrl+D** seçimi hemen altına çoğaltır; **Düzen** menüsünde de var |
 | Değer değiştirmek | Parçaya tıklayın, **Özellikler** panelinde `4.7k`, `100n`, `1m` gibi yazın |
@@ -2574,7 +2682,13 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 ## 12. Bilinen sınırlamalar (bu sürüm)
 
 * Kablolar her zaman pinden pine gider: bir kablonun ortasından başka
-  bir kablo çıkarmak (bağlantı noktası) ve veri yolu (bus) henüz yok.
+  bir kablo çıkarmak (bağlantı noktası) henüz yok.
+* Veri yolunun (Alıştırma 34) değerini osiloskopta onaltılık sayı olarak
+  gösteren bir satır henüz yok; hatlar ayrı eğrilerdir. Veri yolunun ortasına
+  başka bir veri yolu kablosu bağlanamaz: kablolar veri yolunun iki ucundan
+  çıkar, dal için aynı hatları taşıyan ikinci bir veri yolu çizilir (aynı
+  adlı hatlar zaten bağlıdır). Girişler yalnızca yatay ve dikey çizgilere
+  kendiliğinden yerleşir.
 * Linux'ta sistemin dosya penceresi için masaüstü portalı
   (xdg-desktop-portal, GNOME ve KDE'de hazır gelir) ya da `zenity` gerekir;
   ikisi de yoksa **Aç…** ve **Farklı kaydet…** dosya yolu kutusunu açar.
@@ -2698,6 +2812,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Derlemek (assembly → makine kodu) | assemble (`mcu.assemble`) |
 | Antet (başlık bloğu) | title block |
 | Güç sembolü | power port (`kind`: `power_port`, değer = net adı) |
+| Veri yolu | bus (`kind`: `bus`, değer = hatları: `D[0..7]`) |
+| Veri yolu girişi | bus entry (`kind`: `bus_entry`, değer = hattın adı) |
 | Net etiketi | net label (`kind`: `net_label`, değer = net adı) |
 | Çalışma noktası | operating point (`sim.run_op`) |
 | Geçici durum analizi | transient (`sim.run_tran`) |

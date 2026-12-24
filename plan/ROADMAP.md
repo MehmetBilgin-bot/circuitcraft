@@ -244,6 +244,19 @@ else here.
   BSIM4 model accept the layout parameters (`nf`, `sa`, `sb` …).
 * `mos_leakage` example (29), guide exercise 33, ten goldens.
 
+## Done (round 44)
+* Buses (D51): several nets in one thick line, named `D[0..7]`,
+  `SCK,MOSI,MISO` or both; bus entries lead single wires to its lines; a
+  sheet port with a bus name is one block pin for all lines; wires between
+  bus pins join line by line. PDF and PNG output draw them, ERC finds
+  drawing slips.
+* `schematic.add_bus` / `shape_bus` / `connect_bus` / `list_buses` (90
+  commands); a sheet made of parts on a bus gets a bus port.
+* UI: bus tool (B), wires that end on a bus place their entry, points to
+  drag, line lists and choosers in the inspector, one switch per bus in the
+  plots.
+* `uno_bus_dac` example (30), guide exercise 34.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -267,9 +280,10 @@ round 33 is provisional. Large rounds may be split.
 | 41 | BSIM-class MOSFET models: BSIM3v3 (done) |
 | 42 | Hierarchical sheets (done) |
 | 43 | BSIM4 MOSFET model (done) |
+| 44 | Buses (done) |
 
 The numbered list ends here; later (in this order unless the maintainer
 chooses otherwise):
-* Buses; per-block values of a sheet (its parts share theirs now);
-  hierarchical SPICE export (sheets are written expanded); IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement
-  scripting. All file formats from public specifications.
+* Per-block values of a sheet (its parts share theirs now); hierarchical
+  SPICE export (sheets are written expanded); IPC-2581 or ODB++; Cortex-M;
+  distortion (.four); measurement scripting. All file formats from public specifications.

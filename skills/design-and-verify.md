@@ -48,6 +48,19 @@ must still drive the net. A pin that reaches only a port or label is
 reported as unconnected, and `verify.erc` warns about a label wired to
 nothing (`unused_label`).
 
+Many parallel lines belong on a bus: `schematic.add_bus {"points": [[16, 16],
+[16, -5]], "name": "D[0..7]"}` draws one thick line for the nets D0 to D7
+(also `"SCK,MOSI"` or `"A[0..3],WR"`), then `schematic.connect_bus {"bus":
+"BUS1", "pins": ["U1.D0", "U1.D1"], "lines": ["D0", "D1"]}` wires pins to
+lines through bus entries; without `lines` a pin takes the line of its own
+name, else a free one. Names connect, not positions: an entry `D3` is the net
+D3 like a net label. A bus port on a sheet (`sheet_port` with the value
+`B[0..7]`) is one block pin `SH1.B[0..7]`; pass it as `start` or `end` of
+`add_bus`, or wire bus pins with `schematic.connect`. Lines of the same name
+meet, otherwise the first meets the first, so check the bit order with
+`design.net_topology {"net": "D3"}`. `schematic.list_buses` shows lines,
+entries and pins.
+
 Documentation output: `design.bom` lists the parts as order lines (same
 kind, value and parameters on one line, references in natural order) with
 a CSV copy; net symbols are never listed and sources only with
