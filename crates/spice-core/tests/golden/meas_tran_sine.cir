@@ -1,0 +1,24 @@
+Measurements on a sine wave behind an RC low-pass
+* golden-tol: 1e-4
+* golden-ref-tmax: 0.1u
+V1 in 0 SIN(0 5 1k)
+R1 in out 1k
+C1 out 0 100n
+.tran 1u 5m
+.meas tran zero WHEN v(in)=0 CROSS=1
+.meas tran zero_rise WHEN v(in)=0 RISE=1
+.meas tran one_last WHEN v(in)=1 RISE=LAST
+.meas tran one_late WHEN v(in)=1 TD=1.5m RISE=1
+.meas tran one_window WHEN v(in)=1 RISE=2 FROM=1.5m TO=4m
+.meas tran meet_1 WHEN v(in)=v(out) CROSS=1
+.meas tran meet_rise WHEN v(in)=v(out) RISE=1
+.meas tran meet_last WHEN v(in)=v(out) CROSS=LAST
+.meas tran meet_value FIND v(in) WHEN v(out)=v(in) CROSS=3
+.meas tran value FIND v(out) WHEN v(in)=1 FALL=2
+.meas tran cycle TRIG v(out) VAL=0 RISE=1 TARG v(out) VAL=0 RISE=2
+.meas tran backwards TRIG v(in) VAL=2.5 TD=1.5m RISE=1 TARG v(out) VAL=2.5 RISE=1
+.meas tran later TRIG v(in) VAL=2.5 TD=1.5m RISE=1 TARG v(out) VAL=2.5 TD=1.5m RISE=2
+.meas tran rms_out RMS v(out) FROM=2m TO=4m
+.meas tran half INTEG v(out) FROM=2m TO=2.5m
+.meas tran frequency PARAM='1/cycle'
+.end

@@ -12,7 +12,8 @@
 //! temperature: `.temp <°C>`, `.options temp=<°C> tnom=<°C>`, resistor
 //! `TC1=`/`TC2=`, diode `XTI`/`EG` and `.dc temp start stop step`, diode
 //! `RS`, `CJO`/`VJ`/`M`/`FC`, `TT` and breakdown `BV`/`IBV`,
-//! `.four freq v(node) v(a,b) i(source) ...` after a `.tran`,
+//! `.four freq v(node) v(a,b) i(source) ...` after a `.tran`, `.meas`
+//! measurements (see [`crate::measure`]),
 //! `.control ... .endc` (skipped), `.end`; hierarchy: `.subckt name
 //! port... / .ends [name]` definitions (with local `.model` cards, any
 //! order, no parameters) and `X name node... subcircuit` instances,
@@ -72,6 +73,11 @@ pub struct Netlist {
     /// The deck's top-level `.param` and `.model` cards and `.subckt`
     /// definitions as one model library (see [`parse_library`]).
     pub library: String,
+    /// The deck's `.meas` cards with the `.param` and `.func` cards they
+    /// need, in lower case: the end of a measurement script that starts
+    /// with the deck's analyses (see [`crate::measure`]). Empty without
+    /// `.meas` cards.
+    pub measures: String,
 }
 
 /// A `.subckt` definition.
@@ -174,9 +180,13 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
     let mut node_ic: BTreeMap<String, f64> = BTreeMap::new();
     let mut instances = Vec::new();
     let mut bsim_models = BTreeMap::new();
+    let measures = measure_cards(&top, &globals)?;
     for (ln, card) in top {
         let raw = card.to_ascii_lowercase();
         let head = head_word(&raw);
+        if is_measure(&head) {
+            continue;
+        }
         if head.starts_with('x') {
             instances.push(expansion.instantiate(ln, &raw, &scope, &mut circuit)?);
             continue;
@@ -234,32 +244,13 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
     if let Some(t) = options.tnom {
         circuit.set_nominal_temperature(t)?;
     }
-    // `.options` and `.ic` apply to every transient, wherever they stand.
-    for a in &mut analyses {
-        if let Directive::Tran(t) = a {
-            if options.reltol.is_some() {
-                t.reltol = options.reltol;
-            }
-            t.ic.clone_from(&node_ic);
-        }
-    }
-    // `.four` looks at the end of the deck's transient.
-    let tran = analyses.iter().find_map(|a| match a {
-        Directive::Tran(t) => Some(t.clone()),
-        _ => None,
-    });
-    for a in &mut analyses {
-        if let Directive::Fourier(f) = a {
-            let Some(t) = &tran else {
-                return Err(SpiceError::InvalidCircuit(
-                    ".four needs a .tran card: it analyses the last period of the transient".into(),
-                ));
-            };
-            f.period = FourierPeriod::EndingAt(t.tstop);
-            f.reltol = t.reltol;
-            f.uic = t.uic;
-            f.ic.clone_from(&t.ic);
-        }
+    settle_analyses(&mut analyses, &options, &node_ic);
+    if analyses.iter().any(
+        |a| matches!(a, Directive::Fourier(f) if matches!(f.period, FourierPeriod::Settled { .. })),
+    ) {
+        return Err(SpiceError::InvalidCircuit(
+            ".four needs a .tran card: it analyses the last period of the transient".into(),
+        ));
     }
     Ok(Netlist {
         title,
@@ -269,7 +260,104 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
         instances,
         bsim_models,
         library,
+        measures,
     })
+}
+
+/// Gives the transients the deck's `.options` and `.ic` values, which
+/// apply wherever they stand, and every `.four` the period at the end of
+/// the deck's transient. Without a `.tran` a `.four` keeps waiting for the
+/// steady state.
+pub(crate) fn settle_analyses(
+    analyses: &mut [Directive],
+    options: &Options,
+    node_ic: &BTreeMap<String, f64>,
+) {
+    for a in analyses.iter_mut() {
+        if let Directive::Tran(t) = a {
+            if options.reltol.is_some() {
+                t.reltol = options.reltol;
+            }
+            t.ic.clone_from(node_ic);
+        }
+    }
+    let tran = analyses.iter().find_map(|a| match a {
+        Directive::Tran(t) => Some(t.clone()),
+        _ => None,
+    });
+    for a in analyses {
+        if let (Directive::Fourier(f), Some(t)) = (a, &tran) {
+            f.period = FourierPeriod::EndingAt(t.tstop);
+            f.reltol = t.reltol;
+            f.uic = t.uic;
+            f.ic.clone_from(&t.ic);
+        }
+    }
+}
+
+/// Whether a card starting with `head` (lower case) is a measurement.
+pub(crate) fn is_measure(head: &str) -> bool {
+    matches!(head, ".meas" | ".measure")
+}
+
+/// The `.meas` cards of a deck for [`Netlist::measures`], with the values
+/// of the parameters and the user functions they name.
+fn measure_cards(top: &[Card], globals: &Params<'_>) -> Result<String> {
+    let mut cards = String::new();
+    for (_, card) in top {
+        if is_measure(&head_word(card)) {
+            cards.push_str(&card.to_ascii_lowercase());
+            cards.push('\n');
+        }
+    }
+    if cards.is_empty() {
+        return Ok(cards);
+    }
+    let mut needs = String::new();
+    let funcs = func_defs(top)?;
+    for f in &funcs {
+        needs.push_str(&format!(
+            ".func {}({}) {{{}}}\n",
+            f.name,
+            f.args.join(","),
+            f.body
+        ));
+    }
+    let mut named = std::collections::BTreeSet::new();
+    for word in cards
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .chain(needs.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
+    {
+        named.insert(word);
+    }
+    let mut out = String::new();
+    for name in named {
+        if let Some(v) = globals.get(name) {
+            out.push_str(&format!(".param {name}={v:e}\n"));
+        }
+    }
+    out.push_str(&needs);
+    out.push_str(&cards);
+    // A card that does not read is an error of the deck, in its line.
+    let first = top
+        .iter()
+        .find(|(_, c)| is_measure(&head_word(c)))
+        .map_or(0, |(ln, _)| *ln);
+    let lines_before = out.lines().count() - cards.lines().count();
+    let lines: Vec<usize> = top
+        .iter()
+        .filter(|(_, c)| is_measure(&head_word(c)))
+        .map(|(ln, _)| *ln)
+        .collect();
+    crate::measure::parse(&out).map_err(|e| match e {
+        SpiceError::Parse { line, message } => {
+            let k = line.checked_sub(lines_before + 1);
+            let line = k.and_then(|k| lines.get(k)).copied().unwrap_or(first);
+            SpiceError::Parse { line, message }
+        }
+        other => other,
+    })?;
+    Ok(out)
 }
 
 /// A model library: `.subckt` definitions and `.model` cards, as in a
@@ -467,7 +555,7 @@ fn wrap_card(card: &str) -> String {
 }
 
 /// Lower-case first word of a card.
-fn head_word(card: &str) -> String {
+pub(crate) fn head_word(card: &str) -> String {
     card.split_whitespace()
         .next()
         .unwrap_or("")
@@ -475,7 +563,7 @@ fn head_word(card: &str) -> String {
 }
 
 /// The definitions of the `.param` cards among `cards`.
-fn param_defs(cards: &[Card]) -> Result<Vec<ParamDef>> {
+pub(crate) fn param_defs(cards: &[Card]) -> Result<Vec<ParamDef>> {
     let mut defs = Vec::new();
     for (ln, card) in cards {
         let lower = card.to_ascii_lowercase();
@@ -491,7 +579,7 @@ fn param_defs(cards: &[Card]) -> Result<Vec<ParamDef>> {
 }
 
 /// The `.func` definitions among `cards`, in card order.
-fn func_defs(cards: &[Card]) -> Result<Vec<FuncDef>> {
+pub(crate) fn func_defs(cards: &[Card]) -> Result<Vec<FuncDef>> {
     let mut defs = Vec::new();
     for (ln, card) in cards {
         let lower = card.to_ascii_lowercase();
@@ -641,7 +729,7 @@ impl Library {
 }
 
 /// Joins `+` continuation lines and drops comments (`*` lines, `;` tails).
-fn join_cards<'t>(lines: impl Iterator<Item = (usize, &'t str)>) -> Result<Vec<Card>> {
+pub(crate) fn join_cards<'t>(lines: impl Iterator<Item = (usize, &'t str)>) -> Result<Vec<Card>> {
     let mut cards: Vec<Card> = Vec::new();
     for (i, raw) in lines {
         let line = raw.split(';').next().unwrap_or("").trim();
@@ -665,7 +753,7 @@ fn join_cards<'t>(lines: impl Iterator<Item = (usize, &'t str)>) -> Result<Vec<C
 
 /// Lower-case card text split into tokens; parentheses and commas
 /// separate tokens like blanks.
-fn tokenize(lower: &str) -> Vec<String> {
+pub(crate) fn tokenize(lower: &str) -> Vec<String> {
     lower
         .replace(['(', ')', ','], " ")
         .split_whitespace()
@@ -679,7 +767,7 @@ pub const MAX_SUBCKT_DEPTH: usize = 32;
 pub const MAX_SUBCKT_PORTS: usize = 256;
 
 /// A card (continuation lines joined) and its first line number.
-type Card = (usize, String);
+pub(crate) type Card = (usize, String);
 
 /// Separates `.subckt ... .ends` definitions from the top-level cards,
 /// drops `.control ... .endc` blocks and stops at `.end`.
@@ -1643,17 +1731,17 @@ fn mosfet(
 
 /// Supported `.options` keys; the last value of each wins.
 #[derive(Debug, Default)]
-struct Options {
+pub(crate) struct Options {
     /// Transient step-control tolerance.
-    reltol: Option<f64>,
+    pub(crate) reltol: Option<f64>,
     /// Circuit temperature (°C).
-    temp: Option<f64>,
+    pub(crate) temp: Option<f64>,
     /// Nominal temperature (°C) of the device parameters.
-    tnom: Option<f64>,
+    pub(crate) tnom: Option<f64>,
 }
 
 /// `.options key=value ...` with the keys of [`Options`].
-fn parse_options(ln: usize, tokens: &[String], out: &mut Options) -> Result<()> {
+pub(crate) fn parse_options(ln: usize, tokens: &[String], out: &mut Options) -> Result<()> {
     // Accept `reltol=1e-4` as well as `reltol = 1e-4`.
     let joined = tokens
         .get(1..)
@@ -1734,7 +1822,7 @@ fn value_with_ic(ln: usize, rest: &[String]) -> Result<(f64, Option<f64>)> {
 }
 
 /// `.ic v(node)=value ...` (whitespace around `(`, `)` and `=` allowed).
-fn parse_ic(ln: usize, lower: &str, out: &mut BTreeMap<String, f64>) -> Result<()> {
+pub(crate) fn parse_ic(ln: usize, lower: &str, out: &mut BTreeMap<String, f64>) -> Result<()> {
     // Drop whitespace next to `(`, `)` and `=` so each entry is one word
     // (the space after `)` separates entries and stays).
     let mut squeezed = lower.get(3..).unwrap_or("").to_owned();
@@ -2282,7 +2370,7 @@ fn diode_model(ln: usize, pairs: &[(&str, f64)]) -> Result<DiodeModel> {
     Ok(model)
 }
 
-fn parse_ac(ln: usize, t: &[String]) -> Result<AcSpec> {
+pub(crate) fn parse_ac(ln: usize, t: &[String]) -> Result<AcSpec> {
     let sweep = match t.get(1).map(String::as_str) {
         Some("dec") => AcSweep::Dec,
         Some("oct") => AcSweep::Oct,
@@ -2305,7 +2393,7 @@ fn parse_ac(ln: usize, t: &[String]) -> Result<AcSpec> {
 /// `.noise v(out[,ref]) source DEC|OCT|LIN points fstart fstop`. ngspice's
 /// optional summary interval (a seventh number) is accepted and ignored:
 /// the summary always covers every point.
-fn parse_noise(ln: usize, card: &str) -> Result<NoiseSpec> {
+pub(crate) fn parse_noise(ln: usize, card: &str) -> Result<NoiseSpec> {
     let bad = || {
         perr(
             ln,
@@ -2344,7 +2432,7 @@ fn parse_noise(ln: usize, card: &str) -> Result<NoiseSpec> {
 }
 
 /// `.four freq v(out) v(a,b) i(v1) ...`.
-fn parse_four(ln: usize, card: &str) -> Result<FourierSpec> {
+pub(crate) fn parse_four(ln: usize, card: &str) -> Result<FourierSpec> {
     let bad = || {
         perr(
             ln,
@@ -2393,7 +2481,7 @@ fn parse_four(ln: usize, card: &str) -> Result<FourierSpec> {
     })
 }
 
-fn parse_tran(ln: usize, t: &[String]) -> Result<TranSpec> {
+pub(crate) fn parse_tran(ln: usize, t: &[String]) -> Result<TranSpec> {
     let args = t.get(1..).unwrap_or(&[]);
     let uic = args.last().is_some_and(|a| a == "uic");
     let args = if uic {
@@ -2420,7 +2508,7 @@ fn parse_tran(ln: usize, t: &[String]) -> Result<TranSpec> {
     })
 }
 
-fn parse_dc(ln: usize, t: &[String]) -> Result<DcSweepSpec> {
+pub(crate) fn parse_dc(ln: usize, t: &[String]) -> Result<DcSweepSpec> {
     let source = t
         .get(1)
         .cloned()
@@ -4016,6 +4104,54 @@ impl CardWriter {
     }
 }
 
+/// The card of an analysis, with node names given by `node` and element
+/// names by `part`.
+pub fn analysis_card(
+    a: &Directive,
+    node: &dyn Fn(&str) -> String,
+    part: &dyn Fn(&str) -> String,
+) -> String {
+    match a {
+        Directive::Op => ".op".to_owned(),
+        Directive::Tran(t) => format!(
+            ".tran {:e} {:e}{}",
+            t.tstep,
+            t.tstop,
+            if t.uic {
+                // tstart 0 and tmax = tstep, so `uic` lands in its slot.
+                format!(" 0 {:e} uic", t.tstep)
+            } else {
+                String::new()
+            }
+        ),
+        Directive::Dc(d) => format!(
+            ".dc {} {:e} {:e} {:e}",
+            part(&d.source),
+            d.start,
+            d.stop,
+            d.step
+        ),
+        Directive::Ac(a) => format!(".ac {}", sweep_text(a)),
+        Directive::Noise(n) => format!(
+            ".noise v({}{}) {} {}",
+            node(&n.output),
+            n.reference
+                .as_ref()
+                .map_or_else(String::new, |r| format!(",{}", node(r))),
+            part(&n.input),
+            sweep_text(&n.sweep)
+        ),
+        Directive::Fourier(f) => {
+            let signals: Vec<String> = f
+                .signals
+                .iter()
+                .map(|s| crate::measure::rename(s, node, part))
+                .collect();
+            format!(".four {:e} {}", f.freq, signals.join(" "))
+        }
+    }
+}
+
 /// The first line of a deck.
 pub fn title_line(title: &str) -> String {
     let title: String = title.chars().filter(|c| !c.is_control()).collect();
@@ -4059,60 +4195,9 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
         let items: Vec<String> = ic.iter().map(|(n, v)| format!("v({n})={v:e}")).collect();
         let _ = writeln!(out, ".ic {}", items.join(" "));
     }
+    let part = |n: &str| names.get(n).cloned().unwrap_or_else(|| n.to_owned());
     for a in analyses {
-        let _ = match a {
-            Directive::Op => writeln!(out, ".op"),
-            Directive::Tran(t) => writeln!(
-                out,
-                ".tran {:e} {:e}{}",
-                t.tstep,
-                t.tstop,
-                if t.uic {
-                    // tstart 0 and tmax = tstep, so `uic` lands in its slot.
-                    format!(" 0 {:e} uic", t.tstep)
-                } else {
-                    String::new()
-                }
-            ),
-            Directive::Dc(d) => writeln!(
-                out,
-                ".dc {} {:e} {:e} {:e}",
-                names
-                    .get(d.source.as_str())
-                    .cloned()
-                    .unwrap_or_else(|| d.source.clone()),
-                d.start,
-                d.stop,
-                d.step
-            ),
-            Directive::Ac(a) => writeln!(out, ".ac {}", sweep_text(a)),
-            Directive::Noise(n) => writeln!(
-                out,
-                ".noise v({}{}) {} {}",
-                n.output,
-                n.reference
-                    .as_ref()
-                    .map_or_else(String::new, |r| format!(",{r}")),
-                names
-                    .get(n.input.as_str())
-                    .cloned()
-                    .unwrap_or_else(|| n.input.clone()),
-                sweep_text(&n.sweep)
-            ),
-            Directive::Fourier(f) => {
-                let signals: Vec<String> = f
-                    .signals
-                    .iter()
-                    .map(|s| {
-                        s.strip_prefix("i(")
-                            .and_then(|n| n.strip_suffix(')'))
-                            .and_then(|n| names.get(n))
-                            .map_or_else(|| s.clone(), |n| format!("i({n})"))
-                    })
-                    .collect();
-                writeln!(out, ".four {:e} {}", f.freq, signals.join(" "))
-            }
-        };
+        let _ = writeln!(out, "{}", analysis_card(a, &str::to_owned, &part));
     }
     out.push_str(".end\n");
     out

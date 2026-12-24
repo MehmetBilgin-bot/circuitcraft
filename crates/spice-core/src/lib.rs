@@ -15,6 +15,7 @@
 //!   each device's share.
 //! * `.four`: harmonics and total harmonic distortion of the steady state
 //!   ([`fourier`]).
+//! * `.meas`: measurements on the curves of any analysis ([`measure`]).
 //! * Temperature: one circuit temperature (`.temp`) and nominal temperature
 //!   (`tnom`); resistor `TC1`/`TC2`, diode `IS(T)` with `XTI`/`EG` and the
 //!   thermal voltage follow it, and `.dc temp` sweeps it.
@@ -27,12 +28,14 @@ pub mod bsim3;
 pub mod bsim4;
 pub mod circuit;
 pub mod cosim;
+mod dims;
 mod dual;
 pub mod error;
 pub mod examples;
 pub mod expr;
 pub mod fourier;
 pub mod include;
+pub mod measure;
 mod mna;
 pub mod mos3;
 pub mod mosfet;

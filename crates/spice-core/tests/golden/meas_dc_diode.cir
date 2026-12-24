@@ -1,0 +1,15 @@
+Measurements on the transfer curve of a diode clipper
+* golden-tol: 1e-4
+* golden-options: reltol=1e-9 vntol=1e-12 abstol=1e-15
+V1 in 0 0
+R1 in out 1k
+D1 out 0 dd
+.model dd D(IS=1e-14)
+.dc V1 -5 5 0.005
+.meas dc clamp FIND v(out) AT=4.321
+.meas dc knee WHEN v(out)=0.6 RISE=1
+.meas dc top MAX v(out)
+.meas dc low_out MIN v(out)
+.meas dc span_out PP v(out)
+.meas dc area INTEG v(out) FROM=1 TO=3
+.end

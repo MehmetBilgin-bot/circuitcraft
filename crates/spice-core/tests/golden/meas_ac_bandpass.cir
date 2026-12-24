@@ -1,0 +1,18 @@
+Measurements on the frequency response of a band-pass
+* golden-tol: 1e-4
+V1 in 0 AC 1
+R1 in out 1k
+L1 out 0 1m
+C1 out 0 100n
+.ac dec 2000 1k 1meg
+.meas ac gain MAX vdb(out)
+.meas ac centre MAX_AT vdb(out)
+.meas ac low_edge WHEN vdb(out)=-3.0103 RISE=1
+.meas ac high_edge WHEN vdb(out)=-3.0103 FALL=1
+.meas ac width TRIG vdb(out) VAL=-3.0103 RISE=1 TARG vdb(out) VAL=-3.0103 FALL=1
+.meas ac at_100k FIND vm(out) AT=100k
+.meas ac re_100k FIND vr(out) AT=100k
+.meas ac im_100k FIND vi(out) AT=100k
+.meas ac area INTEG vm(out) FROM=10k TO=30k
+.meas ac quality PARAM='centre/width'
+.end

@@ -8,7 +8,8 @@
 //! absolute current error `* golden-itol:` (`.tran` and `.dc`), beyond an
 //! optional relative allowance `* golden-irel:`; for `.noise` decks
 //! `* golden-tol:` is a relative error, for `.four` decks an error against
-//! the fundamental. Our samples are linearly interpolated onto ngspice's time points.
+//! the fundamental, for `.meas` decks a relative error of each measurement.
+//! Our samples are linearly interpolated onto ngspice's time points.
 
 // Integration-test file: helpers outside #[test] fns may panic on bad fixtures.
 #![allow(
@@ -20,7 +21,8 @@
 
 use circuitcraft_spice_core::fourier::FourierSpec;
 use circuitcraft_spice_core::include::Source;
-use circuitcraft_spice_core::netlist::{Directive, parse_with};
+use circuitcraft_spice_core::measure;
+use circuitcraft_spice_core::netlist::{Directive, Netlist, analysis_card, parse_with};
 use circuitcraft_spice_core::{
     Circuit, run_ac, run_dc_sweep, run_fourier, run_noise, run_op, run_tran,
 };
@@ -147,6 +149,43 @@ fn check_fourier(name: &str, circuit: &Circuit, spec: &FourierSpec, tol: f64, ci
     assert!(worst.0 <= tol, "{name}: {:e} at {}", worst.0, worst.1);
 }
 
+/// `.meas` decks: every measurement within the relative error `tol`.
+fn check_measures(name: &str, netlist: &Netlist, tol: f64, cir: &Path) {
+    let cards: Vec<String> = netlist
+        .analyses
+        .iter()
+        .map(|a| analysis_card(a, &str::to_owned, &str::to_owned))
+        .collect();
+    let script = measure::parse(&format!("{}\n{}", cards.join("\n"), netlist.measures))
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    let got = measure::run(&netlist.circuit, &script).unwrap();
+    let text = std::fs::read_to_string(cir.with_extension("ngspice.txt")).unwrap();
+    let expected: Vec<(&str, f64)> = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split_once(' ').unwrap())
+        .map(|(n, v)| (n, v.parse().unwrap()))
+        .collect();
+    assert_eq!(expected.len(), got.len(), "{name}: measurements");
+    let mut worst = (0.0_f64, String::new());
+    for (n, want) in expected {
+        let o = got.iter().find(|o| o.name == n).unwrap();
+        let v = o
+            .value
+            .unwrap_or_else(|| panic!("{name}: {n}: {:?}", o.error));
+        let error = (v - want).abs() / want.abs();
+        println!("{name}: {n} = {v:e} {}, off by {error:.1e}", o.unit);
+        if error > worst.0 {
+            worst = (error, format!("{n}: {v:e} for {want:e}"));
+        }
+    }
+    println!(
+        "{name}: worst relative error {:.3e} at {}",
+        worst.0, worst.1
+    );
+    assert!(worst.0 <= tol, "{name}: {:e} at {}", worst.0, worst.1);
+}
+
 #[test]
 fn matches_ngspice_goldens() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
@@ -167,6 +206,11 @@ fn matches_ngspice_goldens() {
         let irel = relative_current_tolerance(&text);
         let netlist = parse_with(&text, &mut GoldenFiles(dir.clone()))
             .unwrap_or_else(|e| panic!("{name}: {e}"));
+        if !netlist.measures.is_empty() {
+            check_measures(&name, &netlist, tol, &cir);
+            checked += 1;
+            continue;
+        }
         if let Some(Directive::Fourier(spec)) = netlist
             .analyses
             .iter()

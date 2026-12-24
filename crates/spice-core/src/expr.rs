@@ -25,6 +25,7 @@
 //! `sqrt` of a negative number is an error, never NaN. Sizes and nesting
 //! are bounded because decks are hostile input.
 
+use crate::dims::Unit;
 use cc_math::units::parse_si;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -878,6 +879,11 @@ impl Expr {
         out
     }
 
+    /// The unit of the value, given the units of the names it reads.
+    pub(crate) fn unit(&self, of: &dyn Fn(&str) -> Unit) -> Unit {
+        unit(&self.node, of)
+    }
+
     /// Evaluates with parameter values from `lookup` (`pi` is π unless
     /// `lookup` knows a parameter of that name).
     pub fn eval(&self, lookup: &dyn Fn(&str) -> Option<f64>) -> Result<f64, String> {
@@ -903,6 +909,45 @@ impl Expr {
             ));
         }
         Ok((d.v, grad))
+    }
+}
+
+fn unit(n: &Node, of: &dyn Fn(&str) -> Unit) -> Unit {
+    match n {
+        Node::Num(_) => Unit::Number,
+        Node::Var(v) if v == "pi" => Unit::Number,
+        Node::Var(v) => of(v),
+        Node::Probe(_) => Unit::Unknown,
+        Node::Neg(a) => unit(a, of),
+        Node::Not(_) => Unit::Number,
+        Node::Bin(op, a, b) => {
+            let (x, y) = (unit(a, of), unit(b, of));
+            match op {
+                Op::Add | Op::Sub => x.sum(y),
+                Op::Mul => x.times(y),
+                Op::Div => x.over(y),
+                Op::Pow => match **b {
+                    Node::Num(k) => x.power(k),
+                    _ => Unit::Unknown,
+                },
+                _ => Unit::Number,
+            }
+        }
+        Node::Cond(_, a, b) => unit(a, of).sum(unit(b, of)),
+        Node::Call(f, args) => {
+            let mut units = args.iter().map(|a| unit(a, of));
+            let first = units.next().unwrap_or(Unit::Unknown);
+            match f {
+                Func::Abs | Func::Floor | Func::Ceil | Func::Int | Func::Uramp => first,
+                Func::Min | Func::Max => units.fold(first, Unit::sum),
+                Func::Sqrt => first.root(),
+                Func::Pow | Func::Pwr | Func::Pwrs => match args.get(1) {
+                    Some(Node::Num(k)) => first.power(*k),
+                    _ => Unit::Unknown,
+                },
+                _ => Unit::Number,
+            }
+        }
     }
 }
 

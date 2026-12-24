@@ -1,0 +1,30 @@
+Measurements on the step response of a damped RLC filter
+* golden-tol: 2e-4
+* golden-ref-tmax: 0.01u
+.param vdd=5
+V1 in 0 PULSE(0 5 10u 1u 1u 200u 400u)
+R1 in a 40
+L1 a out 1m
+C1 out 0 100n
+R2 out 0 2k
+.tran 0.02u 800u
+.meas tran top MAX v(out) FROM=10u TO=200u
+.meas tran top_at MAX_AT v(out) FROM=10u TO=200u
+.meas tran low_out MIN v(out) FROM=211u TO=400u
+.meas tran low_at MIN_AT v(out) FROM=211u TO=400u
+.meas tran span_out PP v(out)
+.meas tran mean_out AVG v(out) FROM=20u TO=333u
+.meas tran rms_out RMS v(out) FROM=20u TO=333u
+.meas tran flux INTEG v(out) FROM=20u TO=100u
+.meas tran at_30u FIND v(out) AT=30u
+.meas tran rise TRIG v(out) VAL=0.5 RISE=1 TARG v(out) VAL='0.9*vdd' RISE=1
+.meas tran delay TRIG v(in) VAL='vdd/2' RISE=1 TARG v(out) VAL='vdd/2' RISE=1
+.meas tran delay_fall TRIG v(in) VAL='vdd/2' FALL=1 TARG v(out) VAL='vdd/2' FALL=1
+.meas tran second TRIG AT=0 TARG v(out) VAL=2.5 TD=300u RISE=1
+.meas tran third WHEN v(out)=5 CROSS=3
+.meas tran last_rise WHEN v(out)=2.5 RISE=LAST
+.meas tran lead MIN par('v(in)-v(out)') FROM=20u TO=200u
+.meas tran power MAX par('v(in)*v(out)')
+.meas tran node_a FIND v(a) WHEN v(out)=4 RISE=1
+.meas tran overshoot PARAM='100*(top-vdd)/vdd'
+.end
