@@ -241,6 +241,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Ön yükselteç gürültüsü (NE5532) | Gürültü analizi, 1 Hz … 1 MHz | Gürültü sekmesi, Alıştırma 30 |
 | Toleranslar: Sallen-Key süzgeci | Monte Carlo, 500 devre | Monte Carlo sekmesi, Alıştırma 29 |
 | Sayfalar: iki kez kullanılan süzgeç katı | AC tarama, 10 Hz … 100 kHz | Bode ve Şema, Alıştırma 32 |
+| Sayfalar: tek bant geçiren süzgeç, üç ayrı frekans | AC tarama, 10 Hz … 100 kHz | Bode ve Şema, Alıştırma 35 |
 | Parametreli RC alçak geçiren bloklar | AC tarama, 10 Hz … 1 MHz | Bode sekmesi |
 | AM modülatörü | Geçici durum, 2 ms | Osiloskop |
 | Yumuşak sınırlayıcı | Geçici durum, 3 ms | Osiloskop |
@@ -1685,8 +1686,8 @@ kopyala-yapıştırla kurulan iki katlı süzgecin sayılarıdır: sayfa yalnız
    olarak), `rc` bloklarında ise yükler. Neden? (Op-amp'ın çıkışı ikinci
    katı sürer; RC süzgecinin çıkışı ise 1 kΩ'luk bir kaynak gibi davranır.)
 2. `rc` sayfasındaki C1'i `100n` yapın. Kaç kapasitör değişti? (İkisi de.
-   İki katın **farklı** değerleri olsun isterseniz iki ayrı sayfa ya da
-   parametreli bir alt devre kullanın, Alıştırma 14.)
+   Bir katın **kendi** değeri olsun isterseniz C1'i yalnızca o blok için
+   değiştirin, Alıştırma 35.)
 3. **PCB** sekmesinde **Şemadan güncelle**'ye basın. Kartta hangi parçalar
    var? (V1 ile SH1.R1, SH1.C1, SH2.R1, SH2.C1: her blok kendi
    parçalarını getirir. Kartta bir parçaya tıklayınca **Şema** sekmesi onun sayfasını
@@ -1695,7 +1696,8 @@ kopyala-yapıştırla kurulan iki katlı süzgecin sayılarıdır: sayfa yalnız
 Boş bir sayfayla başlamak için **Yerleştir → Yeni sayfa…** komutunu
 kullanın. Soldaki **Proje** ağacında bütün sayfalar listelenir. Bir sayfanın
 içinde başka blokların da olması mümkündür (16 kata kadar); bir sayfa
-kendini içeremez. PDF çıktısında her sayfa ayrı bir yaprak olur.
+kendini içeremez. PDF çıktısında her sayfa ayrı bir yaprak olur
+(farklı değerler alan bloklar için birer yaprak daha, Alıştırma 35).
 
 Konsoldan: `schematic.make_sheet`, `schematic.add_sheet`,
 `schematic.rename_sheet`, `schematic.remove_sheet`, `schematic.list_sheets`;
@@ -1878,6 +1880,96 @@ schematic.connect_bus {"bus": "BUS1", "pins": ["U1.D0", "U1.D1", "U1.D2", "U1.D3
 bir giriş, veri yolunda bulunmayan bir hat adı ya da birbirine değdiği hâlde
 ortak hattı olmayan iki veri yolu.
 
+### Alıştırma 35: Aynı sayfa, farklı değerler (üç bantlı süzgeç)
+
+Alıştırma 32'de bir sayfadaki değişiklik bütün bloklara yayılıyordu. Çoğu
+zaman istenen budur. Bazen de çizim aynı kalır, yalnızca birkaç değer
+değişir: bir ses ekolayzerinin bantları, bir kartın birbirine benzeyen
+kanalları gibi. Bunun için sayfayı kopyalamanız gerekmez, çünkü her bloğun
+**kendi değerleri** olabilir.
+
+**1. Hazır örnek.** **Dosya → Örnekler → Op-amp ve davranışsal kaynaklar →
+Sayfalar: tek bant geçiren süzgeç, üç ayrı frekans** devresini açın. **Bode**
+sekmesinde üç tepe görürsünüz.
+
+![Üç bloğun Bode eğrileri](../screenshots/desktop-tr-own-bode.png)
+
+Üç blok da `band` adlı aynı sayfayı açar. Süzgecin orta frekansı
+
+f₀ = 1 / (2π · C · √((R1 ∥ R2) · R3)), C = C1 = C2
+
+olduğu için yalnızca C'yi değiştirmek eğriyi biçimini bozmadan kaydırır.
+
+**Şema** sekmesine geçip **SH1**'e tıklayın. **Özellikler** panelindeki
+**Kendi değerleri** listesi bu bloğun sayfadan nerede ayrıldığını söyler:
+`C1 Değer: 100n (sayfada: 10n)`. Şemada kendi değeri olan blokların sayfa adı
+**altı çizili** yazılır: SH1 ve SH3 öyledir, SH2 ise tamamen sayfaya uyar.
+
+![SH1'in kendi değerleri](../screenshots/desktop-tr-own-block.png)
+
+**2. Yalnız bir blok.** SH2'ye çift tıklayın ve **C1**'i seçin. Panelin en
+üstünde **Değişiklik** satırı vardır:
+
+* **Her yerde**: sayfanın kendisi değişir, bütün bloklar buna uyar.
+* **Yalnız SH2**: parça bu değeri yalnızca bu bloğun içinde alır.
+
+**Yalnız SH2**'yi seçin ve değeri `4.7n` yapın. Ardından **C2**'yi seçip onu
+da `4.7n` yapın; seçiminiz sayfadan çıkana kadar geçerli kalır. Şemada iki
+değer de altı çizili olur, panel sayfadaki değeri de gösterir.
+
+![SH2'nin içinde: yalnız burada değişen C1 ve C2](../screenshots/desktop-tr-own-sheet.png)
+
+**AC taraması** düğmesine basın.
+
+**3. Her yerde.** **Şema** sekmesine dönüp **R2**'yi seçin, bu kez **Her
+yerde**'ye basın ve değeri `1.2k` yapın. **AC taraması**na yeniden basın.
+
+**4. Sayfaya dönüş.** **PgUp** ile çıkın, SH2'yi seçin ve **Kendi değerleri**
+listesinde C1 ile C2'nin yanındaki **×** düğmelerine basın. SH2 yeniden
+sayfadaki 10 nF'ı kullanır. (Aynı işi sayfanın içindeki **Sayfadaki değerlere
+dön** düğmesi de yapar.) Bir kez daha **AC taraması**.
+
+**Beklenen sonuç** (tepe frekansları; tepeler hep ≈ +0,5 dB):
+
+| | v(low): SH1 | v(mid): SH2 | v(high): SH3 |
+|---|---|---|---|
+| Örneğin ilk hâli | ≈ 99,6 Hz | ≈ 996 Hz | ≈ 9,96 kHz |
+| SH2'de C1 = C2 = 4,7 nF | ≈ 99,6 Hz | ≈ 2,12 kHz | ≈ 9,96 kHz |
+| Sayfada R2 = 1,2 kΩ | ≈ 147 Hz | ≈ 3,13 kHz | ≈ 14,7 kHz |
+| SH2 sayfaya dönünce | ≈ 147 Hz | ≈ 1,47 kHz | ≈ 14,7 kHz |
+
+Kendi değeri olan C1 ve C2 sayfadaki değişikliklerden etkilenmez, ama aynı
+blokların R2'si sayfaya uymayı sürdürür: blok yalnızca **farklı olanı** saklar.
+
+Değerden başka kaynağın dalga biçimi, bütün parametreler (tolerans, sıcaklık
+katsayısı, anahtarın konumu…), ayak izi ve Arduino Uno'nun programı da bir
+blokta farklı olabilir. Canlı simülasyonda tıkladığınız bir anahtar yalnızca o
+blokta konum değiştirir. Çizim, kablolar ve net adları ise her yerde aynıdır.
+Simülasyon, malzeme listesi, kart, Monte Carlo ve SPICE çıktısı her bloğu
+kendi değerleriyle görür; PDF çıktısı farklı değerli bloklar için ayrı bir
+yaprak ekler.
+
+**Sorular:**
+
+1. Orta frekansı R3 ile de kaydırabilirdik. Neden C seçildi? (Tepenin
+   kazancı R3 / (2 · R1), keskinliği Q = π · f₀ · C · R3'tür; C değişince
+   f₀ · C sabit kaldığı için ikisi de aynı kalır.)
+2. SH1'i kopyalayıp yapıştırırsanız yeni bloğun C1'i kaç nF olur? (100 nF:
+   kopya, bloğun kendi değerlerini de alır.)
+3. SH1'in yarısı kadar frekansta dördüncü bir bant ekleyin: sayfa
+   kütüphanesinden yeni bir `band` bloğu koyun ve panelindeki **Kendi
+   değerleri** satırından C1 ile C2'ye `200n` verin.
+
+Konsoldan: bir parçanın **yolu** (`SH2.C1`) yalnız o yeri, `"sheet"` ile
+yazılan düz adı bütün yerleri değiştirir:
+
+```
+schematic.set_value {"ref": "SH2.C1", "value": "4.7n"}
+schematic.set_value {"ref": "R2", "value": "1.2k", "sheet": "band"}
+schematic.list_own_values {}
+schematic.clear_own_values {"ref": "SH2"}
+```
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -1923,6 +2015,7 @@ dönüş açısıyla birlikte); **Geri al** bir tıkla geri alır.
 | Birden çok parça seçmek | Boş bir yerden kutu çizin (sağa doğru: tamamen içindekiler, sola doğru: kutunun değdiği her parça); **Shift**+tık bir parçayı ekler ya da çıkarır; **Ctrl+A** hepsini seçer |
 | Kopyalamak / yapıştırmak | **Ctrl+C** / **Ctrl+X** / **Ctrl+V** (yapıştırılan parçalar farenin olduğu yere gelir); **Ctrl+D** seçimi hemen altına çoğaltır; **Düzen** menüsünde de var |
 | Değer değiştirmek | Parçaya tıklayın, **Özellikler** panelinde `4.7k`, `100n`, `1m` gibi yazın |
+| Bir değeri yalnız bir blokta değiştirmek | Bloğu çift tıklayarak açın, parçaya tıklayın, **Değişiklik** satırında **Yalnız SH2** seçin, değeri yazın (Alıştırma 35) |
 | Kaynağı sinüs/darbe yapmak | Kaynağa tıklayın, **Dalga biçimi** kutusundan **Sinüs** ya da **Darbe** seçin |
 | Silmek | Parçaya ya da kabloya tıklayıp (ya da birkaç parça seçip) **Delete** tuşuna basın (veya paneldeki **Sil** düğmesi) |
 | Geri almak | **Geri al** (↶) düğmesi ya da Ctrl+Z (Yinele: Ctrl+Y); her işlem geri alınabilir |
@@ -2752,10 +2845,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   kartı söyler. `.include` / `.lib` yalnızca dosyadan açılan netlistlerde
   çalışır (Alıştırma 16). `.step` kartı okunmaz
   (Alıştırma 17'deki parametre taramasını kullanın).
-* Bir sayfanın bütün blokları (Alıştırma 32) aynı değerleri, anahtar
-  konumlarını, ayak izlerini ve Arduino programını paylaşır; blok başına
-  parametre henüz yok (parametreli alt devre kullanın, Alıştırma 14).
-  SPICE dışa aktarma sayfaları açılmış olarak, `RSH1.R1` gibi adlarla
+* Bir sayfanın blokları (Alıştırma 32) farklı değerler, anahtar konumları,
+  ayak izleri ve Arduino programları alabilir (Alıştırma 35), ama aynı çizimi
+  paylaşır: bir blokta fazladan bir parça ya da kablo olamaz. Bir değer
+  yerine formül (örneğin `{2*C}`) yazılamaz; bunun için parametreli alt devre
+  kullanın (Alıştırma 14). SPICE dışa aktarma sayfaları açılmış olarak, `RSH1.R1` gibi adlarla
   yazar. SPICE metniyle tanımlı bir alt devre bloğu sayfa olarak açılmaz.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Anahtarlar ve butonlar canlı simülasyonda (F6) şemada tıklanarak,
@@ -2846,6 +2940,7 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Makro model | macro model |
 | Hiyerarşik şema, sayfa | hierarchical schematic, sheet (`schematic.add_sheet`) |
 | Sayfa bloğu, sayfa ucu | sheet block (`kind`: `sheet`), sheet port (`sheet_port`) |
+| Bloğun kendi değeri | own value of a block (`schematic.list_own_values`) |
 | Bant genişliği | bandwidth (−3 dB frekansı) |
 | Kazanç-bant genişliği çarpımı | gain-bandwidth product (GBW) |
 | Parametre (model, alt devre) | parameter (`.param`, `PARAMS:`, `params`) |

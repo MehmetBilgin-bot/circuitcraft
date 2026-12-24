@@ -18,7 +18,12 @@
   sheet likewise, `v(sh1.mid)`. A `sheet_port` is a pin of the block (rotation
   180 = right side); ground and power ports are the same net on every sheet.
   `schematic.list_sheets` shows sheets, pins and places. An edit on a sheet
-  changes every place of it.
+  (`"sheet": "stage", "ref": "R1"`) changes every place of it.
+* Own values of a block: `schematic.set_value`, `schematic.set_footprint`,
+  `mcu.flash` and `schematic.toggle` with a path (`"ref": "SH1.R1"`) change
+  that place alone; the drawing stays shared. `schematic.list_own_values`
+  says what differs from the sheet, `schematic.clear_own_values` lets a part
+  (`SH1.R1`) or a whole block (`SH1`) follow the sheet again.
 * File commands (`document.save`, `document.open`) only work inside directories
   passed to the server with `--allow-path`. `document.export` /
   `document.import` move the same JSON as text and need no file access;

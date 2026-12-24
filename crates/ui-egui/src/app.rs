@@ -4186,6 +4186,14 @@ impl CircuitCraftApp {
             "sim.run_ac" => {
                 if self.exec(&cmd, params).is_some() {
                     self.hide_part_internals();
+                    if !first.is_empty() {
+                        let ac = self.session.last_ac.iter();
+                        let others = ac
+                            .flat_map(|r| r.signals.keys())
+                            .filter(|n| !first.contains(n))
+                            .cloned();
+                        self.hidden.extend(others);
+                    }
                     self.tab = Tab::Bode;
                 }
             }

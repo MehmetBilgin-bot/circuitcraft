@@ -31,6 +31,19 @@ pub(super) struct NewOwn {
     text: String,
 }
 
+/// Whether edits of `part` are for the shown place alone: what was chosen
+/// for it, else whether it differs already or the place alone was chosen for
+/// another part. That choice lasts until another sheet is shown, so that
+/// several parts of a block can be set in a row; the choice "everywhere"
+/// is for one part, since it reaches places that are not on the screen.
+fn here_for(scope: Option<&Scope>, part: &str, differs: bool) -> bool {
+    match scope {
+        Some(s) if s.part == part => s.here,
+        Some(s) => s.here || differs,
+        None => differs,
+    }
+}
+
 /// Whether the places of a sheet may differ in parts of `kind`.
 fn may_differ(kind: ComponentKind) -> bool {
     !kind.is_net_symbol() && kind != ComponentKind::Sheet
@@ -85,15 +98,16 @@ fn text_of(v: Option<&str>) -> String {
 
 impl CircuitCraftApp {
     /// Whether edits of part `r` of the shown sheet are for the shown place
-    /// alone: what was chosen for it, else whether it differs already.
+    /// alone.
     fn edits_here(&self, r: &str) -> bool {
         if self.sheet_prefix().is_none_or(|p| p.is_empty()) {
             return false;
         }
-        match &self.sheets.scope {
-            Some(s) if s.part == r => s.here,
-            _ => self.sheets.different.contains(r),
-        }
+        here_for(
+            self.sheets.scope.as_ref(),
+            r,
+            self.sheets.different.contains(r),
+        )
     }
 
     /// `params` of command `id` with the part's path in place of its
@@ -438,5 +452,23 @@ mod tests {
             "schematic.clear_own_values",
             clear_params(&doc, &path).unwrap(),
         );
+    }
+
+    #[test]
+    fn the_place_alone_stays_chosen_from_part_to_part() {
+        let of = |part: &str, here| Scope {
+            part: part.to_owned(),
+            here,
+        };
+        assert!(!here_for(None, "C1", false));
+        assert!(here_for(None, "C1", true));
+        let alone = of("C1", true);
+        assert!(here_for(Some(&alone), "C1", false));
+        assert!(here_for(Some(&alone), "C2", false));
+        // "Everywhere" holds for the part it was chosen for, no other.
+        let all = of("C1", false);
+        assert!(!here_for(Some(&all), "C1", true));
+        assert!(here_for(Some(&all), "C2", true));
+        assert!(!here_for(Some(&all), "C2", false));
     }
 }

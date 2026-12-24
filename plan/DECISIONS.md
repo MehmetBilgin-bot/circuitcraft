@@ -1430,3 +1430,40 @@ are reversible; anything that changes the product's goal goes to the owner.
   lines does it); SPICE has no buses, so export writes single nets and import
   draws single wires.
 * 90 commands, 30 examples; 411 tests; exercise 34.
+
+## D52. Own values of a sheet block (round 45)
+* A block may give the parts behind it values of their own. It stores **only
+  what differs** from the sheet, in `Component::own`: the part's path below
+  the block, and for it the value, waveform, parameters (or "unset here"),
+  footprint with its pad map, and program. Everything else keeps following
+  the sheet, so a later edit of the sheet still reaches the block.
+* What a part *is* may differ, what is *drawn* may not: no extra part, wire,
+  net name or other sheet in one place. A block that needs another circuit
+  gets another sheet. That keeps one drawing per sheet true for every place.
+* Rejected: named sheet parameters with expressions (`{C}`), as SPICE
+  subcircuits have. They must be planned in the drawing and put a formula where
+  a person expects a value; a `.subckt` block still offers them. They can be
+  added later on top, as another source of a part's value.
+* **One place** is said by a path (`SH2.C1`), **every place** by the sheet and
+  a plain reference (`"sheet": "band", "ref": "C1"`). Before this round a
+  path in `set_value` changed every place; that reading is gone, because it
+  changed parts the caller had not named.
+* With sheets in sheets the outermost block wins, field by field: it is the
+  one the reader of the top sheet sees.
+* An own value equal to the sheet's is not stored. Own values move with parts
+  that `make_sheet` moves, are copied with the block, and go with a removed
+  part, a changed kind, or a block switched to another sheet. A stored model
+  used only by an own value counts as in use. Files are checked: a path that
+  leads nowhere or a value the part cannot take is refused.
+* A switch thrown in the live run is thrown in that place alone, like the real
+  one.
+* The PDF has a page per sheet and one more for each set of values that
+  differs, 1000 at most.
+* UI: the inspector says whom an edit is for. "Only SH2" lasts from part to
+  part until another sheet is shown; "everywhere" is chosen per part, because
+  it reaches places that are not on the screen. Own values are underlined, not
+  only coloured.
+* Known gaps: no formulas in place of values; the raster image of
+  `capture.render` shows the sheet, not one place; SPICE export writes sheets
+  expanded.
+* 92 commands, 31 examples, 110 goldens, NNN tests; exercise 35.

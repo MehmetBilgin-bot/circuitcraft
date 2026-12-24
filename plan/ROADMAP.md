@@ -257,6 +257,18 @@ else here.
   plots.
 * `uno_bus_dac` example (30), guide exercise 34.
 
+## Done (round 45)
+* Own values of a block (D52): a part may have another value, waveform,
+  parameters, footprint or program in one place of its sheet; the drawing
+  stays shared. Every analysis, the live run, BOM, board, SPICE export and the
+  PDF see each place with its values.
+* A path in `schematic.set_value`, `set_footprint`, `toggle` and `mcu.flash`
+  means that place alone; `schematic.list_own_values` / `clear_own_values`
+  (92 commands).
+* UI: "everywhere / only SH2" in the inspector, own values underlined on the
+  sheet, a list with the block.
+* `filter_bank` example (31), guide exercise 35, one golden.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -281,9 +293,10 @@ round 33 is provisional. Large rounds may be split.
 | 42 | Hierarchical sheets (done) |
 | 43 | BSIM4 MOSFET model (done) |
 | 44 | Buses (done) |
+| 45 | Own values of a sheet block (done) |
 
 The numbered list ends here; later (in this order unless the maintainer
 chooses otherwise):
-* Per-block values of a sheet (its parts share theirs now); hierarchical
-  SPICE export (sheets are written expanded); IPC-2581 or ODB++; Cortex-M;
-  distortion (.four); measurement scripting. All file formats from public specifications.
+* Hierarchical SPICE export (sheets are written expanded); IPC-2581 or
+  ODB++; Cortex-M; distortion (.four); measurement scripting. All file
+  formats from public specifications.

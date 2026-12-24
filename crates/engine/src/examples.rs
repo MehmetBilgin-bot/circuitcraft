@@ -982,9 +982,9 @@ pub fn build(name: &str) -> Result<Document> {
             // and SH3 have capacitors of their own, ten times larger and
             // smaller, which move f0 alone (`filter_bank_parts.cir`).
             let signal = Some(SourceWave::Dc { value: 0.0 });
-            b.part(K::VoltageSource, "V1", None, signal, (-6.0, 16.0), 0)?
+            b.part(K::VoltageSource, "V1", None, signal, (-6.0, 15.0), 0)?
                 .param("V1", "ac_mag", 1.0)?
-                .part(K::Ground, "GND1", None, None, (-6.0, 21.0), 0)?;
+                .part(K::Ground, "GND1", None, None, (-6.0, 20.0), 0)?;
             let ports = cc_doc::Sheet::with_ports(&["IN"], &["OUT"])?;
             let name = b.doc.schematic.add_sheet("band", ports)?;
             let mut s = Builder {
