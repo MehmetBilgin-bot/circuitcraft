@@ -7,7 +7,12 @@
 //! factor such as `1 + x` from below ("the function goes over to a
 //! rational form"), [`floor_factor`] and its kin do the same.
 
-use super::{Device, EPS_SI, EXP_LIMIT, MAX_EXP, MIN_EXP, Q};
+use super::Device;
+use crate::bsim::{
+    EPS_SI, EXP_LIMIT, MAX_EXP, MIN_EXP, Terminals, ZERO, exp_bounded, floor_factor, floor_half,
+    floor_mobility, floor_value, overlap_charge, partition, poly_depletion, recip_factor,
+    saturation_lambda, smooth_min,
+};
 use crate::dual::Dual;
 
 /// Currents and charges of one BSIM3 device (all parallel transistors)
@@ -29,10 +34,15 @@ pub(crate) struct Point {
 }
 
 impl Point {
+    pub(crate) fn terminals(&self) -> Terminals {
+        Terminals {
+            into: [ZERO, self.ids + self.idb, -(self.idb + self.isb)],
+            charge: [self.qg, self.qd, self.qb],
+        }
+    }
+
     pub(crate) fn is_finite(&self) -> bool {
-        [self.ids, self.idb, self.isb, self.qg, self.qb, self.qd]
-            .iter()
-            .all(|x| x.v.is_finite() && x.d.iter().all(|d| d.is_finite()))
+        self.terminals().is_finite()
     }
 }
 
@@ -59,69 +69,10 @@ pub(crate) struct Channel {
     abulk0: Dual,
 }
 
-const ZERO: Dual = Dual::constant(0.0);
-
-/// `exp(x)` with the exponent held within ±34.
-fn exp_bounded(x: Dual) -> Dual {
-    if x.v > EXP_LIMIT {
-        Dual::constant(MAX_EXP)
-    } else if x.v < -EXP_LIMIT {
-        Dual::constant(MIN_EXP)
-    } else {
-        x.exp()
-    }
-}
-
 /// `exp(x)·(1 + 2·exp(x))` for the short-channel sums.
 fn short_channel(x: Dual) -> Dual {
     let e = exp_bounded(x);
     e * (e * 2.0 + 1.0)
-}
-
-/// `1 + x`, going over to `(1 + 3x)/(3 + 8x)` below `x = −0.5` (it stays
-/// positive).
-fn floor_half(x: Dual) -> Dual {
-    if x.v >= -0.5 {
-        x + 1.0
-    } else {
-        (x * 3.0 + 1.0) / (x * 8.0 + 3.0)
-    }
-}
-
-/// `1 + x`, going over to `(0.8 + x)/(17 + 20x)` below `x = −0.9`.
-fn floor_factor(x: Dual) -> Dual {
-    if x.v >= -0.9 {
-        x + 1.0
-    } else {
-        (x + 0.8) / (x * 20.0 + 17.0)
-    }
-}
-
-/// `1/(1 + x)`, bounded the same way.
-fn recip_factor(x: Dual) -> Dual {
-    if x.v >= -0.9 {
-        (x + 1.0).recip()
-    } else {
-        (x * 20.0 + 17.0) / (x + 0.8)
-    }
-}
-
-/// `x` above `lo`, going over to `(2·lo − x)/(3 − 2x/lo)` below it.
-fn floor_value(x: Dual, lo: f64) -> Dual {
-    if x.v >= lo {
-        x
-    } else {
-        (2.0 * lo - x) / (3.0 - x * (2.0 / lo))
-    }
-}
-
-/// The smooth minimum of `v` (≥ 0) and `sat` (≥ 0) with smoothing `delta`,
-/// `sat − ½·(u + √(u² + 4·delta·sat))` for `u = sat − v − delta`. In this
-/// form it is exactly 0 at `v = 0` and loses no digits near it.
-fn smooth_min(v: Dual, sat: Dual, delta: f64) -> Dual {
-    let u = sat - v - delta;
-    let root = (u * u + sat * (4.0 * delta)).sqrt();
-    sat * v * 2.0 / (sat + v + delta + root)
 }
 
 impl Device {
@@ -227,16 +178,7 @@ impl Device {
         );
 
         // Depletion of a polysilicon gate.
-        let onset = self.vfb + self.phi;
-        let vgs_eff = if p.ngate > 1e18 && p.ngate < 1e25 && vgs.v > onset {
-            let a = 1e6 * Q * EPS_SI * p.ngate / (cox * cox);
-            let v = ((vgs - onset) * (2.0 / a) + 1.0).sqrt() - 1.0;
-            let vpoly = v * v * (0.5 * a);
-            let room = 1.12 - vpoly - 0.05;
-            vgs - (1.12 - (room + (room * room + 0.224).sqrt()) * 0.5)
-        } else {
-            vgs
-        };
+        let vgs_eff = poly_depletion(vgs, self.vfb + self.phi, p.ngate, cox);
         let vgst = vgs_eff - vth;
 
         // Effective overdrive: one function from weak to strong inversion.
@@ -276,27 +218,13 @@ impl Device {
             3 => field * (field * self.ub + self.ua) * (vbseff * self.uc + 1.0),
             _ => field * (vbseff * self.uc + self.ua + field * self.ub),
         };
-        let denominator = if t5.v >= -0.8 {
-            t5 + 1.0
-        } else {
-            (t5 + 0.6) / (t5 * 10.0 + 7.0)
-        };
-        let ueff = denominator.recip() * self.u0;
+        let ueff = floor_mobility(t5).recip() * self.u0;
         let esat = ueff.recip() * (2.0 * self.vsat);
         let esat_l = esat * leff;
 
         // Saturation voltage.
         let wv_rds = weff * rds * (self.vsat * cox);
-        let lambda = if p.a1 == 0.0 {
-            Dual::constant(p.a2)
-        } else if p.a1 > 0.0 {
-            let room = 1.0 - p.a2;
-            let u = room - vgsteff * p.a1 - 1e-4;
-            1.0 - (u + (u * u + 4e-4 * room).sqrt()) * 0.5
-        } else {
-            let u = vgsteff * p.a1 + p.a2 - 1e-4;
-            (u + (u * u + 4e-4 * p.a2).sqrt()) * 0.5
-        };
+        let lambda = saturation_lambda(p.a1, p.a2, vgsteff);
         let vg2 = vgsteff + 2.0 * vtm;
         let vdsat = if self.rds0 == 0.0 && p.a1 == 0.0 && p.a2 == 1.0 {
             esat_l * vg2 / (abulk * esat_l + vg2)
@@ -398,13 +326,7 @@ impl Device {
                 v * c - (root - 1.0) * (0.5 * ckappa * cl)
             }
             1 => v * (c + cl),
-            _ => {
-                // `v` where it is negative, 0 above, smoothly.
-                let u = v + 0.02;
-                let low = (u - (u * u + 0.08).sqrt()) * 0.5;
-                let root = (1.0 - low * (4.0 / ckappa)).sqrt();
-                v * (c + cl) - (low + (root - 1.0) * (0.5 * ckappa)) * cl
-            }
+            _ => overlap_charge(v, c, cl, ckappa),
         }
     }
 
@@ -525,35 +447,11 @@ impl Device {
         };
         let vdsat = drive / abulk;
         let vd = smooth_min(vds, vdsat, 0.02);
-        self.partition_with(drive, abulk, vd, cap, q_dep)
+        partition(drive, abulk, vd, cap, q_dep, self.xpart)
     }
 
     fn partition(&self, vgst: Dual, a: Dual, vd: Dual, cox_wl: f64, q_dep: Dual) -> [Dual; 3] {
-        self.partition_with(vgst, a, vd, Dual::constant(cox_wl), q_dep)
-    }
-
-    /// Inversion and bulk charge of a channel with overdrive `vgst`, bulk
-    /// charge factor `a` and voltage `vd` (at most `vgst/a`) along it, over
-    /// oxide capacitance `cap`; `q_dep` is the accumulation and depletion
-    /// charge. `XPART` splits the inversion charge between drain and
-    /// source: 40/60 below 0.5, 50/50 at it, 0/100 above.
-    fn partition_with(&self, vgst: Dual, a: Dual, vd: Dual, cap: Dual, q_dep: Dual) -> [Dual; 3] {
-        let av = a * vd;
-        let mean = vgst - av * 0.5 + 1e-20;
-        let tilt = vd * av / (mean * 12.0);
-        let q_inv = -(cap * (vgst - av * 0.5 + a * tilt));
-        let q_bulk = cap * (1.0 - a) * (vd * 0.5 - tilt);
-        let q_source = if self.xpart > 0.5 {
-            -(cap * (vgst * 0.5 + av * 0.25 - av * av / (mean * 24.0)))
-        } else if self.xpart < 0.5 {
-            let poly = vgst * (av * av * (2.0 / 3.0) + vgst * (vgst - av * (4.0 / 3.0)))
-                - av * av * av * (2.0 / 15.0);
-            -(cap * poly / (mean * mean * 2.0))
-        } else {
-            q_inv * 0.5
-        };
-        let gate = -(q_inv + q_bulk) + q_dep;
-        [gate, q_bulk - q_dep, q_inv - q_source]
+        partition(vgst, a, vd, Dual::constant(cox_wl), q_dep, self.xpart)
     }
 
     /// `CAPMOD` 0: the long-channel charges with `VFBCV` as flat band.

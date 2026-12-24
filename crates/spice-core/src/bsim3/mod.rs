@@ -20,52 +20,18 @@ mod noise;
 #[cfg(test)]
 mod tests;
 
+use crate::bsim::{BIN, EPS_SI, EXP_LIMIT, KB_Q, MIN_EXP, Q, Table, find, sized_parameters};
 use crate::circuit::{ZERO_CELSIUS_K, silicon_gap};
 use crate::mosfet::Channel;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-/// Physical constants as BSIM3 fixes them (they are part of the model:
-/// parameters are extracted with these values).
-pub(crate) const Q: f64 = 1.602_19e-19;
-/// Boltzmann's constant over the electron charge (V/K).
-pub(crate) const KB_Q: f64 = 8.617_087e-5;
-/// Permittivities of silicon dioxide and silicon (F/m).
-pub(crate) const EPS_OX: f64 = 3.453_133e-11;
-pub(crate) const EPS_SI: f64 = 1.035_94e-10;
-
-/// The model's bound on exponents: `exp` stays between `exp(−34)` and
-/// `exp(34)`.
-pub(crate) const EXP_LIMIT: f64 = 34.0;
-pub(crate) const MIN_EXP: f64 = 1.713_908_431e-15;
-pub(crate) const MAX_EXP: f64 = 5.834_617_425e14;
+/// Permittivity of silicon dioxide (F/m).
+const EPS_OX: f64 = 3.453_133e-11;
 
 /// The version a card without `VERSION` gets.
 const LATEST_VERSION: f64 = 3.3;
-
-/// Largest magnitude of any card parameter.
-const MAX_PARAMETER: f64 = 1e40;
-
-/// Declares the parameters that take `L`, `W` and `P` companions
-/// (`LVTH0`, `WVTH0`, `PVTH0`): a structure of their values for one
-/// device and the table of names and defaults.
-macro_rules! sized_parameters {
-    ($($field:ident = $default:expr),* $(,)?) => {
-        /// Values of the size-dependent parameters for one device.
-        #[derive(Debug, Clone, PartialEq)]
-        pub(crate) struct Sized { $(pub $field: f64),* }
-
-        /// Name and default of every size-dependent parameter.
-        const SIZED: &[(&str, f64)] = &[$((stringify!($field), $default)),*];
-
-        impl Sized {
-            fn from(value: impl Fn(&str, f64) -> f64) -> Self {
-                Self { $($field: value(stringify!($field), $default)),* }
-            }
-        }
-    };
-}
 
 sized_parameters! {
     vth0 = 0.7, vfb = -1.0, k1 = 0.0, k2 = 0.0, k3 = 80.0, k3b = 0.0, w0 = 2.5e-6,
@@ -179,9 +145,6 @@ const NEUTRAL: &[(&str, f64)] = &[
     ("wmlt", 1.0),
 ];
 
-/// The sizes a binned card is for (`LMIN` ≤ L < `LMAX`, likewise `W`).
-const BIN: [&str; 4] = ["lmin", "lmax", "wmin", "wmax"];
-
 /// `name` as the card table spells it.
 fn canonical(name: &str) -> &str {
     match name {
@@ -192,8 +155,18 @@ fn canonical(name: &str) -> &str {
     }
 }
 
-fn find(table: &[(&str, f64)], name: &str) -> Option<f64> {
-    table.iter().find(|(n, _)| *n == name).map(|(_, v)| *v)
+const TABLE: Table = Table {
+    model: "BSIM3",
+    sized: SIZED,
+    fixed: FIXED,
+    selectors: SELECTORS,
+    neutral: NEUTRAL,
+    versions: (3.1, 3.4, "3.1 to 3.3"),
+    canonical,
+};
+
+fn check(v: f64, lo: f64, hi: f64, what: &str) -> Result<(), String> {
+    TABLE.check(v, lo, hi, what)
 }
 
 /// A BSIM3v3 model card: channel type and the parameters it states, by
@@ -207,38 +180,9 @@ pub struct Bsim3Card {
 impl Bsim3Card {
     /// Sets parameter `name` (any case), or says why it cannot be used.
     pub fn set(&mut self, name: &str, value: f64) -> Result<(), String> {
-        let lower = name.to_ascii_lowercase();
-        let name = canonical(&lower);
-        if !value.is_finite() || value.abs() > MAX_PARAMETER {
-            return Err(format!("BSIM3 parameter {name} = {value} is out of range"));
+        if let Some(name) = TABLE.admit(name, value)? {
+            self.params.insert(name, value);
         }
-        if let Some((_, allowed)) = SELECTORS.iter().find(|(n, _)| *n == name) {
-            if !allowed.contains(&value) {
-                return Err(format!("not yet supported: BSIM3 {name} = {value}"));
-            }
-        } else if let Some(neutral) = find(NEUTRAL, name) {
-            if value != neutral {
-                return Err(format!(
-                    "not yet supported: BSIM3 {name} = {value} (only {neutral})"
-                ));
-            }
-            return Ok(());
-        } else if name == "version" {
-            if !(3.1..3.4).contains(&value) {
-                return Err(format!(
-                    "not yet supported: BSIM3 version {value} (3.1 to 3.3)"
-                ));
-            }
-        } else {
-            let sized = |n: &str| find(SIZED, n).is_some();
-            let companion = name.split_at_checked(1).is_some_and(|(prefix, rest)| {
-                matches!(prefix, "l" | "w" | "p") && sized(canonical(rest))
-            });
-            if !(sized(name) || companion || find(FIXED, name).is_some() || BIN.contains(&name)) {
-                return Err(format!("not yet supported: BSIM3 parameter {name}"));
-            }
-        }
-        self.params.insert(name.to_owned(), value);
         Ok(())
     }
 
@@ -257,13 +201,8 @@ impl Bsim3Card {
     }
 
     fn selector(&self, name: &str) -> u8 {
-        let default = SELECTORS
-            .iter()
-            .find(|(n, _)| *n == name)
-            .and_then(|(_, v)| v.first().copied())
-            .unwrap_or(0.0);
         // Bounded by `set`.
-        self.or(name, default) as u8
+        self.or(name, TABLE.first_choice(name)) as u8
     }
 
     /// Whether the card's bin (`LMIN` … `WMAX`) holds a transistor of this
@@ -808,15 +747,5 @@ impl Device {
             }
         }
         Ok(device)
-    }
-}
-
-fn check(v: f64, lo: f64, hi: f64, what: &str) -> Result<(), String> {
-    if v.is_finite() && (lo..=hi).contains(&v) {
-        Ok(())
-    } else {
-        Err(format!(
-            "BSIM3: {what} must be in {lo:e}..={hi:e}, got {v:e}"
-        ))
     }
 }

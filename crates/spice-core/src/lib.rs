@@ -20,6 +20,7 @@
 
 pub mod analysis;
 pub mod bjt;
+mod bsim;
 pub mod bsim3;
 pub mod circuit;
 pub mod cosim;

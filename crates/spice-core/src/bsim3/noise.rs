@@ -4,7 +4,8 @@
 //! (`NOIA`, `NOIB`, `NOIC`, `EM`; K. K. Hung, P. K. Ko, C. Hu, Y. C. Cheng,
 //! IEEE Trans. Electron Devices 37, 1990).
 
-use super::{Bsim3Card, Device, Q};
+use super::{Bsim3Card, Device};
+use crate::bsim::Q;
 use crate::mosfet::Channel;
 
 /// Noise parameters of a card.
