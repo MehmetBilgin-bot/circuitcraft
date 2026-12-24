@@ -194,6 +194,197 @@ pub const AFIO_REGISTERS: [Register; 7] = [
     ("MAPR2", 0x1C, 0, ""),
 ];
 
+/// TIM1 to TIM4. The last three of TIM1 (RCR, BDTR and the complementary
+/// bits) are not in the others.
+pub const TIM_REGISTERS: [Register; 20] = [
+    (
+        "CR1",
+        0x00,
+        0,
+        "CEN:0 UDIS:1 URS:2 OPM:3 DIR:4 CMS:5:2 ARPE:7 CKD:8:2",
+    ),
+    (
+        "CR2",
+        0x04,
+        0,
+        "CCPC:0 CCUS:2 CCDS:3 MMS:4:3 TI1S:7 OIS1:8 OIS1N:9 OIS2:10 OIS2N:11 OIS3:12 OIS3N:13 OIS4:14",
+    ),
+    (
+        "SMCR",
+        0x08,
+        0,
+        "SMS:0:3 TS:4:3 MSM:7 ETF:8:4 ETPS:12:2 ECE:14 ETP:15",
+    ),
+    (
+        "DIER",
+        0x0C,
+        0,
+        "UIE:0 CC1IE:1 CC2IE:2 CC3IE:3 CC4IE:4 COMIE:5 TIE:6 BIE:7 UDE:8 CC1DE:9 CC2DE:10 CC3DE:11 CC4DE:12 COMDE:13 TDE:14",
+    ),
+    (
+        "SR",
+        0x10,
+        0,
+        "UIF:0 CC1IF:1 CC2IF:2 CC3IF:3 CC4IF:4 COMIF:5 TIF:6 BIF:7 CC1OF:9 CC2OF:10 CC3OF:11 CC4OF:12",
+    ),
+    (
+        "EGR",
+        0x14,
+        0,
+        "UG:0 CC1G:1 CC2G:2 CC3G:3 CC4G:4 COMG:5 TG:6 BG:7",
+    ),
+    (
+        "CCMR1",
+        0x18,
+        0,
+        "CC1S:0:2 OC1FE:2 OC1PE:3 OC1M:4:3 OC1CE:7 CC2S:8:2 OC2FE:10 OC2PE:11 OC2M:12:3 OC2CE:15 IC1PSC:2:2 IC1F:4:4 IC2PSC:10:2 IC2F:12:4",
+    ),
+    (
+        "CCMR2",
+        0x1C,
+        0,
+        "CC3S:0:2 OC3FE:2 OC3PE:3 OC3M:4:3 OC3CE:7 CC4S:8:2 OC4FE:10 OC4PE:11 OC4M:12:3 OC4CE:15 IC3PSC:2:2 IC3F:4:4 IC4PSC:10:2 IC4F:12:4",
+    ),
+    (
+        "CCER",
+        0x20,
+        0,
+        "CC1E:0 CC1P:1 CC1NE:2 CC1NP:3 CC2E:4 CC2P:5 CC2NE:6 CC2NP:7 CC3E:8 CC3P:9 CC3NE:10 CC3NP:11 CC4E:12 CC4P:13",
+    ),
+    ("CNT", 0x24, 0, "CNT:0:16"),
+    ("PSC", 0x28, 0, "PSC:0:16"),
+    ("ARR", 0x2C, 0xFFFF, "ARR:0:16"),
+    ("RCR", 0x30, 0, "REP:0:8"),
+    ("CCR1", 0x34, 0, "CCR1:0:16"),
+    ("CCR2", 0x38, 0, "CCR2:0:16"),
+    ("CCR3", 0x3C, 0, "CCR3:0:16"),
+    ("CCR4", 0x40, 0, "CCR4:0:16"),
+    (
+        "BDTR",
+        0x44,
+        0,
+        "DTG:0:8 LOCK:8:2 OSSI:10 OSSR:11 BKE:12 BKP:13 AOE:14 MOE:15",
+    ),
+    ("DCR", 0x48, 0, "DBA:0:5 DBL:8:5"),
+    ("DMAR", 0x4C, 0, "DMAB:0:16"),
+];
+
+pub const USART_REGISTERS: [Register; 7] = [
+    (
+        "SR",
+        0x00,
+        0xC0,
+        "PE:0 FE:1 NE:2 ORE:3 IDLE:4 RXNE:5 TC:6 TXE:7 LBD:8 CTS:9",
+    ),
+    ("DR", 0x04, 0, "DR:0:9"),
+    ("BRR", 0x08, 0, "DIV_Fraction:0:4 DIV_Mantissa:4:12"),
+    (
+        "CR1",
+        0x0C,
+        0,
+        "SBK:0 RWU:1 RE:2 TE:3 IDLEIE:4 RXNEIE:5 TCIE:6 TXEIE:7 PEIE:8 PS:9 PCE:10 WAKE:11 M:12 UE:13",
+    ),
+    (
+        "CR2",
+        0x10,
+        0,
+        "ADD:0:4 LBDL:5 LBDIE:6 LBCL:8 CPHA:9 CPOL:10 CLKEN:11 STOP:12:2 LINEN:14",
+    ),
+    (
+        "CR3",
+        0x14,
+        0,
+        "EIE:0 IREN:1 IRLP:2 HDSEL:3 NACK:4 SCEN:5 DMAR:6 DMAT:7 RTSE:8 CTSE:9 CTSIE:10",
+    ),
+    ("GTPR", 0x18, 0, "PSC:0:8 GT:8:8"),
+];
+
+pub const ADC_REGISTERS: [Register; 20] = [
+    ("SR", 0x00, 0, "AWD:0 EOC:1 JEOC:2 JSTRT:3 STRT:4"),
+    (
+        "CR1",
+        0x04,
+        0,
+        "AWDCH:0:5 EOCIE:5 AWDIE:6 JEOCIE:7 SCAN:8 AWDSGL:9 JAUTO:10 DISCEN:11 JDISCEN:12 DISCNUM:13:3 DUALMOD:16:4 JAWDEN:22 AWDEN:23",
+    ),
+    (
+        "CR2",
+        0x08,
+        0,
+        "ADON:0 CONT:1 CAL:2 RSTCAL:3 DMA:8 ALIGN:11 JEXTSEL:12:3 JEXTTRIG:15 EXTSEL:17:3 EXTTRIG:20 JSWSTART:21 SWSTART:22 TSVREFE:23",
+    ),
+    (
+        "SMPR1",
+        0x0C,
+        0,
+        "SMP10:0:3 SMP11:3:3 SMP12:6:3 SMP13:9:3 SMP14:12:3 SMP15:15:3 SMP16:18:3 SMP17:21:3",
+    ),
+    (
+        "SMPR2",
+        0x10,
+        0,
+        "SMP0:0:3 SMP1:3:3 SMP2:6:3 SMP3:9:3 SMP4:12:3 SMP5:15:3 SMP6:18:3 SMP7:21:3 SMP8:24:3 SMP9:27:3",
+    ),
+    ("JOFR1", 0x14, 0, "JOFFSET1:0:12"),
+    ("JOFR2", 0x18, 0, "JOFFSET2:0:12"),
+    ("JOFR3", 0x1C, 0, "JOFFSET3:0:12"),
+    ("JOFR4", 0x20, 0, "JOFFSET4:0:12"),
+    ("HTR", 0x24, 0xFFF, "HT:0:12"),
+    ("LTR", 0x28, 0, "LT:0:12"),
+    (
+        "SQR1",
+        0x2C,
+        0,
+        "SQ13:0:5 SQ14:5:5 SQ15:10:5 SQ16:15:5 L:20:4",
+    ),
+    (
+        "SQR2",
+        0x30,
+        0,
+        "SQ7:0:5 SQ8:5:5 SQ9:10:5 SQ10:15:5 SQ11:20:5 SQ12:25:5",
+    ),
+    (
+        "SQR3",
+        0x34,
+        0,
+        "SQ1:0:5 SQ2:5:5 SQ3:10:5 SQ4:15:5 SQ5:20:5 SQ6:25:5",
+    ),
+    (
+        "JSQR",
+        0x38,
+        0,
+        "JSQ1:0:5 JSQ2:5:5 JSQ3:10:5 JSQ4:15:5 JL:20:2",
+    ),
+    ("JDR1", 0x3C, 0, "JDATA:0:16"),
+    ("JDR2", 0x40, 0, "JDATA:0:16"),
+    ("JDR3", 0x44, 0, "JDATA:0:16"),
+    ("JDR4", 0x48, 0, "JDATA:0:16"),
+    ("DR", 0x4C, 0, "DATA:0:16 ADC2DATA:16:16"),
+];
+
+/// Blocks there are several of: the prefix of the field names, the
+/// registers, and each block's number and first address.
+pub type Family = (&'static str, &'static [Register], &'static [(u8, u32)]);
+
+pub const FAMILIES: [Family; 3] = [
+    (
+        "TIM",
+        &TIM_REGISTERS,
+        &[
+            (1, 0x4001_2C00),
+            (2, 0x4000_0000),
+            (3, 0x4000_0400),
+            (4, 0x4000_0800),
+        ],
+    ),
+    (
+        "USART",
+        &USART_REGISTERS,
+        &[(1, 0x4001_3800), (2, 0x4000_4400), (3, 0x4000_4800)],
+    ),
+    ("ADC", &ADC_REGISTERS, &[(1, 0x4001_2400), (2, 0x4001_2800)]),
+];
+
 /// The lines of EXTI are fields of each register: `EXTI_IMR_MR0`…
 pub const EXTI_REGISTERS: [(&str, u32, &str); 6] = [
     ("IMR", 0x00, "MR"),
@@ -208,16 +399,11 @@ pub const EXTI_LINES: u32 = 19;
 
 /// Peripherals of the chip that are not modelled yet: name, first address,
 /// size of the register block.
-pub const OTHERS: [(&str, u32, u32); 25] = [
-    ("TIM2", 0x4000_0000, 0x400),
-    ("TIM3", 0x4000_0400, 0x400),
-    ("TIM4", 0x4000_0800, 0x400),
+pub const OTHERS: [(&str, u32, u32); 16] = [
     ("RTC", 0x4000_2800, 0x400),
     ("WWDG", 0x4000_2C00, 0x400),
     ("IWDG", 0x4000_3000, 0x400),
     ("SPI2", 0x4000_3800, 0x400),
-    ("USART2", 0x4000_4400, 0x400),
-    ("USART3", 0x4000_4800, 0x400),
     ("I2C1", 0x4000_5400, 0x400),
     ("I2C2", 0x4000_5800, 0x400),
     ("USB", 0x4000_5C00, 0x400),
@@ -225,11 +411,7 @@ pub const OTHERS: [(&str, u32, u32); 25] = [
     ("CAN", 0x4000_6400, 0x400),
     ("BKP", 0x4000_6C00, 0x400),
     ("PWR", 0x4000_7000, 0x400),
-    ("ADC1", 0x4001_2400, 0x400),
-    ("ADC2", 0x4001_2800, 0x400),
-    ("TIM1", 0x4001_2C00, 0x400),
     ("SPI1", 0x4001_3000, 0x400),
-    ("USART1", 0x4001_3800, 0x400),
     ("DMA1", 0x4002_0000, 0x400),
     ("CRC", 0x4002_3000, 0x400),
     ("the boot loader", 0x1FFF_F000, 0x800),
@@ -283,6 +465,12 @@ pub const IRQS: [&str; 43] = [
     "USBWakeUp",
 ];
 pub const IRQ_RCC: u8 = 5;
+pub const IRQ_ADC: u8 = 18;
+/// TIM1's break, update, trigger and capture/compare requests follow each
+/// other; so do those of TIM2 to TIM4 and of the USARTs.
+pub const IRQ_TIM1: u8 = 24;
+pub const IRQ_TIM2: u8 = 28;
+pub const IRQ_USART1: u8 = 37;
 
 /// The IRQ number of an external interrupt line 0..=15.
 pub fn exti_irq(line: u32) -> u8 {
@@ -322,6 +510,13 @@ pub fn register_name(address: u32) -> Option<String> {
     {
         return Some(format!("EXTI_{}", r.0));
     }
+    for (family, set, blocks) in FAMILIES {
+        for (n, base) in blocks {
+            if let Some(r) = address.checked_sub(*base).and_then(|off| find(set, off)) {
+                return Some(format!("{family}{n}_{r}"));
+            }
+        }
+    }
     for k in 0..PORTS {
         if let Some(n) = address
             .checked_sub(port_base(k))
@@ -336,8 +531,8 @@ pub fn register_name(address: u32) -> Option<String> {
         .map(|r| r.0.to_owned())
 }
 
-/// The mask or the lowest bit (`position`) of a field in a field list.
-fn field(fields: &str, name: &str, position: bool) -> Option<i64> {
+/// The lowest bit and the width of a field in a field list.
+fn place(fields: &str, name: &str) -> Option<(u32, u32)> {
     for f in fields.split(' ') {
         let mut p = f.split(':');
         if p.next() != Some(name) {
@@ -345,13 +540,25 @@ fn field(fields: &str, name: &str, position: bool) -> Option<i64> {
         }
         let bit: u32 = p.next()?.parse().ok()?;
         let width: u32 = p.next().map_or(Some(1), |w| w.parse().ok())?;
-        return Some(if position {
-            i64::from(bit)
-        } else {
-            ((1i64 << width) - 1) << bit
-        });
+        return Some((bit, width));
     }
     None
+}
+
+/// The mask or the lowest bit (`position`) of a field in a field list. The
+/// bits of a wide field are `NAME_0`, `NAME_1`...
+fn field(fields: &str, name: &str, position: bool) -> Option<i64> {
+    let (bit, width) = place(fields, name).or_else(|| {
+        let (wide, k) = name.rsplit_once('_')?;
+        let k: u32 = k.parse().ok()?;
+        let (bit, width) = place(fields, wide)?;
+        (width > 1 && k < width).then_some((bit + k, 1))
+    })?;
+    Some(if position {
+        i64::from(bit)
+    } else {
+        ((1i64 << width) - 1) << bit
+    })
 }
 
 /// A register or one of its fields after the block name: `CRH`,
@@ -368,10 +575,12 @@ fn in_block(set: &[Register], base: u32, rest: &str, position: bool) -> Option<i
 
 /// The value of a predefined name:
 /// * registers by address (`RCC_APB2ENR`, `GPIOC_CRH`, `EXTI_PR`,
-///   `STK_CTRL`, `NVIC_ISER0`, `SCB_VTOR`), and by offset in any GPIO port
-///   (`GPIOx_BSRR`);
+///   `TIM2_CR1`, `STK_CTRL`, `NVIC_ISER0`, `SCB_VTOR`), and by offset where
+///   there are several blocks (`GPIOx_BSRR`, `TIMx_ARR`, `USARTx_DR`,
+///   `ADCx_CR2`);
 /// * their fields as masks (`RCC_APB2ENR_IOPCEN`, `GPIO_CRH_MODE13`,
-///   `EXTI_IMR_MR0`), and with `_Pos` the number of their lowest bit;
+///   `TIM_CR1_CEN`, `EXTI_IMR_MR0`), with `_Pos` the number of their lowest
+///   bit, and the single bits of a wide field (`TIM_CCMR1_OC1M_2`);
 /// * blocks (`GPIOC_BASE`), memory (`FLASH_BASE`, `SRAM_BASE`, `_estack`);
 /// * interrupt request numbers (`EXTI0_IRQn`).
 pub fn symbol(name: &str) -> Option<i64> {
@@ -409,6 +618,27 @@ pub fn symbol(name: &str) -> Option<i64> {
             let n: u32 = after.strip_prefix('_')?.strip_prefix(line)?.parse().ok()?;
             (n < EXTI_LINES).then(|| if position { i64::from(n) } else { 1 << n })
         });
+    }
+    for (family, set, blocks) in FAMILIES {
+        let Some(rest) = name.strip_prefix(family) else {
+            continue;
+        };
+        if let Some(reg) = rest.strip_prefix("x_") {
+            return in_block(set, 0, reg, position);
+        }
+        if let Some(reg) = rest.strip_prefix('_') {
+            // Fields only: a bare register name needs its block.
+            return in_block(set, 0, reg, position).filter(|_| reg.contains('_'));
+        }
+        let (_, base) = blocks
+            .iter()
+            .find(|(n, _)| rest.starts_with(char::from(b'0' + n)))?;
+        let reg = rest.get(1..)?.strip_prefix('_')?;
+        return if reg == "BASE" {
+            Some((*base).into())
+        } else {
+            in_block(set, *base, reg, position)
+        };
     }
     if let Some(rest) = name.strip_prefix("GPIO") {
         if let Some(reg) = rest.strip_prefix("x_") {
@@ -458,6 +688,70 @@ pub fn pin_by_name(name: &str) -> Option<PinId> {
     let bit: u16 = rest.get(1..)?.parse().ok()?;
     let pin = PinId(u16::from(port) * 16 + bit);
     (bit < 16 && has_pin(pin)).then_some(pin)
+}
+
+const PA: u16 = 0;
+const PB: u16 = 16;
+/// A signal the 48-pin package has no pin for.
+const NO: u16 = u16::MAX;
+
+/// The pins of the timer channels 1 to 4, for each timer and value of its
+/// field in AFIO_MAPR.
+const TIM_CHANNELS: [[[u16; 4]; 4]; 4] = [
+    [
+        [PA + 8, PA + 9, PA + 10, PA + 11],
+        [PA + 8, PA + 9, PA + 10, PA + 11],
+        [NO; 4],
+        [NO; 4],
+    ],
+    [
+        [PA, PA + 1, PA + 2, PA + 3],
+        [PA + 15, PB + 3, PA + 2, PA + 3],
+        [PA, PA + 1, PB + 10, PB + 11],
+        [PA + 15, PB + 3, PB + 10, PB + 11],
+    ],
+    [
+        [PA + 6, PA + 7, PB, PB + 1],
+        [NO; 4],
+        [PB + 4, PB + 5, PB, PB + 1],
+        [NO; 4],
+    ],
+    [[PB + 6, PB + 7, PB + 8, PB + 9], [NO; 4], [NO; 4], [NO; 4]],
+];
+
+/// The pin of a line of timer `t` (0 = TIM1): channels 1 to 4, 1N to 3N,
+/// ETR, BKIN. `mapr` is AFIO_MAPR.
+pub fn timer_pin(t: usize, line: usize, mapr: u32) -> Option<PinId> {
+    let map = match t {
+        3 => mapr >> 12 & 1,
+        _ => mapr >> (6 + 2 * t) & 3,
+    } as usize;
+    let pin = match (t, line, map) {
+        (_, 0..=3, _) => *TIM_CHANNELS.get(t)?.get(map)?.get(line)?,
+        (0, 4..=6, 0) => PB + 9 + line as u16,
+        (0, 4, 1) => PA + 7,
+        (0, 5, 1) => PB,
+        (0, 6, 1) => PB + 1,
+        (0, 7, 0 | 1) => PA + 12,
+        (0, 8, 0) => PB + 12,
+        (0, 8, 1) => PA + 6,
+        (1, 7, 0 | 2) => PA,
+        (1, 7, _) => PA + 15,
+        _ => NO,
+    };
+    (pin != NO).then_some(PinId(pin))
+}
+
+/// The TX and RX pins of USART `u` (0 = USART1).
+pub fn usart_pins(u: usize, mapr: u32) -> Option<(PinId, PinId)> {
+    let (tx, rx) = match (u, mapr >> 2 & 1, mapr >> 3 & 1, mapr >> 4 & 3) {
+        (0, 0, _, _) => (PA + 9, PA + 10),
+        (0, _, _, _) => (PB + 6, PB + 7),
+        (1, _, 0, _) => (PA + 2, PA + 3),
+        (2, _, _, 0) => (PB + 10, PB + 11),
+        _ => return None,
+    };
+    Some((PinId(tx), PinId(rx)))
 }
 
 /// Every general I/O pin, port by port.

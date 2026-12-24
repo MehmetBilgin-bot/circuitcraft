@@ -66,6 +66,13 @@ impl Source {
     }
 }
 
+/// The peripheral buses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bus {
+    Apb1,
+    Apb2,
+}
+
 /// Ready flags in RCC_CIR.
 const LSI_FLAG: u32 = 1;
 const HSI_FLAG: u32 = 1 << 2;
@@ -229,9 +236,32 @@ impl Rcc {
         self.cir_flags & self.cir_enable != 0
     }
 
-    /// Whether the clock of an APB2 peripheral is on.
-    pub fn apb2_on(&self, bit: u32) -> bool {
-        self.apb2enr >> bit & 1 != 0
+    /// Whether the clock of a peripheral is on.
+    pub fn is_on(&self, bus: Bus, bit: u32) -> bool {
+        let r = match bus {
+            Bus::Apb1 => self.apb1enr,
+            Bus::Apb2 => self.apb2enr,
+        };
+        r >> bit & 1 != 0
+    }
+
+    /// Processor cycles for each clock of a peripheral bus.
+    pub fn bus_divisor(&self, bus: Bus) -> u64 {
+        self.apb_divisor(match bus {
+            Bus::Apb1 => 8,
+            Bus::Apb2 => 11,
+        })
+    }
+
+    /// Processor cycles for each clock of the timers on a bus: they get
+    /// twice the bus clock, unless the bus runs as fast as the processor.
+    pub fn timer_divisor(&self, bus: Bus) -> u64 {
+        (self.bus_divisor(bus) / 2).max(1)
+    }
+
+    /// Processor cycles for each clock of the ADCs.
+    pub fn adc_divisor(&self) -> u64 {
+        self.bus_divisor(Bus::Apb2) * u64::from((self.cfgr >> 14 & 3) + 1) * 2
     }
 
     pub fn flash_acr(&self) -> u32 {
@@ -364,8 +394,9 @@ impl Rcc {
         })
     }
 
-    /// Writes a register by its offset; returns the APB2 blocks to reset.
-    pub fn write(&mut self, offset: u32, v: u32, now: u64) -> Access<u32> {
+    /// Writes a register by its offset; returns the blocks of a bus
+    /// to reset (one bit each).
+    pub fn write(&mut self, offset: u32, v: u32, now: u64) -> Access<Option<(Bus, u32)>> {
         self.sync(now);
         let on = |k: u32| v >> k & 1 != 0;
         match offset {
@@ -426,9 +457,12 @@ impl Rcc {
             }
             0x0C => {
                 self.apb2rstr = v & 0x5E7D;
-                return Ok(self.apb2rstr);
+                return Ok(Some((Bus::Apb2, self.apb2rstr)));
             }
-            0x10 => self.apb1rstr = v & 0x1AE6_4807,
+            0x10 => {
+                self.apb1rstr = v & 0x1AE6_4807;
+                return Ok(Some((Bus::Apb1, self.apb1rstr)));
+            }
             0x14 => self.ahbenr = v & 0x55,
             0x18 => self.apb2enr = v & 0x5E7D,
             0x1C => self.apb1enr = v & 0x1AE6_4807,
@@ -454,6 +488,6 @@ impl Rcc {
                 )));
             }
         }
-        Ok(0)
+        Ok(None)
     }
 }

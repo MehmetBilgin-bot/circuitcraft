@@ -11,10 +11,11 @@
 //!   pull-ups and pull-downs) and the debug port that holds PA13 to PA15,
 //!   PB3 and PB4 after a reset;
 //! * external interrupts on every pin, through AFIO and EXTI;
+//! * the timers TIM1 to TIM4 ([`timer`]), the serial ports USART1 to
+//!   USART3 ([`usart`]) and the converters ADC1 and ADC2 ([`adc`]);
 //! * SysTick and the interrupt controller, which belong to the core.
 //!
-//! The timers, USARTs, ADCs, SPI, I2C, DMA, USB, CAN, the watchdogs, the
-//! low-power modes and writing the flash are not modelled yet: a program
+//! SPI, I2C, DMA, USB, CAN, the watchdogs, the low-power modes and writing the flash are not modelled yet: a program
 //! that uses one stops with a message that names it.
 //!
 //! As on the chip, registers of a peripheral whose clock is off read as
@@ -26,12 +27,19 @@
 //! partly; that is not modelled, so a program at 72 MHz runs somewhat
 //! faster here than on the chip.
 
+pub mod adc;
 pub mod io;
+mod periph;
 pub mod rcc;
+pub mod timer;
+pub mod usart;
+
+pub use periph::{AdcState, Blocked, PortState, TimerState, TimerWave};
 
 use crate::cortex_m::instr::{self, Op, Size};
 use crate::cortex_m::{Core, System, Trap};
 use crate::{ClockedDevice, Logic, PinBus, PinDrive, PinId, Processor, Result, SimTime, VsmError};
+use periph::{Block, Peripherals};
 use std::sync::Arc;
 
 type Access<T> = std::result::Result<T, Trap>;
@@ -63,7 +71,8 @@ impl Port {
         r >> (4 * (pin & 7)) & 15
     }
 
-    fn drive(&self, pin: u32) -> PinDrive {
+    /// What drives a pin. `alternate`: the level a peripheral puts on it.
+    fn drive(&self, pin: u32, alternate: Option<bool>) -> PinDrive {
         let c = self.config(pin);
         let high = self.odr >> pin & 1 != 0;
         match (c & 3, c >> 2) {
@@ -72,8 +81,10 @@ impl Port {
             (0, _) => PinDrive::HighZ,
             (_, 0) if high => PinDrive::High,
             (_, 0 | 1) if !high => PinDrive::Low,
-            // An open drain lets go of a high pin. The alternate functions
-            // belong to peripherals, and none of those drives a pin yet.
+            (_, 2) if alternate == Some(true) => PinDrive::High,
+            (_, 2 | 3) if alternate == Some(false) => PinDrive::Low,
+            // An open drain lets go of a high pin, and a peripheral that is
+            // off of any.
             _ => PinDrive::HighZ,
         }
     }
@@ -114,6 +125,11 @@ struct Chip {
     redrive: bool,
     /// [`PinBus::revision`] at the last look at the EXTI lines.
     pins_seen: Option<u64>,
+    periph: Peripherals,
+    /// The cycle a peripheral or the clock tree next does something at.
+    event_at: u64,
+    /// The cycle of the last event or register access.
+    now: u64,
     /// A peripheral signalled an event for WFE.
     event: bool,
     /// Interrupt request lines that are high.
@@ -173,6 +189,9 @@ impl Stm32f103 {
                 drives: [PinDrive::HighZ; io::PORTS as usize * 16],
                 redrive: true,
                 pins_seen: None,
+                periph: Peripherals::new(0),
+                event_at: u64::MAX,
+                now: 0,
                 event: false,
                 lines: 0,
                 notes: Vec::new(),
@@ -235,26 +254,26 @@ impl Stm32f103 {
     fn system_reset(&mut self) {
         let now = self.core.cycles();
         let time = self.chip.rcc.time(now);
-        self.chip.restart(rcc::Rcc::new(time, now));
+        self.chip.restart(rcc::Rcc::new(time, now), now);
         self.chip.rcc.set_software_reset();
         self.boot();
     }
 
-    /// Cycles until the clock tree or SysTick has something to do.
+    /// Cycles until a peripheral or SysTick has something to do.
     fn quiet(&self) -> u64 {
         let now = self.core.cycles();
         self.core
             .nvic
             .next_event()
-            .min(self.chip.rcc.event_at())
+            .min(self.chip.event_at)
             .saturating_sub(now)
     }
 
-    fn after(&mut self) {
+    /// The peripherals catch up with the processor.
+    fn after(&mut self, pins: &mut dyn PinBus) {
         let now = self.core.cycles();
-        if now >= self.chip.rcc.event_at() {
-            self.chip.rcc.sync(now);
-            self.chip.update_lines();
+        if now >= self.chip.event_at {
+            self.chip.run_to(now, pins);
         }
     }
 }
@@ -274,7 +293,8 @@ impl ClockedDevice for Stm32f103 {
         self.core = Core::new(io::IRQS.len() as u8);
         self.chip.sram.fill(0);
         self.chip.notes.clear();
-        self.chip.restart(rcc::Rcc::new(SimTime(0), 0));
+        self.chip.restart(rcc::Rcc::new(SimTime(0), 0), 0);
+        self.chip.periph.forget_serial();
         self.boot();
     }
 
@@ -285,9 +305,15 @@ impl ClockedDevice for Stm32f103 {
             }
             self.chip.redrive = false;
         }
-        self.chip.sample(pins, false);
+        if self.chip.periph.watching {
+            let now = self.core.cycles();
+            self.chip.look(now, pins);
+        }
+        if let Some(t) = self.chip.periph.trouble.take() {
+            self.core.fail(t);
+        }
         let cycles = self.core.step(&mut self.chip, pins)?;
-        self.after();
+        self.after(pins);
         if self.core.take_reset() {
             self.system_reset();
         }
@@ -328,21 +354,28 @@ impl Processor for Stm32f103 {
         }
     }
 
-    fn idle(&mut self, cycles: u64, _: &mut dyn PinBus) -> u64 {
+    fn idle(&mut self, cycles: u64, pins: &mut dyn PinBus) -> u64 {
         if !self.core.is_sleeping() || cycles == 0 {
             return 0;
         }
         let n = cycles.min(self.quiet()).max(1);
         self.core.advance(n);
-        self.after();
+        self.after(pins);
         n
+    }
+
+    fn serial_receive(&mut self, bytes: &[u8]) -> Result<()> {
+        self.serial_receive_any(bytes)
     }
 }
 
 impl Chip {
     /// Peripherals back to their reset state.
-    fn restart(&mut self, rcc: rcc::Rcc) {
+    fn restart(&mut self, rcc: rcc::Rcc, now: u64) {
         self.rcc = rcc;
+        self.periph.restart(now);
+        self.event_at = u64::MAX;
+        self.now = now;
         self.ports = Default::default();
         self.evcr = 0;
         self.mapr = 0;
@@ -402,46 +435,64 @@ impl Chip {
     }
 
     fn update_port(&mut self, k: u8, pins: &mut dyn PinBus) {
-        let Some(port) = self.ports.get(usize::from(k)).copied() else {
-            return;
-        };
-        for bit in 0..16u16 {
-            let pin = u16::from(k) * 16 + bit;
-            if !io::has_pin(PinId(pin)) {
-                continue;
-            }
-            let drive = self
-                .debug_drive(pin)
-                .unwrap_or_else(|| port.drive(u32::from(bit)));
-            if let Some(d) = self.drives.get_mut(usize::from(pin))
-                && (*d != drive || self.redrive)
-            {
-                *d = drive;
-                pins.drive(PinId(pin), drive);
+        for pin in u16::from(k) * 16..u16::from(k) * 16 + 16 {
+            if io::has_pin(PinId(pin)) {
+                self.update_pin(pin, pins);
             }
         }
     }
 
-    fn pin_is_high(&self, pin: u16, pins: &dyn PinBus) -> bool {
-        let analog = self
-            .ports
+    fn update_pin(&mut self, pin: u16, pins: &mut dyn PinBus) {
+        let (Some(port), bit) = (self.ports.get(usize::from(pin / 16)), u32::from(pin % 16)) else {
+            return;
+        };
+        // Only an alternate function output asks the peripherals.
+        let c = port.config(bit);
+        let given = c & 3 != 0 && c >> 2 >= 2;
+        let drive = self
+            .debug_drive(pin)
+            .unwrap_or_else(|| port.drive(bit, if given { self.alternate(pin) } else { None }));
+        if let Some(d) = self.drives.get_mut(usize::from(pin))
+            && (*d != drive || self.redrive)
+        {
+            *d = drive;
+            pins.drive(PinId(pin), drive);
+        }
+    }
+
+    fn is_analog(&self, pin: u16) -> bool {
+        self.ports
             .get(usize::from(pin / 16))
-            .is_some_and(|p| p.is_analog(u32::from(pin % 16)));
-        !analog && io::has_pin(PinId(pin)) && pins.read(PinId(pin)) == Logic::High
+            .is_some_and(|p| p.is_analog(u32::from(pin % 16)))
+    }
+
+    fn pin_is_high(&self, pin: u16, pins: &dyn PinBus) -> bool {
+        !self.is_analog(pin) && io::has_pin(PinId(pin)) && pins.read(PinId(pin)) == Logic::High
+    }
+
+    /// Looks at the pins the peripherals watch, when one may have changed.
+    fn look(&mut self, now: u64, pins: &mut dyn PinBus) {
+        if self.see(now, pins) {
+            self.settle(now, pins);
+        }
+    }
+
+    /// The same without passing on what it causes.
+    fn see(&mut self, now: u64, pins: &dyn PinBus) -> bool {
+        let revision = pins.revision();
+        if revision.is_some() && revision == self.pins_seen {
+            return false;
+        }
+        self.pins_seen = revision;
+        self.sample(now, pins, false);
+        self.look_at_pins(now, pins);
+        true
     }
 
     /// Looks at the pins behind the EXTI lines. `quiet`: takes the levels
     /// without looking for edges (after a change of the settings).
-    fn sample(&mut self, pins: &dyn PinBus, quiet: bool) {
+    fn sample(&mut self, at: u64, pins: &dyn PinBus, quiet: bool) {
         let watched = (self.exti.rtsr | self.exti.ftsr) & 0xFFFF;
-        if watched == 0 && !quiet {
-            return;
-        }
-        let revision = pins.revision();
-        if !quiet && revision.is_some() && revision == self.pins_seen {
-            return;
-        }
-        self.pins_seen = revision;
         let mut now = 0u16;
         for line in (0..16u16).filter(|l| watched >> l & 1 != 0) {
             let port = self
@@ -458,12 +509,13 @@ impl Chip {
         }
         let rose = u32::from(now & !before) & self.exti.rtsr;
         let fell = u32::from(before & !now) & self.exti.ftsr;
-        self.trigger(rose | fell);
+        self.trigger(rose | fell, at);
     }
 
     /// Edges on EXTI lines, or their software trigger.
-    fn trigger(&mut self, lines: u32) {
+    fn trigger(&mut self, lines: u32, now: u64) {
         self.exti.pr |= lines;
+        self.exti_starts_adcs(lines, now);
         if lines & self.exti.emr != 0 {
             self.event = true;
         }
@@ -479,22 +531,10 @@ impl Chip {
         if self.rcc.interrupt() {
             out |= 1 << io::IRQ_RCC;
         }
-        self.lines = out;
+        self.lines = out | self.requests();
     }
 
     // --- registers --------------------------------------------------------------
-
-    /// The RCC_APB2ENR bit of a register block, with its name.
-    fn clock_gate(address: u32) -> Option<(u32, String)> {
-        if address >> 10 == io::AFIO >> 10 {
-            return Some((0, "AFIO".into()));
-        }
-        let k = address.checked_sub(io::GPIOA)? / 0x400;
-        (k < u32::from(io::PORTS)).then(|| {
-            let port = io::port_letter(k as u8);
-            (2 + k, format!("GPIO{port}"))
-        })
-    }
 
     /// Why nothing answers at an address of the peripheral region.
     fn nobody(address: u32) -> Trap {
@@ -509,13 +549,19 @@ impl Chip {
         Trap::Bus("the chip has nothing at this address".into())
     }
 
-    fn register(&mut self, address: u32, now: u64, pins: &dyn PinBus) -> Access<u32> {
-        if let Some((gate, _)) = Self::clock_gate(address)
-            && !self.rcc.apb2_on(gate)
-        {
-            return Ok(0);
-        }
+    fn register(&mut self, address: u32, now: u64, pins: &mut dyn PinBus) -> Access<u32> {
         let none = || Trap::Bus("the chip has no register at this address".into());
+        let block = Block::at(address);
+        if let Some(b) = block {
+            if !self.is_on(b) {
+                return Ok(0);
+            }
+            if !matches!(b, Block::Afio | Block::Gpio(_)) {
+                return self
+                    .read_block(b, address & 0x3FF, now, pins)
+                    .ok_or_else(none);
+            }
+        }
         if let Some(off) = address.checked_sub(io::RCC).filter(|o| *o < 0x400) {
             let v = self.rcc.read(off, now);
             self.update_lines();
@@ -592,26 +638,33 @@ impl Chip {
         now: u64,
         pins: &mut dyn PinBus,
     ) -> Access<()> {
-        if let Some((gate, name)) = Self::clock_gate(address)
-            && !self.rcc.apb2_on(gate)
-        {
-            let what = io::register_name(address).unwrap_or_else(|| format!("{address:#010x}"));
-            let bit = if gate == 0 {
-                "RCC_APB2ENR_AFIOEN".to_owned()
-            } else {
-                format!("RCC_APB2ENR_IOP{}EN", io::port_letter(gate as u8 - 2))
-            };
-            self.note(format!(
-                "{what} was written while the clock of {name} was off, so nothing happened: set \
-                 {bit} first"
-            ));
-            return Ok(());
-        }
         let none = || Trap::Bus("the chip has no register at this address".into());
+        if let Some(b) = Block::at(address) {
+            if !self.is_on(b) {
+                let what = io::register_name(address).unwrap_or_else(|| format!("{address:#010x}"));
+                self.note(format!(
+                    "{what} was written while the clock of {} was off, so nothing happened: set \
+                     {} first",
+                    b.name(),
+                    b.enable_name()
+                ));
+                return Ok(());
+            }
+            if !matches!(b, Block::Afio | Block::Gpio(_)) {
+                return if self.write_block(b, address & 0x3FF, v, now, pins)? {
+                    Ok(())
+                } else {
+                    Err(none())
+                };
+            }
+        }
         if let Some(off) = address.checked_sub(io::RCC).filter(|o| *o < 0x400) {
+            self.catch_up(now);
             let resets = self.rcc.write(off, v, now)?;
-            self.update_lines();
-            self.reset_blocks(resets, pins);
+            if let Some((rcc::Bus::Apb2, bits)) = resets {
+                self.reset_blocks(bits, now, pins);
+            }
+            self.retune(resets, now, pins);
             return Ok(());
         }
         if let Some(off) = address.checked_sub(io::FLASH_IF).filter(|o| *o < 0x400) {
@@ -643,6 +696,7 @@ impl Chip {
                         ));
                     }
                     self.mapr = v & 0x071F_FFFF;
+                    self.pins_seen = None;
                     self.update_port(0, pins);
                     self.update_port(1, pins);
                 }
@@ -650,7 +704,7 @@ impl Chip {
                     if let Some(r) = self.exticr.get_mut((off as usize - 8) / 4) {
                         *r = v & 0xFFFF;
                     }
-                    self.sample(pins, true);
+                    self.sample(now, pins, true);
                 }
                 0x1C => {}
                 _ => return Err(none()),
@@ -669,13 +723,13 @@ impl Chip {
                         self.exti.ftsr = v;
                     }
                     // Newly watched pins start from their present level.
-                    self.sample(pins, true);
+                    self.sample(now, pins, true);
                 }
-                0x10 => self.trigger(v & !self.exti.pr),
+                0x10 => self.trigger(v & !self.exti.pr, now),
                 0x14 => self.exti.pr &= !v,
                 _ => return Err(none()),
             }
-            self.update_lines();
+            self.settle(now, pins);
             return Ok(());
         }
         if let Some(off) = address.checked_sub(io::GPIOA)
@@ -701,6 +755,8 @@ impl Chip {
                 _ => return Err(none()),
             }
             if off % 0x400 < 8 {
+                // An analog pin reads differently.
+                self.pins_seen = None;
                 self.note_debug_pins(k, off % 0x400 == 4);
             }
             self.update_port(k, pins);
@@ -732,7 +788,7 @@ impl Chip {
     }
 
     /// RCC_APB2RSTR: puts register blocks back to their reset values.
-    fn reset_blocks(&mut self, bits: u32, pins: &mut dyn PinBus) {
+    fn reset_blocks(&mut self, bits: u32, now: u64, pins: &mut dyn PinBus) {
         if bits == 0 {
             return;
         }
@@ -740,7 +796,7 @@ impl Chip {
             self.evcr = 0;
             self.mapr = 0;
             self.exticr = [0; 4];
-            self.sample(pins, true);
+            self.sample(now, pins, true);
         }
         for k in 0..io::PORTS {
             if bits >> (2 + k) & 1 != 0
@@ -793,6 +849,7 @@ impl System for Chip {
     }
 
     fn read(&mut self, address: u32, size: Size, now: u64, pins: &mut dyn PinBus) -> Access<u32> {
+        self.now = now;
         let n = bytes_of(size);
         if let Some(b) = self.memory(address, n) {
             return Ok(little_endian(b));
@@ -821,6 +878,7 @@ impl System for Chip {
         now: u64,
         pins: &mut dyn PinBus,
     ) -> Access<()> {
+        self.now = now;
         let n = bytes_of(size);
         if let Some(b) = self.sram_mut(address, n) {
             for (b, v) in b.iter_mut().zip(value.to_le_bytes()) {

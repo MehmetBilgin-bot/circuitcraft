@@ -716,6 +716,14 @@ impl Core {
         self.sleep == Sleep::Event || self.nvic.may_wake()
     }
 
+    /// Stops the program for something that went wrong in a peripheral, not
+    /// in an instruction. The next [`Self::step`] tells.
+    pub fn fail(&mut self, trap: Trap) {
+        if self.fault_met.is_none() {
+            self.fault_met = Some(self.access_error(self.pc, "at", trap));
+        }
+    }
+
     /// Runs one instruction, enters one exception, or sleeps one cycle.
     /// Returns the cycles it took. When the program asked for a reset, the
     /// chip finds out with [`Self::take_reset`].

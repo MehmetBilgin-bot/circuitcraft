@@ -411,12 +411,12 @@ fn faults_say_what_went_wrong_and_where() {
         ("main: cpsid i\n svc #0", ["HardFault", "SVC"]),
         ("main: svc #0", ["", "SVCall"]),
         (
-            "main: ldr r0, =0x40000000\n movs r1, #1\n str r1, [r0]",
-            ["not yet supported", "TIM2"],
+            "main: ldr r0, =0x40005400\n movs r1, #1\n str r1, [r0]",
+            ["not yet supported", "I2C1"],
         ),
         (
-            "main: ldr r0, =0x40013800\n ldr r1, [r0]",
-            ["not yet supported", "USART1"],
+            "main: ldr r0, =0x40013000\n ldr r1, [r0]",
+            ["not yet supported", "SPI1"],
         ),
         ("main: push {r0}\n b main", ["BusFault", "stack"]),
         (
