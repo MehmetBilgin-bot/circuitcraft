@@ -12,6 +12,7 @@
 //! temperature: `.temp <°C>`, `.options temp=<°C> tnom=<°C>`, resistor
 //! `TC1=`/`TC2=`, diode `XTI`/`EG` and `.dc temp start stop step`, diode
 //! `RS`, `CJO`/`VJ`/`M`/`FC`, `TT` and breakdown `BV`/`IBV`,
+//! `.four freq v(node) v(a,b) i(source) ...` after a `.tran`,
 //! `.control ... .endc` (skipped), `.end`; hierarchy: `.subckt name
 //! port... / .ends [name]` definitions (with local `.model` cards, any
 //! order, no parameters) and `X name node... subcircuit` instances,
@@ -29,6 +30,7 @@ use crate::circuit::{
 };
 use crate::error::{Result, SpiceError};
 use crate::expr::{Expr, Probe};
+use crate::fourier::{DEFAULT_HARMONICS, FourierPeriod, FourierSpec, MAX_FOURIER_SIGNALS};
 use crate::include::{self, NoFiles, Source};
 use crate::mosfet::{Channel, MosGeometry, MosModel};
 use crate::noise::NoiseSpec;
@@ -49,6 +51,8 @@ pub enum Directive {
     Dc(DcSweepSpec),
     Ac(AcSpec),
     Noise(NoiseSpec),
+    /// `.four`, with the period at the end of the deck's `.tran`.
+    Fourier(FourierSpec),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -193,6 +197,7 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
                 ".dc" => analyses.push(Directive::Dc(parse_dc(ln, &tokens)?)),
                 ".ac" => analyses.push(Directive::Ac(parse_ac(ln, &tokens)?)),
                 ".noise" => analyses.push(Directive::Noise(parse_noise(ln, &lower)?)),
+                ".four" => analyses.push(Directive::Fourier(parse_four(ln, &lower)?)),
                 ".ic" => parse_ic(ln, &lower, &mut node_ic)?,
                 ".options" | ".option" | ".opt" => parse_options(ln, &tokens, &mut options)?,
                 ".temp" => match tokens.get(1..).unwrap_or(&[]) {
@@ -236,6 +241,24 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
                 t.reltol = options.reltol;
             }
             t.ic.clone_from(&node_ic);
+        }
+    }
+    // `.four` looks at the end of the deck's transient.
+    let tran = analyses.iter().find_map(|a| match a {
+        Directive::Tran(t) => Some(t.clone()),
+        _ => None,
+    });
+    for a in &mut analyses {
+        if let Directive::Fourier(f) = a {
+            let Some(t) = &tran else {
+                return Err(SpiceError::InvalidCircuit(
+                    ".four needs a .tran card: it analyses the last period of the transient".into(),
+                ));
+            };
+            f.period = FourierPeriod::EndingAt(t.tstop);
+            f.reltol = t.reltol;
+            f.uic = t.uic;
+            f.ic.clone_from(&t.ic);
         }
     }
     Ok(Netlist {
@@ -2320,6 +2343,56 @@ fn parse_noise(ln: usize, card: &str) -> Result<NoiseSpec> {
     })
 }
 
+/// `.four freq v(out) v(a,b) i(v1) ...`.
+fn parse_four(ln: usize, card: &str) -> Result<FourierSpec> {
+    let bad = || {
+        perr(
+            ln,
+            ".four needs a frequency and signals such as V(out) or I(V1)",
+        )
+    };
+    let rest = card.trim().strip_prefix(".four").ok_or_else(bad)?.trim();
+    let (freq, mut rest) = rest.split_once(char::is_whitespace).ok_or_else(bad)?;
+    let freq = value(ln, freq)?;
+    if !(freq.is_finite() && freq > 0.0) {
+        return Err(perr(ln, ".four needs a positive frequency"));
+    }
+    let mut signals = Vec::new();
+    while !rest.trim().is_empty() {
+        let (kind, tail) = rest.split_once('(').ok_or_else(bad)?;
+        let (inside, tail) = tail.split_once(')').ok_or_else(bad)?;
+        let names: Vec<&str> = inside
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|n| !n.is_empty())
+            .collect();
+        let signal = match (kind.trim(), names.as_slice()) {
+            ("v", [a]) => format!("v({a})"),
+            ("v", [a, b]) => format!("v({a},{b})"),
+            ("i", [a]) => format!("i({a})"),
+            _ => return Err(bad()),
+        };
+        if !signals.contains(&signal) {
+            signals.push(signal);
+        }
+        if signals.len() > MAX_FOURIER_SIGNALS {
+            return Err(perr(
+                ln,
+                format!(".four takes at most {MAX_FOURIER_SIGNALS} signals"),
+            ));
+        }
+        rest = tail;
+    }
+    if signals.is_empty() {
+        return Err(bad());
+    }
+    Ok(FourierSpec {
+        freq,
+        signals,
+        harmonics: DEFAULT_HARMONICS,
+        ..FourierSpec::default()
+    })
+}
+
 fn parse_tran(ln: usize, t: &[String]) -> Result<TranSpec> {
     let args = t.get(1..).unwrap_or(&[]);
     let uic = args.last().is_some_and(|a| a == "uic");
@@ -4026,6 +4099,19 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                     .unwrap_or_else(|| n.input.clone()),
                 sweep_text(&n.sweep)
             ),
+            Directive::Fourier(f) => {
+                let signals: Vec<String> = f
+                    .signals
+                    .iter()
+                    .map(|s| {
+                        s.strip_prefix("i(")
+                            .and_then(|n| n.strip_suffix(')'))
+                            .and_then(|n| names.get(n))
+                            .map_or_else(|| s.clone(), |n| format!("i({n})"))
+                    })
+                    .collect();
+                writeln!(out, ".four {:e} {}", f.freq, signals.join(" "))
+            }
         };
     }
     out.push_str(".end\n");

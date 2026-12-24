@@ -1,0 +1,14 @@
+Harmonics of a filtered square wave, period off the grid
+* The resonance (16 kHz, Q = 3) near the second harmonic magnifies the
+* frequency error of the trapezoidal rule, (2 pi f h)^2/12 at h = 0.1 us.
+* golden-tol: 4e-5
+* golden-ref-tmax: 0.02u
+* golden-options: reltol=1e-7 vntol=1e-10 abstol=1e-14
+V1 in 0 PULSE(0 5 0 1u 1u 30u 100u)
+L1 in a 1m
+R1 a out 10
+C1 out 0 100n
+R2 out 0 1k
+.tran 1u 1.23m
+.four 10k v(out) v(in,out)
+.end

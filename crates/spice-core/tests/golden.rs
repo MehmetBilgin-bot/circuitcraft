@@ -7,7 +7,8 @@
 //! netlist; device-current columns (`i(x)`, from `* golden-currents:`) use the
 //! absolute current error `* golden-itol:` (`.tran` and `.dc`), beyond an
 //! optional relative allowance `* golden-irel:`; for `.noise` decks
-//! `* golden-tol:` is a relative error. Our samples are linearly interpolated onto ngspice's time points.
+//! `* golden-tol:` is a relative error, for `.four` decks an error against
+//! the fundamental. Our samples are linearly interpolated onto ngspice's time points.
 
 // Integration-test file: helpers outside #[test] fns may panic on bad fixtures.
 #![allow(
@@ -17,9 +18,12 @@
     clippy::indexing_slicing
 )]
 
+use circuitcraft_spice_core::fourier::FourierSpec;
 use circuitcraft_spice_core::include::Source;
 use circuitcraft_spice_core::netlist::{Directive, parse_with};
-use circuitcraft_spice_core::{run_ac, run_dc_sweep, run_noise, run_op, run_tran};
+use circuitcraft_spice_core::{
+    Circuit, run_ac, run_dc_sweep, run_fourier, run_noise, run_op, run_tran,
+};
 use std::path::{Path, PathBuf};
 
 /// `.include`/`.lib` files of the golden decks, relative to the including
@@ -107,6 +111,42 @@ fn check_currents(name: &str, worst_i: (f64, String), itol: Option<f64>) {
     );
 }
 
+/// `.four` decks: each harmonic as a vector (magnitude and phase) within
+/// `tol` of the fundamental's magnitude, the mean value within the same.
+fn check_fourier(name: &str, circuit: &Circuit, spec: &FourierSpec, tol: f64, cir: &Path) {
+    let got = run_fourier(circuit, spec, None).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let text = std::fs::read_to_string(cir.with_extension("ngspice.txt")).unwrap();
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(rows.len(), 10 * spec.signals.len(), "{name}: rows");
+    let mut worst = (0.0_f64, String::new());
+    for row in rows {
+        let s = &got.spectra[&row[0].to_ascii_lowercase()];
+        let number = |k: usize| row[k].parse::<f64>().unwrap();
+        let (order, magnitude, phase) = (number(1) as usize, number(3), number(4).to_radians());
+        let error = match order {
+            0 => (s.dc - magnitude).abs(),
+            k => {
+                let h = s.harmonics[k - 1];
+                let ours = h.phase_deg.to_radians();
+                (h.magnitude * ours.cos() - magnitude * phase.cos())
+                    .hypot(h.magnitude * ours.sin() - magnitude * phase.sin())
+            }
+        } / s.harmonics[0].magnitude;
+        if error > worst.0 {
+            worst = (error, format!("{} harmonic {order}", row[0]));
+        }
+    }
+    println!(
+        "{name}: worst harmonic error {:.3e} of the fundamental at {} (tol {tol:e})",
+        worst.0, worst.1
+    );
+    assert!(worst.0 <= tol, "{name}: {:e} at {}", worst.0, worst.1);
+}
+
 #[test]
 fn matches_ngspice_goldens() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
@@ -127,6 +167,15 @@ fn matches_ngspice_goldens() {
         let irel = relative_current_tolerance(&text);
         let netlist = parse_with(&text, &mut GoldenFiles(dir.clone()))
             .unwrap_or_else(|e| panic!("{name}: {e}"));
+        if let Some(Directive::Fourier(spec)) = netlist
+            .analyses
+            .iter()
+            .find(|a| matches!(a, Directive::Fourier(_)))
+        {
+            check_fourier(&name, &netlist.circuit, spec, tol, &cir);
+            checked += 1;
+            continue;
+        }
         let reference = load_reference(&cir.with_extension("ngspice.txt"));
         let mut worst = (0.0_f64, String::new());
         match netlist.analyses.first() {

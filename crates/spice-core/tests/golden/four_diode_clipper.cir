@@ -1,0 +1,12 @@
+Harmonics of a one-sided diode clipper with a capacitor
+* golden-tol: 5e-6
+* golden-ref-tmax: 0.1u
+* golden-options: reltol=1e-7 vntol=1e-10 abstol=1e-14
+V1 in 0 SIN(0.1 1 1k)
+R1 in out 1k
+D1 out 0 DX
+C1 out 0 10n
+.model DX D(IS=1e-14 N=1)
+.tran 1u 5m
+.four 1k v(out) v(in) i(v1)
+.end

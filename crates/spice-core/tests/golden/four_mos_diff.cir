@@ -1,0 +1,18 @@
+Harmonics of a MOS differential pair, single-ended and differential
+* golden-tol: 1e-6
+* golden-ref-tmax: 0.01u
+* golden-options: reltol=1e-7 vntol=1e-10 abstol=1e-14
+VDD vdd 0 5
+VIP inp 0 SIN(2.5 0.2 20k)
+VIN inn 0 2.5
+R1 vdd a 10k
+R2 vdd b 10k
+M1 a inp s 0 MN W=20u L=2u
+M2 b inn s 0 MN W=20u L=2u
+I1 s 0 200u
+C1 a 0 5p
+C2 b 0 5p
+.model MN NMOS(LEVEL=1 VTO=0.8 KP=100u LAMBDA=0.02 GAMMA=0.4 PHI=0.65)
+.tran 0.05u 300u
+.four 20k v(a) v(a,b)
+.end

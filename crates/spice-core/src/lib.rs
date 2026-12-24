@@ -13,6 +13,8 @@
 //!   ([`bsim3`], `LEVEL` 8/49) and BSIM4 ([`bsim4`], `LEVEL` 14/54).
 //! * `.noise`: thermal, shot and flicker noise at the operating point, with
 //!   each device's share.
+//! * `.four`: harmonics and total harmonic distortion of the steady state
+//!   ([`fourier`]).
 //! * Temperature: one circuit temperature (`.temp`) and nominal temperature
 //!   (`tnom`); resistor `TC1`/`TC2`, diode `IS(T)` with `XTI`/`EG` and the
 //!   thermal voltage follow it, and `.dc temp` sweeps it.
@@ -29,6 +31,7 @@ mod dual;
 pub mod error;
 pub mod examples;
 pub mod expr;
+pub mod fourier;
 pub mod include;
 mod mna;
 pub mod mos3;
@@ -51,6 +54,9 @@ pub use circuit::{
 };
 pub use cosim::{CoDevices, CoStep, Resistance};
 pub use error::SpiceError;
+pub use fourier::{
+    FourierPeriod, FourierResult, FourierSpec, Harmonic, Spectrum, run_fourier, source_frequency,
+};
 pub use mosfet::{Channel, MosGeometry, MosModel};
 pub use noise::{NoiseContribution, NoiseResult, NoiseSpec, run_noise};
 pub use waveform::Waveform;
