@@ -1466,4 +1466,4 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Known gaps: no formulas in place of values; the raster image of
   `capture.render` shows the sheet, not one place; SPICE export writes sheets
   expanded.
-* 92 commands, 31 examples, 110 goldens, NNN tests; exercise 35.
+* 92 commands, 31 examples, 110 goldens, 427 tests; exercise 35.

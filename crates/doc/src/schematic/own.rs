@@ -882,7 +882,6 @@ mod tests {
         top.close_sheet("div", s).unwrap();
         // `kp` is no size of the model.
         assert!(set(&mut top, "SH2.M1", "small").is_err());
-        let mut top = top;
         top.components.get_mut("SH2").unwrap().own.clear();
         top.edit_part("SH2.M1", |s, r| {
             s.set_param(r, "kp", None)?;
