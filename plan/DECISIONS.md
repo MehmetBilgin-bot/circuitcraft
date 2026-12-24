@@ -1510,4 +1510,4 @@ are reversible; anything that changes the product's goal goes to the owner.
 * Known gaps: import opens a `.subckt` as a SPICE subcircuit block, not as a
   sheet (a deck has no drawing); decks name nets `sh1_out` where the program
   says `SH1.OUT`, since a dot means "inside" in SPICE.
-* 92 commands, 31 examples, 112 goldens, @T@ tests; exercise 36.
+* 92 commands, 31 examples, 112 goldens, 441 tests; exercise 36.
