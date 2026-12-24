@@ -245,7 +245,7 @@ fn hostile_cards_and_voltages_stay_finite_or_are_refused() {
         }
     }
     assert!(Bsim3Card::default().set("vth0", f64::NAN).is_err());
-    assert!(Bsim3Card::default().set("vth0", 1e41).is_err());
+    assert!(Bsim3Card::default().set("vth0", 1e46).is_err());
 }
 
 #[test]

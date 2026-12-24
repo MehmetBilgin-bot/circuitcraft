@@ -2582,6 +2582,75 @@ mod tests {
     }
 
     #[test]
+    fn bsim4_cards_parse_round_trip_and_reject_what_is_missing() {
+        let n = parse(
+            "t\nVD d 0 1\nVG g 0 1\n\
+             M1 d g 0 0 nch L=60n W=2u NF=2 SA=0.3u SB=0.3u SD=0.1u GEOMOD=1 M=3 NRD=0.5\n\
+             M2 d g 0 0 nch L=0.3u W=2u DELVTO=0.01 MULU0=1.1\n\
+             M3 d g d d pch L=60n W=2u SCA=2 SCB=0.01 SCC=0.001\n\
+             .model nch.1 NMOS(LEVEL=54 VERSION=4.6.5 VTHO=0.4 TOXE=2n LMIN=50n LMAX=0.1u LVTH0=1e-3)\n\
+             .model nch.2 NMOS LEVEL=14 VERSION=4.5 VTH0=0.45 LMIN=0.1u LMAX=1u CAPMOD=1\n\
+             .model pch PMOS(LEVEL=54 VERSION=4.8 VTH0=-0.4 RDSMOD=1 RGATEMOD=1 RSHG=5 WPEMOD=1)\n\
+             .op\n.end",
+        )
+        .unwrap();
+        let card = |name: &str| match &n.circuit.element(name).unwrap().kind {
+            ElementKind::Bsim4 { card, geometry, .. } => (Arc::clone(card), *geometry),
+            other => panic!("{name}: {other:?}"),
+        };
+        let (c1, g1) = card("m1");
+        assert_eq!(
+            (c1.given("vth0"), c1.given("toxe")),
+            (Some(0.4), Some(2e-9))
+        );
+        assert!(c1.has_bin());
+        assert_eq!((g1.m, g1.nf, g1.nrd), (3.0, 2.0, Some(0.5)));
+        let (c2, g2) = card("m2");
+        assert_eq!(
+            (c2.given("vth0"), g2.delvto, g2.mulu0),
+            (Some(0.45), 0.01, 1.1)
+        );
+        assert_eq!(card("m3").0.channel, Channel::P);
+        let text = write("t", &n.circuit, &n.analyses);
+        assert_eq!(parse(&text).unwrap().circuit, n.circuit, "{text}");
+        let bad = |inst: &str, model: &str| {
+            let deck = format!("t\nM1 d g 0 0 nm {inst}\n.model nm NMOS(LEVEL=54 {model})\n.end");
+            parse(&deck)
+                .err()
+                .unwrap_or_else(|| panic!("{deck}"))
+                .to_string()
+        };
+        for (inst, model, message) in [
+            ("", "FOO=1", "parameter foo"),
+            ("", "LFOO=1", "parameter lfoo"),
+            ("", "VERSION=3.3", "version 3.3"),
+            ("", "VERSION=5", "version 5"),
+            ("", "MOBMOD=4", "mobmod = 4"),
+            ("", "TRNQSMOD=1", "trnqsmod"),
+            ("", "TNOIMOD=1", "tnoimod"),
+            ("", "MTRLMOD=1", "mtrlmod"),
+            ("", "RGATEMOD=3", "rgatemod"),
+            ("", "TOXE=0", "TOXE"),
+            ("", "LINT=3u", "channel length"),
+            ("L=0", "", "channel length L"),
+            ("NF=2.5", "", "NF"),
+            ("GEOMOD=11", "", "GEOMOD"),
+            ("GEO=1", "", "geo"),
+        ] {
+            let e = bad(inst, model);
+            assert!(
+                e.to_lowercase().contains(&message.to_lowercase()),
+                "{inst} {model}: {e}"
+            );
+        }
+        // No card for this size.
+        assert!(
+            parse("t\nM1 d g 0 0 nch L=2u W=2u\n.model nch.1 NMOS(LEVEL=54 LMAX=1u)\n.end")
+                .is_err()
+        );
+    }
+
+    #[test]
     fn switch_cards_parse_round_trip_and_reject_what_is_missing() {
         let n = parse(
             "t\nVC c 0 1\nV1 a 0 1\nS1 a o c 0 sw ON\nR1 o 0 1k\nVS o s 0\n\

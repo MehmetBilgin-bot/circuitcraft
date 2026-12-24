@@ -579,10 +579,10 @@ impl Device {
             return self.charges_long_channel(c, vds, self.coxe * area);
         }
         let p = &self.p;
-        // Overdrive with its own swing (`NOFF`) and offset (`VOFFCV`).
-        let n = c.n * p.noff;
+        // Overdrive with its own offset (`VOFFCV`) and, for `CVCHARGEMOD` 0,
+        // swing (`NOFF`).
         let vgsteff = if self.cvchargemod == 0 {
-            let nvt = n * self.vtm;
+            let nvt = c.n * (p.noff * self.vtm);
             let drive = c.vgst - self.voff_cv;
             let x = drive / nvt;
             if x.v > EXP_LIMIT {
@@ -591,7 +591,7 @@ impl Device {
                 nvt * (exp_bounded(x) + 1.0).ln()
             }
         } else {
-            self.overdrive(c.vgst, n, self.mstar_cv, self.voff_cv)
+            self.overdrive(c.vgst, c.n, self.mstar_cv, self.voff_cv)
         };
         let abulk = c.abulk0 * self.abulk_cv;
         let (vfbeff, depletion) = self.oxide_voltages(c, vgsteff);
