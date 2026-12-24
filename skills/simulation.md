@@ -209,7 +209,13 @@ the id rather than parsing the English message.
   `vol` `isc` `iq` `en` … override the typical figures) when bandwidth,
   slew rate, output swing, offset, supply current or noise matter,
   `vcvs` / `vccs` (pins 1/2 output, 3/4 control; value = gain or gm).
-* `document.export_spice` returns the exact deck CircuitCraft simulates;
+* `document.export_spice` returns the deck of the circuit CircuitCraft
+  simulates. A design with sheets (`hierarchical: true`) has one `.subckt`
+  per sheet and an `X` card per block; values a block has of its own are
+  `params:`, whose defaults are the sheet's. Part `SH1.R1` is `r1` in `xsh1`.
+  `{"flat": true}` writes every part on the top level under the name the
+  results use (`rsh1.r1`); `"path"` also writes a file. Importing a deck gives
+  `.subckt`s as subcircuit blocks, not as sheets.
   `document.import_spice` accepts R C L V I D E G cards, `.model D` and one
   analysis card (returned as `suggested_analysis`). F/H simulate in
   netlists but cannot be imported into a schematic yet.

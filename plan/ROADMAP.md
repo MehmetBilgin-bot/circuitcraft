@@ -269,6 +269,14 @@ else here.
   sheet, a list with the block.
 * `filter_bank` example (31), guide exercise 35, one golden.
 
+## Done (round 46)
+* SPICE export keeps the sheets (D53): one `.subckt` per sheet, an `X` card
+  per block, own values as `params:`; the expanded deck on request
+  (`document.export_spice {"flat": true}`, also with `path`).
+* UI: File → SPICE netlist… shows, copies and saves the deck in both forms.
+* Decks with sheets open again; nets only an expression reads survive import.
+* Guide exercise 36, two goldens.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -294,9 +302,9 @@ round 33 is provisional. Large rounds may be split.
 | 43 | BSIM4 MOSFET model (done) |
 | 44 | Buses (done) |
 | 45 | Own values of a sheet block (done) |
+| 46 | SPICE export with nested `.subckt` (done) |
 
 The numbered list ends here; later (in this order unless the maintainer
 chooses otherwise):
-* Hierarchical SPICE export (sheets are written expanded); IPC-2581 or
-  ODB++; Cortex-M; distortion (.four); measurement scripting. All file
-  formats from public specifications.
+* IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement scripting.
+  All file formats from public specifications.

@@ -1359,7 +1359,8 @@ are reversible; anything that changes the product's goal goes to the owner.
   (`NoiseSpec::parts`), no longer by the text before the first dot.
 * Known gaps: every place of a sheet shares values, switch states,
   footprints and programs (a parametrised subcircuit covers differing
-  values); SPICE export writes sheets expanded, not as nested `.subckt`s; a
+  values); SPICE export writes sheets expanded, not as nested `.subckt`s
+  (since D53 it does); a
   SPICE subcircuit block has no drawing to open.
 * 86 commands, 28 examples, 99 goldens; exercise 32.
 
@@ -1465,5 +1466,48 @@ are reversible; anything that changes the product's goal goes to the owner.
   only coloured.
 * Known gaps: no formulas in place of values; the raster image of
   `capture.render` shows the sheet, not one place; SPICE export writes sheets
-  expanded.
+  expanded (nested since D53).
 * 92 commands, 31 examples, 110 goldens, 427 tests; exercise 35.
+
+## D53. SPICE export keeps the sheets (round 46)
+* Every sheet is written as one `.subckt` and every block as an `X` card, so
+  a deck shows what the design shows: one drawing, many places. The rule for
+  all of it: **the deck is the simulated circuit**, element by element and
+  node by node. Tests check that on the examples and on random designs, and
+  ngspice confirmed two decks as goldens.
+* Each placed sheet is converted by the simulator's own conversion, but with
+  its own nets (`Schematic::levels`, `convert::Wiring`). There is no second
+  description of a part that could drift.
+* **Ports** of a definition are the pins the sheet draws (a bus pin line by
+  line), then the supplies its power ports name, which are one net in the
+  whole design, then what expressions elsewhere read.
+* A subcircuit's inside cannot be named from beside it in SPICE. A current or
+  an inner node read across a sheet is therefore turned into a voltage on a
+  port by a source next to it (`b_i_v1`, gain-one `e_…`). A current inside a
+  `.subckt` block on a sheet is sensed on the top level by its full name,
+  because ngspice knows it nowhere else.
+* Nets that a sheet joins inside (pin to pin, pin to ground or to a supply)
+  are joined in the sheet around it.
+* **Values that differ are parameters.** Places whose cards agree but for
+  plain values (R, C, L, a DC source, a parameter of a block) share a
+  definition; what differs becomes `params:`, whose default is what the sheet
+  says. Another waveform, model parameter or expression is no plain value and
+  gives a definition of its own (`band_2`). So do more than 100 differing
+  values, where a parameter list helps nobody.
+* Foundry (BSIM) cards are written once on the top level, for all bodies.
+* `document.export_spice` got `flat` for the expanded deck, whose names are
+  those of the results, `path` to write a file, and tells which form came out.
+  A sheet with more than 256 pins gives the expanded form, with a comment
+  that says why. `document.save` to `.cir` writes the hierarchical one.
+* Found on the way and fixed for every deck: `F`/`H` cards that read an
+  inductor's current, which ngspice refuses, are `B` sources; two names that
+  meet once the type letter is there get a number; `v(u1.mid)` of a block
+  written as `xu1` is read as such; importing keeps a net that only an
+  expression reads.
+* Rejected: hierarchical names in `.global` or a flattening comment per part.
+  The first makes every supply name global in the reader's larger deck; the
+  second is neither readable nor a hierarchy.
+* Known gaps: import opens a `.subckt` as a SPICE subcircuit block, not as a
+  sheet (a deck has no drawing); decks name nets `sh1_out` where the program
+  says `SH1.OUT`, since a dot means "inside" in SPICE.
+* 92 commands, 31 examples, 112 goldens, @T@ tests; exercise 36.

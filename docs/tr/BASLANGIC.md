@@ -1970,6 +1970,80 @@ schematic.list_own_values {}
 schematic.clear_own_values {"ref": "SH2"}
 ```
 
+### Alıştırma 36: Netlist'e bakmak (sayfalar ve alt devreler)
+
+Simülatör şemayı değil, onun **netlist**'ini hesaplar: hangi parçanın hangi
+düğümler arasında durduğunu yazan bir metin. Aynı metni ngspice gibi başka
+SPICE programları da okur. Bu alıştırmada üç bantlı süzgecin netlist'inde,
+çizimde yaptığınız her değişikliğin nereye yazıldığını izleyeceksiniz.
+
+**1. Pencereyi açın.** **Dosya → Örnekler → Op-amp ve davranışsal kaynaklar →
+Sayfalar: tek bant geçiren süzgeç, üç ayrı frekans** devresini açın, sonra
+**Dosya → SPICE netlist…** penceresine bakın.
+
+![Üç bantlı süzgecin netlist'i](../screenshots/desktop-tr-netlist.png)
+
+* `rl1 low 0 1e4`: RL1, `low` netiyle toprak (`0`) arasında 10 kΩ. Kartın ilk
+  harfi parçanın türünü söyler: `r` direnç, `c` kondansatör, `v` gerilim
+  kaynağı, `e` gerilim kontrollü kaynak (ideal op-amp böyle yazılır).
+* `.subckt band in out …` ile `.ends band` arası **sayfanın kendisidir**. Üç
+  blok olsa da bir kez yazılır; `in` ile `out` sayfanın portlarıdır.
+* `xsh2 in mid band` bir **bloktur**: SH2, `band` sayfasını `in` ve `mid`
+  netlerine bağlar.
+* `params: c1=1e-8 c2=1e-8` sayfadaki değerlerdir (10 nF). SH1 kendi
+  değerini kartında söyler: `c1=1e-7` (100 nF). SH2 bir şey söylemez, çünkü
+  sayfaya uyar.
+
+**2. Açılmış hâli.** Pencerenin üstünde **Açılmış**'ı seçin. Şimdi her bloğun
+her parçası tek tek yazılır (`rsh1.r1`, `rsh2.r1`, `rsh3.r1`). Devre aynıdır,
+ama parça ve blok kartları 13'ten 22'ye çıkar ve üç bloğun aynı çizim olduğu artık görünmez.
+**Alt devre olarak** seçeneğine dönün.
+
+**3. Değiştirin ve izleyin.** Pencereyi kapatın, her adımdan sonra yeniden
+açıp bakın:
+
+| Şemada | Netlist'te değişen satırlar |
+|---|---|
+| SH2'nin içinde C1 ve C2, **Yalnız SH2**, `4.7n` | `xsh2 in mid band c1=4.7e-9 c2=4.7e-9` |
+| Sayfada R2, **Her yerde**, `1.2k` | `r2 n1 0 1.2e3` (yalnız bu satır) |
+| SH1'in içinde R2, **Yalnız SH1**, `2.7k` | `xsh1 …` kartına `r2=2.7e3`, `params:` listesine `r2=1.2e3` eklenir; `r2` kartı `{r2}` olur |
+
+Bir değer ancak bloklar arasında **farklılaşınca** parametre olur. Çizimin bir
+kez yapılıp çok kez kullanılması netlist'te de aynen görünür.
+
+**4. Başka bir programda.** **.cir olarak kaydet…** ile `suzgec.cir` adıyla
+kaydedin. Bilgisayarınızda ngspice varsa dosyanın sonundaki `.end` satırının
+üstüne şunları ekleyip `ngspice suzgec.cir` ile çalıştırın:
+
+```
+.control
+ac dec 50 10 100k
+plot vdb(low) vdb(mid) vdb(high)
+.endc
+```
+
+**Beklenen sonuç:** iki programda da tepeler ≈ 99,6 Hz (SH1), ≈ 3,13 kHz (SH2)
+ve ≈ 14,7 kHz (SH3) frekanslarındadır.
+
+`suzgec.cir` dosyasını CircuitCraft'ta **Aç…** ile de açabilirsiniz. Sonuçlar
+aynı çıkar, ama çizim geri gelmez: netlist parçaların yerini bilmez, her
+`.subckt` de sayfa olarak değil SPICE alt devresi olarak açılır (Alıştırma 13).
+Çiziminizi saklamak için dosyayı her zaman `.json` olarak da kaydedin.
+
+**Sorular:**
+
+1. SH3'teki C1'i de sayfadaki değere (10 nF) döndürürseniz `xsh3` kartından ne
+   silinir? (`c1=1e-9`. Söylenmeyen değer sayfanınkidir.)
+2. `band` sayfasına bir direnç daha çizerseniz iki yazımda kaçar satır
+   eklenir? (Alt devre olarak 1, açılmış 3.)
+3. SH2'nin V kaynağı gibi bir parçasına başka bir **dalga biçimi** verilseydi
+   ne olurdu? (Dalga biçimi tek bir sayı değildir, parametre olamaz. O blok
+   için `band_2` adlı ikinci bir `.subckt` yazılırdı.)
+
+Konsoldan: `document.export_spice {}` alt devrelerle,
+`document.export_spice {"flat": true}` açılmış olarak verir; `"path":
+"suzgec.cir"` eklerseniz dosyaya da yazar.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -2738,7 +2812,8 @@ biçimini okur ve yazar. Masaüstünde **Farklı kaydet…** penceresinde `.cir`
 kaydedilir. **Aç…** ile böyle bir dosya açıldığında parçalar şemaya bir
 ızgara düzeninde yerleştirilir ve dosyadaki analiz (örneğin `.tran`)
 çalıştırılır. Tarayıcı sürümünde de **Aç…** ile `.cir` dosyası seçilebilir.
-Konsoldan:
+**Dosya → SPICE netlist…** penceresi aynı metni gösterir, kopyalar ve
+kaydeder; sayfalar orada birer alt devredir (Alıştırma 36). Konsoldan:
 
 ```
 document.export_spice {}
@@ -2849,8 +2924,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   ayak izleri ve Arduino programları alabilir (Alıştırma 35), ama aynı çizimi
   paylaşır: bir blokta fazladan bir parça ya da kablo olamaz. Bir değer
   yerine formül (örneğin `{2*C}`) yazılamaz; bunun için parametreli alt devre
-  kullanın (Alıştırma 14). SPICE dışa aktarma sayfaları açılmış olarak, `RSH1.R1` gibi adlarla
-  yazar. SPICE metniyle tanımlı bir alt devre bloğu sayfa olarak açılmaz.
+  kullanın (Alıştırma 14). SPICE metniyle tanımlı bir alt devre bloğu sayfa
+  olarak açılmaz; SPICE'a aktarılan sayfalar da geri açıldığında alt devre
+  bloğu olur (Alıştırma 36). 256'dan fazla pini olan bir sayfa varsa netlist
+  açılmış olarak yazılır.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Anahtarlar ve butonlar canlı simülasyonda (F6) şemada tıklanarak,
   diğer analizlerde denetçideki **Kapalı** / **Basılı** parametresiyle
