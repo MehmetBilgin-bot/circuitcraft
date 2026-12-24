@@ -20,6 +20,13 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
   Guide*, Kluwer, 1999) — `crates/spice-core/src/bsim3/`. The code is our own; neither Berkeley's
   C code nor a simulator's was read, and results are checked against ngspice
   run as a black box. The model cards in the tests and the example are ours.
+* BSIM4 MOSFET model: the published equations (T. H. Morshed, D. D. Lu and
+  others, *BSIM4v4.8.0 MOSFET Model: User's Manual*, University of
+  California, Berkeley, and the manuals of the earlier versions; W. Liu,
+  C. Hu, *BSIM4 and MOSFET Modeling for IC Simulation*, World Scientific,
+  2011) — `crates/spice-core/src/bsim4/`. As for BSIM3v3: our own code, no C
+  code read, results checked against ngspice run as a black box, and our own
+  model cards.
 * Intel HEX (reading and writing) — `crates/mcu-vsm/src/hex.rs`
 * AVR Instruction Set Manual (Microchip DS40002198) and the ATmega328P
   datasheet (Microchip DS40002061), both public: instruction encodings,

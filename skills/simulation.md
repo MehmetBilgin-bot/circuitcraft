@@ -69,8 +69,8 @@
   id(M2) 1.685 mA at level 3).
 * Foundry MOSFET models: `schematic.define_mosfet_model {"text": ".model n035
   NMOS(LEVEL=49 VERSION=3.3 …) …"}` stores every NMOS/PMOS card of the text
-  in the document: BSIM3v3 (`LEVEL` 8 or 49, `VERSION` 3.1 to 3.3), level 1 or
-  3, with the `.param`/`.func` cards it uses. Bins `nch.1`, `nch.2` … are one
+  in the document: BSIM3v3 (`LEVEL` 8 or 49, `VERSION` 3.1 to 3.3),
+  BSIM4 (`LEVEL` 14 or 54, `VERSION` 4.0 to 4.8), level 1 or 3, with the `.param`/`.func` cards it uses. Bins `nch.1`, `nch.2` … are one
   model `nch`; the size picks the bin. A MOSFET part uses a model by naming
   it as its value: `{"kind": "nmos4", "value": "n035", "params": {"w": 3.5e-6,
   "l": 0.35e-6}}`. It then takes only `w`, `l`, `ad`, `as`, `pd`, `ps`, `nrd`,
@@ -79,10 +79,21 @@
   does not take as `null` in the same call). Set `ad`/`as`/`pd`/`ps` when
   junction capacitance matters: they default to 0.
   `schematic.list_mosfet_models` and `schematic.remove_mosfet_model` manage
-  them; decks with BSIM3 cards import and export. Our small-signal
+  them; decks with BSIM3 and BSIM4 cards import and export. Our small-signal
   derivatives are exact, ngspice's bulk terms approximate (AC results can
   differ by up to a few %; DC and transient agree). Example: `mos_model_card`
   (VG = VD = 3.3 V, W/L = 10: 2.081 mA at L = 0.35 µm, 3.982 mA at 3.5 µm).
+* BSIM4 (processes below about 0.13 µm) adds gate tunnelling (`IGCMOD`,
+  `IGBMOD`), gate-induced drain leakage, stress and well-edge shifts, gate and
+  substrate resistance (`RGATEMOD` 1, `RBODYMOD` 1) and `RDSMOD` 1. Its parts
+  also take `nf` (fingers; `w` is their total width), `geomod`, `min`, `sa`,
+  `sb`, `sd`, `sc` or `sca`/`scb`/`scc`, `delvto` and `mulu0`; what is left out
+  of `ad` … `nrs` follows from the layout. A bin is picked by `w/nf`. Refused:
+  `TRNQSMOD`, `ACNQSMOD`, `TNOIMOD` 1, `MTRLMOD` 1, `RGEOMOD` other than 0,
+  `RBODYMOD` 2, `RGATEMOD` 2 and 3. ngspice 42 ignores `KU0` and `KU0WE`; we
+  follow the manual. Example: `mos_leakage` (W = 1 µm, VD = 1.2 V: id(M1) at
+  L = 60 nm 1.35 nA at VG = 0 and 639 µA at 1.2 V; M2 at 240 nm 0.46 nA and
+  216 µA).
 * Subcircuits (vendor macro models): `schematic.define_subcircuit
   {"text": ".subckt opamp1 inp inn out ... .ends"}` stores the model text
   (with the `.model` and nested `.subckt` cards it uses) in the document
@@ -169,7 +180,7 @@
   as 3 sigma, uniform is harsher. The same `seed` repeats the same runs.
   Example: `tolerance_filter`.
 * Not yet supported: single-pin net labels, `.step` cards (use
-  `sim.step`), MOSFET level 2, BSIM3 version 3.0, BSIM4 and BSIM-SOI, sidewall junctions of level 1 and 3 (`PD`/`PS`), BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
+  `sim.step`), MOSFET level 2, BSIM3 version 3.0 and BSIM-SOI, sidewall junctions of level 1 and 3 (`PD`/`PS`), BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents
 

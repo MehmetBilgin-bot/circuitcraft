@@ -247,6 +247,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Gövde etkisi (4 uçlu MOSFET) | DC tarama, 0 V … 5 V | DC tarama sekmesi |
 | Kısa kanal: seviye 1 ve seviye 3 MOSFET | DC tarama, 0 V … 5 V | DC tarama sekmesi (Akımlar) |
 | BSIM3 model kartı: aynı W/L, iki farklı boy | DC tarama, 0 V … 3,3 V | DC tarama sekmesi (Akımlar), Alıştırma 31 |
+| BSIM4 model kartı: 60 nm transistörün kaçak akımı | DC tarama, 0 V … 1,2 V | DC tarama sekmesi (Akımlar), Alıştırma 33 |
 | Ayrık ±12 V besleme (güç sembolleri ve net etiketleri) | Çalışma noktası | Şema (mavi kutucuklar), bölüm 8 |
 | Röle ve iki lamba (sigorta, ani akım) | Geçici durum, 200 ms | Osiloskop (Akımlar), Alıştırma 20 |
 | Canlı panel (anahtarlar, buton, röle, lamba, motor) | Çalışma noktası; sonra canlı simülasyon (F6) | Şema, Alıştırma 21 |
@@ -1595,8 +1596,8 @@ schematic.define_mosfet_model {"text": ".model n1 NMOS LEVEL=49 VERSION=3.3 TOX=
 * Boyuta göre bölünmüş kartlar (`nch.1`, `nch.2` …) tek bir model (`nch`)
   olarak görünür; transistörün W ve L değerine uyan bölüm kendiliğinden
   seçilir. Hiçbir bölüme uymayan boyutta hata mesajı çıkar.
-* BSIM3'ün 3.0 sürümü, BSIM4 (`LEVEL=14`/`54`) ve BSIM-SOI
-  henüz desteklenmez; program bunu açıkça söyler, yaklaşık bir sonuç
+* Daha ince süreçlerin BSIM4 kartları (`LEVEL=14`/`54`) Alıştırma 33'tedir.
+  BSIM3'ün 3.0 sürümü ve BSIM-SOI henüz desteklenmez; program bunu açıkça söyler, yaklaşık bir sonuç
   vermez.
 * Üreticilerin kartları çoğunlukla gizlilik sözleşmesine bağlıdır. Kart
   tasarım dosyasının içinde saklandığı için dosyayı paylaşırken buna
@@ -1702,6 +1703,70 @@ Konsoldan: `schematic.make_sheet`, `schematic.add_sheet`,
 ```
 schematic.set_value {"ref": "C1", "value": "47n", "sheet": "stage"}
 ```
+
+### Alıştırma 33: Kapanmayan transistör (BSIM4 ve kaçak akım)
+
+Kanal boyu 0,1 µm'nin altına indiğinde transistör tam kapanmaz. Kapı
+gerilimi 0 V iken de akaçtan kaynağa küçük bir akım sızar; kapının altındaki
+2 nm'lik oksitten bile elektron geçer (tünelleme). Telefonunuzun boştayken de
+pil harcamasının bir nedeni budur. Bu etkileri **BSIM4** modeli
+(`LEVEL=14` veya `LEVEL=54`) hesaplar.
+
+**Dosya → Örnekler → Transistörler → BSIM4 model kartı: 60 nm transistörün
+kaçak akımı** devresini açın. M1 ve M2 aynı `n60` kartını kullanır (yine
+alıştırma için yazılmış, gerçek bir üreticinin olmayan bir kart). İkisinde
+de W = 1 µm'dir; M1'in kanalı 60 nm, M2'ninki 240 nm'dir. Akaçlar 1,2 V'tadır
+ve V1 kapı gerilimini 0'dan 1,2 V'a tarar.
+
+![60 nm ve 240 nm transistörün geçiş eğrileri](../screenshots/desktop-tr-bsim4-dc.png)
+
+**Beklenen sonuç:**
+
+| | Kapalı (V1 = 0 V) | Açık (V1 = 1,2 V) |
+|---|---|---|
+| M1 (60 nm) | ≈ 1,35 nA | ≈ 639 µA |
+| M2 (240 nm) | ≈ 0,46 nA | ≈ 216 µA |
+
+Kısa kanal açıkken üç kat hızlıdır, ama kapalıyken de üç kat çok sızdırır.
+1,35 nA az görünür; bir işlemcide ise milyarlarca transistör vardır. Kapalı
+akımı görmek için imleci grafiğin sol ucuna götürün.
+
+**Sorular:**
+
+1. V2'yi 1,2 V yerine 0,05 V yapın. Kapalı akımlar ne oldu? (İkisi de
+   ≈ 0,24 nA. Yüksek akaç gerilimi kısa kanalda eşiği düşürür; buna **DIBL**
+   denir. Ayrıca akaç ile kapı arasındaki alan küçük bir akım daha ekler.)
+2. Örneği yeniden açın, araç çubuğundaki **Sıcaklık (°C)** kutusuna 85 yazıp
+   taramayı yineleyin. M1 kapalıyken ne kadar sızdırır? (≈ 8,7 nA, yaklaşık
+   altı katı. Isınan çip daha çok sızdırır, sızdıran çip daha çok ısınır.)
+3. Örneği yeniden açın. M1'i seçin, **Tüm model parametrelerini göster**i işaretleyin ve
+   **SA** ile **SB** değerlerini `0.2u` yapın: transistörün iki yanındaki
+   yalıtım artık kapıya çok yakındır ve silisyumu sıkıştırır. Akımlar ne
+   oldu? (Kapalı ≈ 0,56 nA, açık ≈ 592 µA: bu kartta gerilme eşiği
+   yükseltir.)
+
+BSIM4 kartı kullanan bir transistörde boyutlara şunlar eklenir:
+
+| Alan | Anlamı |
+|---|---|
+| NF | Parmak sayısı: W genişliği yan yana NF parçaya bölünür |
+| GEOMOD, MIN | Parmakların akaç ve kaynak bölgelerini nasıl paylaştığı |
+| SA, SB, SD | Kapının yalıtıma ve komşu parmağa uzaklığı (gerilme) |
+| SC (veya SCA, SCB, SCC) | Kuyu kenarına uzaklık |
+| DELVTO, MULU0 | Eşik kayması ve hareketlilik çarpanı (elle ayar) |
+
+İpuçları:
+
+* AD, AS, PD, PS, NRD ve NRS boş bırakılırsa bu kez sıfır sayılmaz; W, NF ve
+  GEOMOD'dan hesaplanır.
+* Kartta `VERSION` yazmıyorsa 4.8 kabul edilir. 4.0'dan 4.8'e kadar olan
+  sürümler okunur.
+* Bazı seçenekler (`TRNQSMOD`, `ACNQSMOD`, `TNOIMOD=1`, `MTRLMOD`,
+  `RGEOMOD`, `RBODYMOD=2`, `RGATEMOD=2` ve `3`) henüz desteklenmez; program bunu
+  açıkça söyler.
+* Gerilmenin hareketliliğe etkisi (KU0), ngspice 42'de akımı değiştirmez; CircuitCraft ise modelin
+  kılavuzundaki formülü uygular. KU0 içeren kartlarda iki programın sonucu
+  bu yüzden farklı olabilir.
 
 ## 8. Fareyle devre kurmak
 
@@ -2478,7 +2543,7 @@ document.export_spice {}
 Desteklenen kartlar: R, C, L, V, I, D (`.model D`), E, G, F ve H (F ve H
 şemada davranışsal kaynak olarak açılır), kondansatör ve bobinde `IC=...`, `.ic v(düğüm)=...`,
 `.tran ... uic` ve `.options reltol=...`. Q (`.model NPN` / `PNP`) ve M
-(`.model NMOS` / `PMOS`, seviye 1, 3 ve BSIM3v3) transistörleri, `.subckt` / `.ends`
+(`.model NMOS` / `PMOS`, seviye 1, 3, BSIM3v3 ve BSIM4) transistörleri, `.subckt` / `.ends`
 alt devreleri ve `X` kartları (Alıştırma 13), `.param`, `PARAMS:` ve
 `{ifade}` değerleri (Alıştırma 14), B kaynakları, `VALUE=` ve `POLY(n)`
 kaynakları ile `.func` (Alıştırma 15) da okunur. Dosyadan açılan bir
@@ -2559,10 +2624,10 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
 * MOSFET modelleri SPICE seviye 1 (Shichman-Hodges), seviye 3 (kısa
-  kanal, Alıştırma 19) ve BSIM3v3'tür (Alıştırma 31). Seviye 1 ve 3'te
+  kanal, Alıştırma 19), BSIM3v3 (Alıştırma 31) ve BSIM4'tür (Alıştırma 33). Seviye 1 ve 3'te
   Meyer kapı kapasitesi kullanılır; bu ikisinde yan duvar jonksiyon
   kapasitesi (CJSW, PD/PS) ve NSUB'dan hesaplanan VTO/PHI henüz yok.
-  Seviye 2, BSIM3 sürüm 3.0, BSIM4 ve BSIM-SOI da henüz yok. 3 uçlu
+  Seviye 2, BSIM3 sürüm 3.0 ve BSIM-SOI da henüz yok. 3 uçlu
   NMOS/PMOS parçalarında gövde kaynağa bağlıdır; ayrı gövde için 4 uçlu
   parçaları kullanın (Alıştırma 18).
 * Bir `.subckt` içinde başka bir `.subckt` tanımı henüz yok; bunu
@@ -2654,6 +2719,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Kanal genişliği / uzunluğu | channel width / length (`w`, `l`) |
 | Akaç akımı | `id(m1)`: akaca giren akım |
 | Model kartı (üreticinin) | model card (`schematic.define_mosfet_model`, `.model … LEVEL=49`) |
+| Kaçak akım | leakage, off-state current (kapı gerilimi 0 iken `id(m1)`) |
+| Parmak (transistörde) | finger (`nf`) |
 | Hız doyması | velocity saturation (`vmax`, BSIM3'te `VSAT`) |
 | Evirici | inverter |
 | Alt devre | subcircuit (`kind`: `subcircuit`, `.subckt`) |

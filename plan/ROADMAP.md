@@ -235,6 +235,15 @@ else here.
   nets without a small signal.
 * `sheet_filter` example (28), guide exercise 32, one golden.
 
+## Done (round 43)
+* BSIM4 MOSFET model (D50): `LEVEL` 14/54, versions 4.0 to 4.8: channel,
+  gate tunnelling, gate-induced leakage, stress and well edge, fingers and
+  shared diffusions, asymmetric junctions with breakdown and traps, gate and
+  substrate networks, CAPMOD 0–2, FNOIMOD 0/1, binning, in every analysis.
+* Stored model cards, inspector, SPICE import and export take it; parts of a
+  BSIM4 model accept the layout parameters (`nf`, `sa`, `sb` …).
+* `mos_leakage` example (29), guide exercise 33, ten goldens.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -257,11 +266,10 @@ round 33 is provisional. Large rounds may be split.
 | 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise (done) |
 | 41 | BSIM-class MOSFET models: BSIM3v3 (done) |
 | 42 | Hierarchical sheets (done) |
+| 43 | BSIM4 MOSFET model (done) |
 
 The numbered list ends here; later (in this order unless the maintainer
 chooses otherwise):
-* BSIM4 (`LEVEL` 14/54) for processes below about 0.13 µm; the stored model
-  cards of round 41 carry it once the solver knows it.
 * Buses; per-block values of a sheet (its parts share theirs now);
   hierarchical SPICE export (sheets are written expanded); IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement
   scripting. All file formats from public specifications.

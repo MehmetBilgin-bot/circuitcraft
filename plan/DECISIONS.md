@@ -1362,3 +1362,38 @@ are reversible; anything that changes the product's goal goes to the owner.
   values); SPICE export writes sheets expanded, not as nested `.subckt`s; a
   SPICE subcircuit block has no drawing to open.
 * 86 commands, 28 examples, 99 goldens; exercise 32.
+
+## D50. BSIM4 (round 43)
+* `LEVEL` 14 and 54, `VERSION` 4.0 to 4.8 (4.8 where a card does not say).
+  Written from the published manuals and checked parameter by parameter
+  against ngspice 42 as a black box: terminal currents agree to 1e-6
+  relative or better (gate tunnelling to 5e-5, the simulator rounds two
+  constants), charges to 1e-5 to 1e-3, noise densities to 1e-4, for 27 and
+  85 °C, both channels, forward and reversed.
+* BSIM3v3 and BSIM4 share the card table (named parameters, bins, selectors)
+  and the smooth functions in `bsim.rs`; the solver stamps both through one
+  trait (`FourTerminal`: currents into and charges on gate, drain and bulk
+  with exact derivatives).
+* A transistor becomes hidden elements when it is simulated: the channel, two
+  junctions of their own kind (breakdown, trap-assisted tunnelling, three
+  capacitances), bias-dependent access resistances (`RDSMOD` 1), the gate
+  resistance and five substrate resistances. Only what the card asks for is
+  made, so a plain card adds no nodes.
+* Where ngspice and the manual differ, the manual wins and the goldens stay
+  clear of it: ngspice 42 ignores `KU0` and `KU0WE`; without `PIGCD` its
+  versions before 4.7 split the gate current differently; `TOXP` without
+  `TOXE` leaves some defaults at the 3 nm oxide; below 4.6 the charges of a
+  reversed transistor differ by up to 0.6 %; negative diffusion areas are not
+  cut off below 4.6. Two things the manual leaves open follow ngspice: the
+  inversion charge of `TNOIMOD` 0 and the bulk charge factor of the unified
+  flicker noise (without `KETA`).
+* A bin is picked by the width of one finger (`W/NF`), as the model scales;
+  ngspice takes the total width unless told otherwise. For `NF` = 1 both agree.
+* Refused with "not yet supported": `TRNQSMOD`, `ACNQSMOD`, `TNOIMOD` 1 and 2,
+  `MTRLMOD` 1, `RGEOMOD` other than 0, `RBODYMOD` 2, `RGATEMOD` 2 and 3,
+  `MOBMOD` above 2, unknown parameters.
+* The document stores the level of a model (`MosModelDef::level`), because a
+  BSIM4 part takes more parameters than the others. Files of round 41 read
+  unchanged. Replacing a model by one that does not take a parameter some part
+  sets is refused.
+* 86 commands, 29 examples, 109 goldens; exercise 33.
