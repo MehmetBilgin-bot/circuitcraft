@@ -14,6 +14,8 @@ circuitcraft-mcu-vsm = { path = "../../crates/mcu-vsm" }
 # MIT OR Apache-2.0, used as a black box.
 microsim-arm = "0.1.0"
 microsim-loader = "0.1.0"
+# MIT OR Apache-2.0: only its description of the chip is read, by a program.
+stm32-metapac = { version = "21.0.0", default-features = false, features = ["stm32f103c8", "metadata"] }
 
 [profile.release]
 debug-assertions = true

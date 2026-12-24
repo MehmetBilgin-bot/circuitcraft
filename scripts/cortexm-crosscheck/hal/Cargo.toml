@@ -1,0 +1,21 @@
+# Not part of the workspace: a program for the chip, written with a hardware
+# library that is no dependency of CircuitCraft.
+[workspace]
+
+[package]
+name = "hal-firmware"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+nb = "1"
+panic-halt = "1"
+stm32f1xx-hal = { version = "0.11.0", features = ["stm32f103", "medium"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
