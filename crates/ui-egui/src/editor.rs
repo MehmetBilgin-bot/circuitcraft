@@ -7,7 +7,7 @@
 //! `schematic.set_wire_corners`, `schematic.disconnect`,
 //! `schematic.remove_components`).
 
-use cc_doc::{Component, PinRef, Schematic};
+use cc_doc::{Component, ComponentKind, PinRef, Schematic};
 use cc_engine::layout;
 use egui::{Pos2, Rect, pos2, vec2};
 
@@ -124,17 +124,68 @@ pub fn hit_pin(sch: &Schematic, view: &View, at: Pos2, radius_px: f32) -> Option
         .map(|(_, r)| r)
 }
 
-/// Component whose symbol box contains screen point `at` (smallest box wins).
-pub fn hit_component(sch: &Schematic, view: &View, at: Pos2) -> Option<String> {
+/// How near (screen points) a click must be to a bus line to mean it.
+const BUS_TOL_PX: f32 = 6.0;
+
+/// Whether `at` hits component `c`: its symbol box, or the line of a bus.
+fn hits(sch: &Schematic, view: &View, c: &Component, at: Pos2) -> bool {
+    if c.kind == ComponentKind::Bus {
+        return bus_distance(view, c, at).0 <= BUS_TOL_PX;
+    }
     let (x, y) = view.to_world(at);
+    component_bounds(sch, c).expand(0.3).contains(pos2(x, y))
+}
+
+/// Component whose symbol contains screen point `at`. The smallest box
+/// wins; a bus, hit on its line only, comes after the parts on it.
+pub fn hit_component(sch: &Schematic, view: &View, at: Pos2) -> Option<String> {
+    let rank = |c: &Component| match c.kind {
+        ComponentKind::Bus => f32::MAX,
+        _ => component_bounds(sch, c).area(),
+    };
     sch.components
         .values()
-        .filter(|c| component_bounds(sch, c).expand(0.3).contains(pos2(x, y)))
-        .min_by(|a, b| {
-            let (ra, rb) = (component_bounds(sch, a), component_bounds(sch, b));
-            ra.area().total_cmp(&rb.area())
-        })
+        .filter(|c| hits(sch, view, c, at))
+        .min_by(|a, b| rank(a).total_cmp(&rank(b)))
         .map(|c| c.reference.clone())
+}
+
+/// Distance in screen points from `at` to the line of bus `c`, and the
+/// nearest point of the line (world units, on the grid).
+fn bus_distance(view: &View, c: &Component, at: Pos2) -> (f32, (f32, f32)) {
+    c.bus_points()
+        .windows(2)
+        .filter_map(|w| {
+            let (a, b) = (*w.first()?, *w.get(1)?);
+            let near = nearest(at, (view.to_screen(a.0, a.1), view.to_screen(b.0, b.1)));
+            Some((near.distance(at), snap(view.to_world(near))))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap_or((f32::MAX, (0.0, 0.0)))
+}
+
+/// Index of the stretch of the line `points` that passes closest to `p`.
+pub fn stretch_at(points: &[(f32, f32)], p: (f32, f32)) -> usize {
+    let p = pos2(p.0, p.1);
+    points
+        .windows(2)
+        .enumerate()
+        .filter_map(|(i, w)| {
+            let (a, b) = (*w.first()?, *w.get(1)?);
+            let d = segment_distance(p, (pos2(a.0, a.1), pos2(b.0, b.1)));
+            Some((d, i))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(0, |(_, i)| i)
+}
+
+/// The bus under screen point `at` and the grid point of its line there.
+pub fn hit_bus(sch: &Schematic, view: &View, at: Pos2) -> Option<(String, (f32, f32))> {
+    sch.buses()
+        .map(|c| (bus_distance(view, c, at), c))
+        .filter(|((d, _), _)| *d <= BUS_TOL_PX)
+        .min_by(|a, b| a.0.0.total_cmp(&b.0.0))
+        .map(|((_, p), c)| (c.reference.clone(), p))
 }
 
 /// The two screen segments a wire between `a` and `b` is drawn with
@@ -255,7 +306,13 @@ pub fn components_in(sch: &Schematic, r: Rect, crossing: bool) -> Vec<String> {
         .values()
         .filter(|c| {
             let b = component_bounds(sch, c);
-            if crossing {
+            if crossing && c.kind == ComponentKind::Bus {
+                // Its line, not the empty space inside its bends.
+                c.bus_points().windows(2).any(|w| match w {
+                    [a, b] => touches(r, pos2(a.0, a.1), pos2(b.0, b.1)),
+                    _ => false,
+                })
+            } else if crossing {
                 r.intersects(b)
             } else {
                 r.contains_rect(b)
@@ -265,14 +322,40 @@ pub fn components_in(sch: &Schematic, r: Rect, crossing: bool) -> Vec<String> {
         .collect()
 }
 
-fn segment_distance(p: Pos2, (a, b): (Pos2, Pos2)) -> f32 {
+/// The point of segment `a`–`b` nearest to `p`.
+fn nearest(p: Pos2, (a, b): (Pos2, Pos2)) -> Pos2 {
     let ab = b - a;
     let len2 = ab.length_sq();
     if len2 <= f32::EPSILON {
-        return p.distance(a);
+        return a;
     }
     let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
-    p.distance(a + ab * t)
+    a + ab * t
+}
+
+fn segment_distance(p: Pos2, s: (Pos2, Pos2)) -> f32 {
+    p.distance(nearest(p, s))
+}
+
+/// Whether segment `a`–`b` passes through `r` (or lies in it).
+fn touches(r: Rect, a: Pos2, b: Pos2) -> bool {
+    // Clip the segment's parameter range against both axes.
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    for (p, d, min, max) in [
+        (a.x, b.x - a.x, r.min.x, r.max.x),
+        (a.y, b.y - a.y, r.min.y, r.max.y),
+    ] {
+        if d.abs() <= f32::EPSILON {
+            if p < min || p > max {
+                return false;
+            }
+        } else {
+            let (u, v) = ((min - p) / d, (max - p) / d);
+            lo = lo.max(u.min(v));
+            hi = hi.min(u.max(v));
+        }
+    }
+    lo <= hi
 }
 
 /// Wire (connection endpoints) passing within `tol_px` of screen point `at`.
@@ -357,7 +440,6 @@ pub fn sheet_for(sch: &Schematic) -> Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cc_doc::ComponentKind;
 
     fn rc() -> Schematic {
         let mut s = Schematic::default();
@@ -406,6 +488,49 @@ mod tests {
         // An empty schematic still yields a finite view.
         let e = View::fit(rect, &Schematic::default());
         assert!(e.scale.is_finite() && e.origin.x.is_finite());
+    }
+
+    #[test]
+    fn a_bus_is_hit_on_its_line_only() {
+        let mut s = rc();
+        // Around R1 and C1, bent once: its box covers both parts.
+        s.add_bus(
+            Some("BUS1"),
+            "D[0..3]",
+            &[(-6.0, -6.0), (-6.0, 6.0), (16.0, 6.0)],
+        )
+        .unwrap();
+        let v = View {
+            origin: pos2(100.0, 100.0),
+            scale: 10.0,
+        };
+        let hit = |x: f32, y: f32| hit_component(&s, &v, v.to_screen(x, y));
+        assert_eq!(hit(0.0, 0.0).as_deref(), Some("R1"));
+        assert_eq!(hit(4.0, 3.0), None);
+        assert_eq!(hit(-6.3, 1.0).as_deref(), Some("BUS1"));
+        assert_eq!(
+            hit_bus(&s, &v, v.to_screen(3.2, 6.4)),
+            Some(("BUS1".to_owned(), (3.0, 6.0)))
+        );
+        assert_eq!(hit_bus(&s, &v, v.to_screen(3.2, 4.0)), None);
+        // Selection boxes: a crossing box inside the bend misses it.
+        let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        assert_eq!(components_in(&s, r(4.0, 2.0, 6.0, 5.0), true).len(), 0);
+        assert_eq!(components_in(&s, r(4.0, 2.0, 6.0, 7.0), true), ["BUS1"]);
+        assert_eq!(
+            components_in(&s, r(-20.0, -20.0, 30.0, 30.0), false).len(),
+            3
+        );
+        assert!(touches(
+            r(0.0, 0.0, 2.0, 2.0),
+            pos2(-1.0, 1.0),
+            pos2(1.0, 3.0)
+        ));
+        assert!(!touches(
+            r(0.0, 0.0, 2.0, 2.0),
+            pos2(-3.0, 1.0),
+            pos2(1.0, 5.0)
+        ));
     }
 
     #[test]

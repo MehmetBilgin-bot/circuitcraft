@@ -10,6 +10,7 @@ use cc_pcb_geom::symbol::{self, SymShape, Symbol};
 use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
+mod buses;
 mod mcu;
 mod pcb;
 mod sheets;
@@ -154,6 +155,12 @@ enum Drag {
         index: usize,
         corners: Vec<(f32, f32)>,
     },
+    /// Moving point `index` of bus `bus`, drawn through `points`.
+    BusPoint {
+        bus: String,
+        index: usize,
+        points: Vec<(f32, f32)>,
+    },
 }
 
 /// Text being edited in the inspector, reset when the selection or the
@@ -258,13 +265,15 @@ fn signal_toggles(
 
 /// Paints the outline of `sym` (no pins); `to` maps symbol-local grid
 /// units to the screen, `scale` is pixels per grid unit and `rotation` the
-/// part's, so pin names keep growing into the box.
+/// part's, so pin names keep growing into the box. Text is written in
+/// `text_colour`.
 fn paint_shapes(
     p: &egui::Painter,
     sym: &Symbol,
     to: &dyn Fn(f32, f32) -> Pos2,
     scale: f32,
     stroke: Stroke,
+    text_colour: Color32,
     rotation: u16,
 ) {
     for shape in &sym.shapes {
@@ -294,7 +303,7 @@ fn paint_shapes(
                     anchor,
                     text,
                     FontId::monospace(label_px(scale) * 0.9),
-                    stroke.color,
+                    text_colour,
                 );
             }
         }
@@ -310,7 +319,7 @@ fn paint_symbol(
     stroke: Stroke,
     rotation: u16,
 ) {
-    paint_shapes(p, sym, to, scale, stroke, rotation);
+    paint_shapes(p, sym, to, scale, stroke, stroke.color, rotation);
     for pin in &sym.pins {
         p.circle_stroke(to(pin.at.x, pin.at.y), 2.5, Stroke::new(1.0, stroke.color));
     }
@@ -870,6 +879,8 @@ pub struct CircuitCraftApp {
     drag: Drag,
     /// A wire being drawn by clicks.
     routing: Option<Routing>,
+    /// A bus being drawn by clicks.
+    bus_tool: Option<buses::BusTool>,
     /// The last clip from `schematic.copy` (also put on the system
     /// clipboard as text).
     clipboard: Option<Value>,
@@ -1158,6 +1169,7 @@ impl CircuitCraftApp {
             all_params: false,
             drag: Drag::None,
             routing: None,
+            bus_tool: None,
             clipboard: None,
             mcu: mcu::McuState::new(),
             pcb: pcb::PcbState {
@@ -1423,6 +1435,8 @@ impl CircuitCraftApp {
                     "net_label" => Icon::NetLabel,
                     "sheet" => Icon::SheetBlock,
                     "sheet_port" => Icon::SheetPort,
+                    "bus" => Icon::Bus,
+                    "bus_entry" => Icon::BusEntry,
                     "diode" => Icon::Diode,
                     "led" => Icon::Led,
                     "zener" => Icon::Zener,
@@ -1543,6 +1557,24 @@ impl CircuitCraftApp {
         if resp.hovered() && !typing && ui.input(|i| i.key_pressed(egui::Key::P)) {
             self.lib_focus = true;
         }
+        if resp.hovered()
+            && !typing
+            && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::B))
+        {
+            self.start_bus();
+        }
+        // Bus tool: each click is a point of the bus.
+        let drawing_bus = self.bus_tool.is_some();
+        if drawing_bus {
+            if resp.clicked()
+                && let Some(at) = resp.interact_pointer_pos()
+            {
+                self.bus_click(&view, at);
+            }
+            if self.bus_tool.is_some() {
+                self.bus_keys(ui, typing, resp.secondary_clicked());
+            }
+        }
         // Placement tool: click places (and stays armed), R rotates the
         // part on the cursor, right click or Esc puts it down.
         if let Some(mut placing) = self.placing.clone() {
@@ -1566,12 +1598,14 @@ impl CircuitCraftApp {
             }
         }
         let placing = self.placing.clone();
+        // A tool takes the clicks of this frame.
+        let tool = drawing_bus || placing.is_some();
         let adding = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         // Live simulation: a press throws a switch or moves a changeover
         // switch; a push button stays pressed while the button is held.
         // Such a press neither drags nor selects.
         let mut grabbed = self.live.as_ref().is_some_and(|l| l.grabbed);
-        if self.live.is_some() && placing.is_none() && self.routing.is_none() {
+        if self.live.is_some() && !tool && self.routing.is_none() {
             let sch = self.sch();
             let hit = resp
                 .hover_pos()
@@ -1601,7 +1635,7 @@ impl CircuitCraftApp {
         }
         // Hit-test where the button went down: egui reports the drag only
         // after the pointer has already moved past its threshold.
-        if placing.is_none()
+        if !tool
             && !grabbed
             && self.routing.is_none()
             && resp.drag_started_by(egui::PointerButton::Primary)
@@ -1638,7 +1672,7 @@ impl CircuitCraftApp {
                 self.finish_drag(&view, drag, at);
             }
         }
-        if placing.is_none()
+        if !tool
             && !grabbed
             && resp.clicked()
             && let Some(at) = resp.interact_pointer_pos()
@@ -1656,7 +1690,7 @@ impl CircuitCraftApp {
             }
         }
         // Double click on a bend point of the selected wire removes it.
-        if placing.is_none()
+        if !tool
             && resp.double_clicked()
             && let Some(at) = resp.interact_pointer_pos()
             && let Some(Selection::Wire(a, b)) = &self.selection
@@ -1673,8 +1707,16 @@ impl CircuitCraftApp {
                 json!({ "a": a, "b": b, "corners": corners_json(&corners) }),
             );
         }
+        // Double click on the selected bus: a bend goes or appears.
+        if !tool
+            && !adding
+            && resp.double_clicked()
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            self.bus_double_click(&view, at);
+        }
         // Double click on a sheet block opens its sheet.
-        if placing.is_none()
+        if !tool
             && !adding
             && resp.double_clicked()
             && let Some(at) = resp.interact_pointer_pos()
@@ -1693,11 +1735,7 @@ impl CircuitCraftApp {
         if resp.hovered() && !typing && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
             self.delete_selection();
         }
-        if placing.is_none()
-            && resp.hovered()
-            && !typing
-            && ui.input(|i| i.key_pressed(egui::Key::R))
-        {
+        if !tool && resp.hovered() && !typing && ui.input(|i| i.key_pressed(egui::Key::R)) {
             self.rotate_selection();
         }
 
@@ -1717,13 +1755,19 @@ impl CircuitCraftApp {
             (Drag::Move { r, grab }, Some(at)) => {
                 let (wx, wy) = view.to_world(at);
                 let to = editor::snap((wx - grab.0, wy - grab.1));
-                sch.components
-                    .get(r)
-                    .map(|c| (vec![r.clone()], (to.0 - c.position.0, to.1 - c.position.1)))
+                sch.components.get(r).map(|c| {
+                    (
+                        self.with_entries(std::slice::from_ref(r)),
+                        (to.0 - c.position.0, to.1 - c.position.1),
+                    )
+                })
             }
             (Drag::MoveMany { refs, anchor }, Some(at)) => {
                 let (wx, wy) = view.to_world(at);
-                Some((refs.clone(), editor::snap((wx - anchor.0, wy - anchor.1))))
+                Some((
+                    self.with_entries(refs),
+                    editor::snap((wx - anchor.0, wy - anchor.1)),
+                ))
             }
             _ => None,
         };
@@ -1778,7 +1822,14 @@ impl CircuitCraftApp {
                         .collect(),
                     _ => conn.corners.clone(),
                 };
-                let w = (0.11 * view.scale).clamp(1.2, 3.0);
+                // A wire between bus pins carries every line: as thick as
+                // a bus.
+                let bus = sch.bus_at(&conn.a).is_some();
+                let w = if bus {
+                    buses::bus_px(view.scale)
+                } else {
+                    (0.11 * view.scale).clamp(1.2, 3.0)
+                };
                 let stroke = Stroke::new(
                     if selected { w + 1.5 } else { w },
                     if selected { pal.select } else { pal.wire },
@@ -1787,7 +1838,7 @@ impl CircuitCraftApp {
                 for (s0, s1) in &segs {
                     p.line_segment([*s0, *s1], stroke);
                 }
-                let dot = (0.18 * view.scale).clamp(2.0, 4.5);
+                let dot = (0.18 * view.scale).clamp(2.0, 4.5).max(w * 0.5);
                 p.circle_filled(a, dot, pal.wire);
                 p.circle_filled(b, dot, pal.wire);
                 // Handles on the bend points of the selected wire.
@@ -1845,15 +1896,28 @@ impl CircuitCraftApp {
                 .selection
                 .as_ref()
                 .is_some_and(|s| s.has_part(&c.reference));
-            let w = (0.1 * view.scale).clamp(1.1, 2.6);
-            // Net names are violet everywhere: wire labels, power ports
-            // and net labels.
-            let colour = if selected {
+            let on_bus = matches!(
+                c.kind,
+                cc_doc::ComponentKind::Bus | cc_doc::ComponentKind::BusEntry
+            );
+            let w = if c.kind == cc_doc::ComponentKind::Bus {
+                buses::bus_px(view.scale)
+            } else {
+                (0.1 * view.scale).clamp(1.1, 2.6)
+            };
+            // Net names are violet everywhere: wire labels, power ports,
+            // net labels and buses, whose lines are wires.
+            let text_colour = if selected {
                 pal.select
-            } else if c.kind.names_net() {
+            } else if c.kind.shows_only_name() {
                 pal.net_label
             } else {
                 pal.ink
+            };
+            let colour = if on_bus && !selected {
+                pal.wire
+            } else {
+                text_colour
             };
             let ink = Stroke::new(if selected { w + 0.9 } else { w }, colour);
             let to = |x: f32, y: f32| {
@@ -1892,7 +1956,7 @@ impl CircuitCraftApp {
                 p.circle_filled(to(0.0, 0.0), size * view.scale, tint(90.0));
                 p.circle_filled(to(0.0, 0.0), 0.5 * size * view.scale, tint(170.0));
             }
-            paint_shapes(&p, &sym, &to, view.scale, ink, rot);
+            paint_shapes(&p, &sym, &to, view.scale, ink, text_colour, rot);
             if let Some(l) = live {
                 paint_live_state(&p, pal, l, (&path, c.kind), &to, view.scale, w);
             }
@@ -1903,9 +1967,9 @@ impl CircuitCraftApp {
                     Stroke::new(1.0, pal.pin),
                 );
             }
-            // Power ports and net labels show only their name (part of
-            // the symbol).
-            if c.kind.names_net() {
+            // Power ports, net labels and buses show only their name (part
+            // of the symbol).
+            if c.kind.shows_only_name() {
                 continue;
             }
             // Reference above the value, like a part label on a drawing;
@@ -1989,8 +2053,24 @@ impl CircuitCraftApp {
                 }
             }
         }
+        // Handles on the points of the selected bus.
+        if !matches!(self.drag, Drag::Move { .. } | Drag::BusPoint { .. })
+            && let Some(c) = self.selected_bus()
+        {
+            self.paint_points(&p, &view, &c.bus_points());
+        }
         // Hovered pin and the wire being drawn.
         if let Some(at) = pointer {
+            self.paint_bus_tool(&p, &view, at);
+            if let Drag::BusPoint { index, points, .. } = &self.drag {
+                let mut points = points.clone();
+                if let Some(slot) = points.get_mut(*index) {
+                    *slot = editor::snap(view.to_world(at));
+                }
+                let line = points.iter().map(|&(x, y)| view.to_screen(x, y)).collect();
+                p.add(egui::Shape::line(line, Stroke::new(2.0, pal.select)));
+                self.paint_points(&p, &view, &points);
+            }
             if let Some(pin) = editor::hit_pin(sch, &view, at, 9.0)
                 && let Some(ps) = pin_screen(&pin)
             {
@@ -2016,6 +2096,7 @@ impl CircuitCraftApp {
             {
                 let to = editor::hit_pin(sch, &view, at, 9.0)
                     .and_then(|pin| pin_at(&pin))
+                    .or_else(|| Some(editor::hit_bus(sch, &view, at)?.1))
                     .unwrap_or_else(|| editor::snap(view.to_world(at)));
                 for (s0, s1) in editor::draft_screen(&view, from, &route.corners, to) {
                     p.line_segment([s0, s1], Stroke::new(2.0, pal.select));
@@ -2072,6 +2153,7 @@ impl CircuitCraftApp {
         self.status_hint = match placing_name {
             None if self.live.is_some() => (self.tr.t("live.hint").to_owned(), true),
             Some(name) => (self.tr.tf("lib.placing", &[("part", &name)]), true),
+            None if self.bus_tool.is_some() => (self.tr.t("bus.hint").to_owned(), true),
             None if self.routing.is_some() => (self.tr.t("wire.routing_hint").to_owned(), true),
             None => (self.tr.t("schematic.hint").to_owned(), false),
         };
@@ -2440,6 +2522,7 @@ impl CircuitCraftApp {
             self.selection = Selection::of(refs);
             self.placing = None;
             self.routing = None;
+            self.bus_tool = None;
             self.tab = Tab::Schematic;
         }
     }
@@ -2503,6 +2586,17 @@ impl CircuitCraftApp {
                 index,
                 corners: k.corners.clone(),
             };
+        }
+        // A point of the selected bus, before the pin at its end.
+        if let Some(c) = self.selected_bus() {
+            let points = c.bus_points();
+            if let Some(index) = editor::hit_corner(view, &points, at, 7.0) {
+                return Drag::BusPoint {
+                    bus: c.reference.clone(),
+                    index,
+                    points,
+                };
+            }
         }
         if let Some(from) = editor::hit_pin(sch, view, at, 9.0) {
             return Drag::Wire { from };
@@ -2573,10 +2667,17 @@ impl CircuitCraftApp {
                 if let Some(to) = editor::hit_pin(sch, view, at, 9.0)
                     && to != from
                 {
-                    self.exec(
-                        "schematic.connect",
-                        json!({ "a": from.to_string(), "b": to.to_string() }),
-                    );
+                    self.connect_pins(from, to, Vec::new());
+                } else if sch.bus_at(&from).is_none()
+                    && let Some((bus, p)) = editor::hit_bus(sch, view, at)
+                {
+                    self.connect_to_bus(&from, &bus, p, &[]);
+                }
+            }
+            Drag::BusPoint { bus, index, points } => {
+                let to = editor::snap((wx, wy));
+                if let Some(params) = buses::drag_params(&bus, &points, index, to) {
+                    self.exec("schematic.shape_bus", params);
                 }
             }
             Drag::Corner {
@@ -2614,21 +2715,24 @@ impl CircuitCraftApp {
     fn click(&mut self, view: &View, at: Pos2, adding: bool) {
         let sch = self.sch();
         let pin = editor::hit_pin(sch, view, at, 9.0);
+        let bus = editor::hit_bus(sch, view, at);
+        let on_line = self
+            .routing
+            .as_ref()
+            .is_some_and(|r| sch.bus_at(&r.from).is_none());
         if let Some(mut route) = self.routing.take() {
             match pin {
                 Some(to) if to != route.from => {
                     self.frozen_view = None;
-                    self.exec(
-                        "schematic.connect",
-                        json!({
-                            "a": route.from.to_string(),
-                            "b": to.to_string(),
-                            "corners": corners_json(&route.corners),
-                        }),
-                    );
+                    self.connect_pins(route.from, to, route.corners);
                 }
                 // The starting pin again: give up.
                 Some(_) => self.frozen_view = None,
+                // On a bus: a new entry for one of its lines.
+                None if on_line && let Some((bus, p)) = bus => {
+                    self.frozen_view = None;
+                    self.connect_to_bus(&route.from, &bus, p, &route.corners);
+                }
                 None => {
                     let point = editor::snap(view.to_world(at));
                     if route.corners.last() != Some(&point)
@@ -2677,6 +2781,11 @@ impl CircuitCraftApp {
         let Some(part) = crate::library::Part::find(id) else {
             return;
         };
+        if id == "bus" {
+            self.start_bus();
+            return;
+        }
+        self.bus_tool = None;
         self.placing = Some(Placing {
             part: part.id,
             model: None,
@@ -2699,6 +2808,7 @@ impl CircuitCraftApp {
 
     /// Arms `part` (a subcircuit block or a MOSFET) with a stored model.
     fn start_placing_model(&mut self, part: &'static str, name: &str) {
+        self.bus_tool = None;
         self.placing = Some(Placing {
             part,
             model: Some(name.to_owned()),
@@ -2727,7 +2837,7 @@ impl CircuitCraftApp {
                 };
                 Some(symbol::sheet_block(&side(false), &side(true)))
             }
-            _ => crate::library::Part::find(pl.part)?.symbol(),
+            _ => crate::library::Part::find(pl.part)?.symbol_at(pl.rotation),
         }
     }
 
@@ -2750,6 +2860,12 @@ impl CircuitCraftApp {
                 || o.get("kind").and_then(Value::as_str) == Some("sheet_port")
             {
                 o.insert("value".into(), json!(free_label_name(self.sch())));
+            }
+            // An entry put on a bus takes the bus's next line.
+            if placing.part == "bus_entry"
+                && let Some(line) = self.line_for_entry((x, y), placing.rotation)
+            {
+                o.insert("value".into(), json!(line));
             }
         }
         if let Some(v) = self.exec("schematic.add_component", params)
@@ -2986,8 +3102,10 @@ impl CircuitCraftApp {
                     "inspector.wire",
                     &[("a", &a.to_string()), ("b", &b.to_string())],
                 ));
-                // The net's name, editable (behavioural sources read nets
-                // by name).
+                // Buses wired together have their own names; any other wire
+                // has its net's name, editable (behavioural sources read
+                // nets by name).
+                let bus = self.bus_wire_inspector(ui, &a, &b);
                 let key = format!("{a} {b}");
                 if self.edit.for_ref != key || self.edit.revision != self.session.revision {
                     let name = self
@@ -3006,34 +3124,39 @@ impl CircuitCraftApp {
                 }
                 let label = self.t("inspector.net_name");
                 let help = self.t("inspector.net_name_help");
-                ui.horizontal(|ui| {
-                    ui.label(label);
-                    let resp = ui
-                        .add(egui::TextEdit::singleline(&mut self.edit.value).desired_width(110.0))
-                        .on_hover_text(help);
-                    if resp.lost_focus() {
-                        let text = self.edit.value.trim().to_owned();
-                        let current = self
-                            .sch()
-                            .nets()
-                            .into_iter()
-                            .find(|n| n.pins.contains(&a))
-                            .map(|n| n.name)
-                            .unwrap_or_default();
-                        if text != current {
-                            let net = if text.is_empty() {
-                                Value::Null
-                            } else {
-                                json!(text)
-                            };
-                            self.exec(
-                                "schematic.label_wire",
-                                json!({ "a": a.to_string(), "b": b.to_string(), "net": net }),
-                            );
-                            self.edit.revision = u64::MAX;
+                if !bus {
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        let resp = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.edit.value)
+                                    .desired_width(110.0),
+                            )
+                            .on_hover_text(help);
+                        if resp.lost_focus() {
+                            let text = self.edit.value.trim().to_owned();
+                            let current = self
+                                .sch()
+                                .nets()
+                                .into_iter()
+                                .find(|n| n.pins.contains(&a))
+                                .map(|n| n.name)
+                                .unwrap_or_default();
+                            if text != current {
+                                let net = if text.is_empty() {
+                                    Value::Null
+                                } else {
+                                    json!(text)
+                                };
+                                self.exec(
+                                    "schematic.label_wire",
+                                    json!({ "a": a.to_string(), "b": b.to_string(), "net": net }),
+                                );
+                                self.edit.revision = u64::MAX;
+                            }
                         }
-                    }
-                });
+                    });
+                }
                 // What the simulation calls it, where that is another name.
                 let sim = self
                     .sheets
@@ -3276,6 +3399,12 @@ impl CircuitCraftApp {
                             }
                         }
                         edit_model = c.value.clone();
+                    } else if c.kind == cc_doc::ComponentKind::Bus {
+                        self.bus_rows(ui, &c);
+                    } else if let lines = self.entry_lines(&c)
+                        && !lines.is_empty()
+                    {
+                        self.entry_row(ui, &c, &lines);
                     } else if c.kind.names_net() {
                         // A power port or net label: its value is a net name.
                         // A sheet port's is the name of the block's pin.
@@ -3530,6 +3659,16 @@ impl CircuitCraftApp {
                     && let Some(name) = &c.value
                 {
                     self.block_inspector(ui, &r, name);
+                }
+                if c.kind == cc_doc::ComponentKind::Bus {
+                    self.bus_inspector(ui, &c);
+                }
+                if c.kind == cc_doc::ComponentKind::BusEntry && self.entry_lines(&c).is_empty() {
+                    ui.label(
+                        egui::RichText::new(self.t("bus.entry_loose"))
+                            .small()
+                            .color(pal.text_dim),
+                    );
                 }
                 if c.kind == cc_doc::ComponentKind::ArduinoUno
                     && let Some(path) = self.part_path(&r)

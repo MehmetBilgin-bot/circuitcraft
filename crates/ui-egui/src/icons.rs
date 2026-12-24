@@ -17,6 +17,10 @@ pub enum Icon {
     SheetBlock,
     /// A sheet's port: a flag pointed at both ends, on a wire.
     SheetPort,
+    /// A bus: a thick line with three wires leaving it.
+    Bus,
+    /// A bus entry: a slanted stroke from a wire to a bus.
+    BusEntry,
     /// Out of a sheet, to the one around it.
     SheetUp,
     Diode,
@@ -159,6 +163,20 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
                 (0.0, 0.5),
             ]);
             line(&[(0.75, 0.5), (1.0, 0.5)]);
+        }
+        Icon::Bus => {
+            for x in [0.2, 0.25, 0.3] {
+                line(&[(x, 0.05), (x, 0.95)]);
+            }
+            for y in [0.15, 0.4, 0.65] {
+                line(&[(0.3, y + 0.18), (0.5, y), (1.0, y)]);
+            }
+        }
+        Icon::BusEntry => {
+            for x in [0.7, 0.75, 0.8] {
+                line(&[(x, 0.05), (x, 0.95)]);
+            }
+            line(&[(0.0, 0.35), (0.35, 0.35), (0.7, 0.7)]);
         }
         Icon::SheetUp => {
             line(&[(0.1, 0.55), (0.1, 0.9), (0.9, 0.9), (0.9, 0.55)]);

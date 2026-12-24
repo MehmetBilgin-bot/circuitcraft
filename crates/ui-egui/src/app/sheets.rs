@@ -258,6 +258,7 @@ impl CircuitCraftApp {
         self.selection = None;
         self.drag = Drag::None;
         self.routing = None;
+        self.bus_tool = None;
         self.edit = EditBuffer::default();
         self.frozen_view = None;
         self.user_view = None;

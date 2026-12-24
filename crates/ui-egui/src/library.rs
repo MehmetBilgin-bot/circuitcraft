@@ -33,7 +33,7 @@ pub const CATEGORIES: [&str; 8] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 42] = [
+pub const PARTS: [Part; 44] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -328,6 +328,20 @@ pub const PARTS: [Part; 42] = [
         icon: Icon::SheetPort,
         keywords: "sheet port pin hierarchy hierarchical block",
     },
+    Part {
+        id: "bus",
+        category: "reference",
+        kind: "bus",
+        icon: Icon::Bus,
+        keywords: "bus data address lines group bundle",
+    },
+    Part {
+        id: "bus_entry",
+        category: "reference",
+        kind: "bus_entry",
+        icon: Icon::BusEntry,
+        keywords: "bus entry tap line ripper",
+    },
 ];
 
 impl Part {
@@ -374,6 +388,8 @@ impl Part {
             "power_m12v" => json!({ "value": "-12V" }),
             "net_label" => json!({ "value": "NET1" }),
             "sheet_port" => json!({ "value": "NET1" }),
+            "bus" => json!({ "value": "D[0..7]" }),
+            "bus_entry" => json!({ "value": "D0" }),
             _ => json!({}),
         };
         if let (Some(p), Some(extra)) = (p.as_object_mut(), extra.as_object()) {
@@ -387,6 +403,12 @@ impl Part {
     /// The symbol this preset is drawn with (power ports and net labels
     /// show their default name).
     pub fn symbol(&self) -> Option<cc_pcb_geom::symbol::Symbol> {
+        self.symbol_at(0)
+    }
+
+    /// Its symbol for a part turned by `rotation`: only where a bus and a
+    /// bus entry write their names depends on it.
+    pub fn symbol_at(&self, rotation: u16) -> Option<cc_pcb_geom::symbol::Symbol> {
         let params = self.params();
         let name = params
             .get("value")
@@ -396,6 +418,19 @@ impl Part {
             "power_port" => Some(cc_pcb_geom::symbol::power_port(name)),
             "net_label" => Some(cc_pcb_geom::symbol::net_label(name)),
             "sheet_port" => Some(cc_pcb_geom::symbol::sheet_port(name)),
+            "bus" | "bus_entry" => {
+                let kind = if self.kind == "bus" {
+                    cc_doc::ComponentKind::Bus
+                } else {
+                    cc_doc::ComponentKind::BusEntry
+                };
+                let mut sch = cc_doc::Schematic::default();
+                let r = sch
+                    .add_component(kind, None, Some(name.to_owned()), None)
+                    .ok()?;
+                sch.rotate_component(&r, rotation).ok()?;
+                cc_engine::component_symbol(&sch, sch.components.get(&r)?)
+            }
             kind => cc_pcb_geom::symbol::builtin(kind),
         }
     }
@@ -432,7 +467,7 @@ mod tests {
             assert_eq!(c.kind.as_str(), part.kind, "{}", part.id);
             assert!(part.symbol().is_some(), "{}", part.id);
             assert_eq!(
-                part.symbol(),
+                part.symbol_at(90),
                 cc_engine::component_symbol(&s.doc.schematic, c),
                 "{}",
                 part.id

@@ -199,20 +199,36 @@ fn default_lines(sch: &Schematic, bus: &Component, pins: &[PinRef]) -> Vec<Strin
     if let Some(n) = named {
         return n;
     }
+    let mut used = uses(sch, bus);
+    pins.iter()
+        .filter_map(|_| least_used(&lines, &mut used))
+        .collect()
+}
+
+/// How many entries on `bus` name each line, by its name in lower case.
+fn uses(sch: &Schematic, bus: &Component) -> BTreeMap<String, usize> {
     let mut used: BTreeMap<String, usize> = BTreeMap::new();
     for e in sch.entries_on(bus) {
         let line = e.value.as_deref().unwrap_or_default().to_ascii_lowercase();
         *used.entry(line).or_default() += 1;
     }
-    pins.iter()
-        .filter_map(|_| {
-            let line = lines
-                .iter()
-                .min_by_key(|l| used.get(&l.to_ascii_lowercase()).copied().unwrap_or(0))?;
-            *used.entry(line.to_ascii_lowercase()).or_default() += 1;
-            Some(line.clone())
-        })
-        .collect()
+    used
+}
+
+/// Takes the line with the fewest entries, the first of them in the bus's
+/// order.
+fn least_used(lines: &[String], used: &mut BTreeMap<String, usize>) -> Option<String> {
+    let line = lines
+        .iter()
+        .min_by_key(|l| used.get(&l.to_ascii_lowercase()).copied().unwrap_or(0))?;
+    *used.entry(line.to_ascii_lowercase()).or_default() += 1;
+    Some(line.clone())
+}
+
+/// The line the next entry on `bus` is for when nobody names one.
+pub fn next_line(sch: &Schematic, bus: &Component) -> Option<String> {
+    let lines = bus_lines(bus.value.as_deref().unwrap_or_default());
+    least_used(&lines, &mut uses(sch, bus))
 }
 
 /// How [`connect`] draws the wire of a single pin.
