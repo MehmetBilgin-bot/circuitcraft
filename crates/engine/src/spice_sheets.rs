@@ -993,13 +993,16 @@ fn changed_parts(
     out
 }
 
+/// Model texts for a deck and every subcircuit name they define.
+pub(crate) type ModelTexts = (String, BTreeSet<String>);
+
 /// The deck of `doc`, whose flat circuit is known to convert, with a
 /// `.subckt` for every sheet. `texts` gives the model texts that define the
 /// subcircuits with these names, and every name they define.
 pub(crate) fn deck(
     doc: &Document,
     flat: &FlatWiring,
-    texts: &dyn Fn(&BTreeSet<&str>) -> Result<(String, BTreeSet<String>)>,
+    texts: &dyn Fn(&BTreeSet<&str>) -> Result<ModelTexts>,
 ) -> Result<Outcome> {
     let levels = match doc.schematic.levels(netlist::MAX_SUBCKT_PORTS) {
         Ok(l) => l,

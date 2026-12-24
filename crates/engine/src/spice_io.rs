@@ -75,7 +75,7 @@ fn model_texts(doc: &Document, used: &BTreeSet<&str>) -> Result<(String, BTreeSe
 /// level under its path, as in the simulator's results.
 pub fn export(doc: &Document, flat: bool) -> Result<Deck> {
     let sch = doc.schematic.flat()?;
-    if let Some(c) = crate::uno::parts(&*sch).next() {
+    if let Some(c) = crate::uno::parts(&sch).next() {
         return Err(EngineError::Unsupported(format!(
             "exporting {} (an Arduino Uno runs a program, which SPICE has no element for)",
             c.reference

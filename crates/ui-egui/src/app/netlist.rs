@@ -1,7 +1,7 @@
 //! File → SPICE netlist…: the deck other simulators read, to look at, copy
 //! and save. The text comes from `document.export_spice`.
 
-use super::{CircuitCraftApp, FileMode, field};
+use super::{CircuitCraftApp, field};
 use egui::{Align2, Color32, pos2};
 use serde_json::{Value, json};
 
@@ -53,7 +53,7 @@ impl CircuitCraftApp {
         let name = nf::export_name(&self.file_path, "cir");
         if !nf::available() {
             self.export_path = name;
-            self.file_dialog = Some(FileMode::SaveNetlist);
+            self.file_dialog = Some(super::FileMode::SaveNetlist);
             return;
         }
         let picked = nf::save_export(
