@@ -730,8 +730,8 @@ struct Slot {
     /// Name it would have as a parameter.
     name: String,
     value: f64,
-    /// Whether it is what the sheet itself says.
-    drawn: bool,
+    /// What the sheet itself says, unless that is no plain value.
+    drawn: Option<f64>,
 }
 
 /// A `.subckt` of the deck.
@@ -790,12 +790,13 @@ fn parameter_name(text: &str, taken: &mut BTreeSet<String>) -> String {
 
 impl Body {
     /// The cards; `value` writes each value that may be a parameter, given
-    /// its name, itself and whether it is the default of what it is for.
+    /// its name, itself and, for one a sheet around it passes on, the
+    /// default.
     fn cards(
         &self,
         writer: &mut CardWriter,
         definitions: &[Definition],
-        value: &mut dyn FnMut(&str, f64, Option<bool>) -> String,
+        value: &mut dyn FnMut(&str, f64, Option<f64>) -> String,
     ) -> String {
         let cards = writer.write(&self.circuit, &mut |name, v| Some(value(name, v, None)));
         let mut out = cards.elements;
@@ -813,7 +814,7 @@ impl Body {
             let mut card = format!("{} {} {}", c.name, c.nodes.join(" "), d.name);
             for ((k, default), v) in d.params.iter().zip(&c.values) {
                 let own = c.name.strip_prefix('x').unwrap_or(&c.name);
-                let text = value(&format!("{own}_{k}"), *v, Some(v == default));
+                let text = value(&format!("{own}_{k}"), *v, Some(*default));
                 if text != number(*default) {
                     let _ = write!(card, " {k}={text}");
                 }
@@ -829,7 +830,7 @@ impl Body {
         &self,
         writer: &mut CardWriter,
         definitions: &[Definition],
-        changed: &BTreeSet<String>,
+        changed: &BTreeMap<String, SheetValues>,
     ) -> (String, Vec<Slot>) {
         let mut slots = Vec::new();
         let mut taken = BTreeSet::new();
@@ -838,18 +839,24 @@ impl Body {
             .circuit
             .elements()
             .iter()
-            .filter(|e| has_value(&e.kind))
-            .map(|e| e.name.as_str())
+            .filter(|e| plain_value(&e.kind).is_some())
+            .map(|e| (e.name.as_str(), ""))
             .chain(
                 self.blocks
                     .iter()
-                    .flat_map(|b| b.params.iter().map(|_| b.part.as_str())),
+                    .flat_map(|b| b.params.iter().map(|(k, _)| (b.part.as_str(), k.as_str()))),
             );
         let text = self.cards(writer, definitions, &mut |name, value, default| {
             let name = parameter_name(name, &mut taken);
-            let drawn = default.unwrap_or_else(|| {
-                let part = parts.next().unwrap_or_default();
-                !changed.contains(part.split('.').next().unwrap_or(part))
+            let drawn = default.or_else(|| {
+                let (name, param) = parts.next().unwrap_or_default();
+                match changed.get(name.split('.').next().unwrap_or(name)) {
+                    Some(sheet) => sheet
+                        .iter()
+                        .find(|(n, k, _)| n == name && k == param)
+                        .map(|(_, _, v)| *v),
+                    None => Some(value),
+                }
             });
             let text = format!("{{{name}}}");
             slots.push(Slot { name, value, drawn });
@@ -859,16 +866,20 @@ impl Body {
     }
 }
 
-/// Whether [`CardWriter::write`] asks for the value of an element.
-fn has_value(kind: &ElementKind) -> bool {
+/// The value [`CardWriter::write`] asks for, if the element has one.
+fn plain_value(kind: &ElementKind) -> Option<f64> {
+    use cc_spice_core::Waveform::Dc;
     match kind {
-        ElementKind::Resistor { .. }
-        | ElementKind::Capacitor { .. }
-        | ElementKind::Inductor { .. } => true,
-        ElementKind::VoltageSource { wave } | ElementKind::CurrentSource { wave } => {
-            matches!(wave, cc_spice_core::Waveform::Dc { .. })
+        ElementKind::Resistor { ohms: v }
+        | ElementKind::Capacitor { farads: v }
+        | ElementKind::Inductor { henries: v }
+        | ElementKind::VoltageSource {
+            wave: Dc { value: v },
         }
-        _ => false,
+        | ElementKind::CurrentSource {
+            wave: Dc { value: v },
+        } => Some(*v),
+        _ => None,
     }
 }
 
@@ -899,7 +910,8 @@ impl Group {
     }
 
     /// The slots whose values differ (by number), with their defaults: what
-    /// the sheet says if a place has that, else the value most places have.
+    /// the sheet says, or where that is no plain value, what most places
+    /// have.
     fn parameters(&self) -> BTreeMap<usize, (String, f64)> {
         let Some((first, others)) = self.slots.split_first() else {
             return BTreeMap::new();
@@ -914,7 +926,7 @@ impl Group {
                 continue;
             }
             let all = || self.slots.iter().filter_map(|s| s.get(k));
-            let default = all().find(|s| s.drawn).map(|s| s.value).or_else(|| {
+            let default = slot.drawn.or_else(|| {
                 let mut count: BTreeMap<u64, usize> = BTreeMap::new();
                 for s in all() {
                     *count.entry(s.value.to_bits()).or_default() += 1;
@@ -930,16 +942,55 @@ impl Group {
     }
 }
 
-/// Reference (lower case) of the parts of a place that are not as its sheet
-/// has them.
-fn changed_parts(doc: &Document, place: &Place) -> BTreeSet<String> {
+/// The plain values of a part as its sheet has it: name of the element or
+/// block, parameter of a block, value.
+type SheetValues = Vec<(String, String, f64)>;
+
+/// The parts of a place (lower case) that are not as its sheet has them,
+/// and what the sheet says.
+fn changed_parts(
+    doc: &Document,
+    place: &Place,
+    flat: &FlatWiring,
+) -> BTreeMap<String, SheetValues> {
     let sheet = doc.schematic.sheets.get(&place.sheet);
-    place
-        .components
-        .iter()
-        .filter(|(r, c)| sheet.and_then(|s| s.components.get(*r)) != Some(*c))
-        .map(|(r, _)| r.to_ascii_lowercase())
-        .collect()
+    let wiring = PlaceWiring { place, flat };
+    let mut out = BTreeMap::new();
+    for (r, c) in &place.components {
+        let drawn = sheet.and_then(|s| s.components.get(r));
+        if drawn == Some(c) {
+            continue;
+        }
+        // Transistors have models and sizes, no plain value.
+        let one: BTreeMap<String, Component> = drawn
+            .filter(|c| !c.kind.is_mosfet())
+            .map(|c| (r.clone(), c.clone()))
+            .into_iter()
+            .collect();
+        let mut models = Models::default();
+        // The sheet's own part need not be complete, only the placed one.
+        let values = parts_circuit(
+            &one,
+            &doc.schematic,
+            &wiring,
+            &mut models,
+            Some(&place.cards),
+        )
+        .map(|(circuit, blocks)| {
+            let of_blocks = blocks.into_iter().flat_map(|b| {
+                let part = b.part;
+                b.params.into_iter().map(move |(k, v)| (part.clone(), k, v))
+            });
+            circuit
+                .elements()
+                .iter()
+                .filter_map(|e| Some((e.name.clone(), String::new(), plain_value(&e.kind)?)))
+                .chain(of_blocks)
+                .collect()
+        });
+        out.insert(r.to_ascii_lowercase(), values.unwrap_or_default());
+    }
+    out
 }
 
 /// The deck of `doc`, whose flat circuit is known to convert, with a
@@ -1015,7 +1066,7 @@ pub(crate) fn deck(
                 continue;
             }
             let (text, slots) =
-                body.with_slots(&mut writer, &definitions, &changed_parts(doc, place));
+                body.with_slots(&mut writer, &definitions, &changed_parts(doc, place, flat));
             let ports: Vec<&str> = place.ports.iter().map(|p| p.name.as_str()).collect();
             let g = *known
                 .entry((place.sheet.as_str(), ports, text))

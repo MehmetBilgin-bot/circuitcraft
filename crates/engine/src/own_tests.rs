@@ -131,6 +131,68 @@ fn the_own_values_exercise_matches_the_guide() {
     close(peaks(&mut s), [147.1, 1471.0, 14710.0], 0.54);
 }
 
+/// Guide exercise 36: the netlist's lines and the numbers it gives.
+#[test]
+fn the_netlist_exercise_matches_the_guide() {
+    let mut s = bank();
+    let lines = |s: &mut Session, flat: bool| -> Vec<String> {
+        let out = call(s, "document.export_spice", json!({ "flat": flat }));
+        let deck = out["netlist"].as_str().unwrap();
+        deck.lines().map(str::to_owned).collect()
+    };
+    let cards = |lines: &[String]| {
+        let card = |l: &&String| l.starts_with(|c: char| c.is_ascii_lowercase());
+        lines.iter().skip(1).filter(card).count()
+    };
+    let first = lines(&mut s, false);
+    assert_eq!((cards(&first), cards(&lines(&mut s, true))), (13, 22));
+    let has = |l: &[String], line: &str| assert!(l.iter().any(|x| x == line), "{line} {l:#?}");
+    has(&first, "xsh1 in low band c1=1e-7 c2=1e-7");
+    has(&first, "xsh2 in mid band");
+    has(&first, ".subckt band in out params: c1=1e-8 c2=1e-8");
+    has(&first, "r2 n1 0 2.7e3");
+    // One block: its card. No block has the sheet's value any more, which
+    // stays the default.
+    set(&mut s, "SH2.C1", "4.7n");
+    set(&mut s, "SH2.C2", "4.7n");
+    let changed = |old: &[String], new: &[String]| -> Vec<String> {
+        assert_eq!(old.len(), new.len());
+        let pairs = old.iter().zip(new).filter(|(a, b)| a != b);
+        pairs.map(|(_, b)| b.clone()).collect()
+    };
+    let second = lines(&mut s, false);
+    assert_eq!(
+        changed(&first, &second),
+        ["xsh2 in mid band c1=4.7e-9 c2=4.7e-9"]
+    );
+    // The sheet: one line of the definition.
+    let everywhere = json!({ "ref": "R2", "value": "1.2k", "sheet": "band" });
+    call(&mut s, "schematic.set_value", everywhere);
+    let third = lines(&mut s, false);
+    assert_eq!(changed(&second, &third), ["r2 n1 0 1.2e3"]);
+    // Another value that differs: another parameter.
+    set(&mut s, "SH1.R2", "2.7k");
+    let fourth = lines(&mut s, false);
+    assert_eq!(
+        changed(&third, &fourth),
+        [
+            "xsh1 in low band c1=1e-7 c2=1e-7 r2=2.7e3",
+            ".subckt band in out params: c1=1e-8 c2=1e-8 r2=1.2e3",
+            "r2 n1 0 {r2}"
+        ]
+    );
+    let here = peaks(&mut s);
+    for ((f, _), want) in here.iter().zip([99.6, 3130.0, 14710.0]) {
+        assert!((f / want - 1.0).abs() < 0.006, "{here:?}");
+    }
+    // Opened again, the deck is the same filter.
+    let deck = fourth.join("\n");
+    call(&mut s, "document.import_spice", json!({ "netlist": deck }));
+    for (a, b) in here.iter().zip(peaks(&mut s)) {
+        assert!((a.0 / b.0 - 1.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9);
+    }
+}
+
 #[test]
 fn own_values_are_listed_undone_and_cleared() {
     let mut s = bank();
