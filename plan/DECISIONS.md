@@ -1625,4 +1625,4 @@ are reversible; anything that changes the product's goal goes to the owner.
   Conversions have no noise or error, and the source's resistance does not
   matter. The dead zones a few clocks long inside the chip (synchronizers)
   are not all modelled. Nothing was measured on a real chip.
-* 93 commands, 31 examples, 112 goldens, NTESTS tests; exercise 39.
+* 93 commands, 31 examples, 112 goldens, 528 tests; exercise 39.
