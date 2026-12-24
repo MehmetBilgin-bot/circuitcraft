@@ -406,6 +406,7 @@ impl CircuitCraftApp {
             .fill(pal.panel)
             .inner_margin(Margin::symmetric(8, 3))
             .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let hint = format!("{} (PgUp)", self.t("sheets.up"));
                     ui.add_enabled_ui(name.is_some(), |ui| {
@@ -671,6 +672,15 @@ impl CircuitCraftApp {
                     ui.end_row();
                     if first && !form.focused {
                         resp.request_focus();
+                        // The proposed name is selected: typing replaces it.
+                        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), resp.id)
+                            .unwrap_or_default();
+                        let all = egui::text::CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            egui::text::CCursor::new(text.chars().count()),
+                        );
+                        state.cursor.set_char_range(Some(all));
+                        state.store(ui.ctx(), resp.id);
                         form.focused = true;
                     }
                     done |= resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -759,6 +769,7 @@ impl CircuitCraftApp {
                 .strong()
                 .color(pal.text_dim),
         );
+        let words = format!("sheet block hierarchy {}", self.t("lib.cat.sheets")).to_lowercase();
         let names: Vec<(String, usize)> = self
             .session
             .doc
@@ -768,7 +779,7 @@ impl CircuitCraftApp {
             .filter(|(n, _)| {
                 query
                     .split_whitespace()
-                    .all(|w| n.contains(w) || "sheet block hierarchy".contains(w))
+                    .all(|w| n.contains(w) || words.contains(w))
             })
             .map(|(n, s)| (n.clone(), s.pins().len()))
             .collect();

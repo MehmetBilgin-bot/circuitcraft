@@ -1330,3 +1330,35 @@ are reversible; anything that changes the product's goal goes to the owner.
 * The signal chips above a plot now take the colours of their curves (they
   counted hidden signals too).
 * 81 commands, 27 examples, 98 goldens; exercise 31.
+
+## D49. Hierarchical sheets (round 42)
+* Model: `Schematic::sheets` holds each sheet once by name; a `sheet` part
+  (prefix SH, value = the sheet's name) opens it and may be placed any number
+  of times. A `sheet_port` on the sheet (value = pin name) is a pin of the
+  block; a port turned by 180° is on the block's right side, pins follow the
+  ports' order on the sheet. Old files read unchanged (no `sheets` key).
+* One flat view for everything: `Schematic::flat()` expands blocks into
+  parts called by their path (`SH1.R1`) and local nets (`SH1.MID`), and
+  simulation, live run, ERC, BOM, board and export all work on it. Without
+  blocks it is the schematic itself, so old designs behave bit for bit as
+  before.
+* Names across sheets: ground and power ports are the same net everywhere
+  (what a supply symbol means on paper too); net labels and wire names belong
+  to their sheet. A net that crosses sheets is called by its power port,
+  else by its outermost name; port names come last. Behavioural sources read
+  `v()` and `i()` names on their own sheet first, then on the sheets around it.
+* Editing: schematic commands take an optional `sheet` and then see that
+  sheet as the document's schematic, so no command has a second
+  implementation. A renamed port keeps the wires of every block, a removed one
+  loses them. `make_sheet` compares the net partition before and after and
+  refuses rather than change the circuit.
+* Limits against hostile files: 256 sheets, depth 16, 10 000 places,
+  256 ports, paths of 160 bytes; a sheet that holds itself is refused. Node
+  and element names in the solver may be 200 bytes long (64 before).
+* Noise shares are grouped by the part a device belongs to
+  (`NoiseSpec::parts`), no longer by the text before the first dot.
+* Known gaps: every place of a sheet shares values, switch states,
+  footprints and programs (a parametrised subcircuit covers differing
+  values); SPICE export writes sheets expanded, not as nested `.subckt`s; a
+  SPICE subcircuit block has no drawing to open.
+* 86 commands, 28 examples, 99 goldens; exercise 32.

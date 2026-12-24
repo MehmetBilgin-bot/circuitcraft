@@ -849,11 +849,11 @@ pub fn build(name: &str) -> Result<Document> {
             let signal = Some(SourceWave::Dc { value: 0.0 });
             let stage = Some("stage");
             b.rails(12.0, (-14.0, 0.0))?
-                .part(K::VoltageSource, "V1", None, signal, (-3.0, 6.0), 0)?
+                .part(K::VoltageSource, "V1", None, signal, (-3.0, 5.0), 0)?
                 .param("V1", "ac_mag", 1.0)?
-                .part(K::Ground, "GND2", None, None, (-3.0, 11.0), 0)?
-                .part(K::Resistor, "RL", Some("10k"), None, (38.0, 6.0), 0)?
-                .part(K::Ground, "GND3", None, None, (38.0, 11.0), 0)?;
+                .part(K::Ground, "GND2", None, None, (-3.0, 10.0), 0)?
+                .part(K::Resistor, "RL", Some("10k"), None, (38.0, 5.0), 0)?
+                .part(K::Ground, "GND3", None, None, (38.0, 10.0), 0)?;
             let ports = cc_doc::Sheet::with_ports(&["IN"], &["OUT"])?;
             let name = b.doc.schematic.add_sheet("stage", ports)?;
             let mut s = Builder {
@@ -880,9 +880,9 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("U1.V-", "PWR2.1", None)?
                 .wire("U1.3", "PORT2.1", None)?
                 .wire("C1.2", "U1.3", None)?
-                .bend("C1.2", "U1.3", &[(39.0, 0.0)])?
+                .bend("C1.2", "U1.3", &[(37.0, 0.0)])?
                 .wire("U1.2", "U1.3", None)?
-                .bend("U1.2", "U1.3", &[(29.0, 4.0), (39.0, 4.0)])?;
+                .bend("U1.2", "U1.3", &[(29.0, 4.0), (37.0, 4.0)])?;
             b.doc.schematic.close_sheet(&name, s.doc.schematic)?;
             b.part(K::Sheet, "SH1", stage, None, (8.0, 2.0), 0)?
                 .part(K::Sheet, "SH2", stage, None, (26.0, 2.0), 0)?

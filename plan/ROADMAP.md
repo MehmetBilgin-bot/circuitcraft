@@ -220,6 +220,21 @@ else here.
   SPICE import and export.
 * `mos_model_card` example (27), guide exercise 31, nine goldens.
 
+## Done (round 42)
+* Hierarchical sheets (D49): a block opens its own schematic sheet, drawn
+  once and placed any number of times, up to 16 levels deep; sheet ports are
+  its pins; parts and nets inside are called by path (`SH1.R1`) in every
+  analysis, the live run, ERC, BOM, board and SPICE export; one PDF page per
+  sheet.
+* `schematic.add_sheet` / `make_sheet` / `rename_sheet` / `remove_sheet` /
+  `list_sheets` (86 commands) and a `sheet` parameter on the schematic
+  commands.
+* UI: double click opens a block, path bar with the sheet's other places,
+  sheet from the selection (Ctrl+G), sheet list in the tree, a part picked on
+  the board opens its sheet. The Bode tab got signal toggles and leaves out
+  nets without a small signal.
+* `sheet_filter` example (28), guide exercise 32, one golden.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -241,11 +256,12 @@ round 33 is provisional. Large rounds may be split.
 | 39 | Arduino Uno part on the schematic, pins in transient and live simulation (done) |
 | 40 | Realistic op-amp (GBW, swing, slew), Monte Carlo, noise (done) |
 | 41 | BSIM-class MOSFET models: BSIM3v3 (done) |
+| 42 | Hierarchical sheets (done) |
 
 The numbered list ends here; later (in this order unless the maintainer
 chooses otherwise):
-* Hierarchical sheets (blocks that open as their own schematic sheet).
 * BSIM4 (`LEVEL` 14/54) for processes below about 0.13 µm; the stored model
   cards of round 41 carry it once the solver knows it.
-* Buses; IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement
+* Buses; per-block values of a sheet (its parts share theirs now);
+  hierarchical SPICE export (sheets are written expanded); IPC-2581 or ODB++; Cortex-M; distortion (.four); measurement
   scripting. All file formats from public specifications.

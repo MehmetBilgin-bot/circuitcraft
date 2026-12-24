@@ -240,6 +240,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Gerçek op-amp: yükselme hızı ve çıkış sınırı (LM741) | Geçici durum, 200 µs | Osiloskop, Alıştırma 28 |
 | Ön yükselteç gürültüsü (NE5532) | Gürültü analizi, 1 Hz … 1 MHz | Gürültü sekmesi, Alıştırma 30 |
 | Toleranslar: Sallen-Key süzgeci | Monte Carlo, 500 devre | Monte Carlo sekmesi, Alıştırma 29 |
+| Sayfalar: iki kez kullanılan süzgeç katı | AC tarama, 10 Hz … 100 kHz | Bode ve Şema, Alıştırma 32 |
 | Parametreli RC alçak geçiren bloklar | AC tarama, 10 Hz … 1 MHz | Bode sekmesi |
 | AM modülatörü | Geçici durum, 2 ms | Osiloskop |
 | Yumuşak sınırlayıcı | Geçici durum, 3 ms | Osiloskop |
@@ -1603,6 +1604,105 @@ schematic.define_mosfet_model {"text": ".model n1 NMOS LEVEL=49 VERSION=3.3 TOX=
 * AD, AS, PD ve PS (alan ve çevre) verilmezse jonksiyon kapasitesi
   hesaba katılmaz; hız ölçümlerinde bunları da girin.
 
+### Alıştırma 32: Sayfalar (bir kez çizilen, çok kez kullanılan devre)
+
+Büyük bir devre tek bir sayfaya sığmaz; aynı katı iki kez çizmek de hem
+zaman alır hem de hataya açıktır (birini değiştirip ötekini unutmak
+kolaydır). Profesyonel programlarda olduğu gibi devrenin bir parçasını
+kendi **sayfasına** çizebilir, ana şemada onu bir **blok** olarak
+kullanabilirsiniz. Buna **hiyerarşik şema** denir.
+
+**1. Hazır örnek.** **Dosya → Örnekler → Op-amp ve davranışsal kaynaklar →
+Sayfalar: iki kez kullanılan süzgeç katı** devresini açın. **Bode**
+sekmesine bakın, sonra **Şema** sekmesine geçin. SH1 ve SH2 çift çerçeveli
+iki bloktur; ikisi de `stage` adlı sayfayı açar.
+
+![Ana şema: aynı sayfayı açan iki blok](../screenshots/desktop-tr-sheet-top.png)
+
+SH1'e **çift tıklayın** (ya da seçip **PgDn**'ye basın). Bloğun içindeki
+Sallen-Key süzgeci açılır. Şemanın üstündeki çubuk nerede olduğunuzu
+gösterir: **Ana şema › SH1 (stage)**. **PgUp** ya da soldaki ok düğmesi
+geri çıkarır.
+
+![Bloğun sayfası: üstteki yol çubuğu, SH2 yeri ve çalışma noktası gerilimleri](../screenshots/desktop-tr-sheet-open.png)
+
+* Altıgen **sayfa uçları** (IN, OUT) bloğun pinleridir.
+* Toprak ve **güç sembolleri** (+12V, −12V) her sayfada aynı nettir;
+  bloğa besleme pini koymak gerekmez.
+* Öteki net adları yalnızca kendi sayfalarında geçerlidir. Simülasyonda
+  içerideki parçalar ve netler yollarıyla anılır: `SH1.R1`, `SH2.R1`.
+* Çubuktaki **2 yerde** listesinden SH1 ya da SH2'yi seçin. Çizim aynıdır,
+  ama **Çalışma noktası** düğmesinin gösterdiği gerilimler seçilen yere
+  aittir.
+
+**2. Bir değişiklik, iki kat.** Sayfadayken **C1**'i seçip değerini `47n`
+yapın ve **AC taraması** düğmesine basın.
+
+**Beklenen sonuç:**
+
+| | v(mid): SH1'in çıkışı | v(out): SH2'nin çıkışı |
+|---|---|---|
+| C1 = 22 nF: −3 dB frekansı | ≈ 1123 Hz | ≈ 923 Hz |
+| C1 = 22 nF: 1 kHz'te | ≈ −2,03 dB | ≈ −4,06 dB |
+| C1 = 47 nF: tepe | ≈ +1,7 dB | ≈ +3,5 dB |
+| C1 = 47 nF: 1 kHz'te | ≈ −3,64 dB | ≈ −7,28 dB |
+
+Tek bir C1 değiştirdiniz, ama iki kat da değişti. İki kat aynı olduğu için
+v(out)'un dB değeri her frekansta v(mid)'inkinin iki katıdır.
+
+**3. Kendi sayfanız.** **Dosya → Örnekler → Temel devreler → RC alçak
+geçiren süzgeç** devresini açın.
+
+1. **Şema** sekmesinde R1 ve C1'i seçin (sağdan sola çizilen bir kutuyla ya
+   da Shift+tıkla) ve **Ctrl+G**'ye basın (**Düzen → Seçimden sayfa yap…**).
+   Ad olarak `rc` yazıp Enter'a basın. İki parçanın yerini SH1 bloğu alır.
+
+   ![Seçimden sayfa yapmak](../screenshots/desktop-tr-sheet-make.png)
+
+2. Bloğun yalnızca `in` pini vardır, çünkü gruptan yalnızca o kablo (ve
+   toprak) çıkıyordu. Çıkış pinini siz ekleyin: SH1'e çift tıklayın,
+   kütüphanede `sayfa` arayıp **Sayfa ucu**nu alın, **R**'ye iki kez basın
+   (180° dönmüş uç bloğun **sağında** yer alır), C1'in sağına tıklayın ve
+   Esc'ye basın.
+3. **Pin adı** kutusuna `OUT` yazın; ucu C1'in üst pinine bağlayın.
+   **PgUp** ile geri çıkın: SH1'in artık bir OUT pini var.
+4. Kütüphanede **Sayfalar** başlığı altındaki `rc`'ye tıklayıp SH1'in
+   sağına ikinci bir blok koyun. SH1.OUT'u SH2.in'e bağlayın.
+5. **AC taraması**na basın.
+
+![İki RC bloğu art arda](../screenshots/desktop-tr-sheet-two.png)
+
+**Beklenen sonuç** (1 kHz'te): v(sh1.out) ≈ −16,57 dB, v(sh2.out) ≈
+−32,64 dB; v(sh2.out)'un −3 dB frekansı ≈ **59,6 Hz**. Bunlar bölüm 8'de
+kopyala-yapıştırla kurulan iki katlı süzgecin sayılarıdır: sayfa yalnızca
+çizimi düzenler, devre aynıdır.
+
+**Sorular:**
+
+1. Birinci örnekte iki kat birbirini yüklemez (v(out) = 2 · v(mid), dB
+   olarak), `rc` bloklarında ise yükler. Neden? (Op-amp'ın çıkışı ikinci
+   katı sürer; RC süzgecinin çıkışı ise 1 kΩ'luk bir kaynak gibi davranır.)
+2. `rc` sayfasındaki C1'i `100n` yapın. Kaç kapasitör değişti? (İkisi de.
+   İki katın **farklı** değerleri olsun isterseniz iki ayrı sayfa ya da
+   parametreli bir alt devre kullanın, Alıştırma 14.)
+3. **PCB** sekmesinde **Şemadan güncelle**'ye basın. Kartta hangi parçalar
+   var? (V1 ile SH1.R1, SH1.C1, SH2.R1, SH2.C1: her blok kendi
+   parçalarını getirir. Kartta bir parçaya tıklayınca **Şema** sekmesi onun sayfasını
+   açar.)
+
+Boş bir sayfayla başlamak için **Yerleştir → Yeni sayfa…** komutunu
+kullanın. Soldaki **Proje** ağacında bütün sayfalar listelenir. Bir sayfanın
+içinde başka blokların da olması mümkündür (16 kata kadar); bir sayfa
+kendini içeremez. PDF çıktısında her sayfa ayrı bir yaprak olur.
+
+Konsoldan: `schematic.make_sheet`, `schematic.add_sheet`,
+`schematic.rename_sheet`, `schematic.remove_sheet`, `schematic.list_sheets`;
+öteki şema komutları `"sheet": "stage"` parametresiyle o sayfada çalışır:
+
+```
+schematic.set_value {"ref": "C1", "value": "47n", "sheet": "stage"}
+```
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -2469,8 +2569,12 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   kullanan üretici modelleri henüz yüklenemez, hata mesajı desteklenmeyen
   kartı söyler. `.include` / `.lib` yalnızca dosyadan açılan netlistlerde
   çalışır (Alıştırma 16). `.step` kartı okunmaz
-  (Alıştırma 17'deki parametre taramasını kullanın). Alt devre
-  bloklarını ayrı bir şema sayfası olarak açmak da henüz yok.
+  (Alıştırma 17'deki parametre taramasını kullanın).
+* Bir sayfanın bütün blokları (Alıştırma 32) aynı değerleri, anahtar
+  konumlarını, ayak izlerini ve Arduino programını paylaşır; blok başına
+  parametre henüz yok (parametreli alt devre kullanın, Alıştırma 14).
+  SPICE dışa aktarma sayfaları açılmış olarak, `RSH1.R1` gibi adlarla
+  yazar. SPICE metniyle tanımlı bir alt devre bloğu sayfa olarak açılmaz.
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Anahtarlar ve butonlar canlı simülasyonda (F6) şemada tıklanarak,
   diğer analizlerde denetçideki **Kapalı** / **Basılı** parametresiyle
@@ -2554,6 +2658,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Evirici | inverter |
 | Alt devre | subcircuit (`kind`: `subcircuit`, `.subckt`) |
 | Makro model | macro model |
+| Hiyerarşik şema, sayfa | hierarchical schematic, sheet (`schematic.add_sheet`) |
+| Sayfa bloğu, sayfa ucu | sheet block (`kind`: `sheet`), sheet port (`sheet_port`) |
 | Bant genişliği | bandwidth (−3 dB frekansı) |
 | Kazanç-bant genişliği çarpımı | gain-bandwidth product (GBW) |
 | Parametre (model, alt devre) | parameter (`.param`, `PARAMS:`, `params`) |

@@ -750,3 +750,80 @@ fn copied_blocks_bring_their_sheet_to_another_document() {
     let net = nets.iter().find(|n| n.pins.contains(&pin("R1.1"))).unwrap();
     assert_eq!(net.name, "IN");
 }
+
+/// Guide exercise 32: the numbers it gives.
+#[test]
+fn the_sheet_exercise_matches_the_guide() {
+    // (-3 dB frequency, dB at 1 kHz, highest dB) of a signal.
+    let read = |ac: &Value, sig: &str| -> (f64, f64, f64) {
+        let list = |v: &Value| -> Vec<f64> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect()
+        };
+        let (f, db) = (list(&ac["freq"]), list(&ac["signals"][sig]["mag_db"]));
+        let k = db.iter().position(|d| *d < -3.0103).unwrap();
+        let t = (db[k - 1] + 3.0103) / (db[k - 1] - db[k]);
+        let at = |hz: f64| f.iter().position(|x| (x / hz - 1.0).abs() < 1e-6).unwrap();
+        (
+            f[k - 1] * (f[k] / f[k - 1]).powf(t),
+            db[at(1e3)],
+            db.iter().copied().fold(f64::MIN, f64::max),
+        )
+    };
+    let close = |got: (f64, f64, f64), hz: f64, db: f64, peak: f64| {
+        assert!((got.0 / hz - 1.0).abs() < 0.003, "{got:?}");
+        assert!((got.1 - db).abs() < 0.006, "{got:?}");
+        assert!((got.2 - peak).abs() < 0.05, "{got:?}");
+    };
+    let sweep = json!({ "fstart": 1.0, "fstop": 1e6, "points": 50 });
+
+    // One edit on the sheet changes both stages.
+    let mut s = example("sheet_filter");
+    let ac = call(&mut s, "sim.run_ac", sweep.clone());
+    close(read(&ac, "v(mid)"), 1123.0, -2.03, 0.0);
+    close(read(&ac, "v(out)"), 923.0, -4.06, 0.1);
+    call(
+        &mut s,
+        "schematic.set_value",
+        json!({ "ref": "C1", "value": "47n", "sheet": "stage" }),
+    );
+    let ac = call(&mut s, "sim.run_ac", sweep.clone());
+    close(read(&ac, "v(mid)"), 965.0, -3.64, 1.7);
+    close(read(&ac, "v(out)"), 880.0, -7.28, 3.5);
+
+    // The RC low-pass made a sheet, given an output and placed twice: the
+    // two-stage filter of the copy exercise.
+    let mut s = example("rc_lowpass");
+    let out = call(
+        &mut s,
+        "schematic.make_sheet",
+        json!({ "refs": ["R1", "C1"], "name": "rc" }),
+    );
+    assert_eq!(out["pins"], json!(["in"]));
+    for (id, p) in [
+        (
+            "schematic.add_component",
+            json!({ "kind": "sheet_port", "ref": "PORT2", "value": "OUT", "x": 30, "y": 6, "rotation": 180, "sheet": "rc" }),
+        ),
+        (
+            "schematic.connect",
+            json!({ "a": "PORT2.1", "b": "C1.1", "sheet": "rc" }),
+        ),
+        (
+            "schematic.add_component",
+            json!({ "kind": "sheet", "ref": "SH2", "value": "rc", "x": 30, "y": 6 }),
+        ),
+        (
+            "schematic.connect",
+            json!({ "a": "SH1.OUT", "b": "SH2.in" }),
+        ),
+    ] {
+        call(&mut s, id, p);
+    }
+    let ac = call(&mut s, "sim.run_ac", sweep);
+    assert!((read(&ac, "v(sh1.out)").1 + 16.57).abs() < 0.01);
+    close(read(&ac, "v(sh2.out)"), 59.6, -32.64, 0.0);
+}

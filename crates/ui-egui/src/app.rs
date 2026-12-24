@@ -3206,6 +3206,22 @@ impl CircuitCraftApp {
                             self.exec("schematic.set_value", json!({ "ref": r, "value": pick }));
                         }
                         edit_model = Some(current);
+                    } else if c.kind == cc_doc::ComponentKind::Sheet {
+                        // Which sheet the block opens.
+                        let current = c.value.clone().unwrap_or_default();
+                        let mut pick = current.clone();
+                        ui.label(self.t("sheet.sheet"));
+                        egui::ComboBox::from_id_salt("block_sheet")
+                            .selected_text(&current)
+                            .show_ui(ui, |ui| {
+                                for n in self.session.doc.schematic.sheets.keys() {
+                                    ui.selectable_value(&mut pick, n.clone(), n);
+                                }
+                            });
+                        ui.end_row();
+                        if pick != current {
+                            self.exec("schematic.set_value", json!({ "ref": r, "value": pick }));
+                        }
                     } else if c.kind.is_mosfet() {
                         // The part's own parameters or a stored model of
                         // its channel.
@@ -3959,6 +3975,7 @@ impl CircuitCraftApp {
             }
             "sim.run_ac" => {
                 if self.exec(&cmd, params).is_some() {
+                    self.hide_part_internals();
                     self.tab = Tab::Bode;
                 }
             }
@@ -3972,11 +3989,11 @@ impl CircuitCraftApp {
         }
     }
 
-    fn bode(&self, ui: &mut egui::Ui) {
+    fn bode(&mut self, ui: &mut egui::Ui) {
         match &self.session.last_ac {
             Some(ac) => {
                 let xs: Vec<f64> = ac.freq.iter().map(|f| f.log10()).collect();
-                let series: Vec<(String, Vec<f64>)> = ac
+                let mut series: Vec<(String, Vec<f64>)> = ac
                     .signals
                     .iter()
                     .filter(|(k, _)| k.starts_with("v("))
@@ -3990,6 +4007,15 @@ impl CircuitCraftApp {
                         )
                     })
                     .collect();
+                // A net without any small signal (a supply rail) would only
+                // squeeze the other curves; keep it if there are no others.
+                let silent = |v: &[f64]| v.iter().all(|db| *db <= -399.0);
+                if series.iter().any(|(_, v)| !silent(v)) {
+                    series.retain(|(_, v)| !silent(v));
+                }
+                let names: Vec<String> = series.iter().map(|(k, _)| k.clone()).collect();
+                signal_toggles(ui, self.theme.palette(), &names, &mut self.hidden);
+                series.retain(|(k, _)| !self.hidden.contains(k));
                 plot_xy(ui, self.theme.palette(), "", &xs, &series, "dB", &|x| {
                     si_unit(10f64.powf(x), "Hz")
                 });
@@ -4737,14 +4763,12 @@ impl CircuitCraftApp {
     /// they appear. A motor's speed stays shown, except in the live run,
     /// where the sheet shows it. Their chips show them.
     fn hide_part_internals(&mut self) {
-        let Some(tran) = &self.session.last_tran else {
-            return;
-        };
+        let tran = self.session.last_tran.iter().flat_map(|r| r.signals.keys());
+        let ac = self.session.last_ac.iter().flat_map(|r| r.signals.keys());
         let parts = &self.flat().components;
         let live = self.live.is_some();
         let inner: Vec<String> = tran
-            .signals
-            .keys()
+            .chain(ac)
             .filter(|name| {
                 let Some((_, rest)) = name.split_once('(') else {
                     return false;
@@ -4783,6 +4807,7 @@ impl CircuitCraftApp {
         self.stop_live();
         let params = json!({ "fstart": 1.0, "fstop": 1e6, "points": 50, "temp": self.temp_c });
         if self.exec("sim.run_ac", params).is_some() {
+            self.hide_part_internals();
             self.tab = Tab::Bode;
         }
     }
