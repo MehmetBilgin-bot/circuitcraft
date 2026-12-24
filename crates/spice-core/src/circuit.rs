@@ -1,4 +1,5 @@
 use crate::error::{Result, SpiceError};
+use crate::mosfet::Channel;
 use crate::waveform::Waveform;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -494,6 +495,16 @@ impl ElementKind {
                 | Self::Behavioural { .. }
                 | Self::Switch { .. }
         )
+    }
+
+    /// Channel type of a MOSFET of any model.
+    pub fn mos_channel(&self) -> Option<Channel> {
+        match self {
+            Self::Mosfet { model, .. } => Some(model.channel),
+            Self::Bsim3 { card, .. } => Some(card.channel),
+            Self::Bsim4 { card, .. } => Some(card.channel),
+            _ => None,
+        }
     }
 
     /// The device, gate and bulk of a transistor whose model gives the
@@ -1097,7 +1108,7 @@ impl Circuit {
         }
         // Bulk junctions: anode on the p side (the bulk of an n-channel
         // device, the diffusion of a p-channel one).
-        let n_channel = model.channel == crate::mosfet::Channel::N;
+        let n_channel = model.channel == Channel::N;
         for (tag, diffusion, zero_bias, area) in [
             ("dbd", d, model.cbd, geometry.ad),
             ("dbs", s, model.cbs, geometry.as_),

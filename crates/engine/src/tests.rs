@@ -872,6 +872,7 @@ fn examples_match_ngspice_goldens() {
             "sweep",
         ),
         ("mos_model_card", Some("bsim3_sizes_parts"), "sweep"),
+        ("mos_leakage", Some("bsim4_leakage_parts"), "sweep"),
         ("split_supply", None, ""),
         ("relay_lamp", None, "time"),
         ("live_panel", None, ""),

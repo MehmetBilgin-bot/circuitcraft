@@ -250,6 +250,18 @@ field.nrd = Akaç kare sayısı NRD
 field.nrs = Kaynak kare sayısı NRS
 field.pd = Akaç çevresi PD (m)
 field.ps = Kaynak çevresi PS (m)
+field.nf_mos = Parmak sayısı NF (W, parmakların toplam genişliği)
+field.geomod = Difüzyon paylaşımı GEOMOD (0-10)
+field.min = Çift NF'de uç difüzyonlar MIN (0 = akaç, 1 = kaynak daha çok paylaşılır)
+field.sa = Kapıdan yalıtım kenarına, kaynak tarafı SA (m, 0 = gerilme yok)
+field.sb = Kapıdan yalıtım kenarına, akaç tarafı SB (m, 0 = gerilme yok)
+field.sd = Parmaklar arası uzaklık SD (m)
+field.sc = Kuyu kenarına uzaklık SC (m, 0 = uzak)
+field.sca = Kuyu kenarı integrali SCA
+field.scb = Kuyu kenarı integrali SCB
+field.scc = Kuyu kenarı integrali SCC
+field.delvto = Eşik kayması DELVTO (V)
+field.mulu0 = Hareketlilik çarpanı MULU0
 field.m_mos = Paralel transistör sayısı M
 field.position = Konum
 kind.resistor = Direnç
@@ -406,7 +418,7 @@ sheet.software = Çizen program
 cmd.schematic.define_subcircuit = Blokların kullanabilmesi için bir SPICE .subckt modelini (ör. üretici makro modeli) belgeye kaydeder.
 cmd.schematic.remove_subcircuit = Hiçbir bloğun kullanmadığı bir alt devre modelini siler.
 cmd.schematic.list_subcircuits = Kayıtlı alt devre modellerini, pinlerini ve onları kullanan blokları listeler.
-cmd.schematic.define_mosfet_model = MOSFET parçalarının kullanabilmesi için NMOS/PMOS .model kartlarını (ör. üreticinin BSIM3 modeli) belgeye kaydeder.
+cmd.schematic.define_mosfet_model = MOSFET parçalarının kullanabilmesi için NMOS/PMOS .model kartlarını (ör. üreticinin BSIM3 veya BSIM4 modeli) belgeye kaydeder.
 cmd.schematic.remove_mosfet_model = Hiçbir parçanın kullanmadığı bir MOSFET modelini siler.
 cmd.schematic.list_mosfet_models = Kayıtlı MOSFET modellerini ve onları kullanan parçaları listeler.
 kind.subcircuit = Alt devre bloğu
@@ -417,11 +429,12 @@ example.soft_limiter = Yumuşak sınırlayıcı: davranışsal kaynak parçası 
 example.mos_body_effect = Gövde etkisi: gövde uçlu MOSFET (DC tarama)
 example.mos_short_channel = Kısa kanal: seviye 1 ve seviye 3 MOSFET (DC tarama)
 example.mos_model_card = BSIM3 model kartı: aynı W/L, iki farklı boy (DC tarama)
+example.mos_leakage = BSIM4 model kartı: 60 nm transistörün kaçak akımı (DC tarama)
 lib.cat.subcircuits = SPICE modelleri (alt devre, MOSFET)
 lib.subckt.add = SPICE modeli ekle…
 lib.subckt.entry = {name} ({pins} pin)
 subckt.title = SPICE modeli (.subckt veya MOSFET .model)
-subckt.help = Bir .subckt … .ends tanımını (ör. üreticinin makro modelini), kullandığı .model ve .subckt kartlarıyla birlikte yapıştırın; portları bloğun pinleri olur. Ya da NMOS/PMOS .model kartlarını (ör. bir üreticinin BSIM3, LEVEL 8/49 modellerini) yapıştırın; MOSFET parçaları bunları kullanabilir. Metin bu belgede saklanır.
+subckt.help = Bir .subckt … .ends tanımını (ör. üreticinin makro modelini), kullandığı .model ve .subckt kartlarıyla birlikte yapıştırın; portları bloğun pinleri olur. Ya da NMOS/PMOS .model kartlarını (ör. bir üreticinin BSIM3, LEVEL 8/49 veya BSIM4, LEVEL 14/54 modellerini) yapıştırın; MOSFET parçaları bunları kullanabilir. Metin bu belgede saklanır.
 subckt.name = Kullanılacak model (metin birden çok tanım içeriyorsa):
 subckt.define = Tanımla
 inspector.subckt_model = Model

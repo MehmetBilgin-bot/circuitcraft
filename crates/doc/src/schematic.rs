@@ -637,12 +637,29 @@ pub struct Schematic {
 pub struct MosModelDef {
     /// `PMOS` rather than `NMOS`.
     pub p_channel: bool,
+    /// SPICE `LEVEL` of the cards; 0 where an older file does not say.
+    /// Its transistors may set [`BSIM4_SIZE_PARAMS`] at level 54.
+    #[serde(default, skip_serializing_if = "no_level")]
+    pub level: u8,
     /// Its `.model` card, or the cards of its size bins, with the
     /// `.param` and `.func` cards they need (checked by the engine).
     pub text: String,
 }
 
+fn no_level(level: &u8) -> bool {
+    *level == 0
+}
+
 impl MosModelDef {
+    /// Parameters a part of this model may set.
+    pub fn size_params(&self) -> &'static [&'static str] {
+        if self.level == 54 {
+            &BSIM4_SIZE_PARAMS
+        } else {
+            &MOS_SIZE_PARAMS
+        }
+    }
+
     /// Checks the limits and the name (`name` is the model's key).
     pub fn check(&self, name: &str) -> Result<()> {
         if !valid_mos_model_name(name) {
@@ -683,6 +700,14 @@ fn check_mos_models<'a>(models: impl Iterator<Item = &'a MosModelDef>) -> Result
 /// Parameters of a MOSFET part whose value names a stored model: the
 /// size of the transistor (m, m², squares) and how many are in parallel.
 pub const MOS_SIZE_PARAMS: [&str; 9] = ["w", "l", "ad", "as", "pd", "ps", "nrd", "nrs", "m"];
+
+/// The same for a BSIM4 model (`LEVEL` 54), which also takes fingers and
+/// how they share diffusions, the distances to the isolation and well
+/// edges, and shifts of threshold and mobility.
+pub const BSIM4_SIZE_PARAMS: [&str; 21] = [
+    "w", "l", "nf", "m", "ad", "as", "pd", "ps", "nrd", "nrs", "geomod", "min", "sa", "sb", "sd",
+    "sc", "sca", "scb", "scc", "delvto", "mulu0",
+];
 
 fn valid_mos_model_name(s: &str) -> bool {
     !s.is_empty()
@@ -1248,6 +1273,21 @@ impl Schematic {
                         users.join(", ")
                     )));
                 }
+                let takes = def.size_params();
+                let gone = self
+                    .every_component()
+                    .filter(|(_, c)| {
+                        c.kind.is_mosfet() && c.value.as_deref() == Some(name.as_str())
+                    })
+                    .find_map(|(sheet, c)| {
+                        let k = c.params.keys().find(|k| !takes.contains(&k.as_str()))?;
+                        Some((sheets::located(sheet, c), k))
+                    });
+                if let Some((user, k)) = gone {
+                    return Err(DocError::Invalid(format!(
+                        "{user} sets parameter {k}, which the new MOSFET model {name} does not take"
+                    )));
+                }
                 true
             }
             None => false,
@@ -1438,7 +1478,7 @@ impl Schematic {
 
     /// Parameter names a component accepts: its kind's, for a subcircuit
     /// block its definition's, for a MOSFET of a stored model its size
-    /// ([`MOS_SIZE_PARAMS`]).
+    /// ([`MosModelDef::size_params`]).
     pub fn param_names_of<'s>(&'s self, c: &Component) -> Vec<&'s str> {
         if c.kind == ComponentKind::Subcircuit {
             c.value
@@ -1446,8 +1486,8 @@ impl Schematic {
                 .and_then(|v| self.subcircuits.get(v))
                 .map(|d| d.params.iter().map(|p| p.name.as_str()).collect())
                 .unwrap_or_default()
-        } else if self.mos_model_of(c).is_some() {
-            MOS_SIZE_PARAMS.to_vec()
+        } else if let Some(model) = self.mos_model_of(c) {
+            model.size_params().to_vec()
         } else {
             c.kind.param_names().to_vec()
         }

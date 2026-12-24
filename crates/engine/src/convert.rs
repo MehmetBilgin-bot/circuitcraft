@@ -206,7 +206,7 @@ pub fn default_param(kind: ComponentKind, name: &str) -> Option<f64> {
         }
         // Of a MOSFET with a stored model.
         (k, "pd" | "ps") if k.is_mosfet() => Some(0.0),
-        (k, "m") if k.is_mosfet() => Some(1.0),
+        (k, "m" | "nf" | "mulu0") if k.is_mosfet() => Some(1.0),
         (k, _) if k.is_mosfet() => mos_param(mos_model(kind), mos_geometry(kind), name),
         (ComponentKind::OpAmp, "gain") => Some(OPAMP_GAIN),
         _ => None,
@@ -728,12 +728,10 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                 let element = lib
                     .mosfet(name, &size, gate, bulk)
                     .map_err(|e| wrong(e.to_string()))?;
-                let p_channel = match &element {
-                    ElementKind::Mosfet { model, .. } => model.channel == Channel::P,
-                    ElementKind::Bsim3 { card, .. } => card.channel == Channel::P,
-                    _ => def.p_channel,
-                };
-                if p_channel != def.p_channel {
+                if element
+                    .mos_channel()
+                    .is_some_and(|c| (c == Channel::P) != def.p_channel)
+                {
                     return Err(wrong("the stored text is of the other channel".into()));
                 }
                 element

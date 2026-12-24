@@ -1,5 +1,5 @@
 //! `schematic.*_mosfet_model*` commands: SPICE `NMOS`/`PMOS` model cards
-//! (foundry BSIM3v3 decks, levels 1 and 3) kept in the document, for MOSFET
+//! (foundry BSIM3v3 and BSIM4 decks, levels 1 and 3) kept in the document, for MOSFET
 //! parts whose value names one.
 
 use super::str_param;
@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "properties": {
             "name": { "type": "string" },
             "channel": { "type": "string", "enum": ["nmos", "pmos"] },
-            "level": { "type": "integer", "description": "SPICE level: 1, 3, or 49 for BSIM3v3 (also written as 8)." },
+            "level": { "type": "integer", "description": "SPICE level: 1, 3, 49 for BSIM3v3 (also written as 8) or 54 for BSIM4 (also written as 14)." },
             "bins": { "type": "integer", "description": "Size bins of a binned model (nch.1, nch.2 ...), 0 for one card." },
             "replaced": { "type": "boolean" },
             "used_by": { "type": "array", "items": { "type": "string" } },
@@ -27,7 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.define_mosfet_model",
             category: "schematic",
-            summary: "Store SPICE NMOS/PMOS .model cards (BSIM3v3 LEVEL=8/49, or LEVEL 1/3; binned models too) in the document, so nmos/pmos/nmos4/pmos4 parts can use one by naming it as their value.",
+            summary: "Store SPICE NMOS/PMOS .model cards (BSIM3v3 LEVEL=8/49, BSIM4 LEVEL=14/54, or LEVEL 1/3; binned models too) in the document, so nmos/pmos/nmos4/pmos4 parts can use one by naming it as their value.",
             mutates: true,
             input_schema: json!({
                 "type": "object", "required": ["text"],
@@ -112,6 +112,7 @@ fn define(s: &mut Session, p: &Value) -> Result<Value> {
         let mut e = entry(&m);
         let def = MosModelDef {
             p_channel: m.channel == Channel::P,
+            level: m.level,
             text: m.text,
         };
         let replaced = s.doc.schematic.define_mos_model(&m.name, def)?;

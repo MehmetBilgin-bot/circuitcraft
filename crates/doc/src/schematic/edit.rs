@@ -663,6 +663,7 @@ mod tests {
     fn mosfet_models_are_checked_used_and_pasted() {
         let def = |text: &str| MosModelDef {
             p_channel: false,
+            level: 49,
             text: text.to_owned(),
         };
         let mut s = Schematic::default();
@@ -687,6 +688,18 @@ mod tests {
         };
         assert!(s.define_mos_model("nch", p_channel.clone()).is_err());
         s.validate().unwrap();
+        // Fingers need a BSIM4 model.
+        assert!(s.set_param("M1", "nf", Some(4.0)).is_err());
+        let bsim4 = MosModelDef {
+            level: 54,
+            ..def("b")
+        };
+        let mut four = s.clone();
+        four.define_mos_model("nch", bsim4).unwrap();
+        four.set_param("M1", "nf", Some(4.0)).unwrap();
+        four.validate().unwrap();
+        let e = four.define_mos_model("nch", def("b")).unwrap_err();
+        assert!(e.to_string().contains("M1 sets parameter nf"), "{e}");
 
         let clip = s.copy(&refs(&["M1"])).unwrap();
         let mut other = Schematic::default();

@@ -309,7 +309,7 @@ impl Source for FolderFiles {
     }
 }
 
-/// `library` with the deck's nominal temperature written on the BSIM3
+/// `library` with the deck's nominal temperature written on the BSIM
 /// cards that give none of their own (each card is one line).
 fn with_tnom(library: &str, tnom: f64) -> String {
     let mut out = String::with_capacity(library.len());
@@ -328,7 +328,9 @@ fn with_tnom(library: &str, tnom: f64) -> String {
                 .iter()
                 .position(|w| *w == "level")
                 .and_then(|i| words.get(i + 1))
-                .is_some_and(|l| !matches!(l.parse::<f64>(), Ok(l) if l != 8.0 && l != 49.0))
+                .is_some_and(
+                    |l| !matches!(l.parse::<f64>(), Ok(l) if ![8.0, 14.0, 49.0, 54.0].contains(&l)),
+                )
         {
             out.push_str(&format!(" tnom={tnom:e}"));
         }
@@ -395,9 +397,9 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
             sch.define_subcircuit(&inst.subcircuit, def)?;
         }
     }
-    // The BSIM3 models the deck's transistors use travel with them.
-    if !deck.bsim3_models.is_empty() {
-        let used: BTreeSet<&String> = deck.bsim3_models.values().collect();
+    // The BSIM models the deck's transistors use travel with them.
+    if !deck.bsim_models.is_empty() {
+        let used: BTreeSet<&String> = deck.bsim_models.values().collect();
         for m in netlist::mos_models(&with_tnom(
             &deck.library,
             deck.circuit.nominal_temperature(),
@@ -405,6 +407,7 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
             if used.contains(&m.name) {
                 let def = MosModelDef {
                     p_channel: m.channel == Channel::P,
+                    level: m.level,
                     text: m.text,
                 };
                 sch.define_mos_model(&m.name, def)?;
@@ -507,14 +510,15 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                 Channel::N => (ComponentKind::Nmos, None, None),
                 Channel::P => (ComponentKind::Pmos, None, None),
             },
-            ElementKind::Bsim3 { card, bulk, .. } => {
-                let kind = match (card.channel, *bulk != e.nodes.1) {
-                    (Channel::N, true) => ComponentKind::Nmos4,
-                    (Channel::P, true) => ComponentKind::Pmos4,
-                    (Channel::N, false) => ComponentKind::Nmos,
-                    (Channel::P, false) => ComponentKind::Pmos,
+            ElementKind::Bsim3 { bulk, .. } | ElementKind::Bsim4 { bulk, .. } => {
+                let p_channel = e.kind.mos_channel() == Some(Channel::P);
+                let kind = match (p_channel, *bulk != e.nodes.1) {
+                    (false, true) => ComponentKind::Nmos4,
+                    (true, true) => ComponentKind::Pmos4,
+                    (false, false) => ComponentKind::Nmos,
+                    (true, false) => ComponentKind::Pmos,
                 };
-                (kind, deck.bsim3_models.get(&e.name).cloned(), None)
+                (kind, deck.bsim_models.get(&e.name).cloned(), None)
             }
             ElementKind::Vcvs { gain, .. } => (ComponentKind::Vcvs, Some(part_value(*gain)), None),
             ElementKind::Vccs { gm, .. } => (ComponentKind::Vccs, Some(part_value(*gm)), None),
@@ -558,9 +562,11 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                     e.name
                 )));
             }
-            ElementKind::Fuse { .. } => {
+            ElementKind::Fuse { .. }
+            | ElementKind::Bsim4Access { .. }
+            | ElementKind::Bsim4Junction { .. } => {
                 return Err(EngineError::Unsupported(format!(
-                    "a fuse element ({}) in a SPICE deck",
+                    "element {} in a SPICE deck",
                     e.name
                 )));
             }
@@ -618,6 +624,11 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                     sch.set_param(&r, key, (v != default).then_some(v))?;
                 }
             }
+            ElementKind::Bsim4 { geometry, .. } => {
+                for key in cc_doc::schematic::BSIM4_SIZE_PARAMS {
+                    sch.set_param(&r, key, geometry.stated(key))?;
+                }
+            }
             ElementKind::Bjt { model, .. } => {
                 // Only what differs from the part's own defaults.
                 let part = bjt_model(kind);
@@ -664,7 +675,9 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
         }
         let mut terminals = match &e.kind {
             ElementKind::Bjt { base, .. } => vec![("C", e.nodes.0), ("B", *base), ("E", e.nodes.1)],
-            ElementKind::Mosfet { gate, bulk, .. } | ElementKind::Bsim3 { gate, bulk, .. }
+            ElementKind::Mosfet { gate, bulk, .. }
+            | ElementKind::Bsim3 { gate, bulk, .. }
+            | ElementKind::Bsim4 { gate, bulk, .. }
                 if *bulk != e.nodes.1 =>
             {
                 vec![
@@ -674,7 +687,9 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                     ("B", *bulk),
                 ]
             }
-            ElementKind::Mosfet { gate, .. } | ElementKind::Bsim3 { gate, .. } => {
+            ElementKind::Mosfet { gate, .. }
+            | ElementKind::Bsim3 { gate, .. }
+            | ElementKind::Bsim4 { gate, .. } => {
                 vec![("D", e.nodes.0), ("G", *gate), ("S", e.nodes.1)]
             }
             _ => vec![("1", e.nodes.0), ("2", e.nodes.1)],

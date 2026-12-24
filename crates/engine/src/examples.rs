@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 28] = [
+pub const NAMES: [&str; 29] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -36,6 +36,7 @@ pub const NAMES: [&str; 28] = [
     "mos_body_effect",
     "mos_short_channel",
     "mos_model_card",
+    "mos_leakage",
     "split_supply",
     "relay_lamp",
     "live_panel",
@@ -62,7 +63,7 @@ pub fn topic(name: &str) -> &'static str {
         | "diode_recovery"
         | "zener_regulator" => "diodes",
         "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel"
-        | "mos_model_card" => "transistors",
+        | "mos_model_card" | "mos_leakage" => "transistors",
         "opamp_inverting" | "opamp_bandwidth" | "opamp_slew" | "noise_preamp"
         | "tolerance_filter" | "sheet_filter" | "am_modulator" | "soft_limiter" => "analog",
         "relay_lamp" | "live_panel" => "electromech",
@@ -105,6 +106,24 @@ pub const NMOS_035_MODEL: &str = "\
 + KT1=-0.11 KT2=0.02 UTE=-1.5
 + CGSO=0.2n CGDO=0.2n CGBO=1p CJ=0.9m PB=0.8 MJ=0.35 CJSW=0.3n MJSW=0.2
 + JS=1e-6 RSH=4)
+";
+
+/// The model card of the `mos_leakage` example: a BSIM4 NMOS of a generic
+/// 1.2 V, 60 nm process. Round teaching values chosen for CircuitCraft
+/// (MIT OR Apache-2.0), not a foundry's.
+pub const NMOS_060_MODEL: &str = "\
+* Generic 60 nm NMOS, BSIM4 (CircuitCraft example, teaching values)
+.model n60 NMOS(LEVEL=54 VERSION=4.8 TNOM=27 TOXE=2.1n TOXP=1.8n TOXM=2.1n EPSROX=3.9
++ XJ=40n NDEP=3e18 NSD=2e20 NGATE=1.5e20 VTH0=0.36 K1=0.45 K2=0.01 K3=-0.5 LPE0=20n
++ DVT0=1.2 DVT1=0.7 DVT2=-0.03 DVTP0=10n DVTP1=0.3 VOFF=-0.12 NFACTOR=1.4 CIT=1e-4
++ CDSC=2e-4 ETA0=0.05 ETAB=-0.03 DSUB=0.5 U0=0.035 UA=1e-9 UB=2e-18 UC=-3e-11
++ VSAT=1.1e5 A0=1.2 AGS=0.4 KETA=-0.03 RDSW=150 LINT=4n WINT=4n
++ PCLM=0.5 PDIBLC1=0.1 PDIBLC2=0.004 DROUT=0.5 PDITS=0.05 PDITSD=0.5 PVAG=0.3
++ KT1=-0.15 KT2=0.03 UTE=-1.4 UA1=2e-9 UB1=-2e-18 AT=2e4
++ IGCMOD=1 IGBMOD=1 AIGC=0.0125 BIGC=1.9m CIGC=0.06 AIGSD=0.0122 BIGSD=1.8m CIGSD=0.05
++ PIGCD=1.2 AGIDL=1e-10 BGIDL=2.3e9 CGIDL=0.5 EGIDL=0.6
++ KVTH0=5n SAREF=1u SBREF=1u CGSO=0.1n CGDO=0.1n CGBO=10p CJS=1m MJS=0.4 PBS=0.9
++ CJSWS=0.1n CJSWGS=0.2n DMCG=60n DMCI=60n DMDG=60n RSH=8)
 ";
 
 /// A parametrised RC low-pass block: `fc` sets the corner frequency.
@@ -268,6 +287,11 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_dc",
             json!({ "source": "V2", "start": 0.0, "stop": 3.3, "step": 0.05 }),
         ),
+        "mos_leakage" => (
+            "BSIM4 model card of a 60 nm process: transfer curves of a 60 nm and a 240 nm channel, leakage at VG = 0 (DC sweep)",
+            "sim.run_dc",
+            json!({ "source": "V1", "start": 0.0, "stop": 1.2, "step": 0.02 }),
+        ),
         "split_supply" => (
             "Split +/-12 V supply drawn with power ports and net labels",
             "sim.run_op",
@@ -292,9 +316,8 @@ pub fn info(name: &str) -> Option<Info> {
     };
     // The diode and output-curve examples are about device currents.
     let view = match name {
-        "diode_iv" | "diode_recovery" | "mos_short_channel" | "mos_model_card" | "relay_lamp" => {
-            "currents"
-        }
+        "diode_iv" | "diode_recovery" | "mos_short_channel" | "mos_model_card" | "mos_leakage"
+        | "relay_lamp" => "currents",
         _ => "voltages",
     };
     Some(Info {
@@ -1027,29 +1050,41 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("V1.2", "GND1.1", None)?
                 .wire("V2.2", "GND4.1", None)?;
         }
-        "mos_model_card" => {
-            // Two transistors of one BSIM3v3 card with the same W/L = 10,
-            // M2 ten times as long. A level-1 model gives both the same
-            // current; the card lets velocity saturation and the threshold
-            // roll-off of the 0.35 µm channel cut M1's
-            // (`bsim3_sizes_parts.cir`).
-            for m in cc_spice_core::netlist::mos_models(NMOS_035_MODEL)? {
+        "mos_model_card" | "mos_leakage" => {
+            // Two transistors of one model card, drains and gates joined.
+            // `mos_model_card`: BSIM3v3, both W/L = 10, M2 ten times as
+            // long. A level-1 model gives both the same current; the card
+            // lets velocity saturation and the threshold roll-off of the
+            // 0.35 µm channel cut M1's (`bsim3_sizes_parts.cir`).
+            // `mos_leakage`: BSIM4, W = 1 µm, L = 60 nm and 240 nm: the
+            // current left at VG = 0 (`bsim4_leakage_parts.cir`).
+            let bsim4 = name == "mos_leakage";
+            let (cards, model, vg, vd, sizes) = if bsim4 {
+                let sizes = [(60e-9, 1e-6), (240e-9, 1e-6)];
+                (NMOS_060_MODEL, "n60", 0.0, 1.2, sizes)
+            } else {
+                let sizes = [(0.35e-6, 3.5e-6), (3.5e-6, 35e-6)];
+                (NMOS_035_MODEL, "n035", 3.3, 0.0, sizes)
+            };
+            for m in cc_spice_core::netlist::mos_models(cards)? {
                 let def = cc_doc::MosModelDef {
                     p_channel: false,
+                    level: m.level,
                     text: m.text,
                 };
                 b.doc.schematic.define_mos_model(&m.name, def)?;
             }
             let dc = |v: f64| Some(SourceWave::Dc { value: v });
-            let model = Some("n035");
-            b.part(K::VoltageSource, "V1", None, dc(3.3), (0.0, 10.0), 0)?
+            let [(l1, w1), (l2, w2)] = sizes;
+            let model = Some(model);
+            b.part(K::VoltageSource, "V1", None, dc(vg), (0.0, 10.0), 0)?
                 .part(K::Nmos, "M1", model, None, (8.0, 0.0), 0)?
-                .param("M1", "l", 0.35e-6)?
-                .param("M1", "w", 3.5e-6)?
+                .param("M1", "l", l1)?
+                .param("M1", "w", w1)?
                 .part(K::Nmos, "M2", model, None, (18.0, 0.0), 0)?
-                .param("M2", "l", 3.5e-6)?
-                .param("M2", "w", 35e-6)?
-                .part(K::VoltageSource, "V2", None, dc(0.0), (28.0, -1.0), 0)?
+                .param("M2", "l", l2)?
+                .param("M2", "w", w2)?
+                .part(K::VoltageSource, "V2", None, dc(vd), (28.0, -1.0), 0)?
                 .part(K::Ground, "GND1", None, None, (0.0, 15.0), 0)?
                 .part(K::Ground, "GND2", None, None, (9.0, 6.0), 0)?
                 .part(K::Ground, "GND3", None, None, (19.0, 6.0), 0)?

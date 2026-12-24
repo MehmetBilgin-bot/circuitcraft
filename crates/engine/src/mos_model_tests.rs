@@ -113,7 +113,8 @@ fn model_cards_are_stored_listed_and_removed() {
         ("", "no NMOS or PMOS"),
         (".model d1 D(IS=1f)", "no NMOS or PMOS"),
         ("R1 a b 1k", "model library"),
-        (".model x NMOS LEVEL=54", "not yet supported"),
+        (".model x NMOS LEVEL=70", "not yet supported"),
+        (".model x NMOS LEVEL=54 TNOIMOD=1", "not yet supported"),
         (
             ".model x NMOS LEVEL=49 VERSION=3.3 TOXX=1",
             "not yet supported",
@@ -218,9 +219,59 @@ fn model_card_example_matches_the_guide() {
     near(currents(&mut s), (4.162e-3, 3.982e-3));
 }
 
+/// The numbers quoted in Exercise 33 of `docs/tr/BASLANGIC.md`.
 #[test]
-fn bsim3_decks_import_and_export() {
-    for name in ["bsim3_inverter_tran", "bsim3_bins_dc", "bsim3_hot_op"] {
+fn leakage_example_matches_the_guide() {
+    // Drain currents (M1, M2) at gate voltage 0 and 1.2 V.
+    let ends = |setup: Value, temp: f64| {
+        let mut s = Session::new();
+        let load = json!({ "name": "mos_leakage" });
+        call(&mut s, "document.load_example", load);
+        if setup.is_object() {
+            call(&mut s, "schematic.set_value", setup);
+        }
+        let sweep = json!({
+            "source": "V1", "start": 0.0, "stop": 1.2, "step": 0.02, "temp": temp
+        });
+        let dc = call(&mut s, "sim.run_dc", sweep);
+        let at = |k: &str| {
+            let v = dc["signals"][k].as_array().unwrap();
+            let end = |x: Option<&Value>| x.unwrap().as_f64().unwrap();
+            (end(v.first()), end(v.last()))
+        };
+        (at("id(m1)"), at("id(m2)"))
+    };
+    let near = |got: f64, want: f64| assert!((got / want - 1.0).abs() < 5e-3, "{got} {want}");
+    let ((off1, on1), (off2, on2)) = ends(Value::Null, 27.0);
+    near(off1, 1.35e-9);
+    near(on1, 639e-6);
+    near(off2, 0.459e-9);
+    near(on2, 216e-6);
+    // Question 1: the drain at 0.05 V no longer lowers the barrier.
+    let low = json!({ "ref": "V2", "source": { "type": "dc", "value": 0.05 } });
+    let ((off1, _), (off2, _)) = ends(low, 27.0);
+    near(off1, 0.237e-9);
+    near(off2, 0.240e-9);
+    // Question 2: a hot chip.
+    let ((off1, _), _) = ends(Value::Null, 85.0);
+    near(off1, 8.69e-9);
+    // Question 3: the isolation edge 0.2 µm from the gate.
+    let edge = json!({ "ref": "M1", "params": { "sa": 2e-7, "sb": 2e-7 } });
+    let ((off1, on1), _) = ends(edge, 27.0);
+    near(off1, 0.559e-9);
+    near(on1, 592e-6);
+}
+
+#[test]
+fn bsim_decks_import_and_export() {
+    for name in [
+        "bsim3_inverter_tran",
+        "bsim3_bins_dc",
+        "bsim3_hot_op",
+        "bsim4_inverter_tran",
+        "bsim4_bins_dc",
+        "bsim4_hot_op",
+    ] {
         for tnom in ["", ".options tnom=50\n"] {
             // The last cards give no temperature of their own then.
             let mut text = golden(name).replace(".end\n", "");

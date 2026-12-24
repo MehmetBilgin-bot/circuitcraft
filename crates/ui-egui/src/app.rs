@@ -585,7 +585,7 @@ fn essential_params(
         cc_doc::ComponentKind::OpAmpReal => {
             Some(&["gbw", "sr", "gain", "vos", "ib", "voh", "vol", "isc", "en"])
         }
-        k if k.is_mosfet() && with_model => Some(&["w", "l", "m"]),
+        k if k.is_mosfet() && with_model => Some(&["w", "l", "nf", "m"]),
         k if k.is_mosfet() => Some(&["level", "vto", "kp", "lambda", "gamma", "tox", "w", "l"]),
         _ => None,
     }
@@ -3247,11 +3247,10 @@ impl CircuitCraftApp {
                             ui.end_row();
                             if pick != c.value {
                                 // Parameters the choice does not take go.
-                                let takes: &[&str] = if pick.is_some() {
-                                    &cc_doc::schematic::MOS_SIZE_PARAMS
-                                } else {
-                                    c.kind.param_names()
-                                };
+                                let model = pick.as_ref().map(|n| self.sch().mos_models.get(n));
+                                let takes = model.map_or(c.kind.param_names(), |m| {
+                                    m.map_or(&[], cc_doc::MosModelDef::size_params)
+                                });
                                 let gone: serde_json::Map<String, Value> = c
                                     .params
                                     .keys()
@@ -3410,13 +3409,9 @@ impl CircuitCraftApp {
                             }
                         }
                     }
-                    let with_model = self.sch().mos_model_of(&c).is_some();
-                    let accepted: &[&str] = if with_model {
-                        &cc_doc::schematic::MOS_SIZE_PARAMS
-                    } else {
-                        c.kind.param_names()
-                    };
-                    let essential = essential_params(c.kind, with_model);
+                    let model = self.sch().mos_model_of(&c);
+                    let accepted = model.map_or(c.kind.param_names(), |m| m.size_params());
+                    let essential = essential_params(c.kind, model.is_some());
                     let long = essential.is_some();
                     for name in accepted {
                         if !self.all_params && essential.is_some_and(|e| !e.contains(name)) {
@@ -3438,8 +3433,8 @@ impl CircuitCraftApp {
                             // A zener always breaks down: no "0 = none".
                             (cc_doc::ComponentKind::Zener, "bv") => "field.bv_zener".to_owned(),
                             // MOSFET: source resistance, bulk junctions,
-                            // transistors in parallel.
-                            (k, "rs" | "is" | "fc" | "m") if k.is_mosfet() => {
+                            // transistors in parallel, fingers.
+                            (k, "rs" | "is" | "fc" | "m" | "nf") if k.is_mosfet() => {
                                 format!("field.{name}_mos")
                             }
                             _ => format!("field.{name}"),
@@ -6007,8 +6002,9 @@ mod tests {
             dynamic.push("field.ic_current".to_owned());
             dynamic.push("field.isc_opamp".to_owned());
             dynamic.push("field.m_mos".to_owned());
+            dynamic.push("field.nf_mos".to_owned());
             dynamic.extend(
-                cc_doc::schematic::MOS_SIZE_PARAMS
+                cc_doc::schematic::BSIM4_SIZE_PARAMS
                     .iter()
                     .map(|p| format!("field.{p}")),
             );

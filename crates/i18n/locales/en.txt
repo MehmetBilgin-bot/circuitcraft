@@ -249,6 +249,18 @@ field.nrd = Drain squares NRD
 field.nrs = Source squares NRS
 field.pd = Drain perimeter PD (m)
 field.ps = Source perimeter PS (m)
+field.nf_mos = Number of fingers NF (W is their total width)
+field.geomod = Diffusion sharing GEOMOD (0-10)
+field.min = End diffusions of even NF: MIN (0 = drain, 1 = source shared more)
+field.sa = Gate to isolation edge, source side SA (m, 0 = no stress)
+field.sb = Gate to isolation edge, drain side SB (m, 0 = no stress)
+field.sd = Distance between fingers SD (m)
+field.sc = Distance to the well edge SC (m, 0 = far)
+field.sca = Well edge integral SCA
+field.scb = Well edge integral SCB
+field.scc = Well edge integral SCC
+field.delvto = Threshold shift DELVTO (V)
+field.mulu0 = Mobility factor MULU0
 field.m_mos = Transistors in parallel M
 field.position = Position
 kind.resistor = Resistor
@@ -405,7 +417,7 @@ sheet.software = Drawn with
 cmd.schematic.define_subcircuit = Store a SPICE .subckt model (e.g. a vendor macro model) so blocks can use it.
 cmd.schematic.remove_subcircuit = Delete a stored subcircuit model that no block uses.
 cmd.schematic.list_subcircuits = List the stored subcircuit models, their pins and the blocks using them.
-cmd.schematic.define_mosfet_model = Store NMOS/PMOS .model cards (e.g. a foundry's BSIM3 model) so MOSFET parts can use them.
+cmd.schematic.define_mosfet_model = Store NMOS/PMOS .model cards (e.g. a foundry's BSIM3 or BSIM4 model) so MOSFET parts can use them.
 cmd.schematic.remove_mosfet_model = Delete a stored MOSFET model that no part uses.
 cmd.schematic.list_mosfet_models = List the stored MOSFET models and the parts using them.
 kind.subcircuit = Subcircuit block
@@ -416,11 +428,12 @@ example.soft_limiter = Soft limiter: behavioural source part (transient)
 example.mos_body_effect = Body effect: MOSFET with a bulk pin (DC sweep)
 example.mos_short_channel = Short channel: level-1 and level-3 MOSFET (DC sweep)
 example.mos_model_card = BSIM3 model card: same W/L, two lengths (DC sweep)
+example.mos_leakage = BSIM4 model card: leakage of a 60 nm transistor (DC sweep)
 lib.cat.subcircuits = SPICE models (subcircuits, MOSFETs)
 lib.subckt.add = Add SPICE model…
 lib.subckt.entry = {name} ({pins} pins)
 subckt.title = SPICE model (.subckt or MOSFET .model)
-subckt.help = Paste a .subckt … .ends definition, for example a manufacturer's macro model, with the .model and .subckt cards it uses: its ports become the pins of a block. Or paste NMOS/PMOS .model cards, for example a foundry's BSIM3 (LEVEL 8/49) models: MOSFET parts can then use them. The text is stored in this document.
+subckt.help = Paste a .subckt … .ends definition, for example a manufacturer's macro model, with the .model and .subckt cards it uses: its ports become the pins of a block. Or paste NMOS/PMOS .model cards, for example a foundry's BSIM3 (LEVEL 8/49) or BSIM4 (LEVEL 14/54) models: MOSFET parts can then use them. The text is stored in this document.
 subckt.name = Model to use (when the text defines several):
 subckt.define = Define
 inspector.subckt_model = Model
