@@ -10,7 +10,7 @@
 //! * power ports (`VCC`), which are one net on every sheet;
 //! * nets an expression reads across sheets, `v(SH1.MID)` or `v(VREF)`. A
 //!   subcircuit cannot be asked for a current or for a node inside one of
-//!   its parts, so a source on the sheet turns those into a voltage first.
+//!   its parts, so a source beside them turns those into a voltage first.
 //!
 //! Nets that a sheet joins inside (a pin wired to another one or to ground)
 //! are joined in the sheet around it.
@@ -72,6 +72,9 @@ enum Inner {
     Current(String),
     /// The voltage of this node.
     Node(String),
+    /// The current of this element inside a subcircuit block of the place.
+    /// SPICE has a name for that on the top level only (`v.xsh1.x1.v2`).
+    Within(usize, String),
 }
 
 /// One placed sheet (the first is the top sheet).
@@ -82,6 +85,8 @@ struct Place {
     sheet: String,
     parent: Option<usize>,
     children: Vec<usize>,
+    /// Names of its blocks' `X` cards ([`instance_names`]).
+    cards: BTreeMap<String, String>,
     components: BTreeMap<String, Component>,
     nets: Vec<Net>,
     /// Net names in use.
@@ -353,7 +358,16 @@ impl Design {
             })
             .collect();
         let names = names.into_iter().map(|(n, k)| (n, net(k))).collect();
+        let cards = instance_names(
+            level
+                .components
+                .values()
+                .filter(|c| c.kind == ComponentKind::Subcircuit)
+                .map(|c| c.reference.as_str())
+                .chain(blocks.iter().map(|(_, b)| b.block.as_str())),
+        );
         Place {
+            cards,
             prefix,
             block: level.block,
             sheet: level.sheet,
@@ -526,11 +540,21 @@ impl Design {
         }
     }
 
+    /// Whether element `name` is inside a subcircuit block of `place`.
+    fn in_subcircuit(&self, place: usize, name: &str) -> bool {
+        let p = self.places.get(place);
+        p.is_some_and(|p| in_block(&p.cards, name.to_owned()).1)
+    }
+
     /// The net of `place` whose voltage is `inner` of place `at`.
     fn sense(&mut self, place: usize, at: usize, inner: &Inner) -> Option<usize> {
         let (mark, wanted) = match inner {
             Inner::Current(e) => ("i", format!("i_{e}")),
             Inner::Node(n) => ("v", n.clone()),
+            Inner::Within(k, e) => {
+                let prefix = &self.places.get(*k)?.prefix;
+                ("i", format!("i_{}{e}", prefix.to_ascii_lowercase()))
+            }
         };
         // No net is called like this in the flat schematic.
         let key = |p: &Place| format!("{mark}({}{wanted})", p.prefix.to_ascii_lowercase());
@@ -608,10 +632,17 @@ impl Design {
                 }
             }
             for element in currents {
-                let Some((at, rest)) = self.locate(&element).filter(|(at, _)| *at != i) else {
+                let Some((at, rest)) = self.locate(&element) else {
                     continue;
                 };
-                if let Some(k) = self.sense(i, at, &Inner::Current(rest)) {
+                let (at, inner) = if at > 0 && self.in_subcircuit(at, &rest) {
+                    (0, Inner::Within(at, rest))
+                } else if at != i {
+                    (at, Inner::Current(rest))
+                } else {
+                    continue;
+                };
+                if let Some(k) = self.sense(i, at, &inner) {
                     let net = self.net_name(i, k);
                     if let Some(p) = self.places.get_mut(i) {
                         p.carried.insert(element, net);
@@ -1084,6 +1115,35 @@ pub(crate) fn deck(
     Ok(Outcome::Deck(out))
 }
 
+/// A source whose voltage is the current of `element`.
+fn current_of(circuit: &mut Circuit, element: &str) -> Result<ElementKind> {
+    netlist::behavioural_element(circuit, false, &format!("i({element})"))
+        .map_err(crate::EngineError::InvalidParams)
+}
+
+/// What the top level calls element `name` inside a subcircuit block of
+/// place `at`.
+fn element_within(places: &[Place], at: usize, name: String) -> String {
+    let mut out = name;
+    let mut place = places.get(at);
+    let mut first = true;
+    while let Some(p) = place {
+        if first {
+            out = in_block(&p.cards, out).0;
+            first = false;
+        }
+        let around = p.parent.and_then(|q| places.get(q));
+        if let Some(x) = around.and_then(|q| q.cards.get(&p.block.to_ascii_lowercase())) {
+            out = format!("{x}.{out}");
+        }
+        place = around;
+    }
+    match out.rsplit('.').next().and_then(|d| d.chars().next()) {
+        Some(letter) => format!("{letter}.{out}"),
+        None => out,
+    }
+}
+
 /// Converts the parts of place `i`, whose blocks have their definitions.
 fn body<'a>(
     doc: &'a Document,
@@ -1101,36 +1161,25 @@ fn body<'a>(
         .iter()
         .filter_map(|c| Some((*c, places.get(*c)?)))
         .collect();
-    let names = instance_names(
-        place
-            .components
-            .values()
-            .filter(|c| c.kind == ComponentKind::Subcircuit)
-            .map(|c| c.reference.as_str())
-            .chain(inner.iter().map(|(_, p)| p.block.as_str())),
-    );
+    let names = &place.cards;
     let wiring = PlaceWiring { place, flat };
     let (mut circuit, blocks) = parts_circuit(
         &place.components,
         &doc.schematic,
         &wiring,
         models,
-        Some(&names),
+        Some(names),
     )?;
     for (inner, net) in &place.senses {
         let net = place.nets.get(*net).map_or("0", |n| n.name.as_str());
         let kind = match inner {
-            Inner::Current(e) => {
-                let e = element_in_block(&names, e.clone());
-                netlist::behavioural_element(&mut circuit, false, &format!("i({e})"))
-                    .map_err(crate::EngineError::InvalidParams)?
+            Inner::Current(e) => current_of(&mut circuit, &element_in_block(names, e.clone()))?,
+            Inner::Within(k, e) => {
+                current_of(&mut circuit, &element_within(places, *k, e.clone()))?
             }
             Inner::Node(n) => ElementKind::Vcvs {
                 gain: 1.0,
-                ctrl: (
-                    circuit.node(&in_block(&names, n.clone()).0)?,
-                    NodeId::GROUND,
-                ),
+                ctrl: (circuit.node(&in_block(names, n.clone()).0)?, NodeId::GROUND),
             },
         };
         let letter = if matches!(kind, ElementKind::Vcvs { .. }) {

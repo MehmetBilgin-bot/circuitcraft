@@ -250,4 +250,6 @@ mod own_tests;
 #[cfg(test)]
 mod sheet_tests;
 #[cfg(test)]
+mod spice_sheet_tests;
+#[cfg(test)]
 mod tests;

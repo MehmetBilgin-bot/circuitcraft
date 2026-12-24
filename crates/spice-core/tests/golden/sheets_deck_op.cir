@@ -1,0 +1,33 @@
+cells
+* golden-tol: 1e-8
+* golden-nodes: sum q0 q1 q2 q3 ref sh1_a sh1_sh2_mid sh2_sh1_i_v2 xsh1.xsh1.n1 xsh2.xsh2.n1 sh2_sh2_mid
+* Every sheet is a .subckt: part R1 behind block SH1 is r1 in xsh1
+b1 sum 0 V=(v(sh1_sh2_mid)+(1e3*v(sh2_sh1_i_v2)))
+r1 q0 0 4.7e3
+r2 q3 0 4.7e3
+r3 sum 0 1e3
+r5 vcc ref 3.3e3
+r6 ref 0 3.3e3
+r7 q1 0 1e4
+r8 q2 0 2.2e4
+v1 sh1_a 0 DC 3e0
+v3 vcc 0 DC 5e0
+xsh1 sh1_a q0 q1 ref sh1_sh1_i_v2 sh1_sh2_mid vcc pair sh2_r1=1.5e3
+xsh2 q0 q2 q3 ref sh2_sh1_i_v2 sh2_sh2_mid vcc pair sh1_r1=2e3 sh1_r3=8.2e2
+* Sheet pair: SH1, SH2
+.subckt pair a d0 d1 ref sh1_i_v2 sh2_mid vcc params: sh1_r1=1e3 sh1_r3=2.2e3 sh2_r1=1e3
+xsh1 a d0 sh1_i_v2 sh1_mid ref vcc cell r1={sh1_r1} r3={sh1_r3}
+xsh2 a d1 sh2_i_v2 sh2_mid ref vcc cell r1={sh2_r1}
+.ends pair
+* Sheet cell: SH1.SH1, SH1.SH2, SH2.SH1, SH2.SH2
+.subckt cell in out i_v2 mid ref vcc params: r1=1e3 r3=2.2e3
+b1 n1 0 V=(v(mid)+(v(ref)/2e0))
+r1 in mid {r1}
+r2 mid vcc 1e4
+r3 mid n2 {r3}
+r4 n1 out 1e3
+v2 n2 0 DC 0e0
+b_i_v2 i_v2 0 V=i(v2)
+.ends cell
+.op
+.end

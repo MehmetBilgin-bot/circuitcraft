@@ -989,7 +989,10 @@ pub(crate) fn parts_circuit<'a>(
                     },
                     &|e| {
                         let e = wiring.read_element(comp, e);
-                        named_blocks.map_or(e.clone(), |b| element_in_block(b, e))
+                        match named_blocks {
+                            Some(b) if wiring.carried(&e).is_none() => element_in_block(b, e),
+                            _ => e,
+                        }
                     },
                 )
                 .map_err(|e| {

@@ -2145,8 +2145,9 @@ fn spice_export_round_trips_through_import() {
         let first = reg
             .call(&mut s, "sim.run_op", &json!({}))
             .unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Flat, so that the names stay (see spice_sheet_tests for sheets).
         let deck = reg
-            .call(&mut s, "document.export_spice", &json!({}))
+            .call(&mut s, "document.export_spice", &json!({ "flat": true }))
             .unwrap();
         let deck = deck["netlist"].as_str().unwrap().to_owned();
         assert!(deck.trim_end().ends_with(".end"), "{deck}");

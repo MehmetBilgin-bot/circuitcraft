@@ -1,0 +1,22 @@
+Filter bank: one band-pass sheet in three blocks, each with its own capacitors (AC)
+* golden-tol: 1e-6
+* golden-nodes: low mid high
+* Every sheet is a .subckt: part R1 behind block SH1 is r1 in xsh1
+rl1 low 0 1e4
+rl2 mid 0 1e4
+rl3 high 0 1e4
+v1 in 0 DC 0e0 AC 1e0 0e0
+xsh1 in low band c1=1e-7 c2=1e-7
+xsh2 in mid band
+xsh3 in high band c1=1e-9 c2=1e-9
+* Sheet band: SH1, SH2, SH3
+.subckt band in out params: c1=1e-8 c2=1e-8
+c1 n1 n2 {c1}
+c2 n1 out {c2}
+r1 in n1 4.7e4
+r2 n1 0 2.7e3
+r3 n2 out 1e5
+eu1 out 0 0 n2 1e5
+.ends band
+.ac dec 20 10 100k
+.end
