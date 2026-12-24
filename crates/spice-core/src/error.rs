@@ -21,6 +21,9 @@ pub enum SpiceError {
     /// the message names the device.
     #[error("{0}")]
     Device(String),
+    /// Somebody asked the run to end ([`crate::RunControl::stop`]).
+    #[error("the simulation was stopped")]
+    Stopped,
     #[error("limit exceeded: {0}")]
     Limit(String),
     #[error("numerical failure: {0}")]

@@ -16,6 +16,7 @@
 //! * `.four`: harmonics and total harmonic distortion of the steady state
 //!   ([`fourier`]).
 //! * `.meas`: measurements on the curves of any analysis ([`measure`]).
+//! * A run can be followed and stopped from another thread ([`control`]).
 //! * Temperature: one circuit temperature (`.temp`) and nominal temperature
 //!   (`tnom`); resistor `TC1`/`TC2`, diode `IS(T)` with `XTI`/`EG` and the
 //!   thermal voltage follow it, and `.dc temp` sweeps it.
@@ -27,6 +28,7 @@ mod bsim;
 pub mod bsim3;
 pub mod bsim4;
 pub mod circuit;
+pub mod control;
 pub mod cosim;
 mod dims;
 mod dual;
@@ -55,6 +57,7 @@ pub use circuit::{
     FuseModel, NodeId, NoiseDensity, Quantity, SwitchControl, SwitchModel, TEMP_RANGE_C,
     TempCoeffs, thermal_voltage,
 };
+pub use control::RunControl;
 pub use cosim::{CoDevices, CoStep, Resistance};
 pub use error::SpiceError;
 pub use fourier::{

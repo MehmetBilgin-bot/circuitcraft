@@ -2037,9 +2037,11 @@ pub fn run(circuit: &crate::Circuit, script: &Script) -> Result<Vec<Outcome>> {
     if let Some(t) = script.temp {
         circuit.set_temperature(t)?;
     }
-    let c = &circuit;
+    let whole = circuit.control().clone();
     let mut kept = Vec::with_capacity(script.runs.len());
-    for run in &script.runs {
+    for (k, run) in script.runs.iter().enumerate() {
+        circuit.set_control(whole.part(k, script.runs.len()));
+        let c = &circuit;
         kept.push(match &run.directive {
             Directive::Op => Kept::Op(crate::run_op(c)?),
             Directive::Tran(t) => Kept::Tran(crate::run_tran(c, t)?),

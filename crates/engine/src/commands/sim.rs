@@ -203,6 +203,7 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
             reltol,
             uic,
             ic,
+            max_steps: None,
         },
         None,
         boards.devices(),

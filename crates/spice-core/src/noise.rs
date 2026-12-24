@@ -330,7 +330,8 @@ pub fn run_noise(c: &Circuit, spec: &NoiseSpec) -> Result<NoiseResult> {
     let mut adjoints: Vec<Vec<Complex>> = Vec::new();
     let keep_adjoints = layout.size.saturating_mul(freqs.len()) <= MAX_EVALUATIONS / 10;
     let mut previous: Option<(f64, Vec<f64>, f64, f64)> = None;
-    for &f in &freqs {
+    for (k, &f) in freqs.iter().enumerate() {
+        c.control().check()?;
         let omega = std::f64::consts::TAU * f;
         let (m, _) = mna::assemble_ac(c, &layout, omega, &junction, &op)?;
         let mut transposed = SparseBuilder::<Complex>::new(m.size());
@@ -368,6 +369,7 @@ pub fn run_noise(c: &Circuit, spec: &NoiseSpec) -> Result<NoiseResult> {
         if keep_adjoints {
             adjoints.push(y);
         }
+        c.control().report((k + 1) as f64 / freqs.len() as f64);
     }
     result.onoise_total = result.onoise_total.sqrt();
     result.inoise_total = result.inoise_total.sqrt();

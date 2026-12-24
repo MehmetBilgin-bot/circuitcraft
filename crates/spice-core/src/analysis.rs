@@ -57,6 +57,11 @@ pub struct TranSpec {
     /// are held during the operating point and released at t = 0.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ic: BTreeMap<String, f64>,
+    /// End the run early, before `tstop`, after this many solved steps
+    /// (repeated ones count). The checkpoint tells where; at least one step
+    /// is always taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_steps: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -233,11 +238,13 @@ fn newton(c: &Circuit, layout: &Layout, mode: &Mode<'_>, guess: &[f64]) -> Resul
     let mut x = guess.to_vec();
     x.resize(layout.size, 0.0);
     let mut junction = junctions(c, &x);
+    c.control().check()?;
     if !c.is_nonlinear() {
         let sys = mna::assemble(c, layout, mode, &x, &mut junction)?;
         return solve_system(c, layout, sys);
     }
     for _ in 0..MAX_NEWTON_ITER {
+        c.control().check()?;
         let sys = mna::assemble(c, layout, mode, &x, &mut junction)?;
         let unsettled = sys.limited || sys.switched;
         let next = solve_system(c, layout, sys)?;
@@ -605,6 +612,7 @@ pub fn run_dc_sweep(c: &Circuit, spec: &DcSweepSpec) -> Result<DcSweepResult> {
             };
             out.signals.entry(key).or_default().push(val);
         }
+        c.control().report((k + 1) as f64 / (n + 1.0));
     }
     Ok(out)
 }
@@ -697,7 +705,8 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
     let mut series: Vec<ComplexSeries> = names.iter().map(|_| ComplexSeries::default()).collect();
     // Every frequency has the same pattern: one pivot search serves all.
     let mut lu = cc_math::sparse::LuCache::<Complex>::new();
-    for &f in &freqs {
+    for (k, &f) in freqs.iter().enumerate() {
+        c.control().check()?;
         let (m, rhs) = mna::assemble_ac(c, &layout, std::f64::consts::TAU * f, &junction, &op)?;
         let x = lu
             .solve(&m, &rhs)
@@ -707,6 +716,7 @@ pub fn run_ac(c: &Circuit, spec: &AcSpec) -> Result<AcResult> {
             s.re.push(v.re);
             s.im.push(v.im);
         }
+        c.control().report((k + 1) as f64 / freqs.len() as f64);
     }
     Ok(AcResult {
         freq: freqs,
@@ -1455,8 +1465,12 @@ pub fn run_tran_with(
     let mut retries = 0usize;
     // A step length that ends just past a switching instant.
     let mut forced: Option<f64> = None;
-    for &(target, is_breakpoint) in pts.iter().skip(1) {
+    let mut steps = 0usize;
+    'segment: for &(target, is_breakpoint) in pts.iter().skip(1) {
         while target - t > spec.tstop * TIME_EPS {
+            if spec.max_steps.is_some_and(|n| steps >= n) && t > t0 {
+                break 'segment;
+            }
             let mut stop = target;
             if let Some(d) = devices.as_deref_mut()
                 && let Some(at) = d.next_change()
@@ -1491,6 +1505,7 @@ pub fn run_tran_with(
                 method,
                 state: &state,
             };
+            steps += 1;
             let x = match newton(c, &layout, &mode, &x_prev) {
                 Ok(x) => x,
                 Err(SpiceError::NoConvergence(m)) => {
@@ -1583,6 +1598,7 @@ pub fn run_tran_with(
             }
             t = t_new;
             x_prev = x;
+            circuit.control().report((t - t0) / (spec.tstop - t0));
         }
         if is_breakpoint {
             // The slope of a source jumps here: old points no longer

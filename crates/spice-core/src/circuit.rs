@@ -761,6 +761,9 @@ pub struct Circuit {
     temp_c: f64,
     #[serde(default = "default_temp")]
     tnom_c: f64,
+    /// Who follows the analyses of this circuit; no part of its value.
+    #[serde(skip)]
+    control: crate::RunControl,
 }
 
 fn default_temp() -> f64 {
@@ -802,7 +805,17 @@ impl Circuit {
             names: BTreeMap::new(),
             temp_c: DEFAULT_TEMP_C,
             tnom_c: DEFAULT_TEMP_C,
+            control: Default::default(),
         }
+    }
+
+    /// Lets `control` follow and stop the analyses of this circuit.
+    pub fn set_control(&mut self, control: crate::RunControl) {
+        self.control = control;
+    }
+
+    pub fn control(&self) -> &crate::RunControl {
+        &self.control
     }
 
     /// Returns the node with this (case-insensitive) name, creating it if needed.

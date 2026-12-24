@@ -464,10 +464,20 @@ pub fn run_fourier(
         ic: spec.ic.clone(),
         ..TranSpec::default()
     };
+    // How many periods it takes to settle shows only at the end, so that
+    // run reports no progress.
+    let mut circuit = c.clone();
+    let whole = c.control().clone();
+    let parts = last + usize::from(lead > 0.0);
+    let part = |k: usize| match until_settled {
+        true => whole.quiet(),
+        false => whole.part(k, parts),
+    };
     let mut checkpoint = None;
     if lead > 0.0 {
         tran.tstop = lead;
-        let (_, at) = run_tran_with(c, &tran, None, reborrow(&mut devices))?;
+        circuit.set_control(part(0));
+        let (_, at) = run_tran_with(&circuit, &tran, None, reborrow(&mut devices))?;
         checkpoint = Some(at);
     }
     let mut wave: Option<TranResult> = None;
@@ -477,7 +487,8 @@ pub fn run_fourier(
     while periods < last {
         periods += 1;
         tran.tstop = lead + periods as f64 * period;
-        let (full, at) = run_tran_with(c, &tran, checkpoint.as_ref(), reborrow(&mut devices))?;
+        circuit.set_control(part(parts - last + periods - 1));
+        let (full, at) = run_tran_with(&circuit, &tran, checkpoint.as_ref(), reborrow(&mut devices))?;
         checkpoint = Some(at);
         let mut kept = TranResult {
             signals: BTreeMap::new(),
