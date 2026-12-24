@@ -234,11 +234,11 @@ pub(crate) fn smooth_min(v: Dual, sat: Dual, delta: f64) -> Dual {
 }
 
 /// Gate voltage behind the depletion layer of a polysilicon gate doped
-/// `ngate` (cm⁻³), over an oxide of capacitance `cox`, from `onset` on; the
+/// `ngate` (cm⁻³) of permittivity `eps`, over an oxide of capacitance `cox`, from `onset` on; the
 /// voltage lost in the gate stays below the band gap.
-pub(crate) fn poly_depletion(vgs: Dual, onset: f64, ngate: f64, cox: f64) -> Dual {
+pub(crate) fn poly_depletion(vgs: Dual, onset: f64, (ngate, eps): (f64, f64), cox: f64) -> Dual {
     if ngate > 1e18 && ngate < 1e25 && vgs.v > onset {
-        let a = 1e6 * Q * EPS_SI * ngate / (cox * cox);
+        let a = 1e6 * 1.602_176_6e-19 * eps * ngate / (cox * cox);
         let v = ((vgs - onset) * (2.0 / a) + 1.0).sqrt() - 1.0;
         let vpoly = v * v * (0.5 * a);
         let room = 1.12 - vpoly - 0.05;

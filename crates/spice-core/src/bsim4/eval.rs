@@ -40,6 +40,9 @@ pub(crate) struct Channel {
     abulk0: Dual,
 }
 
+/// Permittivity of the polysilicon gate (F/m).
+const EPS_GATE: f64 = 11.7 * super::EPS_0;
+
 /// `½/(cosh x − 1)`, bounded for large and small `x`.
 fn short_channel(x: Dual) -> Dual {
     if x.v < EXP_LIMIT {
@@ -93,7 +96,7 @@ impl FourTerminal for Device {
         let (gd, bd) = (g - d, b - d);
         let [to_source, to_drain, to_bulk] = self.gate_paths(&c, v);
         let onset = self.vfb + self.phi;
-        let behind_gate = |v| poly_depletion(v, onset, self.p.ngate, self.coxe);
+        let behind_gate = |v| poly_depletion(v, onset, (self.p.ngate, EPS_GATE), self.coxe);
         let p = &self.p;
         let igidl = self.gate_induced_leakage(
             (d, behind_gate(g), bd),
@@ -171,7 +174,7 @@ impl Device {
         // Bulk bias, held above `vbsc`, where the body effect would turn,
         // and below the surface potential.
         let u = vbs - self.vbsc - 0.001;
-        let low = ((u + (u * u - 0.004 * self.vbsc).sqrt()) * 0.5 + self.vbsc).max(vbs);
+        let low = (u + (u * u - 0.004 * self.vbsc).sqrt()) * 0.5 + self.vbsc;
         let top = 0.95 * self.phi;
         let u = top - low - 0.001;
         let vbseff = top - (u + (u * u + 0.004 * top).sqrt()) * 0.5;
@@ -206,7 +209,7 @@ impl Device {
         // Drain-induced threshold shift of long pocket-implanted channels.
         if p.dvtp0 > 0.0 {
             let e = exp_bounded(vds * -p.dvtp1);
-            vth = vth - n * vtm * (((e + 1.0) * p.dvtp0 + leff) * (1.0 / leff)).ln();
+            vth = vth + n * self.vtm_dits * (((e + 1.0) * p.dvtp0 + leff) * (1.0 / leff)).ln();
         }
         if p.dvtp4 != 0.0 && (p.dvtp2 != 0.0 || p.dvtp5 != 0.0) {
             let e = exp_bounded(vds * (2.0 * p.dvtp4));
@@ -215,7 +218,7 @@ impl Device {
         }
 
         // Overdrive behind the depletion of a polysilicon gate.
-        let vgs_eff = poly_depletion(vgs, self.vfb + self.phi, p.ngate, coxe);
+        let vgs_eff = poly_depletion(vgs, self.vfb + self.phi, (p.ngate, EPS_GATE), coxe);
         let vgst = vgs_eff - vth;
         let vgsteff = self.overdrive(vgst, n, self.mstar, self.voff);
 
@@ -241,7 +244,7 @@ impl Device {
 
         let ueff = floor_mobility(self.mobility_loss(vgsteff, vth, vbseff)).recip() * self.u0;
         let esat = ueff.recip() * (2.0 * self.vsat);
-        let mut esat_l = esat * leff;
+        let esat_l = esat * leff;
 
         // Saturation voltage.
         let wv_rds = weff * rds * (self.vsat * coxe);
@@ -263,12 +266,14 @@ impl Device {
         let excess = vds - vdseff;
 
         // Velocity overshoot raises the critical field in saturation.
-        if p.lambda > 0.0 {
+        let esat_l = if p.lambda > 0.0 {
             let field = excess / (esat * self.litl) + 1.0;
             let square = field * field;
             let gain = (square - 1.0) / (square + 1.0) * p.lambda / (ueff * leff);
-            esat_l = esat_l * (gain + 1.0);
-        }
+            esat_l * (gain + 1.0)
+        } else {
+            esat_l
+        };
 
         // Early voltage at the onset of saturation.
         let va_sat = (esat_l + vdsat + wv_rds * vgsteff * 2.0 * (1.0 - abulk * vdsat * 0.5 / vg2))
@@ -297,7 +302,8 @@ impl Device {
         };
         let gate = floor_factor(vgsteff / esat_l * p.pvag);
         let clm = if p.pclm > MIN_EXP && excess.v > 1e-10 {
-            let c = pocket * gate * (rds * linear + 1.0) * (vdsat / esat + leff)
+            let c = pocket * gate * (rds * linear + 1.0) * (vdsat / esat_l + 1.0)
+                * leff
                 * (1.0 / (p.pclm * self.litl));
             (excess * c / va_sat + 1.0).ln() / c
         } else {

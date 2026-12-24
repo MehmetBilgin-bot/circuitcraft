@@ -188,7 +188,7 @@ impl Device {
         );
 
         // Depletion of a polysilicon gate.
-        let vgs_eff = poly_depletion(vgs, self.vfb + self.phi, p.ngate, cox);
+        let vgs_eff = poly_depletion(vgs, self.vfb + self.phi, (p.ngate, EPS_SI), cox);
         let vgst = vgs_eff - vth;
 
         // Effective overdrive: one function from weak to strong inversion.

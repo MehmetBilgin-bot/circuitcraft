@@ -127,6 +127,9 @@ pub struct Device {
     pub(crate) external_rds: bool,
     pub(crate) fingers: f64,
     pub(crate) vtm: f64,
+    /// Thermal voltage of the drain-induced threshold shift: at nominal
+    /// temperature from `TEMPMOD=2` on.
+    pub(crate) vtm_dits: f64,
     /// Temperature over nominal temperature, minus 1.
     pub(crate) t_rise: f64,
     pub(crate) toxe: f64,
@@ -610,6 +613,7 @@ impl Device {
             external_rds,
             fingers,
             vtm,
+            vtm_dits: if tempmod >= 2 { vtm0 } else { vtm },
             t_rise,
             toxe,
             toxp,

@@ -30,10 +30,10 @@ sized_parameters! {
     rdsw = 200.0, rdw = 100.0, rsw = 100.0, prwg = 1.0, prwb = 0.0, wr = 1.0,
     // Substrate current and gate-induced leakage.
     alpha0 = 0.0, alpha1 = 0.0, beta0 = 0.0, agidl = 0.0, bgidl = 2.3e9, cgidl = 0.5,
-    egidl = 0.8, rgidl = 1.0, kgidl = 0.0, fgidl = 0.0, agisl = 0.0, bgisl = 2.3e9,
-    cgisl = 0.5, egisl = 0.8, rgisl = 1.0, kgisl = 0.0, fgisl = 0.0,
+    egidl = 0.8, rgidl = 1.0, kgidl = 0.0, fgidl = 1.0, agisl = 0.0, bgisl = 2.3e9,
+    cgisl = 0.5, egisl = 0.8, rgisl = 1.0, kgisl = 0.0, fgisl = 1.0,
     // Tunnelling through the gate oxide.
-    aigbacc = 9.49e-4, bigbacc = 1.71e-3, cigbacc = 0.075, nigbacc = 1.0,
+    aigbacc = 1.36e-2, bigbacc = 1.71e-3, cigbacc = 0.075, nigbacc = 1.0,
     aigbinv = 1.11e-2, bigbinv = 9.49e-4, cigbinv = 0.006, eigbinv = 1.1, nigbinv = 3.0,
     aigc = 1.36e-2, bigc = 1.71e-3, cigc = 0.075, aigs = 1.36e-2, bigs = 1.71e-3,
     cigs = 0.075, aigd = 1.36e-2, bigd = 1.71e-3, cigd = 0.075, nigc = 1.0, pigcd = 1.0,
