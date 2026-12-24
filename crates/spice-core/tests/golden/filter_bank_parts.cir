@@ -1,0 +1,22 @@
+Values of their own: one band-pass sheet at three frequencies, the filter_bank example (AC)
+* The sheet as a .subckt; what the blocks SH1 and SH3 have of their own is
+* the parameter c here.
+* golden-tol: 1e-6
+* golden-nodes: low mid high
+V1 in 0 DC 0 AC 1
+X1 in low band PARAMS: c=100n
+X2 in mid band
+X3 in high band PARAMS: c=1n
+RL1 low 0 10k
+RL2 mid 0 10k
+RL3 high 0 10k
+.subckt band in out PARAMS: c=10n
+R1 in a 47k
+R2 a 0 2.7k
+R3 inv out 100k
+C1 a inv {c}
+C2 a out {c}
+E1 out 0 0 inv 1e5
+.ends band
+.ac dec 50 10 100k
+.end

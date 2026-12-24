@@ -3058,9 +3058,9 @@ fn every_example_prints_to_a_deterministic_pdf() {
         );
         assert_eq!(a["bytes"].as_u64(), Some(pdf.len() as u64));
         assert_eq!(a["sheet"], "A4", "{name}");
-        // A page for the drawing and each sheet of it, then the parts list
-        // when there are parts to list.
-        let sheets = s.doc.schematic.sheets.len() as u64;
+        // A page for the drawing and each sheet of it (one per block where
+        // the blocks differ), then the parts list when there are parts.
+        let sheets = s.doc.schematic.sheet_pages().len() as u64;
         let lines = a["bom_lines"].as_u64().unwrap();
         assert_eq!(
             a["pages"].as_u64(),

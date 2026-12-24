@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 30] = [
+pub const NAMES: [&str; 31] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -30,6 +30,7 @@ pub const NAMES: [&str; 30] = [
     "noise_preamp",
     "tolerance_filter",
     "sheet_filter",
+    "filter_bank",
     "param_lowpass",
     "am_modulator",
     "soft_limiter",
@@ -66,7 +67,9 @@ pub fn topic(name: &str) -> &'static str {
         "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel"
         | "mos_model_card" | "mos_leakage" => "transistors",
         "opamp_inverting" | "opamp_bandwidth" | "opamp_slew" | "noise_preamp"
-        | "tolerance_filter" | "sheet_filter" | "am_modulator" | "soft_limiter" => "analog",
+        | "tolerance_filter" | "sheet_filter" | "filter_bank" | "am_modulator" | "soft_limiter" => {
+            "analog"
+        }
         "relay_lamp" | "live_panel" => "electromech",
         "uno_panel" | "uno_bus_dac" => "mcu",
         _ => "basics",
@@ -266,6 +269,11 @@ pub fn info(name: &str) -> Option<Info> {
             "sim.run_ac",
             json!({ "sweep": "dec", "points": 20, "fstart": 10.0, "fstop": 1e5 }),
         ),
+        "filter_bank" => (
+            "Filter bank: one band-pass sheet in three blocks, each with its own capacitors (AC)",
+            "sim.run_ac",
+            json!({ "sweep": "dec", "points": 50, "fstart": 10.0, "fstop": 1e5 }),
+        ),
         "param_lowpass" => (
             "Parametrised subcircuit: two RC low-pass blocks, fc = 1 kHz and 10 kHz (AC)",
             "sim.run_ac",
@@ -340,8 +348,10 @@ pub fn info(name: &str) -> Option<Info> {
         command,
         params,
         view,
-        // Fifteen fast curves would hide the ramp.
+        // Fifteen fast curves would hide the ramp; the outputs are the
+        // point of a filter bank.
         signals: match name {
+            "filter_bank" => &["v(low)", "v(mid)", "v(high)"],
             "uno_bus_dac" => &["v(d7)", "v(out)"],
             _ => &[],
         },
@@ -422,6 +432,17 @@ impl Builder {
             Some(&line),
             &Default::default(),
         )?;
+        Ok(self)
+    }
+
+    /// Gives the part at `path` (`SH1.C1`) a value of its own in that place.
+    fn own(&mut self, path: &str, value: &str) -> Result<&mut Self> {
+        self.doc.schematic.edit_part(path, |sch, r| {
+            if let Some(c) = sch.components.get_mut(r) {
+                c.value = Some(value.to_owned());
+            }
+            Ok::<_, EngineError>(())
+        })?;
         Ok(self)
     }
 
@@ -953,6 +974,66 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("SH1.OUT", "SH2.IN", Some("mid"))?
                 .wire("SH2.OUT", "RL.1", Some("out"))?
                 .wire("RL.2", "GND3.1", None)?;
+        }
+        "filter_bank" => {
+            // A multiple-feedback band-pass on a sheet: with C1 = C2 = C,
+            // f0 = 1/(2 pi C sqrt((R1||R2) R3)) = 996 Hz for the sheet's
+            // 10 nF, gain R3/(2 R1) = 1.06 and Q = pi f0 C R3 = 3.1. SH1
+            // and SH3 have capacitors of their own, ten times larger and
+            // smaller, which move f0 alone (`filter_bank_parts.cir`).
+            let signal = Some(SourceWave::Dc { value: 0.0 });
+            b.part(K::VoltageSource, "V1", None, signal, (-6.0, 16.0), 0)?
+                .param("V1", "ac_mag", 1.0)?
+                .part(K::Ground, "GND1", None, None, (-6.0, 21.0), 0)?;
+            let ports = cc_doc::Sheet::with_ports(&["IN"], &["OUT"])?;
+            let name = b.doc.schematic.add_sheet("band", ports)?;
+            let mut s = Builder {
+                doc: Document::new(""),
+            };
+            s.doc.schematic = b.doc.schematic.open_sheet(&name)?;
+            s.doc.schematic.move_component("PORT1", (10.0, 16.0))?;
+            s.doc.schematic.move_component("PORT2", (54.0, 17.0))?;
+            s.part(K::Resistor, "R1", Some("47k"), None, (16.0, 16.0), 270)?
+                .part(K::Resistor, "R2", Some("2.7k"), None, (22.0, 21.0), 0)?
+                .part(K::Resistor, "R3", Some("100k"), None, (39.0, 9.0), 270)?
+                .part(K::Capacitor, "C1", Some("10n"), None, (28.0, 16.0), 270)?
+                .part(K::Capacitor, "C2", Some("10n"), None, (33.0, 2.0), 270)?
+                .part(K::OpAmp, "U1", None, None, (39.0, 17.0), 0)?
+                .part(K::Ground, "GND1", None, None, (22.0, 26.0), 0)?
+                .part(K::Ground, "GND2", None, None, (34.0, 26.0), 0)?
+                .wire("PORT1.1", "R1.1", None)?
+                .wire("R1.2", "C1.1", None)?
+                .wire("R1.2", "R2.1", None)?
+                .wire("R2.2", "GND1.1", None)?
+                .wire("C1.2", "U1.2", None)?
+                .wire("U1.1", "GND2.1", None)?
+                .bend("U1.1", "GND2.1", &[(34.0, 18.0)])?
+                .wire("U1.3", "PORT2.1", None)?
+                .wire("R1.2", "C2.1", None)?
+                .bend("R1.2", "C2.1", &[(22.0, 16.0), (22.0, 2.0)])?
+                .wire("C2.2", "U1.3", None)?
+                .bend("C2.2", "U1.3", &[(46.0, 2.0), (46.0, 17.0)])?
+                .wire("U1.2", "R3.1", None)?
+                .bend("U1.2", "R3.1", &[(33.0, 16.0), (33.0, 9.0)])?
+                .wire("R3.2", "U1.3", None)?
+                .bend("R3.2", "U1.3", &[(46.0, 9.0), (46.0, 17.0)])?;
+            b.doc.schematic.close_sheet(&name, s.doc.schematic)?;
+            for (k, net) in ["low", "mid", "high"].into_iter().enumerate() {
+                let y = 12.0 * k as f32;
+                let (block, load) = (format!("SH{}", k + 1), format!("RL{}", k + 1));
+                let ground = format!("GND{}", k + 2);
+                b.part(K::Sheet, &block, Some(&name), None, (10.0, y), 0)?
+                    .part(K::Resistor, &load, Some("10k"), None, (24.0, y + 3.0), 0)?
+                    .part(K::Ground, &ground, None, None, (24.0, y + 7.0), 0)?
+                    .wire("V1.1", &format!("{block}.IN"), (k == 0).then_some("in"))?
+                    .wire(&format!("{block}.OUT"), &format!("{load}.1"), Some(net))?
+                    .wire(&format!("{load}.2"), &format!("{ground}.1"), None)?;
+            }
+            b.wire("V1.2", "GND1.1", None)?
+                .own("SH1.C1", "100n")?
+                .own("SH1.C2", "100n")?
+                .own("SH3.C1", "1n")?
+                .own("SH3.C2", "1n")?;
         }
         "param_lowpass" => {
             // One model, two blocks: X1 keeps the default fc = 1 kHz, X2

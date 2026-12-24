@@ -3,9 +3,10 @@
 
 use super::str_param;
 use crate::registry::CommandSpec;
-use crate::{Result, Session};
-use cc_doc::{Schematic, Sheet};
+use crate::{EngineError, Result, Session};
+use cc_doc::{Component, OwnValues, Program, Schematic, Sheet};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// Most places listed per sheet.
 const MAX_LISTED: usize = 256;
@@ -113,6 +114,43 @@ pub fn specs() -> Vec<CommandSpec> {
             }),
             handler: list_sheets,
         },
+        CommandSpec {
+            id: "schematic.list_own_values",
+            category: "schematic",
+            summary: "List the parts that differ from their sheet in one place of it (set with schematic.set_value, schematic.set_footprint, schematic.toggle or mcu.flash on a path such as SH1.R1): what each block says (`own`, null = the sheet's part has it and this one has not) and what the sheet has instead.",
+            mutates: false,
+            input_schema: super::no_params(),
+            output_schema: json!({
+                "type": "object",
+                "properties": { "parts": { "type": "array", "items": {
+                    "type": "object",
+                    "properties": {
+                        "ref": { "type": "string", "description": "Path of the part from the sheet its block is on." },
+                        "on": { "type": ["string", "null"], "description": "The sheet that block is on, null = the top sheet; there the values are for every place of that sheet." },
+                        "kind": { "type": "string" },
+                        "own": { "type": "object" },
+                        "sheet": { "type": "object" }
+                    }
+                } } }
+            }),
+            handler: list_own_values,
+        },
+        CommandSpec {
+            id: "schematic.clear_own_values",
+            category: "schematic",
+            summary: "Let a part inside a sheet block follow its sheet again (ref SH1.R1), or every part behind a block (ref SH1): one field, or all of them.",
+            mutates: true,
+            input_schema: json!({
+                "type": "object", "required": ["ref"],
+                "properties": {
+                    "ref": { "type": "string", "maxLength": cc_doc::schematic::MAX_PATH_LEN },
+                    "field": { "type": "string", "maxLength": 32, "description": "value, source, footprint, program or a parameter's name; all if omitted." }
+                },
+                "additionalProperties": false
+            }),
+            output_schema: json!({ "type": "object", "properties": { "cleared": { "type": "array", "items": { "type": "string" } } } }),
+            handler: clear_own_values,
+        },
     ]
 }
 
@@ -168,6 +206,72 @@ fn remove_sheet(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn list_sheets(s: &mut Session, _p: &Value) -> Result<Value> {
     Ok(json!({ "sheets": summary(&s.doc.schematic) }))
+}
+
+/// The fields of `values`, with what `c` (the part as its sheet has it)
+/// says about them. A program is told by its kind and length.
+fn own_json(values: &OwnValues, c: &Component) -> (Value, Value) {
+    let program = |p: &Option<Program>| match p {
+        Some(Program::Asm { text }) => json!({ "format": "asm", "bytes": text.len() }),
+        Some(Program::Hex { text }) => json!({ "format": "hex", "bytes": text.len() }),
+        None => Value::Null,
+    };
+    let (mut own, mut sheet) = (serde_json::Map::new(), serde_json::Map::new());
+    let mut put = |k: &str, a: Value, b: Value| {
+        own.insert(k.to_owned(), a);
+        sheet.insert(k.to_owned(), b);
+    };
+    if let Some(v) = &values.value {
+        put("value", json!(v), json!(c.value));
+    }
+    if let Some(v) = &values.source {
+        put("source", json!(v), json!(c.source));
+    }
+    if let Some(f) = &values.footprint {
+        put("footprint", json!(f.name), json!(c.footprint));
+        put("pins", json!(f.pad_map), json!(c.pad_map));
+    }
+    if let Some(p) = &values.program {
+        put("program", program(p), program(&c.program));
+    }
+    if !values.params.is_empty() {
+        let theirs: BTreeMap<&String, Option<&f64>> =
+            values.params.keys().map(|k| (k, c.params.get(k))).collect();
+        put("params", json!(values.params), json!(theirs));
+    }
+    (Value::Object(own), Value::Object(sheet))
+}
+
+fn list_own_values(s: &mut Session, _p: &Value) -> Result<Value> {
+    let parts: Vec<Value> = s
+        .doc
+        .schematic
+        .own_values()
+        .map(|o| {
+            let (own, sheet) = own_json(o.values, o.sheet_part);
+            json!({
+                "ref": format!("{}.{}", o.block, o.part),
+                "on": o.sheet,
+                "kind": o.sheet_part.kind.as_str(),
+                "own": own,
+                "sheet": sheet,
+            })
+        })
+        .collect();
+    Ok(json!({ "parts": parts }))
+}
+
+fn clear_own_values(s: &mut Session, p: &Value) -> Result<Value> {
+    let field = p.get("field").and_then(Value::as_str);
+    let r = str_param(p, "ref")?;
+    let cleared = s.doc.schematic.clear_own(r, field)?;
+    if cleared.is_empty() {
+        return Err(EngineError::InvalidParams(match field {
+            Some(f) => format!("{r} has no {f} of its own"),
+            None => format!("{r} has no values of its own"),
+        }));
+    }
+    Ok(json!({ "cleared": cleared }))
 }
 
 /// The sheets of `sch` as `schematic.list_sheets` returns them.

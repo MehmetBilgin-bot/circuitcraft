@@ -90,7 +90,15 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         .schematic
         .components
         .values()
-        .map(|c| json!({ "ref": c.reference, "kind": c.kind.as_str(), "value": c.value, "source": c.source }))
+        .map(|c| {
+            let mut v = json!({ "ref": c.reference, "kind": c.kind.as_str(), "value": c.value, "source": c.source });
+            if !c.own.is_empty()
+                && let Some(o) = v.as_object_mut()
+            {
+                o.insert("own".into(), json!(c.own.keys().collect::<Vec<_>>()));
+            }
+            v
+        })
         .collect();
     let nets: Vec<Value> = s
         .doc

@@ -513,6 +513,7 @@ mod tests {
             pad_map: Default::default(),
             program: None,
             path: Vec::new(),
+            own: Default::default(),
         }
     }
 

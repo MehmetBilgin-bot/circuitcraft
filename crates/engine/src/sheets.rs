@@ -127,6 +127,7 @@ fn component(
         pad_map: BTreeMap::new(),
         program: None,
         path: Vec::new(),
+        own: Default::default(),
     }
 }
 

@@ -98,7 +98,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.toggle",
             category: "schematic",
-            summary: "Throws a switch (closed 0 ↔ 1), presses or releases a push button (pressed 0 ↔ 1) or moves a changeover switch (position 1 ↔ 2); a running live simulation follows at once.",
+            summary: "Throws a switch (closed 0 ↔ 1), presses or releases a push button (pressed 0 ↔ 1) or moves a changeover switch (position 1 ↔ 2); a running live simulation follows at once. A path (SH1.S1) means the switch in that place of its sheet alone.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -358,7 +358,7 @@ fn toggle(s: &mut Session, p: &Value) -> Result<Value> {
             c.kind.as_str()
         )));
     };
-    let now = param(c, name);
+    let now = param(&c, name);
     let next = match p.get("state").and_then(Value::as_f64) {
         Some(v) if v == a || v == b => v,
         Some(v) => {
@@ -369,8 +369,16 @@ fn toggle(s: &mut Session, p: &Value) -> Result<Value> {
         None if now == a => b,
         None => a,
     };
-    s.doc
-        .schematic
-        .edit_part(path, |sch, r| sch.set_param(r, name, Some(next)))?;
+    let sch = &mut s.doc.schematic;
+    // A switch thrown back to the state on its sheet follows the sheet.
+    if path.contains('.') {
+        sch.clear_own(path, Some(name))?;
+    }
+    if sch
+        .component_at(path)
+        .is_none_or(|c| param(&c, name) != next)
+    {
+        sch.edit_part(path, |sch, r| sch.set_param(r, name, Some(next)))?;
+    }
     Ok(json!({ "ref": path, "param": name, "state": next as i64 }))
 }

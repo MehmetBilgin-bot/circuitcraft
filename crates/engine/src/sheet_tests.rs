@@ -220,7 +220,7 @@ fn bad_sheet_requests_leave_the_document_alone() {
         ),
         (
             "schematic.set_value",
-            json!({ "ref": "SH1.R1", "value": "2k" }),
+            json!({ "ref": "SH1.R9", "value": "2k" }),
         ),
         ("schematic.connect", json!({ "a": "SH1.NOPE", "b": "V1.1" })),
         (
@@ -279,6 +279,10 @@ fn making_a_sheet_changes_nothing_electrically() {
                 .iter()
                 .filter(|_| round == 0 || next() % 3 != 0)
                 .collect();
+            let real = |r: &&String| !s.doc.schematic.components[*r].kind.is_net_symbol();
+            if !some.iter().any(real) {
+                continue; // refused: nothing but net symbols
+            }
             let mut t = s.clone();
             let out = Registry::builtin().call(
                 &mut t,
@@ -577,17 +581,29 @@ fn the_board_gets_every_place_of_a_sheet() {
     assert_eq!(net(&s, "SH1.U1", "8").as_deref(), Some("+12V"));
     assert_eq!(net(&s, "SH2.U1", "8"), net(&s, "SH1.U1", "8"));
     assert_eq!(net(&s, "SH1.U1", "1"), net(&s, "SH2.R1", "1"));
-    // A footprint belongs to the sheet: both places change.
+    // A path is one place, the sheet is all of them.
     let set = call(
         &mut s,
         "schematic.set_footprint",
         json!({ "ref": "SH2.U1", "footprint": "SOIC-8" }),
     );
     assert_eq!(set["ref"], "SH2.U1");
+    let on = |s: &Session, r: &str| s.doc.board.placement(r).unwrap().footprint.name.clone();
     call(&mut s, "pcb.update_from_schematic", json!({}));
-    for r in ["SH1.U1", "SH2.U1"] {
-        assert_eq!(s.doc.board.placement(r).unwrap().footprint.name, "SOIC-8");
-    }
+    assert_eq!(
+        (on(&s, "SH1.U1").as_str(), on(&s, "SH2.U1").as_str()),
+        ("DIP-8", "SOIC-8")
+    );
+    call(
+        &mut s,
+        "schematic.set_footprint",
+        json!({ "ref": "U1", "footprint": "SOIC-8", "sheet": "stage" }),
+    );
+    call(&mut s, "pcb.update_from_schematic", json!({}));
+    assert_eq!(
+        (on(&s, "SH1.U1").as_str(), on(&s, "SH2.U1").as_str()),
+        ("SOIC-8", "SOIC-8")
+    );
     let routed = call(&mut s, "pcb.autoroute", json!({}));
     assert_eq!(
         routed["failed"].as_array().map_or(0, Vec::len),
@@ -698,12 +714,13 @@ fn switches_and_boards_on_a_sheet_run_live() {
         "mcu.flash",
         json!({ "ref": "SH1.U1", "source": crate::BLINK_ASM }),
     );
-    let read = call(
-        &mut s,
-        "mcu.read_program",
-        json!({ "ref": "U1", "sheet": "panel" }),
-    );
-    assert_eq!(read["format"], "asm");
+    // In the board of this place, not in every one of the sheet.
+    for (p, format) in [
+        (json!({ "ref": "SH1.U1" }), "asm"),
+        (json!({ "ref": "U1", "sheet": "panel" }), "none"),
+    ] {
+        assert_eq!(call(&mut s, "mcu.read_program", p)["format"], format);
+    }
     call(&mut s, "sim.live_start", json!({}));
     let level = |out: &Value, r: &str| {
         out["indicators"]
@@ -721,13 +738,18 @@ fn switches_and_boards_on_a_sheet_run_live() {
     let out = call(&mut s, "sim.live_advance", json!({ "dt": 1e-3 }));
     assert_eq!(out["restarted"], false);
     assert!(level(&out, "SH1.LED1")["level"].as_f64().unwrap() > 0.3);
+    // Thrown back it follows its sheet again.
+    let own = |s: &Session| s.doc.schematic.components["SH1"].own.contains_key("S1");
+    assert!(own(&s));
+    call(&mut s, "schematic.toggle", json!({ "ref": "SH1.S1" }));
+    assert!(!own(&s));
     call(
         &mut s,
         "schematic.toggle",
-        json!({ "ref": "S1", "sheet": "panel", "state": 0 }),
+        json!({ "ref": "S1", "sheet": "panel" }),
     );
     let c = s.doc.schematic.component_at("SH1.S1").unwrap();
-    assert_eq!(c.params["closed"], 0.0);
+    assert_eq!(c.params["closed"], 1.0);
 }
 
 #[test]

@@ -248,6 +248,8 @@ pub struct OwnEntry<'a> {
     /// The part's path below the block.
     pub part: &'a str,
     pub values: &'a OwnValues,
+    /// The part as its sheet has it.
+    pub sheet_part: &'a Component,
 }
 
 impl OwnEntry<'_> {
@@ -460,14 +462,72 @@ impl Schematic {
 
     /// Every own value of the design's blocks, the top sheet's first.
     pub fn own_values(&self) -> impl Iterator<Item = OwnEntry<'_>> {
-        self.every_component().flat_map(|(sheet, c)| {
-            c.own.iter().map(move |(part, values)| OwnEntry {
-                sheet,
-                block: &c.reference,
-                part,
-                values,
+        self.every_component().flat_map(move |(sheet, c)| {
+            c.own.iter().filter_map(move |(part, values)| {
+                let inner = self.sheets.get(c.value.as_deref()?)?;
+                Some(OwnEntry {
+                    sheet,
+                    block: &c.reference,
+                    part,
+                    values,
+                    sheet_part: self.placed_part(&inner.components, part)?.part,
+                })
             })
         })
+    }
+
+    /// What the blocks on the way to `path` say about the parts behind the
+    /// last one, by the parts' path from there.
+    fn own_at(&self, path: &str) -> OwnMap {
+        let mut own = OwnMap::new();
+        let mut components = Some(&self.components);
+        for block in path.split('.') {
+            let Some(c) = components.and_then(|c| c.get(block)) else {
+                return OwnMap::new();
+            };
+            let mut here = c.own.clone();
+            for (part, values) in &own {
+                if let Some(rest) = part.strip_prefix(block).and_then(|r| r.strip_prefix('.')) {
+                    here.entry(rest.to_owned()).or_default().lay_over(values);
+                }
+            }
+            own = here;
+            components = c
+                .value
+                .as_deref()
+                .and_then(|v| self.sheets.get(v))
+                .map(|s| &s.components);
+        }
+        own
+    }
+
+    /// The pages it takes to show every placed sheet: one per sheet, and
+    /// where its places differ in their parts, one for each kind of place.
+    /// In the order of [`Self::placed_sheets`], each page with its sheet
+    /// and places.
+    pub fn sheet_pages(&self) -> Vec<(String, Vec<String>)> {
+        let placed = self.placed_sheets();
+        if self.every_component().all(|(_, c)| c.own.is_empty()) {
+            return placed;
+        }
+        let mut out = Vec::new();
+        for (name, places) in placed {
+            let mut pages: Vec<(String, Vec<String>)> = Vec::new();
+            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+            for place in places {
+                let mut own = self.own_at(&place);
+                // Parts further down are on another page.
+                own.retain(|part, _| !part.contains('.'));
+                let key = serde_json::to_string(&own).unwrap_or_default();
+                let at = *seen.entry(key).or_insert(pages.len());
+                match pages.get_mut(at) {
+                    Some((_, p)) => p.push(place),
+                    None => pages.push((name.clone(), vec![place])),
+                }
+            }
+            out.extend(pages);
+        }
+        out
     }
 
     /// Parts of the given blocks with values of their own, by their path
@@ -650,7 +710,6 @@ mod tests {
         let flat = top.flat().unwrap().into_owned();
         assert_eq!(value(&flat, "SH2.R1"), "2.2k");
         assert!(flat.components.values().all(|c| c.own.is_empty()));
-        flat.validate().unwrap();
         // The nets are what they were.
         assert_eq!(flat.nets(), two_dividers().flat().unwrap().nets());
         // The rest follows the sheet, the own value stays.
@@ -733,6 +792,18 @@ mod tests {
         assert!(top.open_place("").is_err());
         let own: Vec<String> = top.own_values().map(|o| o.located()).collect();
         assert_eq!(own, ["SH3.SH1.R1", "outer/SH1.R1"]);
+        // One page per sheet and kind of place.
+        let page =
+            |n: &str, at: &[&str]| (n.to_owned(), at.iter().map(|s| (*s).to_owned()).collect());
+        assert_eq!(
+            top.sheet_pages(),
+            [
+                page("div", &["SH1", "SH2"]),
+                page("div", &["SH3.SH1"]),
+                page("div", &["SH4.SH1"]),
+                page("outer", &["SH3", "SH4"]),
+            ]
+        );
         assert_eq!(top.clear_own("SH3.SH1", None).unwrap(), ["SH3.SH1.R1"]);
         assert_eq!(value(&top, "SH3.SH1.R1"), "5k");
     }

@@ -886,6 +886,7 @@ kind.sheet = Sayfa bloğu
 kind.sheet_port = Sayfa ucu
 part.sheet_port = Sayfa ucu (blok pini)
 example.sheet_filter = Sayfalar: iki kez kullanılan süzgeç katı (AC)
+example.filter_bank = Sayfalar: tek bant geçiren süzgeç, üç ayrı frekans (AC)
 cmd.schematic.add_sheet = Uçları olan boş bir sayfa oluşturur; bloklar onu istenen sayıda açar.
 cmd.schematic.make_sheet = Parçaları yeni bir sayfaya taşır ve yerlerine bir blok koyar.
 cmd.schematic.rename_sheet = Bir sayfanın adını değiştirir; blokları da yeni adı alır.

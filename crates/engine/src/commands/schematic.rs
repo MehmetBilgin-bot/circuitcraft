@@ -1,7 +1,7 @@
 use super::{str_param, to_json};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
-use cc_doc::{ComponentKind, PinRef, SourceWave};
+use cc_doc::{ComponentKind, PinRef, Schematic, SourceWave};
 use serde_json::{Value, json};
 
 pub fn source_schema() -> Value {
@@ -197,10 +197,10 @@ fn set_params_schema() -> Value {
     })
 }
 
-fn apply_params(s: &mut Session, r: &str, p: &Value) -> Result<()> {
+fn apply_params(sch: &mut Schematic, r: &str, p: &Value) -> Result<()> {
     if let Some(map) = p.get("params").and_then(Value::as_object) {
         for (k, v) in map {
-            s.doc.schematic.set_param(r, k, v.as_f64())?;
+            sch.set_param(r, k, v.as_f64())?;
         }
     }
     Ok(())
@@ -238,13 +238,13 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.set_value",
             category: "schematic",
-            summary: "Change a component's value, source waveform and/or numeric parameters (null removes a parameter; an empty value takes a MOSFET back to its own parameters).",
+            summary: "Change a component's value, source waveform and/or numeric parameters (null removes a parameter; an empty value takes a MOSFET back to its own parameters). A path (\"SH1.R1\") changes the part behind block SH1 in that place alone, while every other block of the sheet keeps the sheet's values; with `sheet` the change is for all places.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
                 "required": ["ref"],
                 "properties": {
-                    "ref": { "type": "string", "maxLength": 32 },
+                    "ref": { "type": "string", "maxLength": cc_doc::schematic::MAX_PATH_LEN, "description": "Part (\"R1\"), or its path through the sheet blocks (\"SH1.R1\") for this place alone." },
                     "value": { "type": "string", "maxLength": cc_doc::schematic::MAX_EXPRESSION_LEN },
                     "source": source_schema(),
                     "params": set_params_schema()
@@ -554,7 +554,7 @@ fn add_component(s: &mut Session, p: &Value) -> Result<Value> {
         s.doc
             .schematic
             .add_component(kind, p.get("ref").and_then(Value::as_str), value, source)?;
-    apply_params(s, &r, p)?;
+    apply_params(&mut s.doc.schematic, &r, p)?;
     if let Some(pos) = position(p)? {
         s.doc.schematic.move_component(&r, pos)?;
     }
@@ -767,8 +767,7 @@ fn remove_component(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// A block may switch to another stored definition with the same pins
 /// (its wires stay valid); returns the stored name.
-fn same_pin_definition(s: &Session, r: &str, name: &str) -> Result<String> {
-    let sch = &s.doc.schematic;
+fn same_pin_definition(sch: &Schematic, r: &str, name: &str) -> Result<String> {
     let key = name.trim().to_ascii_lowercase();
     let new = sch.subcircuits.get(&key).ok_or_else(|| {
         EngineError::InvalidParams(format!(
@@ -801,8 +800,7 @@ fn same_pin_definition(s: &Session, r: &str, name: &str) -> Result<String> {
 
 /// A sheet block may open another sheet that has every pin its wires
 /// use; returns the stored name.
-fn sheet_with_pins(s: &Session, r: &str, name: &str) -> Result<String> {
-    let sch = &s.doc.schematic;
+fn sheet_with_pins(sch: &Schematic, r: &str, name: &str) -> Result<String> {
     let key = sch.sheet_name(name)?;
     let pins: Vec<&str> = sch
         .sheets
@@ -902,12 +900,21 @@ fn list_subcircuits(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
-    let r = str_param(p, "ref")?.to_owned();
-    let kind = s
-        .doc
-        .schematic
+    let r = str_param(p, "ref")?;
+    let sch = &mut s.doc.schematic;
+    if sch.component_at(r).is_none() {
+        return Err(EngineError::InvalidParams(format!("no component {r:?}")));
+    }
+    sch.edit_part(r, |sch, r| set_values(sch, r, p))?;
+    let comp = sch.component_at(r).map(|c| to_json(&*c)).transpose()?;
+    Ok(json!({ "ref": r, "component": comp }))
+}
+
+/// Gives part `r` of `sch` the value, waveform and parameters in `p`.
+fn set_values(sch: &mut Schematic, r: &str, p: &Value) -> Result<()> {
+    let kind = sch
         .components
-        .get(&r)
+        .get(r)
         .map(|c| c.kind)
         .ok_or_else(|| EngineError::InvalidParams(format!("no component {r:?}")))?;
     if let Some(v) = p.get("value").and_then(Value::as_str) {
@@ -916,21 +923,21 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
         }
         cc_doc::schematic::check_value_text(kind, Some(v))?;
         let v = if kind == ComponentKind::Subcircuit {
-            Some(same_pin_definition(s, &r, v)?)
+            Some(same_pin_definition(sch, r, v)?)
         } else if kind == ComponentKind::Sheet {
-            Some(sheet_with_pins(s, &r, v)?)
+            Some(sheet_with_pins(sch, r, v)?)
         } else if kind.is_mosfet() {
-            s.doc.schematic.mos_model_value(kind, v)?
+            sch.mos_model_value(kind, v)?
         } else if kind.has_expression() {
             cc_spice_core::netlist::check_behavioural(v).map_err(|e| EngineError::Diagnosed {
                 kind: crate::Diagnosis::BadValue,
-                subject: r.clone(),
+                subject: r.to_owned(),
                 message: format!("{r}: {e}"),
             })?;
             Some(v.to_owned())
         } else if kind == ComponentKind::Bus {
             // Its entries and branches follow.
-            s.doc.schematic.rename_bus(&r, v)?;
+            sch.rename_bus(r, v)?;
             Some(cc_doc::schematic::stored_value(kind, v.to_owned()))
         } else if kind.names_net() || kind.names_type() {
             // A name, checked by `check_value_text`.
@@ -939,12 +946,16 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
             crate::convert::check_value(v)?;
             Some(v.to_owned())
         };
-        if let Some(c) = s.doc.schematic.components.get_mut(&r) {
+        if let Some(c) = sch.components.get_mut(r) {
+            if kind == ComponentKind::Sheet && c.value != v {
+                // They were for the parts of the other sheet.
+                c.own.clear();
+            }
             c.value = v;
         }
         if kind.is_net_symbol() {
             // A port that turned from one net into a bus, or back.
-            s.doc.schematic.check_wires_of(&r)?;
+            sch.check_wires_of(r)?;
         }
     }
     if let Some(src) = p.get("source") {
@@ -953,16 +964,16 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let w: SourceWave = serde_json::from_value(src.clone())
             .map_err(|e| EngineError::InvalidParams(format!("source: {e}")))?;
-        if let Some(c) = s.doc.schematic.components.get_mut(&r) {
+        if let Some(c) = sch.components.get_mut(r) {
             c.source = Some(w);
         }
     }
-    apply_params(s, &r, p)?;
+    apply_params(sch, r, p)?;
     // Another model of a MOSFET may take other parameters.
     if kind.is_mosfet()
-        && let Some(c) = s.doc.schematic.components.get(&r)
+        && let Some(c) = sch.components.get(r)
     {
-        let accepted = s.doc.schematic.param_names_of(c);
+        let accepted = sch.param_names_of(c);
         if let Some(k) = c.params.keys().find(|k| !accepted.contains(&k.as_str())) {
             return Err(EngineError::InvalidParams(format!(
                 "{r} sets parameter {k}, which {} does not take (give it as null to remove it)",
@@ -973,12 +984,5 @@ fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
             )));
         }
     }
-    let comp = s
-        .doc
-        .schematic
-        .components
-        .get(&r)
-        .map(to_json)
-        .transpose()?;
-    Ok(json!({ "ref": r, "component": comp }))
+    Ok(())
 }

@@ -1,4 +1,5 @@
 use crate::{EngineError, Result, Session, schema};
+use cc_doc::Schematic;
 use serde_json::{Value, json};
 
 pub type Handler = fn(&mut Session, &Value) -> Result<Value>;
@@ -42,19 +43,21 @@ pub const MAX_BATCH: usize = 10_000;
 
 /// Commands that take a `sheet` parameter: they see that sheet as the
 /// document's schematic (see [`on_sheet`]).
-const ON_SHEET: [&str; 24] = [
+const ON_SHEET: [&str; 26] = [
     "capture.render",
     "design.inspect",
     "mcu.flash",
     "mcu.read_program",
     "schematic.add_bus",
     "schematic.add_component",
+    "schematic.clear_own_values",
     "schematic.connect",
     "schematic.connect_bus",
     "schematic.copy",
     "schematic.disconnect",
     "schematic.label_wire",
     "schematic.list_buses",
+    "schematic.list_own_values",
     "schematic.make_sheet",
     "schematic.move_component",
     "schematic.move_components",
@@ -74,6 +77,10 @@ pub fn works_on_sheet(id: &str) -> bool {
     ON_SHEET.contains(&id) || id == "schematic.toggle"
 }
 
+/// The command that tells a sheet's values, and may tell those its parts
+/// have behind one block (the `place` parameter).
+const AT_PLACE: &str = "design.inspect";
+
 /// Runs `handler` with sheet `name` in the place of the document's
 /// schematic, and puts the edited sheet back if it `mutates`.
 fn on_sheet(
@@ -84,13 +91,28 @@ fn on_sheet(
     params: &Value,
 ) -> Result<Value> {
     let open = session.doc.schematic.open_sheet(name)?;
+    instead(handler, session, params, open, |session, edited| {
+        if mutates {
+            session.doc.schematic.close_sheet(name, edited)?;
+        }
+        Ok(())
+    })
+}
+
+/// Runs `handler` with `open` in the place of the document's schematic;
+/// `close` gets it back afterwards.
+fn instead(
+    handler: Handler,
+    session: &mut Session,
+    params: &Value,
+    open: Schematic,
+    close: impl FnOnce(&mut Session, Schematic) -> Result<()>,
+) -> Result<Value> {
     let top = std::mem::replace(&mut session.doc.schematic, open);
     let out = handler(session, params);
     let edited = std::mem::replace(&mut session.doc.schematic, top);
     let out = out?;
-    if mutates {
-        session.doc.schematic.close_sheet(name, edited)?;
-    }
+    close(session, edited)?;
     Ok(out)
 }
 
@@ -114,6 +136,15 @@ impl Registry {
                         "description": "Work on this sheet (schematic.list_sheets) instead of the top sheet; references and positions are those on the sheet, and an edit shows in every block of it."
                     }),
                 );
+                if c.id == AT_PLACE {
+                    props.insert(
+                        "place".into(),
+                        json!({
+                            "type": ["string", "null"], "maxLength": cc_doc::schematic::MAX_PATH_LEN,
+                            "description": "Instead of `sheet`: the sheet that the block at this path (SH1, SH1.SH2) opens, with the values its parts have in that place."
+                        }),
+                    );
+                }
             }
         }
         commands.sort_by_key(|c| c.id);
@@ -160,9 +191,22 @@ impl Registry {
             .get("sheet")
             .and_then(Value::as_str)
             .filter(|n| works_on_sheet(id) && !n.trim().is_empty());
-        let run = |session: &mut Session| match sheet {
-            Some(name) => on_sheet(spec.handler, spec.mutates, name, session, params),
-            None => (spec.handler)(session, params),
+        let place = params
+            .get("place")
+            .and_then(Value::as_str)
+            .filter(|n| id == AT_PLACE && !n.trim().is_empty());
+        if place.is_some() && sheet.is_some() {
+            return Err(EngineError::InvalidParams(
+                "give either sheet or place".into(),
+            ));
+        }
+        let run = |session: &mut Session| match (place, sheet) {
+            (Some(path), _) => {
+                let open = session.doc.schematic.open_place(path.trim())?;
+                instead(spec.handler, session, params, open, |_, _| Ok(()))
+            }
+            (None, Some(name)) => on_sheet(spec.handler, spec.mutates, name, session, params),
+            (None, None) => (spec.handler)(session, params),
         };
         if !spec.mutates {
             return run(session);

@@ -41,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "schematic.set_footprint",
             category: "schematic",
-            summary: "Choose a part's footprint (`default` for its kind's, empty to keep it off the board) and optionally which pad each pin lands on (`pins`: pin → pad).",
+            summary: "Choose a part's footprint (`default` for its kind's, empty to keep it off the board) and optionally which pad each pin lands on (`pins`: pin → pad). A path (SH1.R1) means the part in that place of its sheet alone.",
             mutates: true,
             input_schema: json!({
                 "type": "object",
@@ -221,7 +221,7 @@ fn set_footprint(s: &mut Session, p: &Value) -> Result<Value> {
             c.kind.as_str()
         )));
     }
-    let mut next = c.clone();
+    let mut next = c.into_owned();
     next.pad_map = pins;
     next.footprint = if name.eq_ignore_ascii_case("default") {
         None
@@ -243,7 +243,7 @@ fn set_footprint(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => BTreeMap::new(),
     };
-    // Every place of a sheet has the same footprints.
+    // `SH1.R1` changes the part in that place alone.
     s.doc.schematic.edit_part(r, |sch, r| {
         if let Some(slot) = sch.components.get_mut(r) {
             *slot = next;

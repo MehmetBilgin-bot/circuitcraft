@@ -885,6 +885,7 @@ kind.sheet = Sheet block
 kind.sheet_port = Sheet port
 part.sheet_port = Sheet port (block pin)
 example.sheet_filter = Sheets: one filter stage used twice (AC)
+example.filter_bank = Sheets: one band-pass, three frequencies (AC)
 cmd.schematic.add_sheet = Creates an empty sheet with ports; blocks open it any number of times.
 cmd.schematic.make_sheet = Moves parts onto a new sheet and puts a block in their place.
 cmd.schematic.rename_sheet = Renames a sheet; its blocks follow.

@@ -7,7 +7,7 @@
 use crate::bom::{self, BomLine};
 use crate::layout::{self, HAlign, MM_PER_UNIT, VAlign};
 use crate::pdf::{self, Font, Page, Rgb};
-use crate::{Result, component_symbol};
+use crate::{EngineError, Result, component_symbol};
 use cc_doc::{ComponentKind, Document, Schematic};
 use cc_i18n::{Catalog, Lang};
 use cc_pcb_geom::symbol::SymShape;
@@ -62,6 +62,9 @@ impl Inks {
     }
 }
 
+/// Most schematic sheets in one print.
+const MAX_SHEET_PAGES: usize = 1000;
+
 /// What to print.
 #[derive(Debug, Clone, Copy)]
 pub struct PrintOptions {
@@ -89,8 +92,14 @@ pub fn print(doc: &Document, opts: &PrintOptions) -> Result<Printed> {
     let cat = Catalog::new(opts.lang);
     let inks = Inks::new(opts.monochrome);
     let sheet = layout::sheet_for(&doc.schematic);
-    // The top sheet, then every sheet it opens, each once.
-    let placed = doc.schematic.placed_sheets();
+    // The top sheet, then every sheet it opens, each once, or once for
+    // each kind of place where blocks have values of their own.
+    let placed = doc.schematic.sheet_pages();
+    if placed.len() > MAX_SHEET_PAGES {
+        return Err(EngineError::Unsupported(format!(
+            "printing more than {MAX_SHEET_PAGES} schematic sheets"
+        )));
+    }
     let count = placed.len() + 1;
     let page = |title: &str, sch: &Schematic, number| {
         let part = SheetInfo {
@@ -103,7 +112,8 @@ pub fn print(doc: &Document, opts: &PrintOptions) -> Result<Printed> {
     let mut pages = vec![page(&doc.title, &doc.schematic, 1)];
     for (k, (name, at)) in placed.iter().enumerate() {
         let title = format!("{} · {name} ({})", doc.title, places(at));
-        pages.push(page(&title, &doc.schematic.open_sheet(name)?, k + 2));
+        let at = at.first().map_or("", String::as_str);
+        pages.push(page(&title, &doc.schematic.open_place(at)?, k + 2));
     }
     let lines = bom::lines(&*doc.schematic.flat()?, opts.include_sources);
     if opts.parts_list && !lines.is_empty() {

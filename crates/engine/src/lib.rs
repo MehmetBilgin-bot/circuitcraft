@@ -245,6 +245,8 @@ mod bus_tests;
 #[cfg(test)]
 mod mos_model_tests;
 #[cfg(test)]
+mod own_tests;
+#[cfg(test)]
 mod sheet_tests;
 #[cfg(test)]
 mod tests;

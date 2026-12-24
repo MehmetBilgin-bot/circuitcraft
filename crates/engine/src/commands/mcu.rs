@@ -508,7 +508,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.flash",
             category: "mcu",
-            summary: "Store a program (assembly `source`, or Intel `hex` such as the Arduino IDE exports) in an Arduino Uno on the schematic (kind arduino_uno); `erase` removes it. sim.run_tran and sim.live_start then run it with the circuit around the board. A program with errors is refused with every error and its line.",
+            summary: "Store a program (assembly `source`, or Intel `hex` such as the Arduino IDE exports) in an Arduino Uno on the schematic (kind arduino_uno); `erase` removes it. A path (SH1.U1) means the board in that place of its sheet alone. sim.run_tran and sim.live_start then run it with the circuit around the board. A program with errors is refused with every error and its line.",
             mutates: true,
             input_schema: json!({
                 "type": "object", "required": ["ref"],
