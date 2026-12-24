@@ -170,6 +170,19 @@
   transistors, switches and `opamp_real` are noisy; `kf`/`af` add 1/f
   noise. Decks may hold `.noise v(out) V1 dec 20 1 1meg`. Example:
   `noise_preamp`.
+* Distortion: `sim.run_fourier {"signals": ["v(out)"]}` runs a transient
+  until the waveforms repeat and returns, per signal, the mean `dc`, the
+  `harmonics` (peak `magnitude`, `relative` to the fundamental, `phase_deg`)
+  and `thd` as a ratio (0.01 = 1 %). `freq` comes from the sine and pulse
+  sources unless given; `harmonics` is the highest one counted (default 9).
+  Look at `settled`: false means the waveform was still changing after
+  `max_periods` (default 500). `periods` or `tstop` choose a period instead
+  of waiting. Decks may hold `.four 1k v(out)` with a `.tran`: the last
+  period of the `.tran` is analysed. THD against the amplitude: `sim.step
+  {"ref": "V1", "param": "amplitude", "values": [0.5, 1, 2], "analysis":
+  "sim.run_fourier", "signals": ["v(out)"]}` returns `thd(v(out))` in %
+  (`param` may be any number of the source's waveform). Example:
+  `class_ab_stage`.
 * Tolerances: give parts a `tol` parameter (%), then `sim.monte_carlo
   {"analysis": "sim.run_ac", "params": {"fstart": 10, "fstop": 1e5},
   "signals": ["v(out)"], "runs": 500, "measures": [{"signal": "v(out)",
@@ -179,7 +192,7 @@
   "param": "vos", "abs": 5e-3}`). gaussian (default) counts the tolerance
   as 3 sigma, uniform is harsher. The same `seed` repeats the same runs.
   Example: `tolerance_filter`.
-* Not yet supported: single-pin net labels, `.step` cards (use
+* Not yet supported: `.disto` and intermodulation, single-pin net labels, `.step` cards (use
   `sim.step`), MOSFET level 2, BSIM3 version 3.0 and BSIM-SOI, sidewall junctions of level 1 and 3 (`PD`/`PS`), BJT substrate/area/`IRB`/`XTF`, breakdown temperature coefficient (`TCV`), MCU co-simulation over MCP.
 
 ## Teaching examples and currents

@@ -305,6 +305,14 @@ else here.
 * The same commands take it (still 93); example `blue_pill_panel` (32).
 * Guide exercise 40.
 
+## Done (round 51)
+* Distortion analysis (D58): `sim.run_fourier` (94 commands) and `.four`
+  cards: harmonics and total harmonic distortion of the steady state, which
+  the program waits for itself; checked against ngspice's `fourier`.
+* THD against a part's value, the temperature or a source's amplitude or
+  frequency in `sim.step`; Distortion tab and settings window.
+* `class_ab_stage` example (33), guide exercise 41, four goldens.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -335,7 +343,7 @@ round 33 is provisional. Large rounds may be split.
 | 48 | STM32F103: Cortex-M3 core, clocks, GPIO, interrupts, assembler (done) |
 | 49 | STM32F103: timers with PWM, USART with the serial monitor, ADC (done) |
 | 50 | Blue Pill part on the schematic, in transient and live simulation (done) |
-| 51 | Distortion (`.four`) |
+| 51 | Distortion (`.four`) (done) |
 | 52 | Measurement scripting |
 
 Later, unnumbered: STM32 SPI, I2C, DMA, watchdogs, low-power modes, flash

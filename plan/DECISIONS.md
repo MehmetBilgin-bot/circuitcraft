@@ -1660,3 +1660,40 @@ are reversible; anything that changes the product's goal goes to the owner.
   transistor; a live run slows down when a program keeps 72 MHz busy.
   Nothing was measured on a real board.
 * 93 commands, 32 examples, 112 goldens, 539 tests; exercise 40.
+
+## D58. Distortion analysis (round 51)
+* `sim.run_fourier` and `.four` give the harmonics and the total harmonic
+  distortion (THD) of one period. Three things differ from the classic card:
+* **The program waits for the steady state.** `.four` looks at the last
+  period of the `.tran`, so a stop time that is too short gives a wrong
+  figure without a word. Here the transient runs one period after the other
+  until the waveform changes by less than 1e-5 of its peak-to-peak value and
+  the change still to come, judged from the last two changes, is below 1e-3
+  of it (at most 500 periods, then `settled` is false and the UI says so).
+  A deck with `.four` keeps the SPICE meaning: the last period of its
+  `.tran`; so do `tstop` and `periods`.
+* **No grid.** Between the solver's points the curve is a parabola (a
+  straight line where neighbouring bends disagree, as at a pulse edge), and
+  its Fourier integral is taken exactly. Sampling on a grid, as ngspice does
+  with 200 points and lines between them, has an error that looks like
+  distortion. The step limit is a 1000th of the period, or 40 points of the
+  highest harmonic, with `reltol` 1e-5.
+* **THD counts the harmonics asked for** (2 to 9 by default, as SPICE) and is
+  a ratio in the JSON, a percentage in the UI and in `sim.step`. Without a
+  fundamental it is null, not infinite.
+* The fundamental comes from the sources: the lowest frequency of the sine
+  and pulse sources if the others are its multiples, otherwise it is asked for.
+* `sim.step` takes `sim.run_fourier` and returns `thd(v(out))` against the
+  value. Its `param` may now be a number of a source's waveform (`amplitude`,
+  `freq` ...), for every analysis: distortion against the amplitude is the
+  usual curve of an amplifier.
+* Goldens are made with ngspice's `fourier` on a 20 000 point grid; every
+  harmonic is compared as a vector. Three agree within 1.3e-6 of the
+  fundamental. `four_pulse_rlc` has 4e-5: near its resonance the trapezoidal
+  rule's frequency error shows, and falls with the step.
+* Known gaps: one fundamental only, so no intermodulation and no `.disto`; no
+  Monte Carlo of the THD; no pin currents of boards; THD values below about
+  1e-7 are the arithmetic's own; a circuit that settles slowly is simulated
+  period by period, and the window does not answer meanwhile (no shooting
+  method).
+* 94 commands, 33 examples, 116 goldens, 557 tests; exercise 41.
