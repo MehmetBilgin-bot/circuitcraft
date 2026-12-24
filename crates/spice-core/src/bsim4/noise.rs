@@ -109,13 +109,13 @@ impl Device {
             + n.noib * (n0 - nl)
             + 0.5 * n.noic * (n0 * n0 - nl * nl);
         let area = leff * leff;
-        let channel = Q * Q * n.kt * ids * ueff / (1e10 * c.abulk.v * self.coxe * area) * traps;
+        let channel =
+            Q * Q * n.kt * ids * ueff / (1e10 * c.abulk_plain.v * self.coxe * area) * traps;
         let end = n.noia + (n.noib + n.noic * nl) * nl;
         let saturated = n.kt * ids * ids / (1e10 * area * self.weff) * shortened * end
             / ((nl + n_star) * (nl + n_star));
         let strong = channel + saturated;
-        let weak =
-            n.noia * n.kt / (1e10 * self.weff * self.leff * n_star * n_star) * ids * ids;
+        let weak = n.noia * n.kt / (1e10 * self.weff * self.leff * n_star * n_star) * ids * ids;
         if strong + weak > 0.0 {
             strong * weak / (strong + weak)
         } else {

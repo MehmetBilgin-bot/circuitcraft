@@ -9,9 +9,9 @@
 
 use super::Device;
 use crate::bsim::{
-    EPS_SI, EXP_LIMIT, FourTerminal, MAX_EXP, MIN_EXP, Terminals, ZERO, exp_bounded, floor_factor, floor_half,
-    floor_mobility, floor_value, overlap_charge, partition, poly_depletion, recip_factor,
-    saturation_lambda, smooth_min,
+    EPS_SI, EXP_LIMIT, FourTerminal, MAX_EXP, MIN_EXP, Terminals, ZERO, exp_bounded, floor_factor,
+    floor_half, floor_mobility, floor_value, overlap_charge, partition, poly_depletion,
+    recip_factor, saturation_lambda, smooth_min,
 };
 use crate::dual::Dual;
 

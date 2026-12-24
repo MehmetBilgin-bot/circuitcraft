@@ -284,7 +284,11 @@ impl Device {
         }
 
         // Size dependence of the parameters.
-        let unit = if card.selector("binunit") == 2 { 1.0 } else { 1e-6 };
+        let unit = if card.selector("binunit") == 2 {
+            1.0
+        } else {
+            1e-6
+        };
         let (inv_l, inv_w) = (unit / leff, unit / weff);
         let inv_p = inv_l * inv_w;
         let mobmod = card.selector("mobmod");
@@ -353,7 +357,11 @@ impl Device {
         let xdep0 = (2.0 * EPS_SI * phi / (Q * n_m3)).sqrt();
         let litl = (3.0 * 3.9 / epsrox * p.xj * toxe).sqrt();
         let vbi = vtm0 * (p.nsd * p.ndep / (ni * ni)).ln();
-        let vfbsd = if p.ngate > 0.0 { vtm0 * (p.ngate / p.nsd).ln() } else { 0.0 };
+        let vfbsd = if p.ngate > 0.0 {
+            vtm0 * (p.ngate / p.nsd).ln()
+        } else {
+            0.0
+        };
         let cdep0 = (Q * EPS_SI * n_m3 / 2.0 / phi).sqrt();
         let ldeb = (EPS_SI * vtm0 / (Q * n_m3)).sqrt() / 3.0;
         let acde = p.acde * (p.ndep / 2e16).powf(-0.25);
@@ -373,7 +381,11 @@ impl Device {
             };
             let (vbx, vbm) = (-vbx.abs(), -p.vbm.abs());
             let gamma = |given: &str, v: f64, n: f64| {
-                if has(given) { v } else { 5.753e-12 * n.sqrt() / coxe }
+                if has(given) {
+                    v
+                } else {
+                    5.753e-12 * n.sqrt() / coxe
+                }
             };
             let g1 = gamma("gamma1", p.gamma1, p.ndep);
             let g2 = gamma("gamma2", p.gamma2, p.nsub);
@@ -384,7 +396,14 @@ impl Device {
         }
         let (vth0_plain, vfb) = if has("vth0") {
             let v = sign * p.vth0;
-            (v, if has("vfb") { p.vfb } else { v - phi - p.k1 * sqrt_phi })
+            (
+                v,
+                if has("vfb") {
+                    p.vfb
+                } else {
+                    v - phi - p.k1 * sqrt_phi
+                },
+            )
         } else {
             // From the flat-band voltage (default −1 V).
             (p.vfb + phi + p.k1 * sqrt_phi, p.vfb)
@@ -392,7 +411,11 @@ impl Device {
 
         // Shifts by the stress of the isolation and by the well edge.
         let stress = Stress::new(card, g, (l, w), t_rise);
-        let well = if card.selector("wpemod") == 1 { well_integral(card, g, w) } else { 0.0 };
+        let well = if card.selector("wpemod") == 1 {
+            well_integral(card, g, w)
+        } else {
+            0.0
+        };
         // `DELVTO` moves the flat band along with the threshold.
         let delvto = sign * g.delvto;
         let (vth0, vfb) = (
@@ -454,7 +477,11 @@ impl Device {
             (min.max(0.0) / per_width, r.max(0.0) / per_width)
         };
         let external_rds = card.selector("rdsmod") == 1;
-        let (rds_min, rds0) = if external_rds { (0.0, 0.0) } else { resistance(p.rdsw, "rdswmin") };
+        let (rds_min, rds0) = if external_rds {
+            (0.0, 0.0)
+        } else {
+            resistance(p.rdsw, "rdswmin")
+        };
 
         // Drain-induced barrier lowering and output resistance.
         let factor1 = (EPS_SI / eps_ox * toxe).sqrt();
@@ -513,12 +540,27 @@ impl Device {
         };
         let channel_area = weff * leff;
         let dlcig = |name: &str| weff * card.or(name, 0.0);
-        let gate_channel =
-            tunnel(amplitude, channel_area, slope, toxe, [p.aigc, p.bigc, p.cigc]);
-        let gate_source =
-            tunnel(amplitude, dlcig("dlcig"), slope, edge, [p.aigs, p.bigs, p.cigs]);
-        let gate_drain =
-            tunnel(amplitude, dlcig("dlcigd"), slope, edge, [p.aigd, p.bigd, p.cigd]);
+        let gate_channel = tunnel(
+            amplitude,
+            channel_area,
+            slope,
+            toxe,
+            [p.aigc, p.bigc, p.cigc],
+        );
+        let gate_source = tunnel(
+            amplitude,
+            dlcig("dlcig"),
+            slope,
+            edge,
+            [p.aigs, p.bigs, p.cigs],
+        );
+        let gate_drain = tunnel(
+            amplitude,
+            dlcig("dlcigd"),
+            slope,
+            edge,
+            [p.aigd, p.bigd, p.cigd],
+        );
         let gate_bulk = (card.selector("igbmod") == 1).then(|| {
             (
                 tunnel(
@@ -552,7 +594,13 @@ impl Device {
         let vfbsd = vfbsd + p.vfbsdoff * (1.0 + p.tvfbsdoff * dt);
 
         let fingers = g.nf * g.m;
-        let heat = junction::Heat { t, t0, vtm, vtm0, weff_cj };
+        let heat = junction::Heat {
+            t,
+            t0,
+            vtm,
+            vtm0,
+            weff_cj,
+        };
         let [drain, source] = Junction::pair(card, g, &heat)?;
         let rsh = card.fixed("rsh");
         check(rsh, 0.0, 1e9, "sheet resistance RSH (Ω)")?;
@@ -709,7 +757,13 @@ struct Stress {
 
 impl Stress {
     fn new(card: &Bsim4Card, g: &Bsim4Geometry, (l, w): (f64, f64), t_rise: f64) -> Stress {
-        let none = Stress { mobility: 1.0, vsat: 1.0, vth0: 0.0, k2: 0.0, eta0: 0.0 };
+        let none = Stress {
+            mobility: 1.0,
+            vsat: 1.0,
+            vth0: 0.0,
+            k2: 0.0,
+            eta0: 0.0,
+        };
         // Fingers without a stated distance have a contact between them.
         let spacing = if g.sd > 0.0 {
             g.sd
@@ -732,8 +786,7 @@ impl Stress {
             sum / g.nf
         };
         let here = inverse(g.sa) + inverse(g.sb);
-        let reference =
-            1.0 / (card.fixed("saref") + half) + 1.0 / (card.fixed("sbref") + half);
+        let reference = 1.0 / (card.fixed("saref") + half) + 1.0 / (card.fixed("sbref") + half);
         let scaled = |[kl, kw, kp, nl, nw]: [&str; 5]| {
             let x = l.powf(card.fixed(nl));
             let y = (w + card.fixed("wlod")).max(1e-9).powf(card.fixed(nw));

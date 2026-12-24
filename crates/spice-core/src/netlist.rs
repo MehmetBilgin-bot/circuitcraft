@@ -1879,9 +1879,7 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, Model)> {
         "nmos" | "pmos" if pairs.contains(&("level", 8.0)) || pairs.contains(&("level", 49.0)) => {
             Model::Bsim3(Arc::new(bsim3_card(ln, kind, &pairs)?))
         }
-        "nmos" | "pmos"
-            if pairs.contains(&("level", 14.0)) || pairs.contains(&("level", 54.0)) =>
-        {
+        "nmos" | "pmos" if pairs.contains(&("level", 14.0)) || pairs.contains(&("level", 54.0)) => {
             Model::Bsim4(Arc::new(bsim4_card(ln, kind, &pairs)?))
         }
         "nmos" | "pmos" => Model::Mos(mos_model(ln, kind, &pairs)?),
@@ -3588,7 +3586,11 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                     m.clone()
                 } else {
                     let m = format!("mm_{}", e.name);
-                    let _ = writeln!(models, ".model {m} {}", bsim_model_card(49, card.channel, &card.params));
+                    let _ = writeln!(
+                        models,
+                        ".model {m} {}",
+                        bsim_model_card(49, card.channel, &card.params)
+                    );
                     bsim3_cards.push((Arc::clone(card), m.clone()));
                     m
                 };

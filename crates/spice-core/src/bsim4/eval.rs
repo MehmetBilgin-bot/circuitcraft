@@ -8,9 +8,9 @@
 
 use super::{Access, Device, Tunnel};
 use crate::bsim::{
-    EPS_SI, EXP_LIMIT, FourTerminal, MAX_EXP, MIN_EXP, Terminals, ZERO, exp_bounded, floor_factor, floor_half,
-    floor_mobility, floor_value, overlap_charge, partition, poly_depletion, recip_factor,
-    saturation_lambda, smooth_min,
+    EPS_SI, EXP_LIMIT, FourTerminal, MAX_EXP, MIN_EXP, Terminals, ZERO, exp_bounded, floor_factor,
+    floor_half, floor_mobility, floor_value, overlap_charge, partition, poly_depletion,
+    recip_factor, saturation_lambda, smooth_min,
 };
 use crate::dual::Dual;
 
@@ -26,9 +26,11 @@ pub(crate) struct Channel {
     pub vgsteff: Dual,
     pub rds: Dual,
     pub abulk: Dual,
+    /// `abulk` without the factor of the body bias (`KETA`); the flicker
+    /// noise takes this one.
+    pub abulk_plain: Dual,
     pub ueff: Dual,
     pub esat: Dual,
-    pub vdsat: Dual,
     pub vdseff: Dual,
     /// Effective oxide capacitance under the charge layer (F/m²).
     pub coxeff: Dual,
@@ -100,11 +102,15 @@ impl FourTerminal for Device {
         let p = &self.p;
         let igidl = self.gate_induced_leakage(
             (d, behind_gate(g), bd),
-            [p.agidl, p.bgidl, p.cgidl, p.egidl, p.rgidl, p.kgidl, p.fgidl],
+            [
+                p.agidl, p.bgidl, p.cgidl, p.egidl, p.rgidl, p.kgidl, p.fgidl,
+            ],
         );
         let igisl = self.gate_induced_leakage(
             (-d, behind_gate(gd), b),
-            [p.agisl, p.bgisl, p.cgisl, p.egisl, p.rgisl, p.kgisl, p.fgisl],
+            [
+                p.agisl, p.bgisl, p.cgisl, p.egisl, p.rgisl, p.kgisl, p.fgisl,
+            ],
         );
         let gate = to_source + to_drain + to_bulk;
         let drain = ids + isub_d + igidl - to_drain;
@@ -116,14 +122,22 @@ impl FourTerminal for Device {
         let m = self.fingers;
         Terminals {
             into: [gate * m, drain * m, bulk * m],
-            charge: [(qg + ov_s + ov_d + ov_b) * m, (qd - ov_d) * m, (qb - ov_b) * m],
+            charge: [
+                (qg + ov_s + ov_d + ov_b) * m,
+                (qd - ov_d) * m,
+                (qb - ov_b) * m,
+            ],
         }
     }
 }
 
 /// `(vgs, vds, vbs)` as inputs.
 fn real_voltages([vgs, vds, vbs]: [f64; 3]) -> (Dual, Dual, Dual) {
-    (Dual::input(vgs, 0), Dual::input(vds, 1), Dual::input(vbs, 2))
+    (
+        Dual::input(vgs, 0),
+        Dual::input(vds, 1),
+        Dual::input(vbs, 2),
+    )
 }
 
 impl Device {
@@ -240,7 +254,8 @@ impl Device {
         let raw = raw0 - t1 * a0 * reach * reach * p.ags * vgsteff;
         let bulk_bias = recip_factor(vbseff * p.keta);
         let abulk0 = floor_value(raw0, 0.1) * bulk_bias;
-        let abulk = floor_value(raw, 0.1) * bulk_bias;
+        let abulk_plain = floor_value(raw, 0.1);
+        let abulk = abulk_plain * bulk_bias;
 
         let ueff = floor_mobility(self.mobility_loss(vgsteff, vth, vbseff)).recip() * self.u0;
         let esat = ueff.recip() * (2.0 * self.vsat);
@@ -302,7 +317,10 @@ impl Device {
         };
         let gate = floor_factor(vgsteff / esat_l * p.pvag);
         let clm = if p.pclm > MIN_EXP && excess.v > 1e-10 {
-            let c = pocket * gate * (rds * linear + 1.0) * (vdsat / esat_l + 1.0)
+            let c = pocket
+                * gate
+                * (rds * linear + 1.0)
+                * (vdsat / esat_l + 1.0)
                 * leff
                 * (1.0 / (p.pclm * self.litl));
             (excess * c / va_sat + 1.0).ln() / c
@@ -370,9 +388,9 @@ impl Device {
             vgsteff,
             rds,
             abulk,
+            abulk_plain,
             ueff,
             esat,
-            vdsat,
             vdseff,
             coxeff,
             vgst,
@@ -397,7 +415,11 @@ impl Device {
         let surface = match self.mobmod {
             1 => field * (field * self.ub + self.ua) * (vbseff * self.uc + 1.0),
             2 => {
-                let c0 = if self.channel == crate::mosfet::Channel::N { 2.0 } else { 2.5 };
+                let c0 = if self.channel == crate::mosfet::Channel::N {
+                    2.0
+                } else {
+                    2.5
+                };
                 let offset = (c0 * (self.vth0 - self.vfb - self.phi)).max(0.0);
                 let field = (vgsteff + offset) * (1.0 / self.toxe);
                 field.powf(self.p.eu) * (vbseff * self.uc + self.ua)
@@ -446,14 +468,18 @@ impl Device {
         let v_accumulated = (self.vfbzb - vfbeff).max(ZERO);
         let v_depleted = depletion + c.vgsteff;
 
-        let igb = self.gate_bulk.as_ref().map_or(ZERO, |(accumulation, inversion)| {
-            let vgb = c.vgs_eff - c.vbseff;
-            let supply = soft_plus(self.vfbzb - vgb, p.nigbacc * self.vtm);
-            let acc = vgb * supply * accumulation.probability(v_accumulated) * accumulation.scale;
-            let supply = soft_plus(v_depleted - p.eigbinv, p.nigbinv * self.vtm);
-            let inv = vgb * supply * inversion.probability(v_depleted) * inversion.scale;
-            acc + inv
-        });
+        let igb = self
+            .gate_bulk
+            .as_ref()
+            .map_or(ZERO, |(accumulation, inversion)| {
+                let vgb = c.vgs_eff - c.vbseff;
+                let supply = soft_plus(self.vfbzb - vgb, p.nigbacc * self.vtm);
+                let acc =
+                    vgb * supply * accumulation.probability(v_accumulated) * accumulation.scale;
+                let supply = soft_plus(v_depleted - p.eigbinv, p.nigbinv * self.vtm);
+                let inv = vgb * supply * inversion.probability(v_depleted) * inversion.scale;
+                acc + inv
+            });
         if self.igcmod == 0 {
             return [ZERO, ZERO, igb];
         }
@@ -530,10 +556,17 @@ impl Device {
         field * probability * factor * (a * self.weff_cj)
     }
 
-    /// Magnitude of the channel's inversion charge per finger (C).
+    /// Magnitude of the channel's inversion charge per finger (C), from the
+    /// overdrive of the current equation.
     pub(super) fn inversion_charge(&self, c: &Channel, vds: Dual) -> f64 {
-        let [qg, qb, _] = self.charges(c, vds);
-        (qg.v + qb.v).abs()
+        let v = c.vgsteff.v;
+        if v <= 0.0 {
+            return 0.0;
+        }
+        let abulk = c.abulk0 * self.abulk_cv;
+        let drop = (abulk * smooth_min(vds, c.vgsteff / abulk, 0.02)).v;
+        let mean = v - 0.5 * drop;
+        c.coxeff.v * self.weff_cv * self.leff_cv * (mean + drop * drop / (12.0 * mean))
     }
 
     /// Intrinsic charges `[gate, bulk, drain]` of one finger.
@@ -588,7 +621,10 @@ impl Device {
         let (den, t0) = if self.k1ox <= 0.0 {
             (0.25 * p.moin * self.vtm, 0.5 * self.sqrt_phi)
         } else {
-            (p.moin * self.vtm * self.k1ox * self.k1ox, self.k1ox * self.sqrt_phi)
+            (
+                p.moin * self.vtm * self.k1ox * self.k1ox,
+                self.k1ox * self.sqrt_phi,
+            )
         };
         let delta_phi = ((vgsteff + 2.0 * t0) * vgsteff / den + 1.0).ln() * self.vtm;
         let lift = 4.0 * (self.vth0 - self.vfb - self.phi);

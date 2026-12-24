@@ -20,7 +20,7 @@ pub(crate) const MIN_EXP: f64 = 1.713_908_431e-15;
 pub(crate) const MAX_EXP: f64 = 5.834_617_425e14;
 
 /// Largest magnitude of any card parameter.
-const MAX_PARAMETER: f64 = 1e40;
+const MAX_PARAMETER: f64 = 1e45;
 
 /// Declares the parameters that take `L`, `W` and `P` companions
 /// (`LVTH0`, `WVTH0`, `PVTH0`): a structure of their values for one
@@ -105,7 +105,10 @@ impl Table {
             let companion = name.split_at_checked(1).is_some_and(|(prefix, rest)| {
                 matches!(prefix, "l" | "w" | "p") && sized((self.canonical)(rest))
             });
-            if !(sized(name) || companion || find(self.fixed, name).is_some() || BIN.contains(&name))
+            if !(sized(name)
+                || companion
+                || find(self.fixed, name).is_some()
+                || BIN.contains(&name))
             {
                 return Err(format!("not yet supported: {model} parameter {name}"));
             }

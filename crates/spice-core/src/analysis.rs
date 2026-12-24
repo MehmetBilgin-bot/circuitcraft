@@ -459,9 +459,7 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64], discrete: &[ReactiveState
                 }
                 None
             }
-            ElementKind::Mosfet { .. }
-            | ElementKind::Bsim3 { .. }
-            | ElementKind::Bsim4 { .. } => {
+            ElementKind::Mosfet { .. } | ElementKind::Bsim3 { .. } | ElementKind::Bsim4 { .. } => {
                 let id = drain_current(c, e, x, drain_junction(c, &e.name));
                 branch_currents.insert(format!("id({})", e.name), id);
                 None
@@ -1663,9 +1661,7 @@ fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
             }
             (
                 None,
-                ElementKind::Mosfet { .. }
-                | ElementKind::Bsim3 { .. }
-                | ElementKind::Bsim4 { .. },
+                ElementKind::Mosfet { .. } | ElementKind::Bsim3 { .. } | ElementKind::Bsim4 { .. },
             ) => {
                 let junction = drain_junction(c, &e.name);
                 v.push((format!("id({})", e.name), Probe::Drain(ei, junction)));

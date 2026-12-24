@@ -248,7 +248,10 @@ const SELECTORS: &[(&str, &[f64])] = &[
     ("igcmod", &[0.0, 1.0, 2.0]),
     ("igbmod", &[0.0, 1.0]),
     ("permod", &[1.0, 0.0]),
-    ("geomod", &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]),
+    (
+        "geomod",
+        &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
+    ),
     ("rgeomod", &[0.0]),
     ("rgatemod", &[0.0, 1.0]),
     ("rbodymod", &[0.0, 1.0]),
@@ -372,9 +375,17 @@ impl Bsim4Card {
     /// Sets parameter `name` (any case), or says why it cannot be used.
     pub fn set(&mut self, name: &str, value: f64) -> Result<(), String> {
         let lower = name.to_ascii_lowercase();
-        let paired = PAIRED.iter().any(|p| lower.strip_suffix(p).is_some_and(|x| matches!(x, "" | "l" | "w" | "p")));
+        let paired = PAIRED.iter().any(|p| {
+            lower
+                .strip_suffix(p)
+                .is_some_and(|x| matches!(x, "" | "l" | "w" | "p"))
+        });
         // A paired name is checked as one of the two it stands for.
-        let known = if paired { lower.trim_end_matches('d').to_owned() } else { lower.clone() };
+        let known = if paired {
+            lower.trim_end_matches('d').to_owned()
+        } else {
+            lower.clone()
+        };
         if let Some(name) = TABLE.admit(&known, value)? {
             self.params.insert(if paired { lower } else { name }, value);
         }
@@ -613,7 +624,12 @@ impl Bsim4Geometry {
             (self.scc, 0.0, 1e6, "well integral SCC"),
             (self.delvto, -10.0, 10.0, "threshold shift DELVTO (V)"),
             (self.mulu0, 1e-3, 1e3, "mobility factor MULU0"),
-            (self.geomod.unwrap_or(0.0), 0.0, 10.0, "diffusion sharing GEOMOD"),
+            (
+                self.geomod.unwrap_or(0.0),
+                0.0,
+                10.0,
+                "diffusion sharing GEOMOD",
+            ),
             (self.min, 0.0, 1.0, "MIN"),
         ] {
             if !(v.is_finite() && (lo..=hi).contains(&v)) {

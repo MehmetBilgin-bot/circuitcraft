@@ -164,7 +164,11 @@ impl Junction {
         let gate = heat.weff_cj * g.nf;
         // `PERMOD=1`: a given perimeter has the gate edge in it.
         let given = |p: f64| {
-            if card.selector("permod") == 1 { (p - gate).max(0.0) } else { p }
+            if card.selector("permod") == 1 {
+                (p - gate).max(0.0)
+            } else {
+                p
+            }
         };
         let side = |names: &Names, area: f64, perimeter: f64| {
             Junction::new(card, names, heat, [area * g.m, perimeter * g.m, gate * g.m])
@@ -187,8 +191,18 @@ impl Junction {
         let gap = silicon_gap(heat.t) / heat.vtm;
         let [nj, xti, forward, reverse, bv, xjbv] = names.law.map(|n| card.fixed(n));
         check(nj, 0.1, 100.0, "junction emission coefficient NJS/NJD")?;
-        check(forward, 0.0, 1e6, "junction limit current IJTHSFWD/IJTHDFWD (A)")?;
-        check(reverse, 0.0, 1e6, "junction limit current IJTHSREV/IJTHDREV (A)")?;
+        check(
+            forward,
+            0.0,
+            1e6,
+            "junction limit current IJTHSFWD/IJTHDFWD (A)",
+        )?;
+        check(
+            reverse,
+            0.0,
+            1e6,
+            "junction limit current IJTHSREV/IJTHDREV (A)",
+        )?;
         check(xjbv, 0.0, 1e6, "breakdown coefficient XJBVS/XJBVD")?;
         let hotter = if dt == 0.0 {
             1.0
@@ -214,7 +228,10 @@ impl Junction {
             check(bv, 0.1, 1e6, "junction breakdown voltage BVS/BVD (V)")?;
         }
         // Where the exponentials reach the limit currents.
-        let mut knee = nvt * (crate::mna::LINEAR_ABOVE_A / is.max(1e-300)).ln().clamp(80.0, 700.0);
+        let mut knee = nvt
+            * (crate::mna::LINEAR_ABOVE_A / is.max(1e-300))
+                .ln()
+                .clamp(80.0, 700.0);
         if is > 0.0 {
             let at_zero = breakdown.map_or(0.0, |b| b.xjbv * (-b.bv / nvt).exp());
             if diomod != 0 && forward > 0.0 {
@@ -222,15 +239,22 @@ impl Junction {
                 knee = nvt * (0.5 * (b + (b * b + 4.0 * at_zero).sqrt())).ln();
             }
             if let Some(b) = &mut breakdown {
-                let limit = if diomod == 0 { crate::mna::LINEAR_ABOVE_A } else { reverse };
+                let limit = if diomod == 0 {
+                    crate::mna::LINEAR_ABOVE_A
+                } else {
+                    reverse
+                };
                 let x = ((limit / is - 1.0) / b.xjbv.max(1e-300)).max(1e-10);
                 b.knee = -b.bv - nvt * x.ln();
             }
         }
 
-        let mut traps = [Traps { current: 0.0, nvt: 1.0, vts: 1.0 }; 3];
-        for (k, ((slot, names), size)) in
-            traps.iter_mut().zip(&names.traps).zip(sizes).enumerate()
+        let mut traps = [Traps {
+            current: 0.0,
+            nvt: 1.0,
+            vts: 1.0,
+        }; 3];
+        for (k, ((slot, names), size)) in traps.iter_mut().zip(&names.traps).zip(sizes).enumerate()
         {
             let [j, njts, xts, vts, tnjts] = names.map(|n| card.fixed(n));
             // The gate edge leaks more the narrower the finger.
@@ -249,9 +273,14 @@ impl Junction {
             }
         }
 
-        let mut depletion = [Depletion { cj: 0.0, pb: 1.0, mj: 0.0 }; 3];
-        for (slot, ((names, drift), size)) in
-            depletion.iter_mut().zip(names.depletion.iter().zip(DRIFT).zip(sizes))
+        let mut depletion = [Depletion {
+            cj: 0.0,
+            pb: 1.0,
+            mj: 0.0,
+        }; 3];
+        for (slot, ((names, drift), size)) in depletion
+            .iter_mut()
+            .zip(names.depletion.iter().zip(DRIFT).zip(sizes))
         {
             let [cj, pb, mj] = names.map(|n| card.fixed(n));
             let [tcj, tpb] = drift.map(|n| card.fixed(n));
@@ -259,7 +288,11 @@ impl Junction {
             check(cj, 0.0, 1.0, "junction capacitance CJ")?;
             check(pb, 0.01, 10.0, "junction potential PB (V)")?;
             check(mj, 0.0, 0.99, "junction grading MJ")?;
-            *slot = Depletion { cj: cj * size, pb, mj };
+            *slot = Depletion {
+                cj: cj * size,
+                pb,
+                mj,
+            };
         }
         Ok(Junction {
             channel: card.channel,
@@ -295,7 +328,10 @@ impl Junction {
             }
             let room = t.vts - v;
             let (x, dx) = if room > 1e-3 * t.vts {
-                (-v / t.nvt * t.vts / room, -t.vts * t.vts / (t.nvt * room * room))
+                (
+                    -v / t.nvt * t.vts / room,
+                    -t.vts * t.vts / (t.nvt * room * room),
+                )
             } else {
                 (-v / t.nvt * 1e3, -1e3 / t.nvt)
             };
@@ -320,8 +356,10 @@ impl Junction {
         if self.is <= 0.0 {
             return (new, false);
         }
-        let critical =
-            self.nvt * (self.nvt / (std::f64::consts::SQRT_2 * self.is)).ln().max(1.0);
+        let critical = self.nvt
+            * (self.nvt / (std::f64::consts::SQRT_2 * self.is))
+                .ln()
+                .max(1.0);
         if let Some(b) = self.breakdown
             && new < 0.0
         {

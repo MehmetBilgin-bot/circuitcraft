@@ -5,8 +5,8 @@
 //! (`guess`); `.ac` uses a complex-valued system linearised at the operating
 //! point.
 
-use crate::bsim::FourTerminal;
 use crate::analysis::IntegrationMethod;
+use crate::bsim::FourTerminal;
 use crate::circuit::{Circuit, DiodeModel, ElementKind, NodeId, Quantity, SwitchControl};
 use crate::error::{Result, SpiceError};
 use cc_math::complex::Complex;
