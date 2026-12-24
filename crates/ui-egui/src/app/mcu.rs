@@ -1238,8 +1238,12 @@ impl CircuitCraftApp {
         let mut change = None;
         egui::Grid::new("mcu_analog")
             .num_columns(3 * columns)
+            .min_col_width(14.0)
             .spacing(vec2(8.0, 2.0))
             .show(ui, |ui| {
+                if columns > 1 {
+                    ui.spacing_mut().slider_width = 80.0;
+                }
                 for row in pins.chunks(columns.max(1)) {
                     for (pin, label) in row {
                         let applied = match self.mcu.inputs.get(pin) {

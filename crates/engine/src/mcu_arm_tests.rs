@@ -280,13 +280,13 @@ fn exercise_39_prints_the_potentiometer() {
     let mut s = Session::new();
     let p = json!({
         "chip": CHIP, "source": STM32_ADC_ASM, "max_cycles": 2_600_000,
-        "inputs": [{ "pin": "PA0", "at_us": 0, "volts": 1.65 },
+        "inputs": [{ "pin": "PA0", "at_us": 0, "volts": 1.0 },
                    { "pin": "PA0", "at_us": 150_000, "volts": 2.5 }]
     });
     let v = call(&mut s, "mcu.run", p);
     assert_eq!(
         v["serial"],
-        "2048 1650\r\n2048 1650\r\n3103 2499\r\n3103 2499\r\n"
+        "1241 999\r\n1241 999\r\n3103 2499\r\n3103 2499\r\n"
     );
     assert_eq!(v["serials"], json!({ "USART1": v["serial"] }));
     assert_eq!(

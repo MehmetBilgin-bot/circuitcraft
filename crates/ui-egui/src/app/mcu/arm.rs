@@ -81,12 +81,14 @@ impl CircuitCraftApp {
         self.mcu_flags(ui, &flags, flag_key);
         self.mcu_arm_registers(ui, st);
         self.mcu_arm_pins(ui, st);
+        self.mcu_arm_waves(ui, st);
         let pins: Vec<_> = (0..8)
             .map(|k| format!("PA{k}"))
             .chain((0..2).map(|k| format!("PB{k}")))
             .map(|pin| (pin.clone(), pin))
             .collect();
-        self.mcu_analog(ui, &pins, 2);
+        let columns = if ui.available_width() > 430.0 { 2 } else { 1 };
+        self.mcu_analog(ui, &pins, columns);
         self.mcu_arm_converters(ui, st);
         self.mcu_arm_timers(ui, st);
         self.mcu_arm_system(ui, st);
@@ -216,9 +218,8 @@ impl CircuitCraftApp {
         }
     }
 
-    /// PWM waves, with what keeps one from its pin, and the timers that
-    /// run.
-    fn mcu_arm_timers(&self, ui: &mut egui::Ui, st: &Value) {
+    /// PWM waves, with what keeps one from its pin.
+    fn mcu_arm_waves(&self, ui: &mut egui::Ui, st: &Value) {
         let pal = self.pal();
         let mut waves = list(st, "pwm").peekable();
         if waves.peek().is_some() {
@@ -232,6 +233,10 @@ impl CircuitCraftApp {
                 ui.label(egui::RichText::new(why).color(pal.text_dim));
             }
         }
+    }
+
+    /// The timers that run.
+    fn mcu_arm_timers(&self, ui: &mut egui::Ui, st: &Value) {
         let mut timers = list(st, "timers")
             .filter(|t| field(t, "running") == true)
             .peekable();
@@ -357,6 +362,19 @@ mod tests {
                     call("mcu.assemble", json!({ "source": listing }))["hex"],
                     hex
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_engine_names_has_a_text() {
+        for lang in cc_i18n::Lang::ALL {
+            let tr = cc_i18n::Catalog::new(lang);
+            for mode in ["up", "down", "center", "encoder", "external"] {
+                assert!(tr.has(&format!("mcu.mode.{mode}")), "{mode}");
+            }
+            for why in ["pin_mode", "main_output", "no_pin"] {
+                assert!(tr.has(&format!("mcu.pwm_blocked.{why}")), "{why}");
             }
         }
     }

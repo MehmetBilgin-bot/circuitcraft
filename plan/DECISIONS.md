@@ -1593,8 +1593,10 @@ are reversible; anything that changes the product's goal goes to the owner.
 ## D56. Timers, USARTs and ADCs of the STM32F103 (round 49)
 * **Events, not ticks.** A peripheral is brought to a time (`sync`) and says
   when it next does something (`next_event`), so a sleeping chip skips to the
-  next event and a 72 MHz program with four timers still runs in real time.
-  Everything is counted in processor cycles; a test compares the pins of a
+  next event: a second of 72 MHz with four PWM timers takes 0.1 s here when
+  the core sleeps. When it is busy the core sets the pace (about 20 million
+  instructions a second, half real time at 72 MHz) and the timers add about
+  a tenth. Everything is counted in processor cycles; a test compares the pins of a
   sleeping program with those of a busy one.
 * **Pins are the only way out and in.** A PWM wave reaches a pin only as the
   chip lets it: clock on, pin set to alternate function, remap, and on TIM1

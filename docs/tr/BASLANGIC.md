@@ -2933,10 +2933,13 @@ da daha geniştir: dört zamanlayıcısı (TIM1–TIM4), üç seri portu
    pin alternatif işlev çıkışı olmadığı için dışarı çıkmaz. Gerçek kartta da
    LED yanmaz, ama nedenini kimse söylemez.
 3. **Örnekler → Potansiyometre (ADC): seri port ve PWM**'i çalıştırın.
-   **Analog girişler** bölümünde PA0 sürgüsünü **1,65 V**'a getirin. Seri
-   monitöre saniyede on kez `2048 1650` yazılır: ADC'nin verdiği sayı ve
-   milivolt karşılığı. Sürgüyü **2,50 V** yapın: `3103 2499`. PA6'nın
-   parlaklığı da gerilimle birlikte değişir.
+   Seri monitöre saniyede on kez ADC'nin verdiği sayı ve milivolt karşılığı
+   yazılır. PA0'a henüz bir şey bağlı değildir; program boştaki pini 3,3
+   V'un yarısı sayar (`2048 1650`), gerçek kartta ise rastgele sayılar
+   görürsünüz. **Analog girişler** bölümünde PA0 sürgüsünü **1,00 V**'a
+   getirin: `1241 999`. Sonra **2,50 V** yapın: `3103 2499`. PA6'nın
+   parlaklığı da gerilimle birlikte değişir. (Sürgünün yanındaki kutuya
+   tıklayıp değeri yazabilirsiniz.)
 4. **Örnekler → Seri port: parlaklık klavyeden**'i çalıştırın. Program
    `Brightness 0-9?` diye sorar. Seri monitörün altındaki kutuya `3` yazıp
    Enter'a basın. Program rakamı geri gönderir ve PA6'nın görev oranını
@@ -2952,7 +2955,7 @@ da daha geniştir: dört zamanlayıcısı (TIM1–TIM4), üç seri portu
 |---|---|
 | LED'in iki değişimi arası (TIM2) | 4 000 000 çevrim = 500,0 ms |
 | PA6'daki dalga | 1000,0 Hz; görev oranı %0, %10, … %100 |
-| PA0 = 1,65 V | 2048, 1650 mV, görev oranı %50,0 |
+| PA0 = 1,00 V | 1241, 999 mV, görev oranı %30,3 |
 | PA0 = 2,50 V | 3103, 2499 mV, görev oranı %75,8 |
 | Klavyeden `3` | 8888,9 Hz, görev oranı %33,3 |
 
