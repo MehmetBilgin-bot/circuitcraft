@@ -821,7 +821,8 @@ impl CircuitCraftApp {
             let text = format!(
                 "{}: {}",
                 self.tr.t(&format!("drc.rule.{rule}")),
-                field(v, "message").as_str().unwrap_or_default()
+                self.tr
+                    .explain(field(v, "message").as_str().unwrap_or_default())
             );
             self.log_line(false, text);
         }
@@ -834,7 +835,8 @@ impl CircuitCraftApp {
                 let text = format!(
                     "{}: {}",
                     field(p, "ref").as_str().unwrap_or_default(),
-                    field(p, "error").as_str().unwrap_or_default()
+                    self.tr
+                        .explain(field(p, "error").as_str().unwrap_or_default())
                 );
                 self.log_line(false, text);
             }
@@ -1029,7 +1031,7 @@ impl CircuitCraftApp {
                 let text = format!(
                     "{}: {}",
                     self.tr.t(&format!("drc.rule.{}", v.rule)),
-                    v.message
+                    self.tr.explain(&v.message)
                 );
                 let _ = resp.clone().on_hover_text_at_pointer(text);
             }

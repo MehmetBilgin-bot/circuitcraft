@@ -99,6 +99,18 @@ impl EngineError {
         }
     }
 
+    /// The explanation without the category that [`Self::code`] names, for
+    /// places that show both.
+    pub fn detail(&self) -> String {
+        match self {
+            Self::InvalidParams(m)
+            | Self::Unsupported(m)
+            | Self::Io(m)
+            | Self::Diagnosed { message: m, .. } => m.clone(),
+            _ => self.to_string(),
+        }
+    }
+
     /// Whether the command ended because somebody stopped the simulation.
     pub fn is_stopped(&self) -> bool {
         match self {

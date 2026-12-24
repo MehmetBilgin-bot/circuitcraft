@@ -221,7 +221,7 @@ impl CircuitCraftApp {
             ui.label(egui::RichText::new(text).color(pal.error));
         }
         for note in &w.notes {
-            ui.label(egui::RichText::new(note).color(pal.text_dim));
+            ui.label(egui::RichText::new(self.tr.explain(note)).color(pal.text_dim));
         }
     }
 

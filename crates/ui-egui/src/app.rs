@@ -1327,6 +1327,12 @@ impl CircuitCraftApp {
         }
     }
 
+    /// What went wrong with a file, in the interface's language.
+    fn file_failed(&self, why: &str) -> String {
+        let why = self.tr.explain(why);
+        self.tr.tf("file.failed", &[("message", &why)])
+    }
+
     /// Translated message (owned, so it can be used while `self` is borrowed mutably).
     fn t(&self, key: &str) -> String {
         self.tr.t(key).to_owned()
@@ -1372,7 +1378,7 @@ impl CircuitCraftApp {
                 &[
                     ("command", id),
                     ("category", self.tr.t(&format!("error.{}", e.code()))),
-                    ("message", &e.to_string()),
+                    ("message", &self.tr.explain(&e.detail())),
                 ],
             ),
         });
@@ -1538,9 +1544,10 @@ impl CircuitCraftApp {
             Err(e) => self.log.push(LogLine {
                 hint: false,
                 ok: false,
-                text: self
-                    .tr
-                    .tf("console.invalid_json", &[("error", &e.to_string())]),
+                text: self.tr.tf(
+                    "console.invalid_json",
+                    &[("error", &self.tr.explain(&e.to_string()))],
+                ),
             }),
         }
     }
@@ -2535,7 +2542,7 @@ impl CircuitCraftApp {
             Err(e) => self.log.push(LogLine {
                 hint: false,
                 ok: false,
-                text: self.tr.tf("file.failed", &[("message", &e)]),
+                text: self.file_failed(&e),
             }),
         }
     }
@@ -2546,7 +2553,7 @@ impl CircuitCraftApp {
             self.log.push(LogLine {
                 hint: false,
                 ok: false,
-                text: self.tr.tf("file.failed", &[("message", &e)]),
+                text: self.file_failed(&e),
             });
         }
     }
@@ -2578,7 +2585,7 @@ impl CircuitCraftApp {
             Err(e) => LogLine {
                 hint: false,
                 ok: false,
-                text: self.tr.tf("file.failed", &[("message", &e)]),
+                text: self.file_failed(&e),
             },
         };
         self.log.push(line);
@@ -3696,7 +3703,7 @@ impl CircuitCraftApp {
                                 Err(e) => self.log.push(LogLine {
                                     hint: false,
                                     ok: false,
-                                    text: e.to_string(),
+                                    text: self.tr.explain(&e.to_string()),
                                 }),
                             }
                         }
@@ -4698,7 +4705,7 @@ impl CircuitCraftApp {
                 true,
                 self.tr.tf("file.pdf_downloaded", &[("pages", &pages)]),
             ),
-            Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
+            Err(e) => (false, self.file_failed(&e)),
         };
         self.log_line(line.0, line.1);
     }
@@ -4779,7 +4786,7 @@ impl CircuitCraftApp {
                 self.tr
                     .tf("file.fab_downloaded", &[("files", &files.to_string())]),
             ),
-            Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
+            Err(e) => (false, self.file_failed(&e)),
         };
         self.log_line(line.0, line.1);
         self.fab_warnings(&out);
@@ -4830,8 +4837,10 @@ impl CircuitCraftApp {
                 ),
                 Err(e) => (
                     false,
-                    self.tr
-                        .tf("file.print_no_viewer", &[("path", &shown), ("message", &e)]),
+                    self.tr.tf(
+                        "file.print_no_viewer",
+                        &[("path", &shown), ("message", &self.tr.explain(&e))],
+                    ),
                 ),
             };
             self.log_line(line.0, line.1);
@@ -4880,7 +4889,7 @@ impl CircuitCraftApp {
             let lines = field(&out, "lines").as_u64().unwrap_or(0).to_string();
             let line = match result {
                 Ok(()) => (true, self.tr.tf("bom.csv_downloaded", &[("lines", &lines)])),
-                Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
+                Err(e) => (false, self.file_failed(&e)),
             };
             self.log_line(line.0, line.1);
             return;
@@ -4930,10 +4939,20 @@ impl CircuitCraftApp {
         // Refresh quietly (a read-only command) when the design changed.
         if bom.revision != self.session.revision {
             let params = self.bom_params(bom.sources);
-            let data = self
+            let mut data = self
                 .registry
                 .call(&mut self.session, "design.bom", &params)
                 .unwrap_or(Value::Null);
+            for row in data
+                .get_mut("rows")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(Value::String(s)) = row.get_mut("description") {
+                    *s = self.tr.explain(s);
+                }
+            }
             if let Some(b) = self.bom.as_mut() {
                 b.data = data;
                 b.revision = self.session.revision;

@@ -556,8 +556,8 @@ impl CircuitCraftApp {
             .flatten()
             .map(|e| {
                 let line = field(e, "line").as_u64().unwrap_or(0) as usize;
-                let msg = field(e, "message").as_str().unwrap_or_default().to_owned();
-                (line, msg)
+                let msg = field(e, "message").as_str().unwrap_or_default();
+                (line, self.tr.explain(msg))
             })
             .collect();
         if self.mcu.errors.is_empty() {
@@ -657,7 +657,7 @@ impl CircuitCraftApp {
                 true
             }
             Err(e) => {
-                let text = self.tr.tf("file.failed", &[("message", &e)]);
+                let text = self.file_failed(&e);
                 self.log_line(false, text);
                 false
             }
@@ -803,7 +803,7 @@ impl CircuitCraftApp {
                     .mcu
                     .state
                     .as_ref()
-                    .and_then(|s| field(s, "fault").as_str().map(str::to_owned))
+                    .and_then(|s| field(s, "fault").as_str().map(|f| self.tr.explain(f)))
                     .unwrap_or_default();
                 self.tr.tf("mcu.stop.fault", &[("message", &f)])
             }
@@ -1397,7 +1397,7 @@ impl CircuitCraftApp {
         };
         ui.label(egui::RichText::new(asleep).color(pal.text_dim));
         if let Some(f) = field(st, "fault").as_str() {
-            ui.label(egui::RichText::new(f).color(pal.error));
+            ui.label(egui::RichText::new(self.tr.explain(f)).color(pal.error));
         }
     }
 
@@ -1672,7 +1672,7 @@ impl CircuitCraftApp {
         };
         let line = match result {
             Ok(()) => (true, self.tr.tf("mcu.hex_saved", &[("name", &name)])),
-            Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
+            Err(e) => (false, self.file_failed(&e)),
         };
         self.log.push(LogLine {
             hint: false,

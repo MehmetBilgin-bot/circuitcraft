@@ -76,7 +76,7 @@ impl CircuitCraftApp {
         match crate::web_file::download_text(&name, text, "application/xml") {
             Ok(()) => self.ipc2581_written(&name, &out),
             Err(e) => {
-                let line = self.tr.tf("file.failed", &[("message", &e)]);
+                let line = self.file_failed(&e);
                 self.log_line(false, line);
             }
         }

@@ -74,7 +74,7 @@ impl CircuitCraftApp {
         let name = crate::web_file::download_name_with(&self.file_path, "cir");
         let (ok, line) = match crate::web_file::download_text(&name, text, "text/plain") {
             Ok(()) => (true, self.tr.tf("netlist.downloaded", &[("name", &name)])),
-            Err(e) => (false, self.tr.tf("file.failed", &[("message", &e)])),
+            Err(e) => (false, self.file_failed(&e)),
         };
         self.log_line(ok, line);
     }
@@ -97,7 +97,7 @@ impl CircuitCraftApp {
                     let deck = field(&out, "netlist").as_str().unwrap_or_default();
                     deck.to_owned()
                 })
-                .map_err(|e| e.to_string());
+                .map_err(|e| self.tr.explain(&e.detail()));
         }
         let Some(window) = &self.netlist else {
             return;

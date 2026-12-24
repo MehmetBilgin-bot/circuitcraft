@@ -368,7 +368,8 @@ impl CircuitCraftApp {
             m.checked.clone_from(&m.text);
             m.problem = cc_engine::parse_measure_script(&m.text)
                 .err()
-                .map(|e| located(&e.to_string()));
+                .map(|e| located(&e.detail()))
+                .map(|(line, what)| (line, self.tr.explain(&what)));
         }
     }
 
@@ -721,7 +722,7 @@ impl CircuitCraftApp {
             None
         };
         if let Some(why) = &o.error {
-            padded(ui, |ui| ui.colored_label(pal.error, why));
+            padded(ui, |ui| ui.colored_label(pal.error, tr.explain(why)));
         } else if let Some(key) = note {
             padded(ui, |ui| {
                 ui.label(egui::RichText::new(tr.t(key)).color(pal.text_dim))

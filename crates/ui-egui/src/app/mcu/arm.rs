@@ -316,7 +316,7 @@ impl CircuitCraftApp {
         }
         for note in field(st, "notes").as_array().into_iter().flatten() {
             if let Some(note) = note.as_str() {
-                ui.label(egui::RichText::new(note).color(pal.text_dim));
+                ui.label(egui::RichText::new(self.tr.explain(note)).color(pal.text_dim));
             }
         }
     }
