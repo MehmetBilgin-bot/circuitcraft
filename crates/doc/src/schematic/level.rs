@@ -298,3 +298,74 @@ impl Schematic {
         components.get_key_value(r).map(|(k, c)| (k.as_str(), c))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::sheets::tests::{put, two_dividers, wire};
+    use super::*;
+    use crate::Sheet;
+    use ComponentKind as K;
+
+    /// The pins of parts on a net, as text.
+    fn pins(l: &Level, net: usize) -> Vec<String> {
+        let part = |p: &&PinRef| !l.components[&p.component].kind.is_net_symbol();
+        let on = l.nets[net].pins.iter().filter(part);
+        let mut p: Vec<String> = on.map(PinRef::to_string).collect();
+        p.sort();
+        p
+    }
+
+    #[test]
+    fn a_design_is_cut_at_the_pins_of_its_blocks() {
+        let levels = two_dividers().levels(8).unwrap();
+        let paths: Vec<&str> = levels.iter().map(|l| l.path.as_str()).collect();
+        assert_eq!(paths.len(), 3);
+        assert!(paths[0].is_empty() && paths.contains(&"SH1") && paths.contains(&"SH2"));
+        let top = &levels[0];
+        assert!(!top.components.contains_key("SH1") && top.components.contains_key("R9"));
+        for l in &levels[1..] {
+            assert_eq!(
+                (l.parent, l.sheet.to_ascii_lowercase()),
+                (Some(0), "div".into())
+            );
+            assert_eq!(l.pins.len(), 2);
+            let pin = |n: &str| l.pins.iter().find(|p| p.name == n).unwrap();
+            assert_eq!(pins(l, pin("IN").inside), ["R1.1"]);
+            assert_eq!(pins(l, pin("OUT").inside), ["R1.2", "R2.1"]);
+            // The label's name is the same net's.
+            assert_eq!(l.names["mid"], pin("OUT").inside);
+            let (i, o) = (pins(top, pin("IN").outside), pins(top, pin("OUT").outside));
+            if l.path == "SH1" {
+                assert_eq!(i, ["V1.1"]);
+                assert!(o.is_empty(), "only the blocks meet there: {o:?}");
+            } else {
+                assert_eq!(o, ["R9.1"]);
+            }
+        }
+        let net = |path: &str, pin: &str| {
+            let l = levels.iter().find(|l| l.path == path).unwrap();
+            l.pins.iter().find(|p| p.name == pin).unwrap().outside
+        };
+        assert_eq!(net("SH1", "OUT"), net("SH2", "IN"));
+    }
+
+    #[test]
+    fn a_bus_pin_counts_line_by_line() {
+        let mut top = Schematic::default();
+        top.add_sheet("BUSSED", Sheet::with_ports(&["D[0..7]"], &["OUT"]).unwrap())
+            .unwrap();
+        put(&mut top, K::Sheet, "SH1", Some("bussed"));
+        put(&mut top, K::Resistor, "R1", Some("1k"));
+        wire(&mut top, &[("SH1.OUT", "R1.1")]);
+        let levels = top.levels(9).unwrap();
+        let names: Vec<String> = levels[1]
+            .pins
+            .iter()
+            .map(|p| p.name.to_ascii_lowercase())
+            .collect();
+        assert_eq!(names.len(), 9);
+        assert!(names.contains(&"d7".to_owned()), "{names:?}");
+        let e = top.levels(8).unwrap_err().to_string();
+        assert!(e.contains("pins"), "{e}");
+    }
+}

@@ -303,6 +303,44 @@ fn examples_with_sheets_keep_them() {
     );
 }
 
+/// A deck with sheets comes back with the same voltages: its `.subckt`s
+/// as blocks, and the nets that only bring something out of them.
+#[test]
+fn decks_with_sheets_can_be_imported() {
+    let mut designs = vec![("cells", cells())];
+    designs.extend(["sheet_filter", "filter_bank"].map(|n| (n, example(n))));
+    for (name, mut s) in designs {
+        let before = call(&mut s, "sim.run_op", json!({}))["node_voltages"].clone();
+        let text = deck(&mut s);
+        call(&mut s, "document.import_spice", json!({ "netlist": text }));
+        let after = call(&mut s, "sim.run_op", json!({}))["node_voltages"].clone();
+        let mut met = 0;
+        for (net, v) in before.as_object().unwrap() {
+            if let Some(w) = after.get(net) {
+                let (v, w) = (v.as_f64().unwrap(), w.as_f64().unwrap());
+                assert!((v - w).abs() < 1e-9, "{name} {net}: {v} {w}\n{text}");
+                met += 1;
+            }
+        }
+        assert!(met >= 3, "{name}: {before} {after}");
+    }
+}
+
+#[test]
+fn a_deck_goes_to_a_file_in_either_form() {
+    let path = std::env::temp_dir().join(format!("cc-sheets-{}.cir", std::process::id()));
+    let at = path.to_str().unwrap();
+    let mut s = example("filter_bank");
+    for flat in [false, true] {
+        let p = json!({ "flat": flat, "path": at });
+        let out = call(&mut s, "document.export_spice", p);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(out["netlist"], json!(text));
+        assert_eq!(text.contains(".subckt"), !flat);
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
 fn add(s: &mut Session, sheet: &str, parts: &[(&str, &str, &str)]) {
     for (kind, r, value) in parts {
         let mut p = json!({ "kind": kind, "ref": r, "sheet": sheet });

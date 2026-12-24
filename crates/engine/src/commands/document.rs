@@ -125,7 +125,8 @@ pub fn specs() -> Vec<CommandSpec> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "flat": { "type": "boolean", "description": "Write the parts of every sheet on the top level under their paths, as the simulator's results name them (default false)." }
+                    "flat": { "type": "boolean", "description": "Write the parts of every sheet on the top level under their paths, as the simulator's results name them (default false)." },
+                    "path": { "type": "string", "description": "Also write the netlist to this file." }
                 },
                 "additionalProperties": false
             }),
@@ -326,6 +327,9 @@ fn open_link(s: &mut Session, p: &Value) -> Result<Value> {
 fn export_spice(s: &mut Session, p: &Value) -> Result<Value> {
     let flat = p.get("flat").and_then(Value::as_bool).unwrap_or(false);
     let deck = crate::spice_io::export(&s.doc, flat)?;
+    if let Some(path) = p.get("path").and_then(Value::as_str) {
+        std::fs::write(path, &deck.netlist).map_err(|e| EngineError::Io(format!("{path}: {e}")))?;
+    }
     Ok(json!({ "netlist": deck.netlist, "hierarchical": deck.hierarchical }))
 }
 

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 mod buses;
 mod mcu;
+mod netlist;
 mod own;
 mod pcb;
 mod sheets;
@@ -950,6 +951,7 @@ pub struct CircuitCraftApp {
     prompt_focused: Option<FileMode>,
     /// Bill of materials window, when open.
     bom: Option<BomWindow>,
+    netlist: Option<netlist::NetlistWindow>,
     /// Browser upload waiting to be imported (web build only).
     upload: crate::web_file::Inbox,
     /// Part library search text and highlighted entry.
@@ -1105,6 +1107,9 @@ enum FileMode {
     /// Path prompt for the parts list's Save as CSV… (desktop).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     SaveCsv,
+    /// Path prompt for the SPICE netlist's Save as… (desktop).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    SaveNetlist,
     /// Path prompt for File → Fabrication files (Gerber)… (desktop).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ExportFab,
@@ -1222,6 +1227,7 @@ impl CircuitCraftApp {
             export_path: String::new(),
             prompt_focused: None,
             bom: None,
+            netlist: None,
             upload: Default::default(),
             lib_query: String::new(),
             lib_selected: None,
@@ -2234,12 +2240,17 @@ impl CircuitCraftApp {
             FileMode::Save => self.t("file.save_as"),
             FileMode::ExportPdf => self.t("file.export_pdf"),
             FileMode::SaveCsv => self.t("bom.save_csv"),
+            FileMode::SaveNetlist => self.t("netlist.save"),
             FileMode::ExportFab => self.t("file.export_fab"),
             FileMode::OpenHex => self.t("mcu.open_hex"),
         };
         let export = matches!(
             mode,
-            FileMode::ExportPdf | FileMode::SaveCsv | FileMode::ExportFab | FileMode::OpenHex
+            FileMode::ExportPdf
+                | FileMode::SaveCsv
+                | FileMode::SaveNetlist
+                | FileMode::ExportFab
+                | FileMode::OpenHex
         );
         let mut open = true;
         let mut go = false;
@@ -2298,6 +2309,7 @@ impl CircuitCraftApp {
                 FileMode::Save => self.save_path(&path),
                 FileMode::ExportPdf => self.pdf_to(&path),
                 FileMode::SaveCsv => self.csv_to(&path),
+                FileMode::SaveNetlist => self.netlist_to(&path),
                 FileMode::ExportFab => self.fab_to(&path),
                 FileMode::OpenHex => self.open_hex_path(&path),
             };
@@ -4266,6 +4278,7 @@ impl eframe::App for CircuitCraftApp {
         self.mcu_tick(ui.ctx());
         self.file_window(ui.ctx());
         self.bom_window(ui.ctx());
+        self.netlist_window(ui.ctx());
         self.dc_window(ui.ctx());
         self.step_window(ui.ctx());
         self.noise_window(ui.ctx());
@@ -4485,9 +4498,11 @@ impl CircuitCraftApp {
             FileMode::Open => nf::open(&names, start.as_deref()),
             FileMode::Save => nf::save(&names, start.as_deref(), &nf::file_name(&self.file_path)),
             // Exports open their own windows (see `export_pdf`).
-            FileMode::ExportPdf | FileMode::SaveCsv | FileMode::ExportFab | FileMode::OpenHex => {
-                None
-            }
+            FileMode::ExportPdf
+            | FileMode::SaveCsv
+            | FileMode::SaveNetlist
+            | FileMode::ExportFab
+            | FileMode::OpenHex => None,
         };
         Some(picked.map(|p| p.to_string_lossy().into_owned()))
     }
@@ -5143,6 +5158,9 @@ impl CircuitCraftApp {
                 }
                 if menu_item(ui, self.t("file.bom"), "") {
                     self.open_bom();
+                }
+                if menu_item(ui, self.t("file.netlist"), "") {
+                    self.open_netlist();
                 }
                 ui.separator();
                 if ui
@@ -6189,6 +6207,7 @@ mod tests {
             include_str!("app/pcb.rs"),
             include_str!("app/buses.rs"),
             include_str!("app/mcu.rs"),
+            include_str!("app/netlist.rs"),
             include_str!("app/own.rs"),
             include_str!("app/sheets.rs"),
             include_str!("app/stats.rs"),

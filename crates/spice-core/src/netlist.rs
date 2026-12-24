@@ -2378,6 +2378,44 @@ mod tests {
     }
 
     #[test]
+    fn names_that_meet_under_their_letter_are_numbered() {
+        let mut c = Circuit::new();
+        let (a, b) = (c.node("a").unwrap(), c.node("b").unwrap());
+        let ohms = |ohms| ElementKind::Resistor { ohms };
+        c.add("load", ohms(1.0), a, b).unwrap();
+        c.add("rload", ohms(2.0), b, NodeId::GROUND).unwrap();
+        c.add("rload_2", ohms(3.0), a, NodeId::GROUND).unwrap();
+        let text = write("t", &c, &[]);
+        // Whoever has the name already keeps it.
+        for card in [
+            "\nrload b 0 2e0\n",
+            "\nrload_2 a 0 3e0\n",
+            "\nrload_3 a b 1e0\n",
+        ] {
+            assert!(text.contains(card), "{card:?} {text}");
+        }
+        assert_eq!(parse(&text).unwrap().circuit.elements().len(), 3);
+    }
+
+    #[test]
+    fn a_current_no_voltage_source_carries_is_read_by_a_b_source() {
+        let n = parse("t\nV1 a 0 1\nL1 a b 1m\nR1 b 0 1\nF1 0 c V1 2\nR2 c 0 1\n.end").unwrap();
+        let mut c = n.circuit;
+        let d = c.node("d").unwrap();
+        let (r, ctrl) = (3.0, "l1".to_owned());
+        c.add("h1", ElementKind::Ccvs { r, ctrl }, d, NodeId::GROUND)
+            .unwrap();
+        c.add("r3", ElementKind::Resistor { ohms: 1.0 }, d, NodeId::GROUND)
+            .unwrap();
+        let text = write("t", &c, &[]);
+        assert!(text.contains("\nf1 0 c v1 2e0\n"), "{text}");
+        assert!(text.contains("\nbh1 d 0 V="), "{text}");
+        let op = |c: &Circuit| crate::run_op(c).unwrap().node_voltages["d"];
+        let again = parse(&text).unwrap().circuit;
+        assert!((op(&again) - 3.0).abs() < 1e-6 && (op(&c) - op(&again)).abs() < 1e-9);
+    }
+
+    #[test]
     fn junction_parameters_parse_and_round_trip() {
         let n = parse(
             "t\nV1 a 0 PULSE(1 -1 1n)\nD1 a 0 dsw\n\
