@@ -997,7 +997,10 @@ pub(crate) fn deck(
     // Definition and parameter values of each place that is done.
     let mut calls: BTreeMap<usize, (usize, Vec<f64>)> = BTreeMap::new();
     let mut top = String::new();
+    // Where the definitions of each level begin.
+    let mut begins = Vec::new();
     for level in order.into_values() {
+        begins.push(definitions.len());
         let mut bodies: BTreeMap<usize, Body> = BTreeMap::new();
         // By the first place, in the order of the sheets on the page.
         let mut groups: Vec<Group> = Vec::new();
@@ -1104,8 +1107,12 @@ pub(crate) fn deck(
     out.push_str(&top);
     out.push_str(writer.shared_models());
     // From the outside in, as one reads a design.
-    for d in definitions.iter().rev() {
-        out.push_str(&d.text);
+    let mut end = definitions.len();
+    for begin in begins.into_iter().rev() {
+        for d in definitions.get(begin..end).unwrap_or(&[]) {
+            out.push_str(&d.text);
+        }
+        end = begin;
     }
     for line in texts.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
         out.push_str(line);

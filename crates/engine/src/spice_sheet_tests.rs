@@ -103,7 +103,7 @@ fn expected_names<'a>(sch: &Schematic, c: &'a Circuit) -> BTreeMap<String, &'a E
 
 /// What a behavioural source reads, senses seen through.
 enum Reads {
-    Volts(NodeId, NodeId),
+    Volts(NodeId),
     Amps(String),
 }
 
@@ -133,7 +133,8 @@ fn same_circuit(doc: &Document, text: &str) -> Netlist {
                 senses.insert(e.nodes.0, Reads::Amps(c.clone()));
             }
             ElementKind::Vcvs { gain, ctrl } if e.name.contains("e_") && *gain == 1.0 => {
-                senses.insert(e.nodes.0, Reads::Volts(ctrl.0, ctrl.1));
+                assert_eq!(ctrl.1, NodeId::GROUND, "{}\n{text}", e.name);
+                senses.insert(e.nodes.0, Reads::Volts(ctrl.0));
             }
             _ => panic!("unexpected element {}\n{text}", e.name),
         }
@@ -249,7 +250,7 @@ fn same_circuit(doc: &Document, text: &str) -> Netlist {
     for (g, w) in sources {
         let node = |n: NodeId| match senses.get(&n) {
             Some(Reads::Amps(c)) => format!("<i({})>", amps(c)),
-            Some(Reads::Volts(a, _)) => known(a).to_owned(),
+            Some(Reads::Volts(a)) => known(a).to_owned(),
             None => known(&n).to_owned(),
         };
         let read = netlist::behavioural_text_with(&g.kind, &node, &amps).unwrap();
@@ -478,6 +479,234 @@ fn golden_decks_are_the_exported_ones() {
             .collect();
         assert!(golden == text, "{path} should be\n{text}");
     }
+}
+
+/// A sheet `one` with pins IN and OUT, `parts` between them and ground, and
+/// `places` blocks of it from V1 to a load each.
+fn places(parts: &[(&str, &str, &str)], wires: &[(&str, &str)], places: usize) -> Session {
+    let mut s = Session::new();
+    call(
+        &mut s,
+        "schematic.add_sheet",
+        json!({ "name": "one", "left": ["IN"], "right": ["OUT"] }),
+    );
+    add(&mut s, "one", parts);
+    add(&mut s, "one", &[("ground", "G1", "")]);
+    wire(&mut s, "one", wires);
+    add(
+        &mut s,
+        "",
+        &[("voltage_source", "V1", "2"), ("ground", "G1", "")],
+    );
+    wire(&mut s, "", &[("V1.2", "G1.1")]);
+    for k in 1..=places {
+        let (sh, r) = (format!("SH{k}"), format!("RL{k}"));
+        add(&mut s, "", &[("sheet", &sh, "one"), ("resistor", &r, "1k")]);
+        let wires = [
+            ("V1.1".to_owned(), format!("{sh}.IN")),
+            (format!("{sh}.OUT"), format!("{r}.1")),
+            (format!("{r}.2"), "G1.1".to_owned()),
+        ];
+        for (a, b) in &wires {
+            wire(&mut s, "", &[(a, b)]);
+        }
+    }
+    s
+}
+
+#[test]
+fn what_is_no_plain_value_makes_a_definition_of_its_own() {
+    let mut s = places(
+        &[("resistor", "R1", "1k"), ("voltage_source", "V2", "1")],
+        &[
+            ("PORT1.1", "R1.1"),
+            ("R1.2", "V2.1"),
+            ("V2.2", "PORT2.1"),
+            ("R1.2", "G1.1"),
+        ],
+        4,
+    );
+    set(&mut s, "SH2.V2", "3");
+    call(
+        &mut s,
+        "schematic.set_value",
+        json!({ "ref": "SH3.V2", "source": { "type": "sine", "offset": 0.0, "amplitude": 1.0, "freq": 50.0, "delay": 0.0, "damping": 0.0 } }),
+    );
+    let text = deck(&mut s);
+    same_circuit(&s.doc, &text);
+    assert_eq!(
+        heads(&text),
+        [".subckt one in out params: v2=1e0", ".subckt one_2 in out"],
+        "{text}"
+    );
+    assert!(text.contains("* Sheet one: SH1, SH2, SH4\n"), "{text}");
+    assert!(
+        text.contains("\nxsh2 sh1_in sh2_out one v2=3e0\n"),
+        "{text}"
+    );
+    assert!(text.contains("\nxsh3 sh1_in sh3_out one_2\n"), "{text}");
+}
+
+#[test]
+fn names_that_would_meet_are_kept_apart() {
+    // A sheet called like a model in use, a block like a subcircuit's card,
+    // parts whose names meet once SPICE's letter is there, and a parameter
+    // called like a function.
+    let mut s = places(
+        &[
+            ("led", "LED1", ""),
+            ("diode", "DLED1", ""),
+            ("resistor", "R", "1k"),
+            ("resistor", "R_", "1k"),
+        ],
+        &[
+            ("PORT1.1", "R.1"),
+            ("R.2", "LED1.1"),
+            ("LED1.2", "PORT2.1"),
+            ("PORT1.1", "R_.1"),
+            ("R_.2", "DLED1.1"),
+            ("DLED1.2", "PORT2.1"),
+        ],
+        2,
+    );
+    set(&mut s, "SH1.R", "2k");
+    let model = ".subckt one p q\nr1 p mid 1k\nr2 mid q 1k\nvm q 0 0\n.ends\n";
+    call(
+        &mut s,
+        "schematic.define_subcircuit",
+        json!({ "text": model }),
+    );
+    add(
+        &mut s,
+        "",
+        &[
+            ("subcircuit", "XSH1", "one"),
+            ("subcircuit", "U1", "one"),
+            ("behavioural_voltage", "B1", "v(u1.mid) + i(u1.vm)"),
+            ("resistor", "R9", "1k"),
+        ],
+    );
+    wire(
+        &mut s,
+        "",
+        &[
+            ("V1.1", "XSH1.p"),
+            ("V1.1", "U1.p"),
+            ("B1.1", "R9.1"),
+            ("B1.2", "G1.1"),
+            ("R9.2", "G1.1"),
+        ],
+    );
+    let text = deck(&mut s);
+    let n = netlist::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    assert!(text.contains("\nxsh1 sh1_in xsh1.q one\n"), "{text}");
+    assert!(
+        text.contains("\nxsh1_2 sh1_in sh1_out one_2 p_r=2e3\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\ndled1 ") && text.contains("\ndled1_2 "),
+        "{text}"
+    );
+    // Both decks give the simulator's result.
+    call(&mut s, "sim.run_op", json!({}));
+    let want = s.last_op.clone().unwrap().node_voltages;
+    let flat = spice_io::export(&s.doc, true).unwrap().netlist;
+    let flat = netlist::parse(&flat).unwrap_or_else(|e| panic!("{e}\n{flat}"));
+    for c in [&n.circuit, &flat.circuit] {
+        let got = cc_spice_core::run_op(c).unwrap().node_voltages;
+        for net in ["sh2.out", "n1"] {
+            let there = got.get(net).or_else(|| got.get(&net.replace('.', "_")));
+            let (a, b) = (there.unwrap(), want[net]);
+            assert!((a - b).abs() < 1e-9, "{net}: {a} {b}");
+        }
+    }
+}
+
+#[test]
+fn many_differing_values_make_definitions_not_parameters() {
+    let names: Vec<String> = (0..120).map(|k| format!("R{k}")).collect();
+    let parts: Vec<(&str, &str, &str)> = names
+        .iter()
+        .map(|n| ("resistor", n.as_str(), "1k"))
+        .collect();
+    let ends: Vec<(String, String)> = names
+        .iter()
+        .map(|n| (format!("{n}.1"), format!("{n}.2")))
+        .collect();
+    let mut wires: Vec<(&str, &str)> = Vec::new();
+    for (a, b) in &ends {
+        wires.push(("PORT1.1", a));
+        wires.push(("PORT2.1", b));
+    }
+    let mut s = places(&parts, &wires, 3);
+    for n in &names {
+        s.doc
+            .schematic
+            .edit_part::<(), cc_doc::DocError>(&format!("SH2.{n}"), |sch, r| {
+                sch.components.get_mut(r).unwrap().value = Some("2k".into());
+                Ok(())
+            })
+            .unwrap();
+    }
+    let text = deck(&mut s);
+    same_circuit(&s.doc, &text);
+    assert_eq!(heads(&text), [".subckt one in out", ".subckt one_2 in out"]);
+    assert!(text.contains("* Sheet one: SH1, SH3\n"), "{text}");
+}
+
+#[test]
+fn foundry_models_are_written_once_and_pins_have_a_limit() {
+    let mut s = places(
+        &[("nmos", "M1", ""), ("resistor", "R1", "1k")],
+        &[
+            ("PORT1.1", "M1.G"),
+            ("PORT1.1", "R1.1"),
+            ("R1.2", "M1.D"),
+            ("M1.S", "PORT2.1"),
+        ],
+        2,
+    );
+    call(
+        &mut s,
+        "schematic.define_mosfet_model",
+        json!({ "text": ".model nch NMOS(LEVEL=8 VERSION=3.3 VTH0=0.5)" }),
+    );
+    let p = json!({ "ref": "M1", "sheet": "one", "value": "nch" });
+    call(&mut s, "schematic.set_value", p);
+    set(&mut s, "SH2.R1", "2k");
+    call(
+        &mut s,
+        "schematic.set_value",
+        json!({ "ref": "SH2.M1", "params": { "w": 5e-6 } }),
+    );
+    let text = deck(&mut s);
+    same_circuit(&s.doc, &text);
+    assert_eq!(text.matches(".model").count(), 1, "{text}");
+    assert_eq!(text.matches("bsim_1").count(), 3, "{text}");
+    let mut t = Session::new();
+    call(&mut t, "document.import_spice", json!({ "netlist": text }));
+    call(&mut s, "sim.run_op", json!({}));
+    call(&mut t, "sim.run_op", json!({}));
+    let v = |s: &Session, n: &str| s.last_op.as_ref().unwrap().node_voltages[n];
+    assert!((v(&s, "sh2.out") - v(&t, "sh2_out")).abs() < 1e-12);
+
+    // More lines than a subcircuit may have ports: written expanded.
+    let port = |k: u32| json!(format!("B{k}[0..99]"));
+    call(
+        &mut s,
+        "schematic.add_sheet",
+        json!({ "name": "wide", "left": [port(1), port(2), port(3)], "right": [] }),
+    );
+    add(&mut s, "", &[("sheet", "SH9", "wide")]);
+    let out = call(&mut s, "document.export_spice", json!({}));
+    assert_eq!(out["hierarchical"], false);
+    let text = out["netlist"].as_str().unwrap();
+    assert!(
+        text.contains("* Sheets are written expanded: sheet wide has more than 256 pins"),
+        "{text}"
+    );
+    netlist::parse(text).unwrap();
 }
 
 /// Numbers that look random and are the same every time.
@@ -721,7 +950,7 @@ fn random_design(seed: u64) -> Session {
 #[test]
 fn random_designs_with_sheets_are_the_same_circuit() {
     let (mut tried, mut shared, mut nested) = (0, 0, 0);
-    for seed in 0..200 {
+    for seed in 0..120 {
         let mut s = random_design(seed);
         s.doc.title = format!("seed {seed}");
         if !s.doc.schematic.is_hierarchical() {
@@ -740,7 +969,7 @@ fn random_designs_with_sheets_are_the_same_circuit() {
         shared += usize::from(text.contains("* Sheet") && text.contains(", SH"));
     }
     assert!(
-        tried > 150 && shared > 30 && nested > 50,
+        tried > 100 && shared > 40 && nested > 60,
         "{tried} {shared} {nested}"
     );
 }

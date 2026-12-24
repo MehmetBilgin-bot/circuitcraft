@@ -16,7 +16,8 @@ use cc_spice_core::bsim3::Bsim3Geometry;
 use cc_spice_core::include::{NoFiles, Source};
 use cc_spice_core::netlist::{self, Directive};
 use cc_spice_core::{
-    AcSweep, Channel, Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Polarity, Waveform,
+    AcSweep, Channel, Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Polarity, Quantity,
+    Waveform,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -756,6 +757,45 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
                 pin: "1".to_owned(),
             },
         );
+    }
+
+    // A net of one pin has no wire to carry its name: where an expression
+    // reads it (the inside of a sheet brought out, see `spice_sheets`), a
+    // net label does.
+    let read: BTreeSet<NodeId> = c
+        .elements()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Behavioural { inputs, .. } => Some(inputs),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|q| match q {
+            Quantity::Voltage(a, b) => Some([*a, *b]),
+            Quantity::Current(_) => None,
+        })
+        .flatten()
+        .collect();
+    let rows = (sch.components.len()).div_ceil(8) as f32;
+    let mut labels = 0_u16;
+    for (node, pins) in &mut pins_of_node {
+        let name = c.node_name(*node).map(ident).unwrap_or_default();
+        if pins.len() != 1
+            || !read.contains(node)
+            || !cc_doc::schematic::valid_net_name(&name)
+            || cc_doc::schematic::is_ground_name(&name)
+        {
+            continue;
+        }
+        let r = unique_ref(&mut taken, &format!("LBL{}", labels + 1));
+        sch.add_component(ComponentKind::NetLabel, Some(&r), Some(name), None)?;
+        let row = rows + 1.0 + f32::from(labels / 8);
+        sch.move_component(&r, (f32::from(labels % 8) * 12.0, row * 12.0))?;
+        labels = labels.saturating_add(1).min(u16::MAX - 1);
+        pins.push(PinRef {
+            component: r,
+            pin: "1".to_owned(),
+        });
     }
 
     // Wires: every pin of a node to the node's first pin, labelled with the
