@@ -338,6 +338,22 @@ impl Schematic {
         Some(Cow::Owned(c))
     }
 
+    /// The part at `path` behind `block`, a sheet block of this design: as
+    /// it is without the block's own values, and with them.
+    pub fn part_behind(&self, block: &Component, path: &str) -> Option<(Component, Component)> {
+        let sheet = self.sheets.get(block.value.as_deref()?)?;
+        let p = self.placed_part(&sheet.components, path)?;
+        let mut without = p.part.clone();
+        for l in p.layers.iter().rev() {
+            l.apply(&mut without);
+        }
+        let mut with = without.clone();
+        if let Some(own) = block.own.get(path) {
+            own.apply(&mut with);
+        }
+        Some((without, with))
+    }
+
     /// The sheet that the block at `path` opens, as [`Self::open_sheet`]
     /// gives it but with the values its parts have in this place.
     pub fn open_place(&self, path: &str) -> Result<Schematic> {

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 mod buses;
 mod mcu;
+mod own;
 mod pcb;
 mod sheets;
 mod stats;
@@ -1338,7 +1339,7 @@ impl CircuitCraftApp {
     fn stop_live(&mut self) {
         if let Some(live) = self.live.take() {
             if let Some(r) = live.held {
-                self.exec_design("schematic.toggle", json!({ "ref": r, "state": 0 }));
+                self.exec_part("schematic.toggle", json!({ "ref": r, "state": 0 }));
             }
             self.exec("sim.live_stop", json!({}));
         }
@@ -1651,7 +1652,7 @@ impl CircuitCraftApp {
                     } else {
                         json!({ "ref": r })
                     };
-                    self.exec_design("schematic.toggle", params);
+                    self.exec_part("schematic.toggle", params);
                     if let Some(l) = self.live.as_mut() {
                         l.grabbed = true;
                         l.held = button.then_some(r);
@@ -1712,7 +1713,7 @@ impl CircuitCraftApp {
                 l.held.take()
             });
             if let Some(r) = held {
-                self.exec_design("schematic.toggle", json!({ "ref": r, "state": 0 }));
+                self.exec_part("schematic.toggle", json!({ "ref": r, "state": 0 }));
             }
         }
         // Double click on a bend point of the selected wire removes it.
@@ -2024,13 +2025,20 @@ impl CircuitCraftApp {
                 // Long formulas are shortened on the sheet (the inspector
                 // shows them whole).
                 let shown = cc_engine::layout::sheet_value(v);
-                p.text(
+                // A value of this place's own is underlined.
+                let own = self.sheets.different.contains(&c.reference);
+                let colour = if own { pal.accent } else { pal.value };
+                let r = p.text(
                     at + vec2(0.0, gap),
                     Align2::LEFT_CENTER,
                     shown,
                     font.clone(),
-                    pal.value,
+                    colour,
                 );
+                if own {
+                    let ends = [r.left_bottom(), r.right_bottom()];
+                    p.line_segment(ends, Stroke::new(1.0, colour));
+                }
             }
             // A motor's speed left of its body while the live run goes on.
             if let Some(rpm) = live.and_then(|l| l.number(&path, "rpm")) {
@@ -3262,7 +3270,7 @@ impl CircuitCraftApp {
                 });
             }
             Some(Selection::Component(r)) => {
-                let Some(c) = self.sch().components.get(&r).cloned() else {
+                let Some(c) = self.inspected(&r) else {
                     self.selection = None;
                     return;
                 };
@@ -3286,6 +3294,7 @@ impl CircuitCraftApp {
                     ))
                     .strong(),
                 );
+                self.scope_rows(ui, &r);
                 let mut edit_model = None;
                 let mut footprint_pick: Option<String> = None;
                 egui::Grid::new("inspector").num_columns(2).show(ui, |ui| {
@@ -6170,7 +6179,9 @@ mod tests {
         let src = concat!(
             include_str!("app.rs"),
             include_str!("app/pcb.rs"),
+            include_str!("app/buses.rs"),
             include_str!("app/mcu.rs"),
+            include_str!("app/own.rs"),
             include_str!("app/sheets.rs"),
             include_str!("app/stats.rs"),
             include_str!("app/uno.rs"),

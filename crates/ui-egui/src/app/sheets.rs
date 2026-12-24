@@ -13,7 +13,7 @@ use cc_doc::{ComponentKind, Net, PinRef, Schematic};
 use cc_engine::Session;
 use egui::{Align2, Margin, vec2};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Most places of a sheet offered in the path bar.
 const MAX_PLACES: usize = 200;
@@ -46,6 +46,10 @@ pub(super) struct SheetState {
     flat: Option<Schematic>,
     pub(super) nets: Vec<ShownNet>,
     pub(super) form: Option<SheetForm>,
+    /// Parts of the shown sheet with values of their own in this place.
+    pub(super) different: BTreeSet<String>,
+    pub(super) scope: Option<super::own::Scope>,
+    pub(super) new_own: super::own::NewOwn,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +124,20 @@ fn still_open(doc: &Schematic, name: &str, path: &[String]) -> Option<(String, V
         .then(|| (name.to_owned(), first_place(doc, name)))
 }
 
+/// Sheet `name` as it is at `path`: with the values its parts have there.
+fn open_at(doc: &Schematic, name: &str, path: &[String]) -> Option<Schematic> {
+    if path.is_empty() {
+        doc.open_sheet(name).ok()
+    } else {
+        doc.open_place(&path.join(".")).ok()
+    }
+}
+
+/// How many places sheet `name` has, counted up to `limit`.
+pub(super) fn places_of(doc: &Schematic, name: &str, limit: usize) -> usize {
+    doc.sheet_instances(name, limit).len()
+}
+
 /// The nets of `sch`, the sheet at `prefix` (`SH1.`), with their names in
 /// `flat`. Without a prefix (a sheet in no place) they have none.
 fn shown_nets(sch: &Schematic, flat: &Schematic, prefix: Option<&str>) -> Vec<ShownNet> {
@@ -183,8 +201,12 @@ impl CircuitCraftApp {
             .unwrap_or(&self.session.doc.schematic)
     }
 
-    /// Runs a schematic command on the shown sheet, any other on the design.
+    /// Runs a schematic command on the shown sheet (or, where the inspector
+    /// says so, for this place of it alone), any other on the design.
     pub(super) fn exec(&mut self, id: &str, mut params: Value) -> Option<Value> {
+        if let Some(here) = self.for_this_place(id, &params) {
+            return self.exec_design(id, here);
+        }
         if cc_engine::registry::works_on_sheet(id)
             && let Some(open) = &self.sheets.open
             && let Some(o) = params.as_object_mut()
@@ -240,7 +262,7 @@ impl CircuitCraftApp {
             None
         };
         self.sheets.open = next.and_then(|(name, path)| {
-            let sch = doc.open_sheet(&name).ok()?;
+            let sch = open_at(doc, &name, &path)?;
             Some(OpenSheet { name, path, sch })
         });
         if was && !same {
@@ -251,6 +273,11 @@ impl CircuitCraftApp {
 
     fn refresh_nets(&mut self) {
         self.sheets.nets = shown_nets(self.sch(), self.flat(), self.sheet_prefix().as_deref());
+        self.sheets.different = super::own::different(
+            &self.session.doc.schematic,
+            self.open_sheet_name(),
+            self.sch(),
+        );
     }
 
     /// Another sheet is on the screen: nothing of the old one stays picked.
@@ -260,6 +287,7 @@ impl CircuitCraftApp {
         self.routing = None;
         self.bus_tool = None;
         self.edit = EditBuffer::default();
+        self.sheets.scope = None;
         self.frozen_view = None;
         self.user_view = None;
     }
@@ -273,7 +301,7 @@ impl CircuitCraftApp {
             let Some(name) = sheet_at(doc, path) else {
                 return;
             };
-            let Ok(sch) = doc.open_sheet(&name) else {
+            let Some(sch) = open_at(doc, &name, path) else {
                 return;
             };
             Some(OpenSheet {
@@ -307,7 +335,7 @@ impl CircuitCraftApp {
         }
         // A held push button of the sheet left behind springs back.
         if let Some(r) = self.live.as_mut().and_then(|l| l.held.take()) {
-            self.exec_design("schematic.toggle", json!({ "ref": r, "state": 0 }));
+            self.exec_part("schematic.toggle", json!({ "ref": r, "state": 0 }));
         }
         self.sheets.open = open;
         self.placing = None;
@@ -376,17 +404,23 @@ impl CircuitCraftApp {
     /// PDF prints them (sheets in no place last).
     pub(super) fn sheet_page(&self) -> (usize, usize) {
         let doc = &self.session.doc.schematic;
-        let count = doc.sheets.len() + 1;
+        let mut order = doc.sheet_pages();
+        for n in doc.sheets.keys() {
+            if !order.iter().any(|(name, _)| name == n) {
+                order.push((n.clone(), Vec::new()));
+            }
+        }
+        let count = order.len() + 1;
         let Some(open) = &self.sheets.open else {
             return (1, count);
         };
-        let mut order: Vec<String> = doc.placed_sheets().into_iter().map(|(n, _)| n).collect();
-        for n in doc.sheets.keys() {
-            if !order.contains(n) {
-                order.push(n.clone());
-            }
-        }
-        let at = order.iter().position(|n| *n == open.name).unwrap_or(0);
+        let place = open.path.join(".");
+        let at = order
+            .iter()
+            .position(|(n, places)| {
+                *n == open.name && (open.path.is_empty() || places.contains(&place))
+            })
+            .unwrap_or(0);
         (at + 2, count)
     }
 
@@ -469,6 +503,13 @@ impl CircuitCraftApp {
                                     }
                                 }
                             });
+                        if !self.sheets.different.is_empty() {
+                            ui.label(
+                                egui::RichText::new(self.t("own.hint"))
+                                    .small()
+                                    .color(pal.accent),
+                            );
+                        }
                     }
                 });
             });
@@ -607,6 +648,7 @@ impl CircuitCraftApp {
                 self.rename_sheet_form(name);
             }
         });
+        self.block_own(ui, r);
     }
 
     fn open_form(&mut self, what: FormFor, name: &str) {

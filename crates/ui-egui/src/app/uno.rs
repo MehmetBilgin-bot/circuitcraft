@@ -81,7 +81,7 @@ impl CircuitCraftApp {
         if let Value::Object(m) = &mut params {
             m.insert("ref".to_owned(), json!(r));
         }
-        if let Some(out) = self.exec_design("mcu.flash", params) {
+        if let Some(out) = self.exec_part("mcu.flash", params) {
             let words = field(&out, "words").as_u64().unwrap_or(0).to_string();
             let text = self.tr.tf("uno.flashed", &[("ref", r), ("words", &words)]);
             self.log_line(true, text);
@@ -138,7 +138,7 @@ impl CircuitCraftApp {
                     .on_hover_text(self.t("uno.erase_hint"))
                     .clicked()
             {
-                self.exec_design("mcu.flash", json!({ "ref": r, "erase": true }));
+                self.exec_part("mcu.flash", json!({ "ref": r, "erase": true }));
             }
         });
         if has {
