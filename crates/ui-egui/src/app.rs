@@ -4117,7 +4117,13 @@ impl CircuitCraftApp {
                         });
                     });
                     ui.end_row();
-                    ui.label(self.tr.t("step.signal"));
+                    let scripted = f.analysis == StepAnalysis::Measure;
+                    let key = if scripted {
+                        "mc.measure"
+                    } else {
+                        "step.signal"
+                    };
+                    ui.label(self.tr.t(key));
                     egui::ComboBox::from_id_salt("step_signal")
                         .selected_text(f.signal.clone())
                         .show_ui(ui, |ui| {

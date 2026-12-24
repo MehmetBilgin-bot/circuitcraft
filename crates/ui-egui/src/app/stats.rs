@@ -2,6 +2,7 @@
 //! run engine commands (`sim.run_noise`, `sim.monte_carlo`) and draw what
 //! the session keeps of the last run.
 
+use super::measure::amount;
 use super::{
     CircuitCraftApp, StepAnalysis, Tab, cc_math_parse, field, nice_ticks, section, si_drag, si_unit,
 };
@@ -701,24 +702,31 @@ impl CircuitCraftApp {
                         });
                         ui.end_row();
                     }
-                    ui.label(tr.t("step.signal"));
+                    let scripted = f.analysis == StepAnalysis::Measure;
+                    ui.label(tr.t(if scripted {
+                        "mc.measure"
+                    } else {
+                        "step.signal"
+                    }));
                     Self::combo(ui, "mc_signal", &mut f.signal, &signals);
                     ui.end_row();
-                    ui.label(tr.t("mc.measure"));
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt("mc_what")
-                            .selected_text(tr.t(&format!("mc.what.{}", f.what)))
-                            .show_ui(ui, |ui| {
-                                for w in measures_of(f.analysis) {
-                                    let text = tr.t(&format!("mc.what.{w}")).to_owned();
-                                    ui.selectable_value(&mut f.what, (*w).to_owned(), text);
-                                }
-                            });
-                        if matches!(f.what.as_str(), "at" | "cross") {
-                            si_drag(ui, &mut f.at).on_hover_text(tr.t("mc.at_hint"));
-                        }
-                    });
-                    ui.end_row();
+                    if !scripted {
+                        ui.label(tr.t("mc.measure"));
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("mc_what")
+                                .selected_text(tr.t(&format!("mc.what.{}", f.what)))
+                                .show_ui(ui, |ui| {
+                                    for w in measures_of(f.analysis) {
+                                        let text = tr.t(&format!("mc.what.{w}")).to_owned();
+                                        ui.selectable_value(&mut f.what, (*w).to_owned(), text);
+                                    }
+                                });
+                            if matches!(f.what.as_str(), "at" | "cross") {
+                                si_drag(ui, &mut f.at).on_hover_text(tr.t("mc.at_hint"));
+                            }
+                        });
+                        ui.end_row();
+                    }
                     ui.label(tr.t("mc.limits"));
                     ui.horizontal(|ui| {
                         for v in [&mut f.low, &mut f.high] {
@@ -727,13 +735,11 @@ impl CircuitCraftApp {
                                     .desired_width(70.0)
                                     .hint_text("—"),
                             )
-                            .on_hover_text(tr.t(
-                                if f.analysis == StepAnalysis::Measure {
-                                    "mc.script_limits_hint"
-                                } else {
-                                    "mc.limits_hint"
-                                },
-                            ));
+                            .on_hover_text(tr.t(if scripted {
+                                "mc.script_limits_hint"
+                            } else {
+                                "mc.limits_hint"
+                            }));
                         }
                     });
                     ui.end_row();
@@ -988,7 +994,7 @@ impl CircuitCraftApp {
                             {
                                 if let Some(v) = num(key) {
                                     ui.label(tr.t(&format!("mc.{key}")));
-                                    ui.strong(short(v, unit));
+                                    ui.strong(amount(v, unit));
                                     ui.end_row();
                                 }
                             }

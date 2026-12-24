@@ -49,6 +49,8 @@ pub(super) struct MeasureState {
     refused: Option<String>,
     /// Index of the result whose curve is shown.
     picked: usize,
+    /// Its name, to find it again after the next run.
+    looked_at: String,
     /// Results read from an analysis that a later one replaced.
     older: Vec<usize>,
     curves: BTreeMap<(&'static str, String), MeasureTrace>,
@@ -72,7 +74,7 @@ fn spice(v: f64) -> String {
 
 /// A result with four digits. Decibels, degrees, percentages and plain
 /// numbers take no prefix.
-fn amount(v: f64, unit: &str) -> String {
+pub(super) fn amount(v: f64, unit: &str) -> String {
     if !matches!(unit, "" | "dB" | "°" | "°C" | "%") {
         return short(v, unit);
     }
@@ -416,8 +418,11 @@ impl CircuitCraftApp {
             return;
         }
         let all = self.session.last_measure.as_deref().unwrap_or(&[]);
-        // What failed is what one wants to look at.
-        m.picked = all.iter().position(|o| !o.ok).unwrap_or(0);
+        // What failed is what one wants to look at, else what one did.
+        let same = all.iter().position(|o| o.name == m.looked_at);
+        let bad = |k: &usize| all.get(*k).is_some_and(|o| !o.ok);
+        let failed = same.filter(bad).or(all.iter().position(|o| !o.ok));
+        m.picked = failed.or(same).unwrap_or(0);
         // Only the last run of a kind is still there to be drawn.
         if let Ok(script) = cc_engine::parse_measure_script(&self.session.doc.measure_script) {
             let kind = |k: usize| script.runs.get(k).map(|r| Domain::of(&r.directive));
@@ -479,7 +484,10 @@ impl CircuitCraftApp {
                 copy = ui.button(self.t("measure.copy")).clicked();
                 ui.separator();
                 let bad = all.iter().filter(|o| !o.ok).count();
-                let (c, text) = if bad == 0 {
+                let tested = all.iter().any(|o| o.low.is_some() || o.high.is_some());
+                let (c, text) = if bad == 0 && !tested {
+                    (pal.text_dim, self.t("measure.untested"))
+                } else if bad == 0 {
                     (pal.ok, self.t("measure.passed"))
                 } else {
                     let (n, of) = (bad.to_string(), all.len().to_string());
@@ -505,10 +513,13 @@ impl CircuitCraftApp {
             self.log_line(true, line);
         }
         let half = (ui.available_width() * 0.46).max(260.0);
+        // The results keep room when the window shrinks.
+        let most = (ui.available_width() - 380.0).max(200.0);
         let mut left = false;
         egui::Panel::left("measure_script")
             .resizable(true)
             .default_size(half)
+            .max_size(most)
             .frame(egui::Frame::new().fill(pal.panel))
             .show(ui, |ui| {
                 section(ui, pal, self.tr.t("measure.script"));
@@ -607,7 +618,7 @@ impl CircuitCraftApp {
             let r = ui.add(
                 egui::TextEdit::multiline(&mut self.measure.text)
                     // Its own id: it keeps the keyboard when a message appears.
-                    .id(egui::Id::new("measure_text"))
+                    .id(egui::Id::unique("measure_text"))
                     .code_editor()
                     .desired_width(f32::INFINITY)
                     .min_size(size)
@@ -687,6 +698,9 @@ impl CircuitCraftApp {
                 });
             });
         let Some(o) = all.get(m.picked) else { return };
+        if m.looked_at != o.name {
+            m.looked_at.clone_from(&o.name);
+        }
         section(ui, pal, &o.name);
         let note = if o.error.is_some() {
             None

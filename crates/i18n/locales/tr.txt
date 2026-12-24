@@ -1129,6 +1129,7 @@ measure.none = Sonuçları görmek için betiği çalıştırın.
 measure.problem = {line}. satır: {message}
 measure.not_kept = Betik, bu hata düzeltilince tasarımla birlikte saklanır.
 measure.passed = Bütün ölçümler sınırların içinde.
+measure.untested = Ölçüldü; sınanacak bir sınır yok.
 measure.failed = {total} ölçümden {count} tanesi tutmuyor
 measure.col.name = Ad
 measure.col.value = Değer

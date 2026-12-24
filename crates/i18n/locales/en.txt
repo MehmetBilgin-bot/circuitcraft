@@ -1128,6 +1128,7 @@ measure.none = Run the script to see its results.
 measure.problem = Line {line}: {message}
 measure.not_kept = The script is kept with the design once this is corrected.
 measure.passed = Everything is within its limits.
+measure.untested = Measured; no limits to test against.
 measure.failed = {count} of {total} not met
 measure.col.name = Name
 measure.col.value = Value
