@@ -13,7 +13,7 @@ use cc_mcu_vsm::{PinBus, PinId};
 use serde_json::{Map, Value, json};
 
 /// The first program of the guide's exercise 38: the LED of the Blue Pill
-/// toggles every 3 000 011 cycles, 375 ms at the 8 MHz the chip starts with.
+/// toggles every 3 000 006 cycles, 375 ms at the 8 MHz the chip starts with.
 pub const STM32_BLINK_ASM: &str = "@ STM32F103 (Blue Pill): the LED on PC13 blinks
         .syntax unified
         .word _estack, main     @ vector table: stack, first instruction

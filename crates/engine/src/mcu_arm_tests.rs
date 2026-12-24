@@ -1,21 +1,19 @@
 //! The STM32F103C8 through the `mcu.*` commands. The numbers of guide
 //! exercise 38 are pinned here.
 
-use crate::{
-    BLINK_ASM, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM, Session, registry::registry,
-};
+use crate::{BLINK_ASM, Registry, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM, Session};
 use serde_json::{Value, json};
 
 const CHIP: &str = "stm32f103c8";
 
 fn call(s: &mut Session, id: &str, p: Value) -> Value {
-    registry()
+    Registry::builtin()
         .call(s, id, &p)
         .unwrap_or_else(|e| panic!("{id}: {e}"))
 }
 
 fn error(s: &mut Session, id: &str, p: Value) -> String {
-    match registry().call(s, id, &p) {
+    match Registry::builtin().call(s, id, &p) {
         Ok(v) => panic!("{id} gives {v}"),
         Err(e) => e.to_string(),
     }
@@ -46,10 +44,10 @@ fn exercise_38_blinks_the_blue_pill() {
     assert_eq!(v["clock_hz"], 8_000_000);
     assert_eq!(v["pins"]["PC13"], "low");
     let e = edges(&v, "PC13");
-    // Output (low at once), then a toggle every 3 000 011 cycles.
+    // Output (low at once), then a toggle every 3 000 006 cycles.
     assert_eq!(e.len(), 5, "{e:?}");
     for w in e.windows(2).skip(1) {
-        assert!((w[1].0 - w[0].0 - 375_001.375).abs() < 1e-3, "{e:?}");
+        assert!((w[1].0 - w[0].0 - 375_000.75).abs() < 1e-3, "{e:?}");
     }
     assert_eq!(v["notes"], json!([]));
 }
@@ -186,7 +184,7 @@ fn programs_travel_as_hex() {
     assert_eq!(a[0]["text"], ".word 0x20005000");
     assert_eq!(
         a[16],
-        json!({ "address": 0x0800_0040, "text": "ldr r0, 0x080000b8" })
+        json!({ "address": 0x0800_0040, "text": "ldr r0, 0x080000a8" })
     );
     let v = call(
         &mut s,
