@@ -488,7 +488,8 @@ pub fn run_fourier(
         periods += 1;
         tran.tstop = lead + periods as f64 * period;
         circuit.set_control(part(parts - last + periods - 1));
-        let (full, at) = run_tran_with(&circuit, &tran, checkpoint.as_ref(), reborrow(&mut devices))?;
+        let (full, at) =
+            run_tran_with(&circuit, &tran, checkpoint.as_ref(), reborrow(&mut devices))?;
         checkpoint = Some(at);
         let mut kept = TranResult {
             signals: BTreeMap::new(),

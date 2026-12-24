@@ -19,8 +19,11 @@ mod measure;
 mod netlist;
 mod own;
 mod pcb;
+mod running;
 mod sheets;
 mod stats;
+
+use running::Then;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -511,7 +514,14 @@ struct LiveView {
     voltages: std::collections::BTreeMap<String, f64>,
     /// Wall-clock time of the last step (egui's input time, seconds).
     wall: Option<f64>,
+    /// Solver steps the next segment may take, so that a frame stays short.
+    budget: u32,
+    /// How much of the asked time the last segments covered, 0..=1.
+    pace: f64,
 }
+
+/// Weight of the newest segment in [`LiveView::pace`].
+const PACE_WEIGHT: f64 = 0.1;
 
 impl Default for LiveView {
     fn default() -> Self {
@@ -527,6 +537,8 @@ impl Default for LiveView {
             },
             voltages: Default::default(),
             wall: None,
+            budget: running::FIRST_BUDGET,
+            pace: 1.0,
         }
     }
 }
@@ -884,8 +896,10 @@ struct LogLine {
 }
 
 pub struct CircuitCraftApp {
-    registry: Registry,
+    registry: std::sync::Arc<Registry>,
     session: Session,
+    /// The simulation under way beside the window.
+    running: Option<running::Running>,
     tab: Tab,
     /// Transient stop time (s), entered with SI prefixes (`150n`, `5m`).
     tstop_s: f64,
@@ -1234,8 +1248,9 @@ impl CircuitCraftApp {
             .unwrap_or(ThemeKind::Light);
         theme::apply(&cc.egui_ctx, theme.palette());
         let mut app = Self {
-            registry: Registry::builtin(),
+            registry: std::sync::Arc::new(Registry::builtin()),
             session: Session::new(),
+            running: None,
             tab: Tab::Schematic,
             tstop_s: 5e-3,
             temp_c: cc_engine::DEFAULT_TEMP_C,
@@ -1374,6 +1389,7 @@ impl CircuitCraftApp {
 
     /// Starts the live simulation from the operating point.
     fn start_live(&mut self) {
+        self.end_run("run.replaced");
         let Some(out) = self.exec("sim.live_start", json!({ "temp": self.temp_c })) else {
             return;
         };
@@ -1406,6 +1422,19 @@ impl CircuitCraftApp {
         }
     }
 
+    /// Status line of the live simulation. A circuit too fast for the set
+    /// speed runs as fast as the window can still follow.
+    fn live_hint(&self) -> String {
+        let pace = self.live.as_ref().map_or(1.0, |l| l.pace);
+        if pace > 0.9 {
+            return self.t("live.hint");
+        }
+        let percent = 100.0 * pace;
+        let digits = if percent < 1.0 { 3 } else { 0 };
+        let percent = format!("{percent:.digits$}");
+        self.tr.tf("live.behind", &[("percent", &percent)])
+    }
+
     /// One frame of live simulation: advances by the frame's duration
     /// times the speed, and keeps repainting while it runs.
     fn live_tick(&mut self, ctx: &egui::Context) {
@@ -1422,12 +1451,16 @@ impl CircuitCraftApp {
             return;
         }
         let dt = (real * self.live_speed).clamp(1e-9, cc_engine::MAX_LIVE_STEP);
-        let params = json!({ "dt": dt, "max_points": 16 });
-        match self
+        let budget = live.budget;
+        let params = json!({ "dt": dt, "max_points": 16, "max_steps": budget });
+        let start = web_time::Instant::now();
+        let out = self
             .registry
-            .call(&mut self.session, "sim.live_advance", &params)
-        {
+            .call(&mut self.session, "sim.live_advance", &params);
+        let spent = start.elapsed().as_secs_f64();
+        match out {
             Ok(out) => {
+                let partial = field(&out, "partial") == true;
                 if field(&out, "restarted") == true {
                     let text = self.t("live.restarted");
                     self.log.push(LogLine {
@@ -1447,7 +1480,16 @@ impl CircuitCraftApp {
                         self.board_reports.clear();
                     }
                     self.board_reports.take_live(&out);
-                    live.absorb(&out, dt);
+                    live.budget = running::next_budget(budget, spent, partial);
+                    // A fast circuit gets less far than asked.
+                    let from = if field(&out, "restarted") == true {
+                        0.0
+                    } else {
+                        live.time
+                    };
+                    let came = field(&out, "time").as_f64().map_or(dt, |t| t - from);
+                    live.pace += PACE_WEIGHT * ((came / dt).clamp(0.0, 1.0) - live.pace);
+                    live.absorb(&out, came);
                     self.session.last_tran = Some(live.trace.clone());
                 }
                 self.hide_part_internals();
@@ -1458,6 +1500,20 @@ impl CircuitCraftApp {
                 self.live = None;
             }
         }
+    }
+
+    /// The answer of a command typed into the console, cut to a few lines.
+    fn print_answer(&mut self, v: &Value) {
+        let mut s = v.to_string();
+        if s.len() > 400 {
+            s.truncate(s.char_indices().nth(400).map_or(s.len(), |(i, _)| i));
+            s.push('…');
+        }
+        self.log.push(LogLine {
+            hint: false,
+            ok: true,
+            text: s,
+        });
     }
 
     fn run_console(&mut self) {
@@ -1473,18 +1529,10 @@ impl CircuitCraftApp {
             serde_json::from_str::<Value>(rest)
         };
         match params {
+            Ok(p) if cc_engine::job::runs_aside(id) => self.simulate(id, p, Then::Console),
             Ok(p) => {
                 if let Some(v) = self.exec_design(id, p) {
-                    let mut s = v.to_string();
-                    if s.len() > 400 {
-                        s.truncate(s.char_indices().nth(400).map_or(s.len(), |(i, _)| i));
-                        s.push('…');
-                    }
-                    self.log.push(LogLine {
-                        hint: false,
-                        ok: true,
-                        text: s,
-                    });
+                    self.print_answer(&v);
                 }
             }
             Err(e) => self.log.push(LogLine {
@@ -2246,7 +2294,7 @@ impl CircuitCraftApp {
                 .map(|part| self.tr.t(&format!("part.{}", part.id)).to_owned()),
         });
         self.status_hint = match placing_name {
-            None if self.live.is_some() => (self.tr.t("live.hint").to_owned(), true),
+            None if self.live.is_some() => (self.live_hint(), true),
             Some(name) => (self.tr.tf("lib.placing", &[("part", &name)]), true),
             None if self.bus_tool.is_some() => (self.tr.t("bus.hint").to_owned(), true),
             None if self.routing.is_some() => (self.tr.t("wire.routing_hint").to_owned(), true),
@@ -3822,11 +3870,11 @@ impl CircuitCraftApp {
                     .collect();
                 let groups = buses::signal_groups(self.flat(), &names);
                 signal_toggles(ui, self.theme.palette(), &names, &groups, &mut self.hidden);
-                let series: Vec<(String, Vec<f64>)> = tran
+                let series: Vec<(String, &Vec<f64>)> = tran
                     .signals
                     .iter()
                     .filter(|(k, _)| shows_signal(k, currents) && !self.hidden.contains(*k))
-                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .map(|(k, v)| (k.clone(), v))
                     .collect();
                 let unit = if self.scope_currents { "A" } else { "V" };
                 plot_xy(
@@ -3844,7 +3892,7 @@ impl CircuitCraftApp {
                 self.theme.palette(),
                 &self.t("plot.no_results"),
                 &[],
-                &[],
+                &[] as &[(String, Vec<f64>)],
                 "",
                 &|_| String::new(),
             ),
@@ -3858,7 +3906,7 @@ impl CircuitCraftApp {
                 self.theme.palette(),
                 &self.t("plot.no_results"),
                 &[],
-                &[],
+                &[] as &[(String, Vec<f64>)],
                 "",
                 &|_| String::new(),
             );
@@ -3881,11 +3929,11 @@ impl CircuitCraftApp {
         let names: Vec<String> = dc.signals.keys().filter(|k| shows(k)).cloned().collect();
         let groups = buses::signal_groups(self.flat(), &names);
         signal_toggles(ui, self.theme.palette(), &names, &groups, &mut self.hidden);
-        let series: Vec<(String, Vec<f64>)> = dc
+        let series: Vec<(String, &Vec<f64>)> = dc
             .signals
             .iter()
             .filter(|(k, _)| shows(k) && !self.hidden.contains(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .map(|(k, v)| (k.clone(), v))
             .collect();
         let x_unit = self
             .dc_form
@@ -3980,19 +4028,10 @@ impl CircuitCraftApp {
                 run = ui.button(self.tr.t("dc.run")).clicked();
             });
         if run {
-            self.stop_live();
-            let f = self.dc_form.clone();
-            if self
-                .exec(
-                    "sim.run_dc",
-                    json!({ "source": f.source, "start": f.start, "stop": f.stop, "step": f.step,
-                            "temp": self.temp_c }),
-                )
-                .is_some()
-            {
-                self.tab = Tab::Dc;
-                self.dc_open = false;
-            }
+            let f = &self.dc_form;
+            let params = json!({ "source": f.source, "start": f.start, "stop": f.stop,
+                                 "step": f.step, "temp": self.temp_c });
+            self.simulate("sim.run_dc", params, Then::Dc);
         }
         if !open {
             self.dc_open = false;
@@ -4184,31 +4223,7 @@ impl CircuitCraftApp {
             map.insert("ref".into(), json!(part));
             map.insert("param".into(), json!(wave));
         }
-        let Some(out) = self.exec("sim.step", call) else {
-            return;
-        };
-        let unit = field(field(&out, "units"), &f.signal);
-        self.dc_unit = unit.as_str().unwrap_or_default().to_owned();
-        self.hidden.clear();
-        let currents = shows_signal(&f.signal, true);
-        match f.analysis {
-            StepAnalysis::Tran => {
-                self.scope_currents = currents;
-                self.tab = Tab::Scope;
-            }
-            StepAnalysis::Ac => self.tab = Tab::Bode,
-            StepAnalysis::Op | StepAnalysis::Fourier | StepAnalysis::Measure => {
-                // The x axis is the stepped value.
-                self.dc_form.source = f.target.clone();
-                self.dc_currents = currents;
-                self.tab = Tab::Dc;
-            }
-            StepAnalysis::Dc => {
-                self.dc_currents = currents;
-                self.tab = Tab::Dc;
-            }
-        }
-        self.step_open = false;
+        self.simulate("sim.step", call, Then::Step(f));
     }
 
     /// Loads a teaching example and runs its suggested analysis.
@@ -4258,26 +4273,21 @@ impl CircuitCraftApp {
             .get("temp")
             .and_then(Value::as_f64)
             .unwrap_or(cc_engine::DEFAULT_TEMP_C);
+        let then = Then::Suggested {
+            currents: view,
+            first,
+        };
         match cmd.as_str() {
+            "sim.run_noise" => self.suggested_noise(params),
+            "sim.run_fourier" => self.suggested_fourier(params),
+            "sim.measure" => self.show_measure(params),
+            "sim.monte_carlo" => self.suggested_monte_carlo(params),
             "sim.run_tran" => {
                 if let Some(t) = params.get("tstop").and_then(Value::as_f64) {
                     self.tstop_s = t;
                 }
                 self.uic = params.get("uic").and_then(Value::as_bool).unwrap_or(false);
-                if let Some(out) = self.exec(&cmd, params) {
-                    self.board_reports.take_run(&out);
-                    self.scope_currents = view.unwrap_or(false);
-                    self.hide_part_internals();
-                    if !first.is_empty() {
-                        let tran = self.session.last_tran.iter();
-                        let others = tran
-                            .flat_map(|r| r.signals.keys())
-                            .filter(|n| !first.contains(n))
-                            .cloned();
-                        self.hidden.extend(others);
-                    }
-                    self.tab = Tab::Scope;
-                }
+                self.simulate(&cmd, params, then);
             }
             "sim.run_dc" => {
                 let num = |k: &str| params.get(k).and_then(Value::as_f64).unwrap_or(0.0);
@@ -4291,35 +4301,9 @@ impl CircuitCraftApp {
                     stop: num("stop"),
                     step: num("step"),
                 };
-                let temperature = self.dc_form.is_temperature();
-                if self.exec(&cmd, params).is_some() {
-                    // Without a hint show the device currents, except
-                    // against temperature; the source current (SPICE sign
-                    // convention, negative) starts hidden.
-                    self.dc_currents = view.unwrap_or(!temperature);
-                    let src = format!("i({})", self.dc_form.source.to_ascii_lowercase());
-                    self.hidden.insert(src);
-                    self.tab = Tab::Dc;
-                }
+                self.simulate(&cmd, params, then);
             }
-            "sim.run_ac" => {
-                if self.exec(&cmd, params).is_some() {
-                    self.hide_part_internals();
-                    if !first.is_empty() {
-                        let ac = self.session.last_ac.iter();
-                        let others = ac
-                            .flat_map(|r| r.signals.keys())
-                            .filter(|n| !first.contains(n))
-                            .cloned();
-                        self.hidden.extend(others);
-                    }
-                    self.tab = Tab::Bode;
-                }
-            }
-            "sim.run_noise" => self.suggested_noise(params),
-            "sim.run_fourier" => self.suggested_fourier(params),
-            "sim.measure" => self.show_measure(params),
-            "sim.monte_carlo" => self.suggested_monte_carlo(params),
+            _ if cc_engine::job::runs_aside(&cmd) => self.simulate(&cmd, params, then),
             _ => {
                 if self.exec(&cmd, params).is_some() {
                     self.tab = Tab::Schematic;
@@ -4365,7 +4349,7 @@ impl CircuitCraftApp {
                 self.theme.palette(),
                 &self.t("plot.no_results"),
                 &[],
-                &[],
+                &[] as &[(String, Vec<f64>)],
                 "",
                 &|_| String::new(),
             ),
@@ -4396,6 +4380,7 @@ impl eframe::App for CircuitCraftApp {
         self.subckt_window(ui.ctx());
         self.sheet_window(ui.ctx());
         self.about_window(ui.ctx());
+        self.run_tick(ui.ctx());
         let pal = self.pal();
         let bare = |fill: Color32| egui::Frame::new().fill(fill);
         egui::Panel::top("menu")
@@ -5063,12 +5048,11 @@ impl CircuitCraftApp {
 
     /// Operating point; the values also go to the output panel.
     fn run_op(&mut self) {
-        self.stop_live();
-        if self
-            .exec("sim.run_op", json!({ "temp": self.temp_c }))
-            .is_some()
-            && let Some(op) = &self.session.last_op
-        {
+        self.simulate("sim.run_op", json!({ "temp": self.temp_c }), Then::Op);
+    }
+
+    fn show_op(&mut self) {
+        if let Some(op) = &self.session.last_op {
             let mut lines: Vec<String> = op
                 .node_voltages
                 .iter()
@@ -5095,14 +5079,9 @@ impl CircuitCraftApp {
     }
 
     fn run_tran(&mut self) {
-        self.stop_live();
         let params = json!({ "tstop": self.tstop_s, "max_points": 2, "uic": self.uic,
                              "temp": self.temp_c });
-        if let Some(out) = self.exec("sim.run_tran", params) {
-            self.board_reports.take_run(&out);
-            self.hide_part_internals();
-            self.tab = Tab::Scope;
-        }
+        self.simulate("sim.run_tran", params, Then::Tran);
     }
 
     /// Hides the inner signals of parts built from several elements (a
@@ -5150,12 +5129,8 @@ impl CircuitCraftApp {
     }
 
     fn run_ac(&mut self) {
-        self.stop_live();
         let params = json!({ "fstart": 1.0, "fstop": 1e6, "points": 50, "temp": self.temp_c });
-        if self.exec("sim.run_ac", params).is_some() {
-            self.hide_part_internals();
-            self.tab = Tab::Bode;
-        }
+        self.simulate("sim.run_ac", params, Then::Ac);
     }
 
     /// Application shortcuts (not while a text field has the keyboard).
@@ -5189,7 +5164,10 @@ impl CircuitCraftApp {
         if pressed(Modifiers::COMMAND, Key::P) {
             self.print();
         }
-        if pressed(Modifiers::NONE, Key::F5) {
+        // As above: the plain F5 also matches with Shift.
+        if pressed(Modifiers::SHIFT, Key::F5) {
+            self.end_run("run.stopped");
+        } else if pressed(Modifiers::NONE, Key::F5) {
             self.run_tran();
         }
         if pressed(Modifiers::NONE, Key::F6) {
@@ -5439,6 +5417,11 @@ impl CircuitCraftApp {
                 if menu_item(ui, self.t("sim.run_tran"), "F5") {
                     self.run_tran();
                 }
+                ui.add_enabled_ui(self.running.is_some(), |ui| {
+                    if menu_item(ui, self.t("run.stop_menu"), "Shift+F5") {
+                        self.end_run("run.stopped");
+                    }
+                });
                 let live_label = if self.live.is_some() {
                     self.t("live.stop")
                 } else {
@@ -6083,7 +6066,7 @@ fn plot_xy(
     pal: &Palette,
     empty_msg: &str,
     xs: &[f64],
-    series: &[(String, Vec<f64>)],
+    series: &[(String, impl AsRef<[f64]>)],
     y_unit: &str,
     x_fmt: &dyn Fn(f64) -> String,
 ) {
@@ -6110,7 +6093,7 @@ fn plot_xy(
                 (a.min(v), b.max(v))
             })
     };
-    let (mut lo, mut hi) = finite(&mut series.iter().flat_map(|(_, v)| v.iter().copied()));
+    let (mut lo, mut hi) = finite(&mut series.iter().flat_map(|(_, v)| v.as_ref().iter().copied()));
     let (x0, x1) = finite(&mut xs.iter().copied());
     if !(lo.is_finite() && hi.is_finite() && x0.is_finite() && x1.is_finite()) {
         p.text(
@@ -6156,14 +6139,11 @@ fn plot_xy(
     }
     p.rect_stroke(plot, 0.0, axis, egui::StrokeKind::Outside);
     let color = |i: usize| pal.trace(i);
-    let stride = (xs.len() / (plot.width().max(1.0) as usize * 2)).max(1);
+    let columns = plot.width().max(1.0) as usize;
     for (i, (_, v)) in series.iter().enumerate() {
-        let pts: Vec<Pos2> = xs
-            .iter()
-            .zip(v.iter())
-            .step_by(stride)
-            .filter(|(_, y)| y.is_finite())
-            .map(|(x, y)| map(*x, *y))
+        let pts: Vec<Pos2> = running::thinned(xs, v.as_ref(), columns)
+            .into_iter()
+            .map(|(x, y)| map(x, y))
             .collect();
         p.add(egui::Shape::line(pts, Stroke::new(1.8, color(i))));
     }
@@ -6227,7 +6207,7 @@ fn plot_xy(
             );
             let mut lines = vec![(x_fmt(xi), pal.cursor)];
             for (k, (name, v)) in series.iter().enumerate() {
-                if let Some(y) = v.get(i).copied().filter(|y| y.is_finite()) {
+                if let Some(y) = v.as_ref().get(i).copied().filter(|y| y.is_finite()) {
                     p.circle_filled(map(xi, y), 3.5, color(k));
                     lines.push((format!("{name} = {}", si_unit(y, y_unit)), color(k)));
                 }

@@ -2,7 +2,7 @@
 //! `sim.run_fourier` and draws what the session keeps of the last run.
 
 use super::stats::{Axis, Chart, short, swatch};
-use super::{CircuitCraftApp, Tab, field, padded, section, si_drag_or};
+use super::{CircuitCraftApp, Then, field, padded, section, si_drag_or};
 use egui::{Align2, Color32, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -31,7 +31,7 @@ pub(super) struct FourierForm {
     max_periods: u32,
     scale: Scale,
     /// Signal whose table the tab shows.
-    shown: usize,
+    pub(super) shown: usize,
 }
 
 impl Default for FourierForm {
@@ -148,8 +148,8 @@ impl CircuitCraftApp {
                     });
                 run = ui.button(tr.t("fourier.run")).clicked();
             });
+        self.fourier_form.open = open;
         if run {
-            self.stop_live();
             let f = &self.fourier_form;
             let signals: Vec<&String> = f.signals.iter().filter(|s| !s.is_empty()).collect();
             let mut params = json!({ "signals": signals, "harmonics": f.harmonics,
@@ -159,19 +159,8 @@ impl CircuitCraftApp {
             {
                 map.insert("freq".into(), json!(f.freq));
             }
-            open = !self.show_fourier(params);
+            self.simulate("sim.run_fourier", params, Then::Fourier);
         }
-        self.fourier_form.open = open;
-    }
-
-    /// Runs `sim.run_fourier` and opens its tab.
-    fn show_fourier(&mut self, params: Value) -> bool {
-        let done = self.exec("sim.run_fourier", params).is_some();
-        if done {
-            self.fourier_form.shown = 0;
-            self.tab = Tab::Fourier;
-        }
-        done
     }
 
     /// The distortion analysis an example or a deck's `.four` suggests.
@@ -191,7 +180,7 @@ impl CircuitCraftApp {
             freq: field(&params, "freq").as_f64().unwrap_or(0.0),
             ..FourierForm::default()
         };
-        self.show_fourier(params);
+        self.simulate("sim.run_fourier", params, Then::Fourier);
     }
 
     pub(super) fn fourier(&mut self, ui: &mut egui::Ui) {

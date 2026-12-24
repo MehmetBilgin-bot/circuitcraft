@@ -69,10 +69,9 @@ fn a_watched_run_gives_the_same_bits_and_ends_at_the_whole() {
         fstart: 1.0,
         fstop: 1e3,
     };
-    let runs: [&dyn Fn(&Circuit); 2] = [
-        &|c| drop(run_dc_sweep(c, &dc).unwrap()),
-        &|c| drop(run_ac(c, &ac).unwrap()),
-    ];
+    let runs: [&dyn Fn(&Circuit); 2] = [&|c| drop(run_dc_sweep(c, &dc).unwrap()), &|c| {
+        drop(run_ac(c, &ac).unwrap())
+    }];
     for run in runs {
         let control = RunControl::new();
         watched.set_control(control.clone());
@@ -96,7 +95,8 @@ fn every_analysis_stops() {
         uic: false,
         ic: Default::default(),
     };
-    let noise = "t\nV1 in 0 DC 1 AC 1\nR1 in out 1k\nC1 out 0 1u\n.noise v(out) V1 dec 5 1 1k\n.end\n";
+    let noise =
+        "t\nV1 in 0 DC 1 AC 1\nR1 in out 1k\nC1 out 0 1u\n.noise v(out) V1 dec 5 1 1k\n.end\n";
     let mut deck = netlist::parse(noise).unwrap();
     deck.circuit.set_control(c.control().clone());
     let Some(Directive::Noise(n)) = deck.analyses.first() else {
@@ -111,7 +111,10 @@ fn every_analysis_stops() {
     assert_eq!(run_op(&c).unwrap_err(), SpiceError::Stopped);
     assert_eq!(run_tran(&c, &tran(1e-3)).unwrap_err(), SpiceError::Stopped);
     assert_eq!(run_dc_sweep(&c, &dc).unwrap_err(), SpiceError::Stopped);
-    assert_eq!(run_fourier(&c, &four, None).unwrap_err(), SpiceError::Stopped);
+    assert_eq!(
+        run_fourier(&c, &four, None).unwrap_err(),
+        SpiceError::Stopped
+    );
     assert_eq!(
         crate::run_noise(&deck.circuit, n).unwrap_err(),
         SpiceError::Stopped

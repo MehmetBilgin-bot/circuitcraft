@@ -397,7 +397,6 @@ impl CircuitCraftApp {
 
     fn run_measure(&mut self) {
         if self.keep_script() {
-            self.stop_live();
             self.show_measure(json!({ "temp": self.temp_c }));
         }
     }
@@ -406,17 +405,27 @@ impl CircuitCraftApp {
     pub(super) fn show_measure(&mut self, params: Value) {
         self.tab = Tab::Measure;
         self.follow_script();
-        let done = self.exec("sim.measure", params).is_some();
+        self.simulate("sim.measure", params, super::Then::Measure);
+    }
+
+    fn forget_marks(&mut self) {
         let m = &mut self.measure;
         m.curves.clear();
         m.older.clear();
         m.picked = 0;
         m.refused = None;
-        if !done {
-            let last = self.log.iter().rev().find(|l| !l.ok && !l.hint);
-            m.refused = last.map(|l| l.text.clone());
-            return;
-        }
+    }
+
+    /// The script did not run, for the reason given.
+    pub(super) fn measure_refused(&mut self, why: Option<String>) {
+        self.forget_marks();
+        self.measure.refused = why;
+    }
+
+    /// Prepares the curves and marks of the results that just came.
+    pub(super) fn measured(&mut self) {
+        self.forget_marks();
+        let m = &mut self.measure;
         let all = self.session.last_measure.as_deref().unwrap_or(&[]);
         // What failed is what one wants to look at, else what one did.
         let same = all.iter().position(|o| o.name == m.looked_at);

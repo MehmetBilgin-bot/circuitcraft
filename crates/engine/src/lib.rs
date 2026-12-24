@@ -36,7 +36,9 @@ pub mod examples;
 pub use cc_spice_core::measure::{
     Domain as MeasureDomain, Mark, Outcome as MeasureOutcome, Trace as MeasureTrace,
 };
-pub use cc_spice_core::{DEFAULT_TEMP_C, RunControl, Spectrum, TEMP_RANGE_C, TEMP_SWEEP, TranResult};
+pub use cc_spice_core::{
+    DEFAULT_TEMP_C, RunControl, Spectrum, TEMP_RANGE_C, TEMP_SWEEP, TranResult,
+};
 pub use commands::live::{LED_FULL_CURRENT, MAX_LIVE_STEP, toggle_param};
 pub use commands::mcu::{
     ADC_SERIAL_ASM, BLINK_ASM, CLOCK_HZ, Chip, ChipKind, McuRun, TIMER_BLINK_ASM, UNO_PANEL_ASM,

@@ -107,7 +107,8 @@ fn a_changed_circuit_outdates_the_run_a_changed_board_does_not() {
     let (reg, mut s) = example("rc_lowpass");
     let op = json!({});
     let mut job = Job::start(&reg, &s, "sim.run_op", &op);
-    reg.call(&mut s, "pcb.update_from_schematic", &json!({})).unwrap();
+    reg.call(&mut s, "pcb.update_from_schematic", &json!({}))
+        .unwrap();
     assert!(job.fits(&s));
     wait(&mut job, &mut s).unwrap();
     assert!(s.last_op.take().is_some());

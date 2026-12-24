@@ -4,7 +4,8 @@
 
 use super::measure::amount;
 use super::{
-    CircuitCraftApp, StepAnalysis, Tab, cc_math_parse, field, nice_ticks, section, si_drag, si_unit,
+    CircuitCraftApp, StepAnalysis, Then, cc_math_parse, field, nice_ticks, section, si_drag,
+    si_unit,
 };
 use crate::theme::{self, Palette};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
@@ -63,9 +64,9 @@ pub(super) struct McForm {
     /// Acceptance limits; empty text means none.
     low: String,
     high: String,
-    problem: Option<String>,
+    pub(super) problem: Option<String>,
     /// Measurement shown in the tab.
-    shown: usize,
+    pub(super) shown: usize,
 }
 
 impl Default for McForm {
@@ -464,23 +465,13 @@ impl CircuitCraftApp {
                 });
                 run = ui.button(self.tr.t("noise.run")).clicked();
             });
+        self.noise_form.open = open;
         if run {
-            self.stop_live();
             let f = self.noise_form.clone();
             let params = json!({ "output": f.output, "input": f.input, "sweep": "dec",
                 "points": f.points, "fstart": f.fstart, "fstop": f.fstop, "temp": self.temp_c });
-            open = !self.show_noise(params);
+            self.simulate("sim.run_noise", params, Then::Noise);
         }
-        self.noise_form.open = open;
-    }
-
-    /// Runs `sim.run_noise` and opens its tab.
-    fn show_noise(&mut self, params: Value) -> bool {
-        let done = self.exec("sim.run_noise", params).is_some();
-        if done {
-            self.tab = Tab::Noise;
-        }
-        done
     }
 
     /// An example's suggested noise analysis.
@@ -504,7 +495,7 @@ impl CircuitCraftApp {
                 .unwrap_or(20),
             referred: false,
         };
-        self.show_noise(params);
+        self.simulate("sim.run_noise", params, Then::Noise);
     }
 
     pub(super) fn noise(&mut self, ui: &mut egui::Ui) {
@@ -785,14 +776,13 @@ impl CircuitCraftApp {
                 }
                 run = ui.button(tr.t("mc.run")).clicked();
             });
-        if run {
-            open = !self.run_monte_carlo();
-        }
         self.mc_form.open = open;
+        if run {
+            self.run_monte_carlo();
+        }
     }
 
-    fn run_monte_carlo(&mut self) -> bool {
-        self.stop_live();
+    fn run_monte_carlo(&mut self) {
         let f = self.mc_form.clone();
         let mut measure = json!({ "signal": f.signal, "what": f.what });
         for (key, text) in [("low", &f.low), ("high", &f.high)] {
@@ -802,7 +792,7 @@ impl CircuitCraftApp {
             }
             let Some(v) = cc_math_parse(text) else {
                 self.mc_form.problem = Some(self.tr.tf("step.bad_value", &[("text", text)]));
-                return false;
+                return;
             };
             super::set_field(&mut measure, key, json!(v));
         }
@@ -854,20 +844,7 @@ impl CircuitCraftApp {
             map.insert("signals".into(), json!(names));
             map.remove("measures");
         }
-        self.show_monte_carlo(call)
-    }
-
-    fn show_monte_carlo(&mut self, call: Value) -> bool {
-        self.mc_form.shown = 0;
-        let done = self.exec("sim.monte_carlo", call).is_some();
-        self.mc_form.problem = if done {
-            self.tab = Tab::MonteCarlo;
-            None
-        } else {
-            let last = self.log.iter().rev().find(|l| !l.ok && !l.hint);
-            last.map(|l| l.text.clone())
-        };
-        done
+        self.simulate("sim.monte_carlo", call, Then::MonteCarlo);
     }
 
     /// An example's suggested Monte Carlo run: the window opens on the
@@ -907,7 +884,7 @@ impl CircuitCraftApp {
             high: limit("high"),
             ..McForm::default()
         };
-        self.show_monte_carlo(call);
+        self.simulate("sim.monte_carlo", call, Then::MonteCarlo);
     }
 
     pub(super) fn monte_carlo(&mut self, ui: &mut egui::Ui) {
