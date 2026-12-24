@@ -281,7 +281,7 @@ impl Device {
 
         // The charge layer lies below the surface: a thinner layer as the
         // field grows.
-        let reach_in = (4.0 * (self.vth0_plain - self.vfb - self.phi)).max(0.0);
+        let reach_in = (4.0 * (self.vth0 - self.vfb - self.phi)).max(0.0);
         let field = (vgsteff + reach_in) * (1.0 / (2e8 * self.toxp));
         let depth = (field.powf(0.7 * self.bdos) + 1.0).recip() * (1.9e-9 * self.ados);
         let c_layer = depth.recip() * EPS_SI;
@@ -398,7 +398,7 @@ impl Device {
             1 => field * (field * self.ub + self.ua) * (vbseff * self.uc + 1.0),
             2 => {
                 let c0 = if self.channel == crate::mosfet::Channel::N { 2.0 } else { 2.5 };
-                let offset = (c0 * (self.vth0_plain - self.vfb - self.phi)).max(0.0);
+                let offset = (c0 * (self.vth0 - self.vfb - self.phi)).max(0.0);
                 let field = (vgsteff + offset) * (1.0 / self.toxe);
                 field.powf(self.p.eu) * (vbseff * self.uc + self.ua)
             }

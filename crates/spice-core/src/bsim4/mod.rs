@@ -159,8 +159,6 @@ pub struct Device {
     /// Threshold voltage parameter with stress, well and mismatch shifts,
     /// n-channel sign.
     pub(crate) vth0: f64,
-    /// The same before those shifts.
-    pub(crate) vth0_plain: f64,
     pub(crate) k1: f64,
     pub(crate) k1ox: f64,
     pub(crate) k2ox: f64,
@@ -395,9 +393,12 @@ impl Device {
         // Shifts by the stress of the isolation and by the well edge.
         let stress = Stress::new(card, g, (l, w), t_rise);
         let well = if card.selector("wpemod") == 1 { well_integral(card, g, w) } else { 0.0 };
-        let vth0 = vth0_plain
-            + sign * g.delvto
-            + sign * (stress.vth0 + p.kvth0we * well);
+        // `DELVTO` moves the flat band along with the threshold.
+        let delvto = sign * g.delvto;
+        let (vth0, vfb) = (
+            vth0_plain + delvto + sign * (stress.vth0 + p.kvth0we * well),
+            vfb + delvto,
+        );
         let k2 = p.k2 + stress.k2 + p.k2we * well;
         let eta0 = p.eta0 + stress.eta0 + p.teta0 * t_rise;
 
@@ -638,7 +639,6 @@ impl Device {
             vfb,
             vfbzb,
             vth0,
-            vth0_plain,
             k1: p.k1,
             k1ox,
             k2ox,
