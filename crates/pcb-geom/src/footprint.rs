@@ -203,6 +203,7 @@ pub const CATALOGUE: &[&str] = &[
     "TACT-6X6",
     "RELAY-SPDT",
     "ARDUINO-UNO",
+    "BLUE-PILL",
 ];
 
 /// The parametric families and the names they accept.
@@ -239,6 +240,7 @@ pub fn by_name(name: &str) -> Result<Footprint> {
         "TACT-6X6" => Some(tact(&key)),
         "RELAY-SPDT" => Some(relay(&key)),
         "ARDUINO-UNO" => Some(arduino_uno(&key)),
+        "BLUE-PILL" => Some(blue_pill(&key)),
         _ => family(&key),
     };
     fp.ok_or_else(|| {
@@ -954,6 +956,40 @@ fn arduino_uno(key: &str) -> Footprint {
     b.finish()
 }
 
+/// Blue Pill board seen from above, its USB connector at the top: two
+/// rows of 20 pins, 2.54 mm apart in the row and 15.24 mm (0.6 in, as a
+/// wide DIP) between the rows; the board is 23 × 53 mm. Pins the part has
+/// more than once share a name, as on the Uno. The orders were compared in
+/// two published pinouts. The upper right corner pin is GND on some boards
+/// and the USB's 5 V on others, so it stays unconnected (`NC`).
+fn blue_pill(key: &str) -> Footprint {
+    let mut b = Builder::new(
+        key,
+        "Blue Pill board (STM32F103C8): two rows of 20 pins, 15.24 mm apart, 23 × 53 mm board"
+            .into(),
+    );
+    const LEFT: [&str; 20] = [
+        "PB12", "PB13", "PB14", "PB15", "PA8", "PA9", "PA10", "PA11", "PA12", "PA15", "PB3", "PB4",
+        "PB5", "PB6", "PB7", "PB8", "PB9", "5V", "GND", "3V3",
+    ];
+    const RIGHT: [&str; 20] = [
+        "NC", "GND", "3V3", "RESET", "PB11", "PB10", "PB1", "PB0", "PA7", "PA6", "PA5", "PA4",
+        "PA3", "PA2", "PA1", "PA0", "PC15", "PC14", "PC13", "VBAT",
+    ];
+    for (names, x) in [(LEFT, 0), (RIGHT, 600)] {
+        for (name, k) in names.iter().zip(0i64..) {
+            let first = x == 0 && k == 0;
+            b.tht(name, mil(x), mil(-100 * k), 1_700, 1_000, first);
+        }
+    }
+    // The board reaches 3.88 mm past the rows and 2.37 mm past their ends.
+    let (left, right) = (-3_880, mil(600) + 3_880);
+    let (bottom, top) = (mil(-1_900) - 2_370, 2_370);
+    b.rect(left, bottom, right, top);
+    b.body(left, bottom, right, top);
+    b.finish()
+}
+
 /// Thousandths of an inch in micrometres.
 fn mil(v: i64) -> i64 {
     v * 254 / 10
@@ -1020,6 +1056,16 @@ mod tests {
         assert_eq!(at("D7").x.0 - at("D8").x.0, 4_064_000);
         assert_eq!(at("D0").y.0 - at("A5").y.0, 48_260_000);
         assert_eq!(at("D0").x, at("A5").x);
+        let pill = by_name("blue-pill").unwrap();
+        assert_eq!(pill.pads.len(), 40);
+        let at = |n: &str| pill.pads.iter().find(|p| p.name == n).unwrap().at;
+        // Seen from above with the USB end up, PB12 is at the top left and
+        // the backup supply at the bottom right.
+        assert_eq!(at("PC13").x.0 - at("PB12").x.0, 15_240_000);
+        assert_eq!(at("PB12").y.0 - at("VBAT").y.0, 48_260_000);
+        // The supplies face the battery side: 3V3 – VBAT, 5V – PC14.
+        assert_eq!(at("3V3").y, at("VBAT").y);
+        assert_eq!(at("5V").y, at("PC14").y);
         let axial = by_name("AXIAL-10.16").unwrap();
         let xs: Vec<i64> = axial.pads.iter().map(|p| p.at.x.0).collect();
         assert_eq!(xs, vec![-5_080_000, 5_080_000]);

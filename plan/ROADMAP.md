@@ -298,6 +298,13 @@ else here.
 * The state of `mcu.*` has them (still 93 commands); three examples more.
 * Guide exercise 39.
 
+## Done (round 50)
+* "Blue Pill" board (STM32F103C8) as a part (D57): its program runs with the
+  circuit in transient and live simulation as the Arduino Uno's does; pins
+  with the datasheet's resistances, warnings for voltages a pin does not take.
+* The same commands take it (still 93); example `blue_pill_panel` (32).
+* Guide exercise 40.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -327,7 +334,7 @@ round 33 is provisional. Large rounds may be split.
 | 47 | The board as one IPC-2581 file (done) |
 | 48 | STM32F103: Cortex-M3 core, clocks, GPIO, interrupts, assembler (done) |
 | 49 | STM32F103: timers with PWM, USART with the serial monitor, ADC (done) |
-| 50 | Blue Pill part on the schematic, in transient and live simulation |
+| 50 | Blue Pill part on the schematic, in transient and live simulation (done) |
 | 51 | Distortion (`.four`) |
 | 52 | Measurement scripting |
 

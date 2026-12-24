@@ -267,7 +267,9 @@ pub(crate) fn add(
         }
         ComponentKind::Lamp => lamp(circuit, c, &net("1")?, &net("2")?)?,
         ComponentKind::DcMotor => motor(circuit, c, &net("1")?, &net("2")?)?,
-        ComponentKind::ArduinoUno => crate::uno::add(circuit, c, net, optional)?,
+        ComponentKind::ArduinoUno | ComponentKind::BluePill => {
+            crate::boards::add(circuit, c, net, optional)?
+        }
         ComponentKind::OpAmpReal => crate::opamp::add(circuit, c, net)?,
         _ => return Ok(false),
     }

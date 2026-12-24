@@ -33,7 +33,7 @@ pub const CATEGORIES: [&str; 8] = [
 ];
 
 /// The catalogue, in panel order.
-pub const PARTS: [Part; 44] = [
+pub const PARTS: [Part; 45] = [
     Part {
         id: "resistor",
         category: "passive",
@@ -173,6 +173,13 @@ pub const PARTS: [Part; 44] = [
         kind: "arduino_uno",
         icon: Icon::Chip,
         keywords: "arduino uno atmega328p microcontroller mcu avr board processor",
+    },
+    Part {
+        id: "blue_pill",
+        category: "mcu",
+        kind: "blue_pill",
+        icon: Icon::Chip,
+        keywords: "blue pill stm32 stm32f103 stm32f103c8 microcontroller mcu arm cortex m3 board processor",
     },
     Part {
         id: "switch",

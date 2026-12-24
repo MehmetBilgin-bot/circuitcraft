@@ -111,6 +111,11 @@ pub enum ComponentKind {
     /// [`Component::program`]. Pins as printed on the board; the board is
     /// powered over USB, so `5V` and `3V3` supply the circuit.
     ArduinoUno,
+    /// "Blue Pill" board with an STM32F103C8 that runs
+    /// [`Component::program`]. Pins of its two 20-pin headers under the
+    /// chip's names (the board prints `A0` for `PA0`); powered over USB
+    /// like the Uno, but its pins work at 3.3 V.
+    BluePill,
     /// Operational amplifier with supply pins and the limits of a real
     /// one: gain-bandwidth, slew rate, output swing and current, offset,
     /// bias currents and noise. Pins `1` = non-inverting input, `2` =
@@ -137,7 +142,7 @@ pub enum ComponentKind {
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 37] = [
+    pub const ALL: [ComponentKind; 38] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -170,6 +175,7 @@ impl ComponentKind {
         Self::Lamp,
         Self::DcMotor,
         Self::ArduinoUno,
+        Self::BluePill,
         Self::OpAmpReal,
         Self::Sheet,
         Self::SheetPort,
@@ -211,6 +217,7 @@ impl ComponentKind {
             Self::Lamp => "lamp",
             Self::DcMotor => "dc_motor",
             Self::ArduinoUno => "arduino_uno",
+            Self::BluePill => "blue_pill",
             Self::OpAmpReal => "opamp_real",
             Self::Sheet => "sheet",
             Self::SheetPort => "sheet_port",
@@ -237,7 +244,7 @@ impl ComponentKind {
             Self::Zener => "D",
             Self::Npn | Self::Pnp => "Q",
             Self::Nmos | Self::Pmos | Self::Nmos4 | Self::Pmos4 => "M",
-            Self::OpAmp | Self::OpAmpReal | Self::ArduinoUno => "U",
+            Self::OpAmp | Self::OpAmpReal | Self::ArduinoUno | Self::BluePill => "U",
             Self::Vcvs => "E",
             Self::Vccs => "G",
             Self::Subcircuit => "X",
@@ -274,6 +281,7 @@ impl ComponentKind {
             Self::SwitchSpdt => &["COM", "1", "2"],
             Self::Relay => &["A1", "A2", "COM", "NO", "NC"],
             Self::ArduinoUno => &UNO_PINS,
+            Self::BluePill => &BLUE_PILL_PINS,
             _ => &["1", "2"],
         }
     }
@@ -303,14 +311,26 @@ impl ComponentKind {
 
     /// Pins that may stay unconnected: an unused throw of a changeover
     /// switch or relay contact (its contact is then left out), every
-    /// pin of an Arduino Uno but its ground.
+    /// pin of a microcontroller board but its ground.
     pub fn optional_pins(self) -> &'static [&'static str] {
         match self {
             Self::SwitchSpdt => &["COM", "1", "2"],
             Self::Relay => &["COM", "NO", "NC"],
-            Self::ArduinoUno => UNO_PINS.split_first().map_or(&[], |(_, rest)| rest),
+            Self::ArduinoUno | Self::BluePill => {
+                self.pins().split_first().map_or(&[], |(_, rest)| rest)
+            }
             _ => &[],
         }
+    }
+
+    /// Parts drawn as a box with pins on its sides: blocks and boards.
+    pub fn is_box(self) -> bool {
+        matches!(self, Self::Subcircuit | Self::Sheet) || self.takes_program()
+    }
+
+    /// Microcontroller boards, which run a [`Component::program`].
+    pub fn takes_program(self) -> bool {
+        matches!(self, Self::ArduinoUno | Self::BluePill)
     }
 
     /// Symbols that only name nets (ground, power ports, net labels, sheet
@@ -445,13 +465,22 @@ pub const UNO_PINS: [&str; 23] = [
     "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13",
 ];
 
+/// Pins of the Blue Pill part, `GND` first, then the headers' supplies and
+/// I/O pins. PA13 and PA14 (the debug connector) and PB2 (the BOOT1
+/// jumper) are not on the headers.
+pub const BLUE_PILL_PINS: [&str; 35] = [
+    "GND", "5V", "3V3", "PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7", "PA8", "PA9",
+    "PA10", "PA11", "PA12", "PA15", "PB0", "PB1", "PB3", "PB4", "PB5", "PB6", "PB7", "PB8", "PB9",
+    "PB10", "PB11", "PB12", "PB13", "PB14", "PB15", "PC13", "PC14", "PC15",
+];
+
 /// Program of a microcontroller part, as its author gave it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "format", rename_all = "snake_case")]
 pub enum Program {
-    /// AVR assembly source.
+    /// Assembly source for the board's chip (AVR or ARM).
     Asm { text: String },
-    /// Intel HEX, e.g. exported from the Arduino IDE.
+    /// Intel HEX, e.g. exported from the Arduino IDE or an ARM toolchain.
     Hex { text: String },
 }
 
@@ -587,7 +616,7 @@ pub struct Component {
     /// Symbol pin → footprint pad, where it differs from the default map.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pad_map: BTreeMap<String, String>,
-    /// Program of a microcontroller part ([`ComponentKind::ArduinoUno`]).
+    /// Program of a microcontroller part ([`ComponentKind::takes_program`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Program>,
     /// Points of a [`ComponentKind::Bus`] after its first one, which is
@@ -1013,15 +1042,15 @@ impl Schematic {
         Ok(reference)
     }
 
-    /// Sets (or with `None`, erases) the program of an Arduino Uno.
+    /// Sets (or with `None`, erases) the program of a microcontroller board.
     pub fn set_program(&mut self, reference: &str, program: Option<Program>) -> Result<()> {
         let c = self
             .components
             .get_mut(reference)
             .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
-        if c.kind != ComponentKind::ArduinoUno {
+        if !c.kind.takes_program() {
             return Err(DocError::Invalid(format!(
-                "{reference} is a {}: only an arduino_uno takes a program",
+                "{reference} is a {}: only a microcontroller board (arduino_uno, blue_pill) takes a program",
                 c.kind.as_str()
             )));
         }
@@ -1515,9 +1544,9 @@ impl Schematic {
                 )));
             }
             if let Some(p) = &c.program {
-                if c.kind != ComponentKind::ArduinoUno {
+                if !c.kind.takes_program() {
                     return Err(DocError::Invalid(format!(
-                        "{k}: only an arduino_uno takes a program"
+                        "{k}: only a microcontroller board (arduino_uno, blue_pill) takes a program"
                     )));
                 }
                 p.check()?;

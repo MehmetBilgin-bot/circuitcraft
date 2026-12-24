@@ -5,6 +5,7 @@
 //! all go through [`Registry::call`]; commands never open UI.
 #![forbid(unsafe_code)]
 
+pub mod boards;
 pub mod bom;
 pub mod bus;
 pub mod capture;
@@ -21,7 +22,6 @@ pub mod schema;
 pub mod sheets;
 pub mod spice_io;
 mod spice_sheets;
-pub mod uno;
 pub mod zip;
 
 use cc_doc::Document;
@@ -39,8 +39,8 @@ pub use commands::mcu::{
     UNO_RAMP_ASM,
 };
 pub use commands::mcu_arm::{
-    STM32_ADC_ASM, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM, STM32_SERIAL_ASM,
-    STM32_TIMER_ASM,
+    STM32_ADC_ASM, STM32_BLINK_ASM, STM32_BUTTON_ASM, STM32_CLOCK_ASM, STM32_PANEL_ASM,
+    STM32_SERIAL_ASM, STM32_TIMER_ASM,
 };
 pub use convert::{
     OPAMP_GAIN, component_default, component_symbol, default_param, subcircuit_definition,
@@ -194,8 +194,8 @@ pub struct Session {
 pub struct LiveRun {
     pub checkpoint: Option<cc_spice_core::TranCheckpoint>,
     pub temp: Option<f64>,
-    /// The Arduino boards on the schematic, running their programs.
-    pub boards: uno::Boards,
+    /// The microcontroller boards on the schematic, running their programs.
+    pub boards: boards::Boards,
 }
 
 impl Default for Session {
@@ -246,6 +246,8 @@ impl Session {
 
 #[cfg(test)]
 mod analog_tests;
+#[cfg(test)]
+mod blue_pill_tests;
 #[cfg(test)]
 mod bus_tests;
 #[cfg(test)]

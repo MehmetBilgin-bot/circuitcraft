@@ -573,6 +573,10 @@ impl Usart {
         &self.sent
     }
 
+    pub fn clear_sent(&mut self) {
+        self.sent.clear();
+    }
+
     /// Sent bytes that did not fit in the record.
     pub fn dropped(&self) -> u64 {
         self.dropped

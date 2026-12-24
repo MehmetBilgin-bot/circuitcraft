@@ -407,6 +407,196 @@ received:
 hello:  .asciz \"Brightness 0-9?\\r\\n\"
 ";
 
+/// The `blue_pill_panel` example's program (exercise 40): TIM2 blinks the
+/// board's LED at 1 Hz, the button on PB12 (EXTI12, internal pull-up) lights
+/// the LED on PB15 while it is held, and five times a second the voltage on
+/// PA0 sets the PWM duty of PB6 and is printed with its millivolts.
+pub const STM32_PANEL_ASM: &str =
+    "@ STM32F103 (Blue Pill): blink, button, analog input, PWM and serial port together
+        .syntax unified
+        .word _estack, main     @ vector table: stack, first instruction
+        .space 13 * 4
+        .word again             @ exception 15: SysTick
+        .space TIM2_IRQn * 4
+        .word blink             @ TIM2
+        .space (EXTI15_10_IRQn - TIM2_IRQn - 1) * 4
+        .word button            @ external interrupts 10 to 15
+
+        .thumb_func
+main:
+        ldr r4, =RCC_BASE
+        ldr r1, =RCC_APB2ENR_AFIOEN | RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN
+        orr r1, #RCC_APB2ENR_IOPCEN
+        orr r1, #RCC_APB2ENR_ADC1EN
+        orr r1, #RCC_APB2ENR_USART1EN
+        str r1, [r4, #RCC_APB2ENR - RCC_BASE]
+        movs r1, #RCC_APB1ENR_TIM2EN | RCC_APB1ENR_TIM4EN
+        str r1, [r4, #RCC_APB1ENR - RCC_BASE] @ first the clocks of all it uses
+
+        ldr r4, =GPIOA_BASE
+        ldr r1, =0x44444440
+        str r1, [r4, #GPIOx_CRL] @ PA0: analog input
+        ldr r1, =0x444444B4
+        str r1, [r4, #GPIOx_CRH] @ PA9: USART1 TX
+        ldr r4, =GPIOB_BASE
+        ldr r1, =0x4A444444
+        str r1, [r4, #GPIOx_CRL] @ PB6: TIM4 channel 1 (PWM)
+        ldr r1, =0x24484444
+        str r1, [r4, #GPIOx_CRH] @ PB15: output, PB12: input with a pull
+        mov r1, #1 << 12
+        str r1, [r4, #GPIOx_BSRR] @ the pull of PB12 goes up
+        ldr r4, =GPIOC_BASE
+        ldr r1, =0x44244444
+        str r1, [r4, #GPIOx_CRH] @ PC13: output, the board's LED
+
+        ldr r0, =AFIO_EXTICR4
+        movs r1, #1
+        str r1, [r0]            @ line 12 watches port B
+        mov r1, #1 << 12
+        ldr r0, =EXTI_RTSR
+        str r1, [r0]
+        ldr r0, =EXTI_FTSR
+        str r1, [r0]            @ both edges: pressed and released
+        ldr r0, =EXTI_IMR
+        str r1, [r0]
+        ldr r0, =NVIC_ISER0
+        ldr r1, =1 << TIM2_IRQn
+        str r1, [r0]
+        ldr r0, =NVIC_ISER1
+        mov r1, #1 << (EXTI15_10_IRQn - 32)
+        str r1, [r0]            @ let both interrupts through
+
+        ldr r6, =TIM2_BASE
+        ldr r1, =7999
+        str r1, [r6, #TIMx_PSC] @ 8 MHz / 8000 = 1 kHz
+        ldr r1, =499
+        str r1, [r6, #TIMx_ARR] @ 500 counts: 0.5 s
+        movs r1, #TIM_EGR_UG
+        str r1, [r6, #TIMx_EGR] @ load the prescaler now
+        movs r1, #0
+        str r1, [r6, #TIMx_SR]  @ that set the flag: clear it
+        movs r1, #1
+        str r1, [r6, #TIMx_DIER] @ interrupt at each overflow
+        str r1, [r6, #TIMx_CR1]
+
+        ldr r5, =TIM4_BASE
+        ldr r1, =4095
+        str r1, [r5, #TIMx_ARR] @ as many steps as the converter: 1953 Hz
+        movs r1, #TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE
+        str r1, [r5, #TIMx_CCMR1] @ channel 1: PWM mode 1
+        movs r1, #1
+        str r1, [r5, #TIMx_CCER]
+        str r1, [r5, #TIMx_CR1]
+
+        ldr r8, =USART1_BASE
+        ldr r1, =833
+        str r1, [r8, #USARTx_BRR] @ 8 MHz / 833 = 9600 baud
+        ldr r1, =USART_CR1_UE | USART_CR1_TE
+        str r1, [r8, #USARTx_CR1] @ transmitter on
+
+        ldr r7, =ADC1_BASE
+        movs r1, #ADC_CR2_ADON
+        str r1, [r7, #ADCx_CR2] @ wake the converter
+        movs r1, #ADC_CR2_ADON | ADC_CR2_CAL
+        str r1, [r7, #ADCx_CR2]
+1:      ldr r1, [r7, #ADCx_CR2]
+        tst r1, #ADC_CR2_CAL
+        bne 1b                  @ wait for its calibration
+        movs r1, #7
+        str r1, [r7, #ADCx_SMPR2] @ channel 0: sample for 239.5 clocks
+
+        ldr r0, =STK_LOAD
+        ldr r1, =8000000 / 5 - 1
+        str r1, [r0]            @ SysTick every 0.2 s
+        ldr r0, =STK_VAL
+        str r1, [r0]
+        ldr r0, =STK_CTRL
+        movs r1, #7
+        str r1, [r0]
+
+loop:
+        ldr r1, =ADC_CR2_ADON | ADC_CR2_EXTTRIG | ADC_CR2_EXTSEL | ADC_CR2_SWSTART
+        str r1, [r7, #ADCx_CR2] @ start a conversion
+1:      ldr r1, [r7, #ADCx_SR]
+        tst r1, #ADC_SR_EOC
+        beq 1b                  @ wait for its end
+        ldr r9, [r7, #ADCx_DR]  @ 0 .. 4095
+        str r9, [r5, #TIMx_CCR1] @ the duty is the value
+        mov r0, r9
+        bl print
+        movs r0, #' '
+        bl send
+        movw r1, #3300
+        mul r0, r9, r1
+        lsrs r0, #12            @ value x 3300 mV / 4096
+        bl print
+        movs r0, #13
+        bl send
+        movs r0, #10
+        bl send
+        mov r10, #0
+1:      wfi                     @ sleep; any interrupt wakes the core
+        cmp r10, #0
+        beq 1b                  @ it was not SysTick: sleep on
+        b loop
+
+        .thumb_func
+again:                          @ SysTick: time for the next measurement
+        mov r10, #1
+        bx lr
+
+        .thumb_func
+blink:
+        ldr r0, =TIM2_SR
+        movs r1, #0
+        str r1, [r0]            @ clear the request
+        ldr r0, =GPIOC_ODR
+        ldr r1, [r0]
+        eor r1, #1 << 13
+        str r1, [r0]            @ toggle the board's LED
+        dsb
+        bx lr
+
+        .thumb_func
+button:
+        ldr r0, =EXTI_PR
+        mov r1, #1 << 12
+        str r1, [r0]            @ clear the request
+        ldr r0, =GPIOB_BASE
+        ldr r2, [r0, #GPIOx_IDR]
+        tst r2, r1
+        ite eq
+        moveq r1, #1 << 15      @ low, pressed: set PB15
+        movne r1, #1 << 31      @ released: clear it
+        str r1, [r0, #GPIOx_BSRR]
+        dsb
+        bx lr
+
+print:                          @ r0 in decimal
+        push {r4, lr}
+        movs r4, #0             @ number of digits
+        movs r3, #10
+1:      udiv r1, r0, r3
+        mls r2, r1, r3, r0      @ remainder: the last digit
+        adds r2, #'0'
+        push {r2}
+        adds r4, #1
+        movs r0, r1
+        bne 1b
+2:      pop {r0}
+        bl send
+        subs r4, #1
+        bne 2b
+        pop {r4, pc}
+
+send:                           @ send r0 when the transmitter is free
+        ldr r1, [r8, #USARTx_SR]
+        tst r1, #USART_SR_TXE
+        beq send
+        str r0, [r8, #USARTx_DR]
+        bx lr
+";
+
 pub(super) fn pins() -> Vec<PinId> {
     io::pins().collect()
 }

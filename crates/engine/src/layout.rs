@@ -270,12 +270,9 @@ pub fn label_offset(kind: ComponentKind, rotation: u16) -> (f32, f32) {
 
 /// Where a part's labels start: [`label_offset`], or above the top-left
 /// corner of a box with pins on its sides (a subcircuit or sheet block,
-/// an Arduino Uno).
+/// a microcontroller board).
 pub fn label_anchor(sch: &Schematic, c: &Component) -> (f32, f32) {
-    if matches!(
-        c.kind,
-        ComponentKind::Subcircuit | ComponentKind::Sheet | ComponentKind::ArduinoUno
-    ) {
+    if c.kind.is_box() {
         let b = component_bounds(sch, c);
         return (b.min.0 + 1.0, b.min.1 - 1.2);
     }

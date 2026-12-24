@@ -75,24 +75,88 @@ fn arrowhead(tail: SymPoint, tip: SymPoint) -> SymShape {
 
 /// Where the Arduino Uno symbol shows the LED wired to D13.
 pub const UNO_LED: SymPoint = p(2.0, -13.0);
-pub const UNO_LED_RADIUS: f32 = 0.45;
+/// Where the Blue Pill symbol shows the LED wired to PC13.
+pub const BLUE_PILL_LED: SymPoint = p(-2.4, -16.0);
+pub const BOARD_LED_RADIUS: f32 = 0.45;
+
+/// Where the symbol of a microcontroller board shows the board's own LED.
+pub fn board_led(kind: &str) -> Option<SymPoint> {
+    match kind {
+        "arduino_uno" => Some(UNO_LED),
+        "blue_pill" => Some(BLUE_PILL_LED),
+        _ => None,
+    }
+}
+
+/// Side of a board symbol's box a pin is on.
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// A microcontroller board: a box from (-6, -`half`) to (6, `half`) with
+/// `pins` at a place along a side, its `title` lines and its own LED.
+fn board(
+    kind: &str,
+    half: f32,
+    pins: impl Iterator<Item = (String, Side, f32)>,
+    title: &[(&str, f32)],
+) -> Symbol {
+    use SymShape::*;
+    const HALF_WIDTH: f32 = 6.0;
+    const LEAD: f32 = 2.0;
+    const INSET: f32 = 0.4;
+    let (w, h) = (HALF_WIDTH, half);
+    let mut shapes = vec![Polyline(vec![
+        p(-w, -h),
+        p(w, -h),
+        p(w, h),
+        p(-w, h),
+        p(-w, -h),
+    ])];
+    let mut out = Vec::new();
+    for (name, side, k) in pins {
+        let (edge, tip, text, align) = match side {
+            Side::Left => (p(-w, k), p(-w - LEAD, k), p(-w + INSET, k), -1),
+            Side::Right => (p(w, k), p(w + LEAD, k), p(w - INSET, k), 1),
+            Side::Top => (p(k, -h), p(k, -h - LEAD), p(k, -h + 2.0 * INSET), 0),
+            Side::Bottom => (p(k, h), p(k, h + LEAD), p(k, h - 2.0 * INSET), 0),
+        };
+        shapes.push(Polyline(vec![edge, tip]));
+        shapes.push(Text {
+            at: text,
+            text: name.clone(),
+            align,
+        });
+        out.push(SymbolPin { name, at: tip });
+    }
+    for (text, y) in title {
+        shapes.push(Text {
+            at: p(0.0, *y),
+            text: (*text).to_owned(),
+            align: 0,
+        });
+    }
+    if let Some(center) = board_led(kind) {
+        shapes.push(Circle {
+            center,
+            radius: BOARD_LED_RADIUS,
+        });
+    }
+    Symbol {
+        name: kind.to_owned(),
+        shapes,
+        pins: out,
+    }
+}
 
 /// Arduino Uno: a box with the supply and analog pins on the left and
 /// the digital pins D13 … D0 on the right, in the board's order. The
 /// circle beside D13 ([`UNO_LED`]) is the board's own LED.
 fn arduino_uno() -> Symbol {
-    use SymShape::*;
-    const PIN_X: f32 = 8.0;
-    const BOX_X: f32 = 6.0;
-    const TOP: f32 = -14.0;
-    let mut shapes = vec![Polyline(vec![
-        p(-BOX_X, TOP),
-        p(BOX_X, TOP),
-        p(BOX_X, -TOP),
-        p(-BOX_X, -TOP),
-        p(-BOX_X, TOP),
-    ])];
-    let mut pins = Vec::new();
     let left = [
         ("5V", -13.0),
         ("3V3", -11.0),
@@ -104,36 +168,51 @@ fn arduino_uno() -> Symbol {
         ("A4", 11.0),
         ("A5", 13.0),
     ]
-    .map(|(name, y)| (name.to_owned(), -1.0, y));
-    let right = (0..14i8).map(|k| (format!("D{}", 13 - k), 1.0, f32::from(2 * k - 13)));
-    for (name, side, y) in left.into_iter().chain(right) {
-        shapes.push(Polyline(vec![p(side * BOX_X, y), p(side * PIN_X, y)]));
-        shapes.push(Text {
-            at: p(side * (BOX_X - 0.4), y),
-            text: name.clone(),
-            align: if side < 0.0 { -1 } else { 1 },
-        });
-        pins.push(SymbolPin {
-            name,
-            at: p(side * PIN_X, y),
-        });
-    }
-    for (text, y) in [("Arduino", -4.0), ("Uno", -2.4)] {
-        shapes.push(Text {
-            at: p(0.0, y),
-            text: text.into(),
-            align: 0,
-        });
-    }
-    shapes.push(Circle {
-        center: UNO_LED,
-        radius: UNO_LED_RADIUS,
-    });
-    Symbol {
-        name: "arduino_uno".into(),
-        shapes,
-        pins,
-    }
+    .map(|(name, y)| (name.to_owned(), Side::Left, y));
+    let right = (0..14i8).map(|k| (format!("D{}", 13 - k), Side::Right, f32::from(2 * k - 13)));
+    board(
+        "arduino_uno",
+        14.0,
+        left.into_iter().chain(right),
+        &[("Arduino", -4.0), ("Uno", -2.4)],
+    )
+}
+
+/// Blue Pill: the I/O pins of its two headers in the board's order, seen
+/// with the USB connector at the bottom; the supplies above and the ground
+/// below the box.
+fn blue_pill() -> Symbol {
+    // An empty name is a gap between the ports.
+    const LEFT: [&str; 17] = [
+        "PC13", "PC14", "PC15", "", "PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7", "",
+        "PB0", "PB1", "PB10", "PB11",
+    ];
+    const RIGHT: [&str; 17] = [
+        "PB9", "PB8", "PB7", "PB6", "PB5", "PB4", "PB3", "PA15", "PA12", "PA11", "PA10", "PA9",
+        "PA8", "PB15", "PB14", "PB13", "PB12",
+    ];
+    let column = |names: [&'static str; 17], side: Side| {
+        names
+            .into_iter()
+            .zip(0i8..)
+            .filter(|(name, _)| !name.is_empty())
+            .map(move |(name, k)| (name.to_owned(), side, f32::from(2 * k - 16)))
+    };
+    let supplies = [
+        ("5V", Side::Top, -2.0),
+        ("3V3", Side::Top, 2.0),
+        ("GND", Side::Bottom, 0.0),
+    ]
+    .map(|(name, side, x)| (name.to_owned(), side, x));
+    board(
+        "blue_pill",
+        19.0,
+        supplies
+            .into_iter()
+            .chain(column(LEFT, Side::Left))
+            .chain(column(RIGHT, Side::Right)),
+        &[("STM32", -5.0), ("Blue", -3.4), ("Pill", -1.8)],
+    )
 }
 
 /// Bipolar transistor: base bar facing left, the emitter lead carries the
@@ -868,6 +947,7 @@ pub fn builtin(kind: &str) -> Option<Symbol> {
             pins2(),
         ),
         "arduino_uno" => return Some(arduino_uno()),
+        "blue_pill" => return Some(blue_pill()),
         "npn" => bjt(true),
         "pnp" => bjt(false),
         "nmos" => mosfet(true, false),
@@ -956,6 +1036,7 @@ mod tests {
             "lamp",
             "dc_motor",
             "arduino_uno",
+            "blue_pill",
             "opamp_real",
         ] {
             let s = builtin(kind).unwrap();

@@ -13,12 +13,12 @@ use serde_json::{Value, json};
 mod buses;
 mod ipc2581;
 mod mcu;
+mod mcu_boards;
 mod netlist;
 mod own;
 mod pcb;
 mod sheets;
 mod stats;
-mod uno;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -466,18 +466,17 @@ fn paint_live_state(
                 pal.energised,
             );
         }
-        cc_doc::ComponentKind::ArduinoUno => {
-            // The board's own LED on D13 (PWM dims it).
+        kind if kind.takes_program() => {
+            // The board's own LED (PWM dims it).
             let k = live.number(r, "level").unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-            if k > 0.02 {
-                let at = to(symbol::UNO_LED.x, symbol::UNO_LED.y);
+            if k > 0.02
+                && let Some(led) = symbol::board_led(kind.as_str())
+            {
+                let at = to(led.x, led.y);
                 let c = pal.led_glow.gamma_multiply(k.max(0.2));
-                p.circle_filled(
-                    at,
-                    2.0 * symbol::UNO_LED_RADIUS * scale,
-                    c.gamma_multiply(0.4),
-                );
-                p.circle_filled(at, symbol::UNO_LED_RADIUS * scale, c);
+                let radius = symbol::BOARD_LED_RADIUS * scale;
+                p.circle_filled(at, 2.0 * radius, c.gamma_multiply(0.4));
+                p.circle_filled(at, radius, c);
             }
         }
         _ => {}
@@ -931,8 +930,9 @@ pub struct CircuitCraftApp {
     hidden: std::collections::BTreeSet<String>,
     /// Inner part signals already hidden once (see `hide_part_internals`).
     seen_inner: std::collections::BTreeSet<String>,
-    /// Serial text of the Arduino Unos on the schematic.
-    uno_serial: uno::UnoSerial,
+    /// Serial text and warnings of the microcontroller boards on the
+    /// schematic.
+    board_reports: mcu_boards::BoardReports,
     /// The live simulation, while it runs.
     live: Option<LiveView>,
     /// Simulated seconds per real second in live simulation (1 = real
@@ -1221,7 +1221,7 @@ impl CircuitCraftApp {
             scope_currents: false,
             hidden: Default::default(),
             seen_inner: Default::default(),
-            uno_serial: Default::default(),
+            board_reports: Default::default(),
             live: None,
             live_speed: 1.0,
             edit: EditBuffer::default(),
@@ -1328,8 +1328,8 @@ impl CircuitCraftApp {
         };
         let mut live = LiveView::default();
         live.absorb(&out, 0.0);
-        self.uno_serial.clear();
-        self.uno_serial.take_live(&out);
+        self.board_reports.clear();
+        self.board_reports.take_live(&out);
         self.live = Some(live);
         if matches!(self.tab, Tab::Bode | Tab::Dc | Tab::Pcb | Tab::Mcu) {
             self.tab = Tab::Schematic;
@@ -1393,9 +1393,9 @@ impl CircuitCraftApp {
                         };
                     }
                     if field(&out, "restarted") == true {
-                        self.uno_serial.clear();
+                        self.board_reports.clear();
                     }
-                    self.uno_serial.take_live(&out);
+                    self.board_reports.take_live(&out);
                     live.absorb(&out, dt);
                     self.session.last_tran = Some(live.trace.clone());
                 }
@@ -1481,7 +1481,7 @@ impl CircuitCraftApp {
                     "vcvs" | "vccs" | "behavioural_voltage" | "behavioural_current" => {
                         Icon::Controlled
                     }
-                    "arduino_uno" => Icon::Chip,
+                    "arduino_uno" | "blue_pill" => Icon::Chip,
                     "subcircuit" => Icon::Subcircuit,
                     "switch" | "switch_spdt" | "vswitch" => Icon::Switch,
                     "push_button" => Icon::PushButton,
@@ -2011,12 +2011,7 @@ impl CircuitCraftApp {
             }
             // Reference above the value, like a part label on a drawing;
             // a block's sit above its top-left corner.
-            let at = if matches!(
-                c.kind,
-                cc_doc::ComponentKind::Subcircuit
-                    | cc_doc::ComponentKind::ArduinoUno
-                    | cc_doc::ComponentKind::Sheet
-            ) {
+            let at = if c.kind.is_box() {
                 let b = editor::component_bounds(sch, c);
                 view.to_screen(b.min.x + 1.0, b.min.y - 1.2)
             } else {
@@ -3729,10 +3724,10 @@ impl CircuitCraftApp {
                             .color(pal.text_dim),
                     );
                 }
-                if c.kind == cc_doc::ComponentKind::ArduinoUno
+                if c.kind.takes_program()
                     && let Some(path) = self.part_path(&r)
                 {
-                    self.uno_inspector(ui, &path);
+                    self.mcu_board_inspector(ui, &path);
                 }
                 ui.horizontal(|ui| {
                     if ui.button(self.t("tool.rotate")).clicked() {
@@ -4118,7 +4113,7 @@ impl CircuitCraftApp {
         self.refit();
         self.hidden.clear();
         self.seen_inner.clear();
-        self.uno_serial.clear();
+        self.board_reports.clear();
         let Some(out) = self.exec("document.load_example", json!({ "name": name })) else {
             return;
         };
@@ -4165,7 +4160,7 @@ impl CircuitCraftApp {
                 }
                 self.uic = params.get("uic").and_then(Value::as_bool).unwrap_or(false);
                 if let Some(out) = self.exec(&cmd, params) {
-                    self.uno_serial.take_run(&out);
+                    self.board_reports.take_run(&out);
                     self.scope_currents = view.unwrap_or(false);
                     self.hide_part_internals();
                     if !first.is_empty() {
@@ -4994,7 +4989,7 @@ impl CircuitCraftApp {
         let params = json!({ "tstop": self.tstop_s, "max_points": 2, "uic": self.uic,
                              "temp": self.temp_c });
         if let Some(out) = self.exec("sim.run_tran", params) {
-            self.uno_serial.take_run(&out);
+            self.board_reports.take_run(&out);
             self.hide_part_internals();
             self.tab = Tab::Scope;
         }
@@ -5031,9 +5026,8 @@ impl CircuitCraftApp {
                         | cc_doc::ComponentKind::DcMotor
                         | cc_doc::ComponentKind::OpAmpReal
                 );
-                // An Uno's pin currents stay; its supply rails are inner.
-                let rail =
-                    matches!(leaf, "5v" | "3v3") && kind == cc_doc::ComponentKind::ArduinoUno;
+                // A board's pin currents stay; its supply rails are inner.
+                let rail = matches!(leaf, "5v" | "3v3") && kind.takes_program();
                 rail || (built && (leaf != "rpm" || live))
             })
             .cloned()
@@ -6222,7 +6216,7 @@ mod tests {
             include_str!("app/own.rs"),
             include_str!("app/sheets.rs"),
             include_str!("app/stats.rs"),
-            include_str!("app/uno.rs"),
+            include_str!("app/mcu_boards.rs"),
             include_str!("lib.rs")
         );
         let mut keys = Vec::new();

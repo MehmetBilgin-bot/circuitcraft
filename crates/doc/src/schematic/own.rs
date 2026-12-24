@@ -615,9 +615,9 @@ impl Schematic {
                 let c = p.values();
                 self.check_values(&at, &c)?;
                 if let Some(Some(program)) = &own.program {
-                    if c.kind != ComponentKind::ArduinoUno {
+                    if !c.kind.takes_program() {
                         return Err(DocError::Invalid(format!(
-                            "{at}: only an arduino_uno takes a program"
+                            "{at}: only a microcontroller board (arduino_uno, blue_pill) takes a program"
                         )));
                     }
                     program.check()?;

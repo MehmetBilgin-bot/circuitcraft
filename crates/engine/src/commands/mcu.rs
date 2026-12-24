@@ -332,6 +332,15 @@ impl ChipKind {
         }
     }
 
+    /// The chip on a microcontroller board of the schematic.
+    pub fn of_board(kind: ComponentKind) -> Option<Self> {
+        match kind {
+            ComponentKind::ArduinoUno => Some(ChipKind::Atmega328p),
+            ComponentKind::BluePill => Some(ChipKind::Stm32f103c8),
+            _ => None,
+        }
+    }
+
     /// The chip a command names; the ATmega328P when it names none.
     fn given(p: &Value) -> Result<Self> {
         let Some(name) = p.get("chip") else {
@@ -385,24 +394,96 @@ impl Chip {
         }
     }
 
-    fn processor(&self) -> &dyn Processor {
+    pub(crate) fn processor(&self) -> &dyn Processor {
         match self {
             Chip::Avr(c) => c.as_ref(),
             Chip::Stm32(c) => c.as_ref(),
         }
     }
 
-    fn processor_mut(&mut self) -> &mut dyn Processor {
+    pub(crate) fn processor_mut(&mut self) -> &mut dyn Processor {
         match self {
             Chip::Avr(c) => c.as_mut(),
             Chip::Stm32(c) => c.as_mut(),
         }
     }
 
-    fn drive(&self, pin: PinId) -> PinDrive {
+    pub(crate) fn drive(&self, pin: PinId) -> PinDrive {
         match self {
             Chip::Avr(c) => c.drive(pin),
             Chip::Stm32(c) => c.drive(pin),
+        }
+    }
+
+    /// Sends bytes to the receiver of a serial port (from 0), or of the one
+    /// in use, as a terminal does; returns how many wait there.
+    pub(crate) fn receive(&mut self, port: Option<u8>, bytes: &[u8]) -> cc_mcu_vsm::Result<usize> {
+        receive(self.processor_mut(), port, bytes)?;
+        Ok(match self {
+            Chip::Avr(c) => c.serial_waiting(),
+            Chip::Stm32(c) => {
+                let port = port.unwrap_or_else(|| c.serial_port());
+                let ports = c.serial_ports();
+                ports.get(usize::from(port)).map_or(0, |p| p.waiting)
+            }
+        })
+    }
+
+    /// The serial bytes sent since `seen` (of each port), which is brought
+    /// up to date: the text of the port in use and, on a chip with several,
+    /// what each sent by port name.
+    pub(crate) fn sent_since(
+        &self,
+        seen: &mut [usize; PORTS],
+    ) -> (String, Option<Map<String, Value>>) {
+        let (used, names) = match self {
+            Chip::Avr(_) => (0, Vec::new()),
+            Chip::Stm32(c) => (
+                usize::from(c.serial_port()),
+                c.serial_ports().into_iter().map(|p| p.name).collect(),
+            ),
+        };
+        let mut serial = String::new();
+        let mut serials = Map::new();
+        for (port, seen) in seen.iter_mut().enumerate().take(names.len().max(1)) {
+            let (new, all): (Vec<u8>, usize) = match self {
+                Chip::Avr(c) => {
+                    let all = c.serial_sent();
+                    (all.iter().skip(*seen).map(|(_, b)| *b).collect(), all.len())
+                }
+                Chip::Stm32(c) => {
+                    let all = c.serial_sent(port as u8);
+                    (all.iter().skip(*seen).copied().collect(), all.len())
+                }
+            };
+            *seen = all;
+            let text = String::from_utf8_lossy(&new).into_owned();
+            if let Some(name) = names.get(port).filter(|_| !text.is_empty()) {
+                serials.insert(name.clone(), json!(text));
+            }
+            if port == used {
+                serial = text;
+            }
+        }
+        (serial, (!names.is_empty()).then_some(serials))
+    }
+
+    /// Everything sent since the last call, as [`Chip::sent_since`]; the
+    /// chip's record is emptied, so it cannot fill up in a long run.
+    pub(crate) fn take_sent(&mut self) -> (String, Option<Map<String, Value>>) {
+        let out = self.sent_since(&mut [0; PORTS]);
+        match self {
+            Chip::Avr(c) => c.clear_serial_sent(),
+            Chip::Stm32(c) => c.clear_serial_sent(),
+        }
+        out
+    }
+
+    /// Slips of the program that the real chip passes over in silence.
+    pub(crate) fn notes(&self) -> &[String] {
+        match self {
+            Chip::Avr(_) => &[],
+            Chip::Stm32(c) => c.notes(),
         }
     }
 }
@@ -448,40 +529,44 @@ impl McuRun {
     }
 }
 
-/// The program of a run: the chip with it in its flash, or its errors.
-enum Build {
+/// The program of a run: the chip with it in its flash, its line map and
+/// its size in bytes; or its errors.
+pub(crate) enum Build {
     Chip(Chip, Vec<(u32, usize)>, usize),
     Errors(Vec<AsmError>),
 }
 
-/// Builds the chip a command describes, with its program loaded.
-fn build(p: &Value) -> Result<Build> {
+/// A chip at power-on with a program in its flash.
+pub(crate) fn build_chip(kind: ChipKind, program: &cc_doc::Program, clock: u64) -> Result<Build> {
     let invalid = |e: cc_mcu_vsm::VsmError| EngineError::InvalidParams(e.to_string());
-    Ok(match ChipKind::given(p)? {
-        ChipKind::Atmega328p => match program(p)? {
+    Ok(match kind {
+        ChipKind::Atmega328p => match load_program(program)? {
             Loaded::Program(words, lines) => {
-                let cpu = Atmega328p::from_words(&words, clock(p)).map_err(invalid)?;
+                let cpu = Atmega328p::from_words(&words, clock).map_err(invalid)?;
                 let lines = lines.iter().map(|(a, l)| (u32::from(*a), *l)).collect();
                 Build::Chip(Chip::Avr(Box::new(cpu)), lines, words.len() * 2)
             }
             Loaded::Errors(e) => Build::Errors(e),
         },
-        ChipKind::Stm32f103c8 => {
-            if p.get("clock_hz").is_some() {
-                return Err(EngineError::InvalidParams(
-                    "the STM32 has no clock_hz: it starts at 8 MHz and the program sets its clock"
-                        .into(),
-                ));
+        ChipKind::Stm32f103c8 => match mcu_arm::load_program(program)? {
+            mcu_arm::Loaded::Program(image, lines) => {
+                let cpu = Stm32f103::new(&image).map_err(invalid)?;
+                Build::Chip(Chip::Stm32(Box::new(cpu)), lines, image.len())
             }
-            match mcu_arm::load_program(&given_program(p)?)? {
-                mcu_arm::Loaded::Program(image, lines) => {
-                    let cpu = Stm32f103::new(&image).map_err(invalid)?;
-                    Build::Chip(Chip::Stm32(Box::new(cpu)), lines, image.len())
-                }
-                mcu_arm::Loaded::Errors(e) => Build::Errors(e),
-            }
-        }
+            mcu_arm::Loaded::Errors(e) => Build::Errors(e),
+        },
     })
+}
+
+/// Builds the chip a command describes, with its program loaded.
+fn build(p: &Value) -> Result<Build> {
+    let kind = ChipKind::given(p)?;
+    if kind == ChipKind::Stm32f103c8 && p.get("clock_hz").is_some() {
+        return Err(EngineError::InvalidParams(
+            "the STM32 has no clock_hz: it starts at 8 MHz and the program sets its clock".into(),
+        ));
+    }
+    build_chip(kind, &given_program(p)?, clock(p))
 }
 
 fn chip_schema() -> Value {
@@ -650,7 +735,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.serial_send",
             category: "mcu",
-            summary: "Send text to the session microcontroller's serial receiver (USART0 of the ATmega328P, RXD = PD0; on the STM32 the USART the program turns on first, or `port` 1 to 3), as a serial terminal would: the bytes arrive one frame after another at the baud rate the program set, once its receiver is enabled. What the program sends comes back in the `serial` field of mcu.step and mcu.state. With `ref` the text goes to that Arduino Uno of the running live simulation instead; its output comes back in the indicators of sim.live_advance.",
+            summary: "Send text to the session microcontroller's serial receiver (USART0 of the ATmega328P, RXD = PD0; on the STM32 the USART the program turns on first, or `port` 1 to 3), as a serial terminal would: the bytes arrive one frame after another at the baud rate the program set, once its receiver is enabled. What the program sends comes back in the `serial` field of mcu.step and mcu.state. With `ref` the text goes to that board (Arduino Uno or Blue Pill) of the running live simulation instead; its output comes back in the indicators of sim.live_advance.",
             mutates: false,
             input_schema: json!({
                 "type": "object", "required": ["text"],
@@ -667,7 +752,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "mcu.flash",
             category: "mcu",
-            summary: "Store a program (assembly `source`, or Intel `hex` such as the Arduino IDE exports) in an Arduino Uno on the schematic (kind arduino_uno); `erase` removes it. A path (SH1.U1) means the board in that place of its sheet alone. sim.run_tran and sim.live_start then run it with the circuit around the board. A program with errors is refused with every error and its line.",
+            summary: "Store a program (assembly `source`, or Intel `hex` such as the Arduino IDE exports) in a microcontroller board on the schematic: an Arduino Uno (kind arduino_uno, AVR assembly) or a Blue Pill (kind blue_pill, an STM32F103C8 with ARM assembly in unified syntax); `erase` removes it. A path (SH1.U1) means the board in that place of its sheet alone. sim.run_tran and sim.live_start then run it with the circuit around the board. A program with errors is refused with every error and its line.",
             mutates: true,
             input_schema: json!({
                 "type": "object", "required": ["ref"],
@@ -679,20 +764,20 @@ pub fn specs() -> Vec<CommandSpec> {
                 },
                 "additionalProperties": false
             }),
-            output_schema: json!({ "type": "object", "properties": { "ref": { "type": "string" }, "words": { "type": "integer" } } }),
+            output_schema: json!({ "type": "object", "properties": { "ref": { "type": "string" }, "chip": chip_schema(), "bytes": { "type": "integer" }, "words": { "type": "integer" } } }),
             handler: flash,
         },
         CommandSpec {
             id: "mcu.read_program",
             category: "mcu",
-            summary: "The program stored in an Arduino Uno on the schematic, as given to mcu.flash: `format` asm, hex or none, and `text`.",
+            summary: "The program stored in a microcontroller board on the schematic, as given to mcu.flash: `format` asm, hex or none, `text`, and the board's `chip`.",
             mutates: false,
             input_schema: json!({
                 "type": "object", "required": ["ref"],
                 "properties": { "ref": { "type": "string", "maxLength": 200 } },
                 "additionalProperties": false
             }),
-            output_schema: json!({ "type": "object", "properties": { "format": { "type": "string" }, "text": { "type": "string" } } }),
+            output_schema: json!({ "type": "object", "properties": { "chip": chip_schema(), "format": { "type": "string" }, "text": { "type": "string" } } }),
             handler: read_program,
         },
     ]
@@ -742,13 +827,9 @@ fn words_to_bytes(words: &[u16]) -> Vec<u8> {
 }
 
 /// The program of `source` or `hex`: words and, for assembly, its line map.
-pub(crate) enum Loaded {
+enum Loaded {
     Program(Vec<u16>, Vec<(u16, usize)>),
     Errors(Vec<AsmError>),
-}
-
-fn program(p: &Value) -> Result<Loaded> {
-    load_program(&given_program(p)?)
 }
 
 /// The program given as `source` or `hex`.
@@ -764,7 +845,7 @@ fn given_program(p: &Value) -> Result<cc_doc::Program> {
 }
 
 /// Assembles or decodes a program.
-pub(crate) fn load_program(p: &cc_doc::Program) -> Result<Loaded> {
+fn load_program(p: &cc_doc::Program) -> Result<Loaded> {
     match p {
         cc_doc::Program::Asm { text } => Ok(match asm::assemble(text) {
             Ok(Program { words, listing, .. }) => {
@@ -914,7 +995,7 @@ fn disassemble(_: &mut Session, p: &Value) -> Result<Value> {
     if ChipKind::given(p)? == ChipKind::Stm32f103c8 {
         return mcu_arm::disassemble(&given_program(p)?);
     }
-    let words = match program(p)? {
+    let words = match load_program(&given_program(p)?)? {
         Loaded::Program(w, _) => w,
         Loaded::Errors(e) => return Err(EngineError::InvalidParams(errors_text(&e))),
     };
@@ -929,7 +1010,7 @@ fn disassemble(_: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "lines": lines }))
 }
 
-fn drive_name(d: PinDrive) -> &'static str {
+pub(crate) fn drive_name(d: PinDrive) -> &'static str {
     match d {
         PinDrive::High => "high",
         PinDrive::Low => "low",
@@ -1101,42 +1182,11 @@ fn avr_state(
 /// the port in use, and on a chip with several `serials`, by port name.
 fn add_serial(run: &mut McuRun, out: &mut Value) {
     let Value::Object(m) = out else { return };
-    let sent = |port: usize, seen: usize| -> (Vec<u8>, usize) {
-        match &run.cpu {
-            Chip::Avr(c) => {
-                let all = c.serial_sent();
-                (all.iter().skip(seen).map(|(_, b)| *b).collect(), all.len())
-            }
-            Chip::Stm32(c) => {
-                let all = c.serial_sent(port as u8);
-                (all.iter().skip(seen).copied().collect(), all.len())
-            }
-        }
-    };
-    let (used, names) = match &run.cpu {
-        Chip::Avr(_) => (0, Vec::new()),
-        Chip::Stm32(c) => (
-            usize::from(c.serial_port()),
-            c.serial_ports().into_iter().map(|p| p.name).collect(),
-        ),
-    };
-    let mut seen = run.serial_seen;
-    let mut serials = Map::new();
-    for (port, seen) in seen.iter_mut().enumerate().take(names.len().max(1)) {
-        let (new, all) = sent(port, *seen);
-        *seen = all;
-        let text = String::from_utf8_lossy(&new).into_owned();
-        if let Some(name) = names.get(port).filter(|_| !text.is_empty()) {
-            serials.insert(name.clone(), json!(text));
-        }
-        if port == used {
-            m.insert("serial".into(), json!(text));
-        }
-    }
-    if !names.is_empty() {
+    let (serial, serials) = run.cpu.sent_since(&mut run.serial_seen);
+    m.insert("serial".into(), json!(serial));
+    if let Some(serials) = serials {
         m.insert("serials".into(), Value::Object(serials));
     }
-    run.serial_seen = seen;
 }
 
 /// How a run ended.
@@ -1414,25 +1464,40 @@ fn serial_send(s: &mut Session, p: &Value) -> Result<Value> {
                 "no live simulation is running: call sim.live_start first".into(),
             )
         })?;
-        return Ok(json!({ "waiting": live.boards.serial_send(r, text)? }));
+        let port = mcu_arm::port(p);
+        return Ok(json!({ "waiting": live.boards.serial_send(r, port, text)? }));
     }
     let run = session_mcu(s)?;
     let port = serial_port(run.cpu.kind(), p)?;
-    receive(run.cpu.processor_mut(), port, text.as_bytes())
+    let waiting = run
+        .cpu
+        .receive(port, text.as_bytes())
         .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
-    let waiting = match &run.cpu {
-        Chip::Avr(c) => c.serial_waiting(),
-        Chip::Stm32(c) => {
-            let port = port.unwrap_or_else(|| c.serial_port());
-            let ports = c.serial_ports();
-            ports.get(usize::from(port)).map_or(0, |p| p.waiting)
-        }
-    };
     Ok(json!({ "waiting": waiting }))
+}
+
+/// The microcontroller board at a path and its chip.
+fn board_at<'a>(
+    s: &'a Session,
+    r: &str,
+) -> Result<(std::borrow::Cow<'a, cc_doc::Component>, ChipKind)> {
+    s.doc
+        .schematic
+        .component_at(r)
+        .and_then(|c| {
+            let chip = ChipKind::of_board(c.kind)?;
+            Some((c, chip))
+        })
+        .ok_or_else(|| {
+            EngineError::InvalidParams(format!(
+                "no microcontroller board (arduino_uno, blue_pill) {r:?} on the schematic"
+            ))
+        })
 }
 
 fn flash(s: &mut Session, p: &Value) -> Result<Value> {
     let r = super::str_param(p, "ref")?;
+    let (_, chip) = board_at(s, r)?;
     let given = p.get("source").is_some() || p.get("hex").is_some();
     if p.get("erase").and_then(Value::as_bool) == Some(true) {
         if given {
@@ -1441,35 +1506,40 @@ fn flash(s: &mut Session, p: &Value) -> Result<Value> {
         s.doc
             .schematic
             .edit_part(r, |sch, r| sch.set_program(r, None))?;
-        return Ok(json!({ "ref": r, "words": 0 }));
+        return Ok(flashed(r, chip, 0));
     }
     let program = given_program(p)?;
-    let words = match load_program(&program)? {
-        Loaded::Program(w, _) => w.len(),
-        Loaded::Errors(e) => return Err(EngineError::InvalidParams(errors_text(&e))),
+    let bytes = match build_chip(chip, &program, CLOCK_HZ)? {
+        Build::Chip(_, _, bytes) => bytes,
+        Build::Errors(e) => return Err(EngineError::InvalidParams(errors_text(&e))),
     };
     s.doc
         .schematic
         .edit_part(r, |sch, r| sch.set_program(r, Some(program)))?;
-    Ok(json!({ "ref": r, "words": words }))
+    Ok(flashed(r, chip, bytes))
+}
+
+/// The answer of [`flash`]; the ATmega328P counts its program in words.
+fn flashed(r: &str, chip: ChipKind, bytes: usize) -> Value {
+    let mut out = Map::new();
+    out.insert("ref".into(), json!(r));
+    out.insert("chip".into(), json!(chip.name()));
+    out.insert("bytes".into(), json!(bytes));
+    if chip == ChipKind::Atmega328p {
+        out.insert("words".into(), json!(bytes / 2));
+    }
+    Value::Object(out)
 }
 
 fn read_program(s: &mut Session, p: &Value) -> Result<Value> {
     let r = super::str_param(p, "ref")?;
-    let c = s
-        .doc
-        .schematic
-        .component_at(r)
-        .filter(|c| c.kind == ComponentKind::ArduinoUno)
-        .ok_or_else(|| {
-            EngineError::InvalidParams(format!("no Arduino Uno {r:?} on the schematic"))
-        })?;
+    let (c, chip) = board_at(s, r)?;
     let (format, text) = match &c.program {
         Some(cc_doc::Program::Asm { text }) => ("asm", text.as_str()),
         Some(cc_doc::Program::Hex { text }) => ("hex", text.as_str()),
         None => ("none", ""),
     };
-    Ok(json!({ "ref": r, "format": format, "text": text }))
+    Ok(json!({ "ref": r, "chip": chip.name(), "format": format, "text": text }))
 }
 
 fn state(s: &mut Session, p: &Value) -> Result<Value> {

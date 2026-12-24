@@ -71,6 +71,7 @@ pub fn default_footprint(c: &Component) -> Option<&'static str> {
         K::Relay => "RELAY-SPDT",
         K::Fuse => "AXIAL-15.24",
         K::ArduinoUno => "ARDUINO-UNO",
+        K::BluePill => "BLUE-PILL",
         K::Ground
         | K::PowerPort
         | K::NetLabel

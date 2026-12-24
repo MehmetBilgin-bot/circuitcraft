@@ -258,10 +258,10 @@ impl CircuitCraftApp {
                 "footprint" => cc_engine::pcb::footprint_name(c)
                     .unwrap_or_else(|| self.t("inspector.footprint_none")),
                 "program" => match &c.program {
-                    None => self.t("uno.program_none"),
-                    Some(Program::Hex { .. }) => self.t("uno.program_hex"),
+                    None => self.t("mcu_board.program_none"),
+                    Some(Program::Hex { .. }) => self.t("mcu_board.program_hex"),
                     Some(Program::Asm { text }) => self.tr.tf(
-                        "uno.program_asm",
+                        "mcu_board.program_asm",
                         &[("lines", &text.lines().count().to_string())],
                     ),
                 },
@@ -279,7 +279,7 @@ impl CircuitCraftApp {
                     "value" => self.t("field.value"),
                     "source" => self.t("inspector.wave"),
                     "footprint" => self.t("inspector.footprint"),
-                    "program" => self.t("uno.program"),
+                    "program" => self.t("mcu_board.program"),
                     // A subcircuit's parameters have no translated name.
                     p if self.tr.has(&format!("field.{p}")) => self.t(&format!("field.{p}")),
                     p => p.to_owned(),

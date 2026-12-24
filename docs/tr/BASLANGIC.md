@@ -214,8 +214,8 @@ cargo run -p circuitcraft-cli -- run examples/scripts/half_wave_rectifier.json
 **Dosya → Örnekler** menüsü hazır devreleri açar ve her birinin
 asıl simülasyonunu hemen çalıştırır. Örnekler konulara ayrılmıştır
 (Temel devreler; Diyotlar ve LED'ler; Transistörler; Op-amp ve
-davranışsal kaynaklar; Anahtarlar, röleler ve canlı simülasyon; Arduino
-Uno). Bu
+davranışsal kaynaklar; Anahtarlar, röleler ve canlı simülasyon;
+Mikrodenetleyiciler). Bu
 kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 örneği seçin.
 
@@ -254,6 +254,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Canlı panel (anahtarlar, buton, röle, lamba, motor) | Çalışma noktası; sonra canlı simülasyon (F6) | Şema, Alıştırma 21 |
 | Arduino Uno (yanıp sönen LED, buton, analog giriş, PWM) | Geçici durum, 10 ms; sonra canlı simülasyon (F6) | Osiloskop ve Şema, Alıştırma 27 |
 | Veri yolu: Arduino Uno portunda 8 bit merdiven DAC | Geçici durum, 5 ms | Osiloskop ve Şema, Alıştırma 34 |
+| Blue Pill (STM32F103: LED, buton, potansiyometre, seri port, 12 bit PWM) | Geçici durum, 20 ms; sonra canlı simülasyon (F6) | Osiloskop ve Şema, Alıştırma 40 |
 
 Bu devrelerin sonuçları her sürümde ngspice ile karşılaştırılarak test edilir
 (fark tepe değerin %0,2'sinden küçük).
@@ -1781,7 +1782,7 @@ okunmaz yapar. Bunun yerine hatlar kalın tek bir çizgide, bir **veri
 yolunda** (bus) toplanır. Veri yolu yalnızca bir çizimdir: içindeki her hat,
 adı olan sıradan bir nettir.
 
-**1. Hazır örnek.** **Dosya → Örnekler → Arduino Uno → Veri yolu: Arduino Uno
+**1. Hazır örnek.** **Dosya → Örnekler → Mikrodenetleyiciler → Veri yolu: Arduino Uno
 portunda 8 bit merdiven DAC** devresini açın. Uno'nun programı D0–D7
 pinlerinde (PORTD) 0'dan 255'e kadar sayar, sonra yeniden 0'dan başlar; her
 sayı 8 µs sürer. SH1 bloğunun içindeki direnç merdiveni bu sayıyı gerilime
@@ -2606,8 +2607,9 @@ sekmesinde bu işlemciyi AVR **assembly** diliyle programlar, komut komut
 çalıştırır, kayıtlarını ve pinlerini izlersiniz. Bu sekmede
 program bir devreye bağlanmadan çalışır; aynı programı şemadaki bir
 Arduino Uno'ya yükleyip devreyle birlikte çalıştırmayı Alıştırma 27'de
-göreceksiniz. 32 bitlik bir ARM işlemcisi (STM32F103) Alıştırma
-38'dedir.
+göreceksiniz. 32 bitlik bir ARM işlemcisi (STM32F103) Alıştırma 38 ve
+39'da, onun kartı (Blue Pill) şemada bir parça olarak Alıştırma
+40'tadır.
 
 Temel kavramlar:
 
@@ -2771,8 +2773,8 @@ programa metin gönderir.
 kartı **şemada bir parçadır**: pinleri dirençlere, LED'lere ve
 butonlara kablolanır, program devreyle birlikte çalışır.
 
-1. **Dosya → Örnekler → Arduino Uno** altındaki devreyi açın. U1
-   kartının programı üç iş yapar:
+1. **Dosya → Örnekler → Mikrodenetleyiciler → Arduino Uno** devresini
+   açın. U1 kartının programı üç iş yapar:
    * **LED1** (D13) saniyede bir yanıp söner,
    * **S1** butonu (D2, iç pull-up ile) basılıyken **LED2** (D8) yanar,
    * **A0**'daki gerilim ölçülür, seri porta yazılır ve **LED3**'ün
@@ -2982,6 +2984,73 @@ TIM2_IRQn) * 4` ile bulunur. Program birden çok USART'ı açarsa seri
 monitörün başlığında port seçilir. Konsoldan: `mcu.serial_send {"text":
 "3"}`.
 
+### Alıştırma 40: Şemada Blue Pill (STM32F103)
+
+Alıştırma 27'de Arduino Uno'yu devreye bağlamıştınız. Aynı şeyi STM32F103
+taşıyan **Blue Pill** kartıyla yapın. Bu kez pinler **3,3 V** verir, analog
+giriş ve PWM 12 bittir (4096 basamak).
+
+1. **Dosya → Örnekler → Mikrodenetleyiciler → Blue Pill (STM32F103)…**
+   devresini açın. U1 kartının programı dört iş yapar:
+   * karttaki LED (**PC13**) yarım saniyede bir yanar ya da söner (TIM2
+     kesmesi),
+   * **S1** butonu (PB12, iç pull-up ile) basılıyken **LED1** (PB15) yanar
+     (EXTI kesmesi),
+   * **PA0**'daki gerilim ölçülür ve **LED2**'nin (PB6) parlaklığını PWM
+     ile ayarlar (ADC1 ve TIM4),
+   * saniyede beş kez ADC'nin verdiği sayı ve milivolt karşılığı seri porta
+     yazılır (USART1, PA9).
+   V1 kaynağı potansiyometrenin yerini tutar: PA0'a 1,65 V ± 1,55 V verir,
+   bir turu 4 saniyedir.
+2. Devre açılınca 20 ms'lik geçici durum analizi çalışır. **Osiloskop**
+   sekmesinde `v(pwm)` kare dalgasını görürsünüz: 0 ile **3,11 V**
+   arasında, frekansı **1953 Hz** (8 MHz / 4096).
+3. **Şema** sekmesine dönün ve **F6** ile canlı simülasyonu başlatın. S1'i
+   basılı tutun: LED1 yanar. U1'e tıklayınca **Seri monitör**'de `2048
+   1650` ile başlayan satırlar akar.
+4. **3,3 V sınırı.** V1'e tıklayın, **Genlik** değerini `3` yapın. PA0
+   artık 4,65 V'a kadar çıkar. U1'e tıklayın: birkaç saniye içinde
+   panelde kırmızı bir uyarı belirir, çünkü PA0 en çok 3,60 V'a dayanır.
+   Gerçek kartta çip bozulabilirdi. **Ctrl+Z** ile geri alın; uyarı canlı
+   simülasyon yeniden başlatılınca (**F6** iki kez) silinir.
+5. **Mikrodenetleyici** sekmesini açın, çip olarak **STM32F103C8**'i seçin
+   ve **U1 kartına yükle**'ye tıklayın. Şemadaki kart artık bu programı
+   çalıştırır: yalnızca PC13'teki LED yanıp söner. **Ctrl+Z** eski programı
+   geri getirir.
+
+![Canlı simülasyon: S1 basılı, seri monitörde ADC değeri ve milivolt](../screenshots/desktop-tr-blue-pill-live.png)
+
+![Osiloskopta PB6'daki PWM](../screenshots/desktop-tr-blue-pill-scope.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| İlk seri satırlar | `2048 1650`, `2642 2128`, `3179 2561` |
+| PB6 PWM frekansı ve görev oranı (PA0 = 1,65 V) | 1953 Hz, %50,0 |
+| Pin yüksekken gerilim / LED akımı (330 Ω) | 3,11 V / 3,8 mA |
+| PC13'ün iki değişimi arası | 0,5 s |
+
+**Sorular:**
+
+1. Karttaki LED program başlar başlamaz neden yanar? (LED, 3,3 V ile PC13
+   arasındadır: pin **0** iken yanar, 1 iken söner. Arduino Uno'da tersidir.)
+2. LED1'in akımı neden Uno'dakinin (8,7 mA) yarısından azdır? (Direnç aynı,
+   330 Ω, ama gerilim 5 V yerine 3,3 V'tur. LED'in 1,9 V'u çıkınca dirence
+   yaklaşık 2,9 V yerine 1,3 V kalır.)
+3. 5 V ile çalışan bir sensörün çıkışını PA0'a bağlayabilir misiniz?
+   (Hayır, araya gerilim bölücü koyun. Kimi pinler 5 V'a dayanır, örneğin
+   PA8–PA12 ve PB6–PB15; analog girişler, PB5 ve PC13–PC15 dayanmaz.)
+
+**Kendi devrenizde:** Kart parça kütüphanesinde **Mikrodenetleyiciler**
+altındadır (arama: `blue pill` ya da `stm32`). **GND** pinini mutlaka
+toprağa bağlayın. Kart USB'den beslenir; **5V** ve **3V3** pinleri
+çıkıştır. Program yükleme düğmesi Mikrodenetleyici sekmesindeki çipe uyan
+kartları gösterir: STM32 programı Arduino Uno'ya yüklenemez. Kartta
+kullandığınız pinlere dışarıdan seri sinyal de bağlayabilirsiniz: iki Blue
+Pill, birinin PA9'u ötekinin PA10'una bağlanarak konuşabilir. Konsoldan:
+`mcu.flash {"ref": "U1", "source": "..."}`.
+
 ## 11. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
@@ -3113,6 +3182,13 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   RESET ve AREF pinleri yoktur; pinlerin 40 mA sınırı denetlenmez.
   D0'a (RXD) devreden gelen seri sinyal okunmaz: metin seri monitörden
   gönderilir. Uno içeren bir devre SPICE dosyasına aktarılamaz.
+* Şemadaki Blue Pill (Alıştırma 40) için de çalışma noktası, DC, AC, gürültü
+  ve SPICE sınırları aynıdır. RESET, VBAT, PB2, PA13 ve PA14 pinleri yoktur
+  (son ikisi programlama pinleridir). PC13–PC15'in 3 mA sınırı denetlenmez;
+  karttaki LED'in PC13'e yükü hesaba katılmaz. Bir pine dayanamayacağı
+  gerilim gelince program uyarır ama çip bozulmaz. Boştaki analog giriş
+  1,65 V okur. Program uyumadan 72 MHz'te çalışırsa canlı simülasyon gerçek
+  zamandan yavaş ilerler.
 * Diyot modeli IS, N, RS, CJO, VJ, M, FC, TT, XTI, EG, BV ve IBV
   parametrelerini destekler. Kırılma geriliminin sıcaklıkla değişimi (TCV)
   ve düşük akım kırılma bölgesi (IBVL, NBV) henüz yok.
@@ -3123,7 +3199,7 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   gürültüsü yazılamaz (dosyada not olarak kalır).
 * Gürültü analizi (Alıştırma 30) MOSFET'te kanal ve 1/f gürültüsünü,
   dirençlerde yalnızca ısıl gürültüyü hesaplar. Bir devrede Arduino Uno
-  varsa gürültü analizi yapılmaz.
+  ya da Blue Pill varsa gürültü analizi yapılmaz.
 * Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
@@ -3140,7 +3216,7 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   çalışır (Alıştırma 16). `.step` kartı okunmaz
   (Alıştırma 17'deki parametre taramasını kullanın).
 * Bir sayfanın blokları (Alıştırma 32) farklı değerler, anahtar konumları,
-  ayak izleri ve Arduino programları alabilir (Alıştırma 35), ama aynı çizimi
+  ayak izleri ve kart programları alabilir (Alıştırma 35), ama aynı çizimi
   paylaşır: bir blokta fazladan bir parça ya da kablo olamaz. Bir değer
   yerine formül (örneğin `{2*C}`) yazılamaz; bunun için parametreli alt devre
   kullanın (Alıştırma 14). SPICE metniyle tanımlı bir alt devre bloğu sayfa
@@ -3153,8 +3229,7 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   parça numarası da yoktur. IPC-2581 dosyası açılamaz, yalnızca yazılır.
 * STM32F103'ün (Alıştırma 38 ve 39) SPI, I2C, DMA, USB, CAN ve watchdog
   birimleri henüz yok; bunları kullanan bir program hangisinin eksik
-  olduğunu söyleyerek durur. ADC gürültüsüz ve hatasızdır. Çip şemaya
-  henüz yerleştirilemez. Çevrim sayıları beklemesiz bellek içindir: 72
+  olduğunu söyleyerek durur. ADC gürültüsüz ve hatasızdır. Çevrim sayıları beklemesiz bellek içindir: 72
   MHz'te gerçek çip flash bellek yüzünden biraz daha yavaştır (SysTick ve
   zamanlayıcılarla ölçülen süreler etkilenmez).
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.

@@ -67,10 +67,10 @@ fn node(text: &str) -> String {
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let sch = s.doc.schematic.flat()?;
-    if let Some(c) = crate::uno::parts(&sch).next() {
+    if let Some(c) = crate::boards::parts(&sch).next() {
         return Err(EngineError::Unsupported(format!(
-            "noise analysis with an Arduino Uno ({})",
-            c.reference
+            "noise analysis with the microcontroller board {}",
+            crate::boards::describe(c)
         )));
     }
     let spec = NoiseSpec {

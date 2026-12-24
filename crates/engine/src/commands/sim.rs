@@ -154,8 +154,8 @@ fn run_op_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let sch = s.doc.schematic.flat()?;
     let circuit = circuit_at_temp(s, p)?;
     let mut op = run_op(&circuit)?;
-    crate::uno::hide_inside(&sch, &mut op.branch_currents, true);
-    crate::uno::hide_nodes(&sch, &mut op.node_voltages);
+    crate::boards::hide_inside(&sch, &mut op.branch_currents, true);
+    crate::boards::hide_nodes(&sch, &mut op.node_voltages);
     let out = to_json(&op)?;
     s.last_op = Some(op);
     Ok(out)
@@ -192,7 +192,7 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         .unwrap_or(DEFAULT_MAX_POINTS);
     let sch = s.doc.schematic.flat()?;
     let circuit = circuit_at_temp(s, p)?;
-    let mut boards = crate::uno::Boards::new(&sch)?;
+    let mut boards = crate::boards::Boards::new(&sch)?;
     boards.check_length(tstop)?;
     let (mut result, _) = run_tran_with(
         &circuit,
@@ -207,7 +207,7 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         None,
         boards.devices(),
     )?;
-    crate::uno::tidy(&sch, &mut result.signals);
+    crate::boards::tidy(&sch, &mut result.signals);
     let wanted: Option<Vec<String>> = p.get("signals").and_then(Value::as_array).map(|a| {
         a.iter()
             .filter_map(Value::as_str)
@@ -348,7 +348,7 @@ fn run_dc_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let sch = s.doc.schematic.flat()?;
     let circuit = circuit_at_temp(s, p)?;
     let mut r = run_dc_sweep(&circuit, &spec)?;
-    crate::uno::hide_inside(&sch, &mut r.signals, false);
+    crate::boards::hide_inside(&sch, &mut r.signals, false);
     let wanted = wanted_signals(p);
     check_known(wanted.as_deref(), r.signals.keys())?;
     let mut signals = serde_json::Map::new();
@@ -387,7 +387,7 @@ fn run_ac_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let sch = s.doc.schematic.flat()?;
     let circuit = circuit_at_temp(s, p)?;
     let mut r = run_ac(&circuit, &spec)?;
-    crate::uno::hide_inside(&sch, &mut r.signals, false);
+    crate::boards::hide_inside(&sch, &mut r.signals, false);
     let wanted = wanted_signals(p);
     check_known(wanted.as_deref(), r.signals.keys())?;
     let mut signals = serde_json::Map::new();

@@ -78,9 +78,19 @@ schematic (kind `arduino_uno`) it runs together with the circuit.
   cycle is 62.5 ns. Compare `changes` times with your count.
 
 ## STM32F103C8 (Cortex-M3)
-* Runs alone only: it is not a part on the schematic yet, and `mcu.flash`
-  takes AVR programs. Pins PA0..PA15, PB0..PB15, PC13..PC15; the board's LED
-  is on PC13 and lights when the pin is **low**. Logic is 3.3 V.
+* Pins PA0..PA15, PB0..PB15, PC13..PC15; the board's LED is on PC13 and
+  lights when the pin is **low**. Logic is 3.3 V.
+* In a circuit it is the part `blue_pill`, used as the Arduino Uno above:
+  wire `U1.PA0`, `U1.PC13`, `U1.3V3`, `U1.5V` and always `U1.GND`, then
+  `mcu.flash {"ref": "U1", "source": "..."}` with ARM assembly. PB2, PA13,
+  PA14, RESET and VBAT are not on the part. An output pin is 50 ohm to 3.3 V
+  or GND, a pull 40 kohm. The report `mcu.U1` has besides the Uno's fields
+  `serials` (text by port), `clock_hz`, `notes` (slips of the program) and
+  `beyond` (`pin`, `volts`, `limit`): PA0..PA7, PB0, PB1, PB5 and
+  PC13..PC15 take at most 3.6 V, the others 5.5 V. RX pins read real bits
+  from the circuit, so two boards can talk over a wire; `mcu.serial_send
+  {"ref": "U1", "text": "...", "port": 2}` sends to a live board. A run is
+  at most 20 s. Example: `blue_pill_panel`.
 * `mcu.run {"chip": "stm32f103c8", "source": "...", "max_cycles": 1000000}`.
   Source is ARM unified syntax with GNU directives: comments after `@` or
   `//`, `ldr r0, =value`, `.word`, `.byte`, `.asciz`, `.space`, `.align`,
@@ -131,4 +141,4 @@ schematic (kind `arduino_uno`) it runs together with the circuit.
   `.space (14 + TIM2_IRQn) * 4` after `.word _estack, main`.
 * One answer lists at most 1000 pin changes and counts the rest in
   `changes_dropped`; a PWM wave fills that fast, so step in shorter pieces.
-* Tested programs: guide exercises 38 and 39 (`docs/tr/BASLANGIC.md`).
+* Tested programs: guide exercises 38 to 40 (`docs/tr/BASLANGIC.md`).

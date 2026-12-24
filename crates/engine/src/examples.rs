@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 31] = [
+pub const NAMES: [&str; 32] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -43,6 +43,7 @@ pub const NAMES: [&str; 31] = [
     "live_panel",
     "uno_panel",
     "uno_bus_dac",
+    "blue_pill_panel",
 ];
 
 /// Topics the examples are grouped by in menus, in order.
@@ -71,7 +72,7 @@ pub fn topic(name: &str) -> &'static str {
             "analog"
         }
         "relay_lamp" | "live_panel" => "electromech",
-        "uno_panel" | "uno_bus_dac" => "mcu",
+        "uno_panel" | "uno_bus_dac" | "blue_pill_panel" => "mcu",
         _ => "basics",
     }
 }
@@ -328,6 +329,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Buses: an Arduino Uno counts on the 8-line bus D[0..7], a resistor ladder on its own sheet turns the number into a voltage",
             "sim.run_tran",
             json!({ "tstop": 0.005, "tstep": 2e-6 }),
+        ),
+        "blue_pill_panel" => (
+            "Blue Pill (STM32F103): blinking LED, button, and an LED dimmed by the voltage on PA0 (start the live simulation)",
+            "sim.run_tran",
+            json!({ "tstop": 0.02, "tstep": 1e-5 }),
         ),
         "relay_lamp" => (
             "Relay: a 5 V pulse on the coil moves the changeover contact from lamp LA2 to lamp LA1 (inrush, fuse)",
@@ -1316,6 +1322,48 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("S1.2", "GND6.1", None)?;
             let program = cc_doc::Program::Asm {
                 text: crate::UNO_PANEL_ASM.to_owned(),
+            };
+            b.doc.schematic.set_program("U1", Some(program))?;
+        }
+        "blue_pill_panel" => {
+            // The same panel for the STM32: the program blinks the board's
+            // own LED, lights LED1 (PB15) while S1 pulls PB12 to ground,
+            // and dims LED2 (PB6, PWM) with the voltage on PA0, which V1
+            // sweeps over 0.1 .. 3.2 V every 4 s.
+            let sensor = SourceWave::Sine {
+                offset: 1.65,
+                amplitude: 1.55,
+                freq: 0.25,
+                delay: 0.0,
+                damping: 0.0,
+            };
+            b.part(K::BluePill, "U1", None, None, (0.0, 0.0), 0)?
+                .part(K::PowerPort, "PWR1", Some("+3V3"), None, (2.0, -23.0), 0)?
+                .part(K::Ground, "GND1", None, None, (0.0, 23.0), 0)?
+                .part(K::VoltageSource, "V1", None, Some(sensor), (-14.0, -5.0), 0)?
+                .part(K::Ground, "GND2", None, None, (-14.0, -1.0), 0)?
+                .part(K::Resistor, "R2", Some("330"), None, (13.0, -10.0), 270)?
+                .part(K::Led, "LED2", None, None, (20.0, -7.0), 0)?
+                .part(K::Ground, "GND3", None, None, (20.0, -3.0), 0)?
+                .part(K::Resistor, "R1", Some("330"), None, (13.0, 10.0), 270)?
+                .part(K::Led, "LED1", None, None, (20.0, 13.0), 0)?
+                .part(K::Ground, "GND4", None, None, (20.0, 17.0), 0)?
+                .part(K::PushButton, "S1", None, None, (13.0, 19.0), 0)?
+                .part(K::Ground, "GND5", None, None, (13.0, 23.0), 0)?
+                .wire("U1.3V3", "PWR1.1", None)?
+                .wire("U1.GND", "GND1.1", None)?
+                .wire("U1.PA0", "V1.1", Some("sensor"))?
+                .wire("V1.2", "GND2.1", None)?
+                .wire("U1.PB6", "R2.1", Some("pwm"))?
+                .wire("R2.2", "LED2.1", None)?
+                .wire("LED2.2", "GND3.1", None)?
+                .wire("U1.PB15", "R1.1", Some("lit"))?
+                .wire("R1.2", "LED1.1", None)?
+                .wire("LED1.2", "GND4.1", None)?
+                .wire("U1.PB12", "S1.1", Some("button"))?
+                .wire("S1.2", "GND5.1", None)?;
+            let program = cc_doc::Program::Asm {
+                text: crate::STM32_PANEL_ASM.to_owned(),
             };
             b.doc.schematic.set_program("U1", Some(program))?;
         }

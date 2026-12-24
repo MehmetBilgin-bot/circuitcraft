@@ -1320,6 +1320,10 @@ impl Processor for Atmega328p {
         Self::idle(self, cycles, pins)
     }
 
+    fn step_lazy(&mut self, pins: &mut dyn PinBus) -> Result<u32> {
+        Self::step_lazy(self, pins)
+    }
+
     fn serial_receive(&mut self, bytes: &[u8]) -> Result<()> {
         Self::serial_receive(self, bytes)
     }

@@ -68,6 +68,7 @@ enum Example {
     LivePanel,
     UnoPanel,
     UnoBusDac,
+    BluePillPanel,
 }
 
 impl Example {
@@ -105,6 +106,7 @@ impl Example {
             Self::LivePanel => "live_panel",
             Self::UnoPanel => "uno_panel",
             Self::UnoBusDac => "uno_bus_dac",
+            Self::BluePillPanel => "blue_pill_panel",
         }
     }
 }

@@ -397,6 +397,11 @@ impl Atmega328p {
         &self.usart.sent
     }
 
+    /// Empties the record of sent bytes, for a reader that has taken them.
+    pub fn clear_serial_sent(&mut self) {
+        self.usart.sent.clear();
+    }
+
     /// Sent bytes that did not fit in the record.
     pub fn serial_dropped(&self) -> u64 {
         self.usart.sent_dropped

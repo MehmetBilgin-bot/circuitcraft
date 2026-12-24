@@ -133,6 +133,11 @@ pub trait Processor: ClockedDevice {
     /// input changes, stopping early where a peripheral could wake it.
     /// Returns the cycles slept.
     fn idle(&mut self, cycles: u64, pins: &mut dyn PinBus) -> u64;
+    /// Like [`ClockedDevice::step`], but what the chip shows of a running
+    /// counter may be old: for running through a program quickly.
+    fn step_lazy(&mut self, pins: &mut dyn PinBus) -> Result<u32> {
+        self.step(pins)
+    }
     /// Queues bytes that arrive on the chip's serial receiver.
     /// With several ports, on the one the program uses first.
     fn serial_receive(&mut self, _bytes: &[u8]) -> Result<()> {

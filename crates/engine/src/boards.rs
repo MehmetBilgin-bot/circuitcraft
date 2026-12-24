@@ -1,79 +1,146 @@
-//! The Arduino Uno part (D46): its ATmega328P runs the part's program
-//! while the circuit around it is simulated.
+//! The microcontroller boards on the schematic, Arduino Uno (D46) and Blue
+//! Pill (D57): the chip runs the part's program while the circuit around it
+//! is simulated.
 //!
-//! Every wired pin is two resistors, one to the board's 5 V and one to
-//! its ground: the output transistors, the pull-up, or both off. The CPU
-//! reads the node voltages the solver finds and sets the resistances (see
-//! [`cc_spice_core::cosim`]), so a pin sags under load, a pin fights
-//! another driver and a pull-up divides with a sensor as on the board.
-//! Outside a transient (`.op`, `.dc`, `.ac`) the chip is held in reset:
-//! all pins are inputs.
+//! Every wired pin is two resistors, one to the chip's supply and one to
+//! the board's ground: the output transistors, the pull-up or pull-down, or
+//! both off. The CPU reads the node voltages the solver finds and sets the
+//! resistances (see [`cc_spice_core::cosim`]), so a pin sags under load, a
+//! pin fights another driver and a pull-up divides with a sensor as on the
+//! board. Outside a transient (`.op`, `.dc`, `.ac`) the chip is held in
+//! reset: all pins are inputs.
 
-use crate::commands::mcu::{Loaded, errors_text, load_program};
+use crate::commands::mcu::{Build, CLOCK_HZ, Chip, ChipKind, build_chip, drive_name, errors_text};
 use crate::parts::inside;
 use crate::{EngineError, Result};
 use cc_doc::{Component, ComponentKind, Program, Schematic};
-use cc_mcu_vsm::avr::{Atmega328p, usart::MAX_INCOMING};
 use cc_mcu_vsm::bridge::Thresholds;
-use cc_mcu_vsm::{Logic, PinBus, PinDrive, PinId};
+use cc_mcu_vsm::stm32f1::io;
+use cc_mcu_vsm::{Logic, PinBus, PinDrive, PinId, Processor};
 use cc_spice_core::{
     Circuit, CoDevices, CoStep, ElementKind, NodeId, Resistance, SpiceError, Waveform,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-/// Clock of the board's crystal.
-pub const CLOCK_HZ: u64 = 16_000_000;
 /// Nominal supply from USB (V), and the resistance of cable and fuse (Ω).
 pub const SUPPLY: f64 = 5.0;
 pub const SUPPLY_OHMS: f64 = 0.1;
 /// The 3.3 V regulator and its output resistance (Ω).
 pub const SUPPLY_3V3: f64 = 3.3;
 pub const SUPPLY_3V3_OHMS: f64 = 0.5;
-/// On-resistance of an output transistor (Ω): about 0.5 V are lost at
-/// 20 mA, the typical curve of the ATmega328P datasheet.
-pub const PIN_OHMS: f64 = 25.0;
-/// Pull-up resistor (Ω); the datasheet gives 20 to 50 kΩ.
-pub const PULL_UP_OHMS: f64 = 35e3;
 /// A transistor that is off (Ω): 5 nA of leakage.
 pub const OFF_OHMS: f64 = 1e9;
-/// Longest stretch one transient may simulate with a program (s): 1.6
-/// billion clock cycles.
-pub const MAX_SECONDS: f64 = 100.0;
-/// Most Uno boards with a program in one simulation.
+/// Most boards with a program in one simulation.
 pub const MAX_BOARDS: usize = 16;
+/// Pin numbers of a chip are below this.
+const PINS: usize = 48;
 
-/// Name on the board → chip pin.
-const PINS: [(&str, PinId); 20] = [
-    ("D0", PinId(16)),
-    ("D1", PinId(17)),
-    ("D2", PinId(18)),
-    ("D3", PinId(19)),
-    ("D4", PinId(20)),
-    ("D5", PinId(21)),
-    ("D6", PinId(22)),
-    ("D7", PinId(23)),
-    ("D8", PinId(0)),
-    ("D9", PinId(1)),
-    ("D10", PinId(2)),
-    ("D11", PinId(3)),
-    ("D12", PinId(4)),
-    ("D13", PinId(5)),
-    ("A0", PinId(8)),
-    ("A1", PinId(9)),
-    ("A2", PinId(10)),
-    ("A3", PinId(11)),
-    ("A4", PinId(12)),
-    ("A5", PinId(13)),
-];
-/// D13, with the board's own LED.
-const LED_PIN: PinId = PinId(5);
+/// The electrical side of a board and the names of its pins.
+#[derive(Debug)]
+struct Spec {
+    /// The board as messages call it.
+    name: &'static str,
+    chip: ChipKind,
+    /// The supply its pins work at: the element and node `5v` or `3v3`.
+    rail: &'static str,
+    /// The nominal voltage of that supply (V).
+    volts: f64,
+    /// On-resistance of an output transistor (Ω).
+    pin_ohms: f64,
+    /// Pull-up and pull-down resistors (Ω).
+    pull_ohms: f64,
+    thresholds: fn(f64) -> Thresholds,
+    /// How far a pin may go below ground and above its supply (V).
+    margin: f64,
+    /// The pin of the board's own LED and what lights it.
+    led: (PinId, PinDrive),
+    /// Longest stretch one transient may simulate with a program (s): about
+    /// 1.5 billion clock cycles at the chip's highest speed.
+    max_seconds: f64,
+}
 
-/// The Arduino Uno parts of a schematic.
+/// The output transistors lose about 0.5 V at 20 mA, the typical curve of
+/// the ATmega328P datasheet, which also gives 20 to 50 kΩ for the pull-up
+/// and 0.5 V beyond the supplies as the absolute maximum.
+static UNO: Spec = Spec {
+    name: "Arduino Uno",
+    chip: ChipKind::Atmega328p,
+    rail: "5v",
+    volts: SUPPLY,
+    pin_ohms: 25.0,
+    pull_ohms: 35e3,
+    thresholds: Thresholds::cmos,
+    margin: 0.5,
+    led: (PinId(5), PinDrive::High),
+    max_seconds: 100.0,
+};
+
+/// STM32F103x8 datasheet (ST DS5319), I/O port characteristics: at most
+/// 0.4 V lost at 8 mA, pull-ups and pull-downs of 30 to 50 kΩ, inputs up to
+/// 0.3 V beyond the supply unless they are 5 V tolerant.
+static BLUE_PILL: Spec = Spec {
+    name: "Blue Pill",
+    chip: ChipKind::Stm32f103c8,
+    rail: "3v3",
+    volts: SUPPLY_3V3,
+    pin_ohms: 50.0,
+    pull_ohms: 40e3,
+    thresholds: Thresholds::stm32,
+    margin: 0.3,
+    led: (PinId(45), PinDrive::Low),
+    max_seconds: 20.0,
+};
+
+/// Highest voltage at a 5 V tolerant input of the STM32 (V).
+const TOLERANT_MAX: f64 = 5.5;
+
+fn spec_of(kind: ComponentKind) -> Option<&'static Spec> {
+    match kind {
+        ComponentKind::ArduinoUno => Some(&UNO),
+        ComponentKind::BluePill => Some(&BLUE_PILL),
+        _ => None,
+    }
+}
+
+/// The I/O pins of a board by their names on the part, with the chip's
+/// pins.
+fn pins_of(kind: ComponentKind) -> impl Iterator<Item = (&'static str, PinId)> {
+    kind.pins()
+        .iter()
+        .filter_map(move |name| Some((*name, chip_pin(kind, name)?)))
+}
+
+fn chip_pin(kind: ComponentKind, name: &str) -> Option<PinId> {
+    if kind == ComponentKind::BluePill {
+        return io::pin_by_name(name);
+    }
+    // D0 to D7 = PD0 to PD7, D8 to D13 = PB0 to PB5, A0 to A5 = PC0 to PC5;
+    // the chip's pins are numbered from PB0, 8 to a port.
+    let number = |head: char| name.strip_prefix(head)?.parse::<u16>().ok();
+    match (number('D'), number('A')) {
+        (Some(d @ 0..=7), _) => Some(PinId(16 + d)),
+        (Some(d @ 8..=13), _) => Some(PinId(d - 8)),
+        (_, Some(a @ 0..=5)) => Some(PinId(8 + a)),
+        _ => None,
+    }
+}
+
+/// Whether a pin of the STM32F103C8 takes 5 V (type FT in the pin table of
+/// its datasheet).
+fn takes_five_volts(kind: ComponentKind, pin: PinId) -> bool {
+    kind == ComponentKind::BluePill && matches!(pin.0, 8..=15 | 18..=20 | 22..=31)
+}
+
+/// The microcontroller boards of a schematic.
 pub fn parts(sch: &Schematic) -> impl Iterator<Item = &Component> {
-    sch.components
-        .values()
-        .filter(|c| c.kind == ComponentKind::ArduinoUno)
+    sch.components.values().filter(|c| c.kind.takes_program())
+}
+
+/// A board's name in messages: `U1 (Blue Pill)`.
+pub(crate) fn describe(c: &Component) -> String {
+    let name = spec_of(c.kind).map_or("microcontroller", |s| s.name);
+    format!("{} ({name})", c.reference)
 }
 
 /// Adds the board's elements: the supplies and the wired pins, at rest.
@@ -83,9 +150,21 @@ pub(crate) fn add(
     net: &dyn Fn(&str) -> Result<String>,
     optional: &dyn Fn(&str) -> Result<Option<String>>,
 ) -> Result<()> {
+    let Some(spec) = spec_of(c.kind) else {
+        return Ok(());
+    };
     let gnd = net("GND")?;
-    let five = optional("5V")?.unwrap_or_else(|| inside(c, "5v"));
-    let mut supply = |tag: &str, volts: f64, ohms: f64, out: &str| -> Result<()> {
+    let mut rail = None;
+    for (tag, pin, volts, ohms) in [
+        ("5v", "5V", SUPPLY, SUPPLY_OHMS),
+        ("3v3", "3V3", SUPPLY_3V3, SUPPLY_3V3_OHMS),
+    ] {
+        // The supply of the pins is there even when nothing is wired to it.
+        let out = match optional(pin)? {
+            Some(out) => out,
+            None if tag == spec.rail => inside(c, tag),
+            None => continue,
+        };
         let source = inside(c, &format!("{tag}.src"));
         circuit.add_between(
             &source,
@@ -96,39 +175,47 @@ pub(crate) fn add(
             &gnd,
         )?;
         let name = inside(c, tag);
-        circuit.add_between(&name, ElementKind::Resistor { ohms }, &source, out)?;
-        Ok(())
-    };
-    supply("5v", SUPPLY, SUPPLY_OHMS, &five)?;
-    if let Some(three) = optional("3V3")? {
-        supply("3v3", SUPPLY_3V3, SUPPLY_3V3_OHMS, &three)?;
+        circuit.add_between(&name, ElementKind::Resistor { ohms }, &source, &out)?;
+        if tag == spec.rail {
+            rail = Some(out);
+        }
     }
-    for (name, _) in PINS {
+    let Some(rail) = rail else { return Ok(()) };
+    for (name, _) in pins_of(c.kind) {
         let Some(pin) = optional(name)? else { continue };
         let low = name.to_ascii_lowercase();
         let off = ElementKind::Resistor { ohms: OFF_OHMS };
-        circuit.add_between(&inside(c, &format!("{low}.h")), off.clone(), &five, &pin)?;
+        circuit.add_between(&inside(c, &format!("{low}.h")), off.clone(), &rail, &pin)?;
         circuit.add_between(&inside(c, &format!("{low}.l")), off, &pin, &gnd)?;
     }
     Ok(())
 }
 
-/// Resistances to 5 V and to ground of a pin driven with `d`.
-fn resistances(d: PinDrive) -> (f64, f64) {
+/// Resistances to the supply and to ground of a pin driven with `d`.
+fn resistances(spec: &Spec, d: PinDrive) -> (f64, f64) {
     match d {
-        PinDrive::High => (PIN_OHMS, OFF_OHMS),
-        PinDrive::Low => (OFF_OHMS, PIN_OHMS),
-        PinDrive::PullUp => (PULL_UP_OHMS, OFF_OHMS),
-        PinDrive::PullDown => (OFF_OHMS, PULL_UP_OHMS),
+        PinDrive::High => (spec.pin_ohms, OFF_OHMS),
+        PinDrive::Low => (OFF_OHMS, spec.pin_ohms),
+        PinDrive::PullUp => (spec.pull_ohms, OFF_OHMS),
+        PinDrive::PullDown => (OFF_OHMS, spec.pull_ohms),
         PinDrive::HighZ => (OFF_OHMS, OFF_OHMS),
     }
+}
+
+/// A voltage beyond what a pin takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Beyond {
+    volts: f64,
+    limit: f64,
 }
 
 /// A wired pin.
 #[derive(Debug, Clone)]
 struct Wire {
+    name: &'static str,
+    pin: PinId,
     node: NodeId,
-    /// Element indices of its resistors to 5 V and to ground.
+    /// Element indices of its resistors to the supply and to ground.
     up: usize,
     down: usize,
     /// Voltage above the board's ground at both ends of the analog step.
@@ -141,13 +228,46 @@ struct Wire {
     flip: Option<f64>,
     /// The resistances the circuit has now.
     set: (f64, f64),
+    five_volts: bool,
+    /// The farthest the pin has been beyond its limits.
+    beyond: Option<Beyond>,
+}
+
+impl Wire {
+    /// Keeps the voltage at the start of a step if it is beyond what the
+    /// pin takes at the supply `vcc`.
+    fn check(&mut self, vcc: f64, margin: f64) {
+        let top = if self.five_volts {
+            TOLERANT_MAX
+        } else {
+            vcc + margin
+        };
+        let limit = if self.v0 > top {
+            top
+        } else if self.v0 < -margin {
+            -margin
+        } else {
+            return;
+        };
+        let by = |b: &Beyond| (b.volts - b.limit).abs();
+        let now = Beyond {
+            volts: self.v0,
+            limit,
+        };
+        if self.beyond.is_none_or(|b| by(&b) < by(&now)) {
+            self.beyond = Some(now);
+        }
+    }
 }
 
 /// The pins as the CPU sees them: a [`PinBus`] over the solver's nodes.
 #[derive(Debug, Clone)]
 struct Wires {
-    wires: [Option<Wire>; 24],
-    drives: [PinDrive; 24],
+    spec: &'static Spec,
+    wires: Vec<Wire>,
+    /// Pin number → its place in `wires`.
+    places: [Option<u8>; PINS],
+    drives: [PinDrive; PINS],
     /// Counts what may change a level ([`PinBus::revision`]).
     revision: u64,
     /// Ends of the analog step and the CPU's present time (s).
@@ -158,16 +278,18 @@ struct Wires {
     next_flip: Option<f64>,
     /// A wired pin is driven differently since the last look.
     changed: bool,
-    /// Time D13 was high in total, and when it last went high.
+    /// Time the board's LED was lit in total, and when it last went on.
     led_on: f64,
     led_since: Option<f64>,
 }
 
-impl Default for Wires {
-    fn default() -> Self {
+impl Wires {
+    fn new(spec: &'static Spec) -> Self {
         Self {
-            wires: Default::default(),
-            drives: [PinDrive::HighZ; 24],
+            spec,
+            wires: Vec::new(),
+            places: [None; PINS],
+            drives: [PinDrive::HighZ; PINS],
             revision: 0,
             t0: 0.0,
             t1: 0.0,
@@ -178,11 +300,23 @@ impl Default for Wires {
             led_since: None,
         }
     }
-}
 
-impl Wires {
     fn wire(&self, pin: PinId) -> Option<&Wire> {
-        self.wires.get(usize::from(pin.0))?.as_ref()
+        let place = (*self.places.get(usize::from(pin.0))?)?;
+        self.wires.get(usize::from(place))
+    }
+
+    /// Takes the wires of a new circuit.
+    fn connect(&mut self, wires: Vec<Wire>) {
+        self.places = [None; PINS];
+        for (w, k) in wires.iter().zip(0u8..) {
+            if let Some(place) = self.places.get_mut(usize::from(w.pin.0)) {
+                *place = Some(k);
+            }
+        }
+        self.wires = wires;
+        self.next_flip = None;
+        self.revision += 1;
     }
 
     /// Takes the voltages of a new analog step. The nodes' line may cross
@@ -190,11 +324,13 @@ impl Wires {
     fn load(&mut self, step: &CoStep<'_>, supply: (NodeId, NodeId)) {
         (self.t0, self.t1) = (step.t0, step.t1);
         let (g0, g1) = step.voltage(supply.1);
-        let th = Thresholds::cmos(step.voltage(supply.0).1 - g1);
+        let (s0, s1) = step.voltage(supply.0);
+        let th = (self.spec.thresholds)(s1 - g1);
         let span = step.t1 - step.t0;
-        for w in self.wires.iter_mut().flatten() {
+        for w in &mut self.wires {
             let (v0, v1) = step.voltage(w.node);
             (w.v0, w.v1) = (v0 - g0, v1 - g1);
+            w.check(s0 - g0, self.spec.margin);
             let was = w.high;
             match th.classify(w.v0) {
                 Logic::High => w.high = true,
@@ -222,7 +358,6 @@ impl Wires {
         self.next_flip = self
             .wires
             .iter()
-            .flatten()
             .filter_map(|w| w.flip)
             .min_by(f64::total_cmp);
     }
@@ -231,7 +366,7 @@ impl Wires {
     fn set_now(&mut self, t: f64) {
         self.now = t;
         if self.next_flip.is_some_and(|f| f <= t) {
-            for w in self.wires.iter_mut().flatten() {
+            for w in &mut self.wires {
                 if w.flip.is_some_and(|f| f <= t) {
                     w.high = !w.high;
                     self.revision += 1;
@@ -251,10 +386,9 @@ impl Wires {
 
     /// Gives every pin the resistances of its present drive.
     fn apply(&mut self) {
-        for (w, d) in self.wires.iter_mut().zip(self.drives) {
-            if let Some(w) = w {
-                w.set = resistances(d);
-            }
+        for w in &mut self.wires {
+            let d = self.drives.get(usize::from(w.pin.0)).copied();
+            w.set = resistances(self.spec, d.unwrap_or(PinDrive::HighZ));
         }
     }
 
@@ -262,11 +396,10 @@ impl Wires {
     fn values(&self) -> impl Iterator<Item = Resistance> {
         self.wires
             .iter()
-            .flatten()
             .flat_map(|w| [(w.up, w.set.0), (w.down, w.set.1)])
     }
 
-    /// D13's time high up to `t`.
+    /// The time the LED was lit up to `t`.
     fn led_time(&self, t: f64) -> f64 {
         self.led_on + self.led_since.map_or(0.0, |s| (t - s).max(0.0))
     }
@@ -293,8 +426,9 @@ impl PinBus for Wires {
         }
         self.changed |= self.wire(pin).is_some();
         self.revision += 1;
-        if pin == LED_PIN {
-            if drive == PinDrive::High {
+        let (led, lit) = self.spec.led;
+        if pin == led {
+            if drive == lit {
                 self.led_since = Some(self.now);
             } else if let Some(s) = self.led_since.take() {
                 self.led_on += (self.now - s).max(0.0);
@@ -313,9 +447,9 @@ impl PinBus for Wires {
                 };
                 w.v0 + (w.v1 - w.v0) * f
             }
-            (None, PinDrive::High | PinDrive::PullUp) => SUPPLY,
+            (None, PinDrive::High | PinDrive::PullUp) => self.spec.volts,
             (None, PinDrive::Low | PinDrive::PullDown) => 0.0,
-            (None, PinDrive::HighZ) => SUPPLY / 2.0,
+            (None, PinDrive::HighZ) => self.spec.volts / 2.0,
         }
     }
 
@@ -324,72 +458,118 @@ impl PinBus for Wires {
     }
 }
 
+/// Time (s) ↔ clock cycles of a chip whose program may change its clock.
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    hz: u64,
+    /// The time and cycle the clock last changed at.
+    time: f64,
+    cycle: u64,
+}
+
+impl Clock {
+    fn seconds(&self, cycle: u64) -> f64 {
+        self.time + cycle.saturating_sub(self.cycle) as f64 / self.hz as f64
+    }
+
+    /// The first cycle that is not before `t`.
+    fn cycle_at(&self, t: f64) -> u64 {
+        let n = ((t - self.time) * self.hz as f64).ceil();
+        self.cycle.saturating_add(n as u64)
+    }
+
+    /// Takes over a new clock frequency; returns whether there is one.
+    fn follow(&mut self, cpu: &(impl Processor + ?Sized)) -> bool {
+        let hz = cpu.clock_hz();
+        if hz == self.hz || hz == 0 {
+            return false;
+        }
+        *self = Self {
+            hz,
+            time: cpu.time().as_seconds(),
+            cycle: cpu.cycles(),
+        };
+        true
+    }
+}
+
+/// Runs a chip until `until`, at least one instruction; stops where a wired
+/// pin is driven differently. A sleeping CPU skips ahead, but never past a
+/// level change at a pin.
+fn run_chip(
+    cpu: &mut impl Processor,
+    wires: &mut Wires,
+    clock: &mut Clock,
+    until: f64,
+) -> cc_mcu_vsm::Result<()> {
+    let mut end = clock.cycle_at(until);
+    loop {
+        let was_sleeping = cpu.is_sleeping();
+        wires.set_now(clock.seconds(cpu.cycles()));
+        cpu.step_lazy(wires)?;
+        // A breakpoint does nothing without a debugger.
+        cpu.take_break();
+        if was_sleeping && cpu.is_sleeping() && !wires.changed {
+            if clock.follow(cpu) {
+                end = clock.cycle_at(until);
+            }
+            let to = wires.next_flip.map_or(end, |f| end.min(clock.cycle_at(f)));
+            let n = to.saturating_sub(cpu.cycles()).min(cpu.next_event());
+            if n > 0 {
+                wires.set_now(clock.seconds(cpu.cycles() + n));
+                cpu.idle(n, wires);
+            }
+        }
+        if clock.follow(cpu) {
+            end = clock.cycle_at(until);
+        }
+        if wires.changed || cpu.cycles() >= end {
+            return Ok(());
+        }
+    }
+}
+
 /// One board with a program.
 #[derive(Debug, Clone)]
 struct Board {
+    kind: ComponentKind,
     reference: String,
     program: Program,
-    cpu: Atmega328p,
+    cpu: Chip,
+    clock: Clock,
     wires: Wires,
-    /// Nodes of its 5 V and ground.
+    /// Nodes of the pins' supply and of the ground.
     supply: (NodeId, NodeId),
-    /// Serial bytes already reported, and D13's time high and the time of
-    /// that report.
-    serial_seen: usize,
+    /// The LED's time lit and the time of the last report.
     led_seen: (f64, f64),
-}
-
-fn seconds(cycles: u64) -> f64 {
-    cycles as f64 / CLOCK_HZ as f64
 }
 
 impl Board {
     fn time(&self) -> f64 {
-        seconds(self.cpu.cycles())
+        self.clock.seconds(self.cpu.processor().cycles())
     }
 
     /// The next time this board could change a pin, were its inputs to
     /// stay: now, or for a sleeping CPU its next peripheral event or level
     /// change.
     fn could_act(&self) -> f64 {
-        if self.cpu.is_sleeping() {
-            seconds(self.cpu.cycles().saturating_add(self.cpu.next_event()))
+        let cpu = self.cpu.processor();
+        if cpu.is_sleeping() {
+            self.clock
+                .seconds(cpu.cycles().saturating_add(cpu.next_event()))
                 .min(self.wires.next_flip.unwrap_or(f64::INFINITY))
         } else {
             self.time()
         }
     }
 
-    /// Runs until `until`, at least one instruction; stops where a wired
-    /// pin is driven differently. A sleeping CPU skips ahead, but never
-    /// past a level change at a pin.
     fn run(&mut self, until: f64) -> std::result::Result<(), SpiceError> {
-        let end = (until * CLOCK_HZ as f64).ceil() as u64;
-        loop {
-            let was_sleeping = self.cpu.is_sleeping();
-            self.wires.set_now(self.time());
-            self.cpu
-                .step_lazy(&mut self.wires)
-                .map_err(|e| SpiceError::Device(format!("{}: {e}", self.reference)))?;
-            // A BREAK does nothing without a debugger.
-            let _ = self.cpu.take_stop();
-            if was_sleeping && self.cpu.is_sleeping() && !self.wires.changed {
-                let to = self
-                    .wires
-                    .next_flip
-                    .map_or(end, |f| end.min((f * CLOCK_HZ as f64).ceil() as u64));
-                let n = to
-                    .saturating_sub(self.cpu.cycles())
-                    .min(self.cpu.next_event());
-                if n > 0 {
-                    self.wires.set_now(seconds(self.cpu.cycles() + n));
-                    self.cpu.idle(n, &mut self.wires);
-                }
-            }
-            if self.wires.changed || self.cpu.cycles() >= end {
-                return Ok(());
-            }
+        // One copy of the loop for each chip: it runs for every instruction.
+        match &mut self.cpu {
+            Chip::Avr(c) => run_chip(c.as_mut(), &mut self.wires, &mut self.clock, until),
+            Chip::Stm32(c) => run_chip(c.as_mut(), &mut self.wires, &mut self.clock, until),
         }
+        .map_err(|e| SpiceError::Device(format!("{}: {e}", self.reference)))
     }
 }
 
@@ -406,30 +586,37 @@ impl Boards {
     pub fn new(sch: &Schematic) -> Result<Self> {
         let mut boards = Vec::new();
         for c in parts(sch) {
-            let Some(program) = &c.program else { continue };
+            let (Some(program), Some(spec)) = (&c.program, spec_of(c.kind)) else {
+                continue;
+            };
+            if boards.len() >= MAX_BOARDS {
+                return Err(EngineError::Unsupported(format!(
+                    "more than {MAX_BOARDS} microcontroller boards with a program"
+                )));
+            }
             let bad = |m: String| EngineError::InvalidParams(format!("{}: {m}", c.reference));
-            let words = match load_program(program)
+            let cpu = match build_chip(spec.chip, program, CLOCK_HZ)
                 .map_err(|e| bad(format!("the program cannot be loaded: {e}")))?
             {
-                Loaded::Program(words, _) => words,
-                Loaded::Errors(e) => {
+                Build::Chip(cpu, _, _) => cpu,
+                Build::Errors(e) => {
                     return Err(bad(format!("the program has errors: {}", errors_text(&e))));
                 }
             };
             boards.push(Board {
+                kind: c.kind,
                 reference: c.reference.clone(),
                 program: program.clone(),
-                cpu: Atmega328p::from_words(&words, CLOCK_HZ).map_err(|e| bad(e.to_string()))?,
-                wires: Wires::default(),
+                clock: Clock {
+                    hz: cpu.processor().clock_hz().max(1),
+                    time: 0.0,
+                    cycle: 0,
+                },
+                cpu,
+                wires: Wires::new(spec),
                 supply: (NodeId::GROUND, NodeId::GROUND),
-                serial_seen: 0,
                 led_seen: (0.0, 0.0),
             });
-        }
-        if boards.len() > MAX_BOARDS {
-            return Err(EngineError::Unsupported(format!(
-                "more than {MAX_BOARDS} Arduino boards with a program"
-            )));
         }
         Ok(Self {
             boards,
@@ -451,50 +638,53 @@ impl Boards {
     pub fn fits(&self, sch: &Schematic) -> bool {
         self.boards
             .iter()
-            .map(|b| (b.reference.as_str(), &b.program))
-            .eq(parts(sch).filter_map(|c| Some((c.reference.as_str(), c.program.as_ref()?))))
+            .map(|b| (b.kind, b.reference.as_str(), &b.program))
+            .eq(parts(sch)
+                .filter_map(|c| Some((c.kind, c.reference.as_str(), c.program.as_ref()?))))
     }
 
     /// Refuses transients too long to run the programs through.
     pub fn check_length(&self, seconds: f64) -> Result<()> {
-        if !self.boards.is_empty() && seconds > MAX_SECONDS {
-            return Err(EngineError::Unsupported(format!(
-                "a transient of {seconds} s with an Arduino program (at most {MAX_SECONDS} s)"
-            )));
+        for b in &self.boards {
+            let Spec {
+                name, max_seconds, ..
+            } = b.wires.spec;
+            if seconds > *max_seconds {
+                return Err(EngineError::Unsupported(format!(
+                    "a transient of {seconds} s with a program on {} ({name}): at most \
+                     {max_seconds} s",
+                    b.reference
+                )));
+            }
         }
         Ok(())
     }
 
-    /// Sends text to a board's serial port.
-    pub fn serial_send(&mut self, reference: &str, text: &str) -> Result<usize> {
+    /// Sends text to a board's serial port (from 0; the one in use when it
+    /// names none). Returns how many bytes wait there.
+    pub fn serial_send(&mut self, reference: &str, port: Option<u8>, text: &str) -> Result<usize> {
         let b = self
             .boards
             .iter_mut()
             .find(|b| b.reference == reference)
             .ok_or_else(|| {
                 EngineError::InvalidParams(format!(
-                    "{reference:?} is not an Arduino Uno with a program in the live simulation"
+                    "{reference:?} is not a microcontroller board with a program in the live \
+                     simulation"
                 ))
             })?;
-        if b.cpu.serial_waiting() + text.len() > MAX_INCOMING {
-            return Err(EngineError::InvalidParams(format!(
-                "at most {MAX_INCOMING} serial bytes may wait"
-            )));
-        }
         b.cpu
-            .serial_receive(text.as_bytes())
-            .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
-        Ok(b.cpu.serial_waiting())
+            .receive(port, text.as_bytes())
+            .map_err(|e| EngineError::InvalidParams(format!("{reference}: {e}")))
     }
 
     /// What each board shows since the last report: its serial output, how
-    /// long its LED (D13) was on (0..1) and what drives each pin.
+    /// long its LED was on (0..1), what drives each pin, and slips: the
+    /// program's (`notes`) and voltages a pin does not take (`beyond`).
     pub fn report(&mut self) -> Map<String, Value> {
         let mut out = Map::new();
         for b in &mut self.boards {
-            let sent = b.cpu.serial_sent();
-            let new: Vec<u8> = sent.iter().skip(b.serial_seen).map(|(_, x)| *x).collect();
-            b.serial_seen = sent.len();
+            let (serial, serials) = b.cpu.take_sent();
             let now = b.time();
             let on = b.wires.led_time(now);
             let (on0, t0) = std::mem::replace(&mut b.led_seen, (on, now));
@@ -503,29 +693,32 @@ impl Boards {
             } else {
                 0.0
             };
-            let pins: Map<String, Value> = PINS
-                .iter()
-                .map(|(name, pin)| {
-                    let drive = match b.cpu.drive(*pin) {
-                        PinDrive::High => "high",
-                        PinDrive::Low => "low",
-                        PinDrive::PullUp => "pullup",
-                        PinDrive::PullDown => "pulldown",
-                        PinDrive::HighZ => "input",
-                    };
-                    ((*name).to_owned(), json!(drive))
-                })
+            let pins: Map<String, Value> = pins_of(b.kind)
+                .map(|(name, pin)| (name.to_owned(), json!(drive_name(b.cpu.drive(pin)))))
                 .collect();
-            out.insert(
-                b.reference.clone(),
-                json!({
-                    "serial": String::from_utf8_lossy(&new),
-                    "level": level,
-                    "pins": pins,
-                    "cycles": b.cpu.cycles(),
-                    "sleeping": b.cpu.is_sleeping(),
-                }),
-            );
+            let beyond: Vec<Value> = b
+                .wires
+                .wires
+                .iter()
+                .filter_map(|w| Some((w.name, w.beyond?)))
+                .map(|(pin, b)| json!({ "pin": pin, "volts": b.volts, "limit": b.limit }))
+                .collect();
+            let cpu = b.cpu.processor();
+            let mut show = json!({
+                "kind": b.kind.as_str(),
+                "serial": serial,
+                "level": level,
+                "pins": pins,
+                "cycles": cpu.cycles(),
+                "clock_hz": cpu.clock_hz(),
+                "sleeping": cpu.is_sleeping(),
+                "notes": b.cpu.notes(),
+                "beyond": beyond,
+            });
+            if let (Value::Object(m), Some(serials)) = (&mut show, serials) {
+                m.insert("serials".into(), Value::Object(serials));
+            }
+            out.insert(b.reference.clone(), show);
         }
         out
     }
@@ -533,29 +726,30 @@ impl Boards {
 
 impl CoDevices for Boards {
     fn attach(&mut self, c: &Circuit) -> std::result::Result<Vec<Resistance>, SpiceError> {
-        let missing =
-            |what: &str| SpiceError::InvalidCircuit(format!("Arduino element {what} is missing"));
+        let nodes = |name: &str| {
+            c.element(name).map(|e| e.nodes).ok_or_else(|| {
+                SpiceError::InvalidCircuit(format!("microcontroller element {name} is missing"))
+            })
+        };
         let mut out = Vec::new();
         for b in &mut self.boards {
             let r = b.reference.to_ascii_lowercase();
-            let nodes = |name: &str| {
-                c.element(name)
-                    .map(|e| e.nodes)
-                    .ok_or_else(|| missing(name))
-            };
+            let rail = b.wires.spec.rail;
             b.supply = (
-                nodes(&format!("{r}.5v"))?.1,
-                nodes(&format!("{r}.5v.src"))?.1,
+                nodes(&format!("{r}.{rail}"))?.1,
+                nodes(&format!("{r}.{rail}.src"))?.1,
             );
-            let mut wires: [Option<Wire>; 24] = Default::default();
-            for (name, pin) in PINS {
+            let mut wires = Vec::new();
+            for (name, pin) in pins_of(b.kind) {
                 let low = name.to_ascii_lowercase();
                 let (h, l) = (format!("{r}.{low}.h"), format!("{r}.{low}.l"));
                 let (Some(up), Some(down)) = (c.element_index(&h), c.element_index(&l)) else {
                     continue;
                 };
                 let old = b.wires.wire(pin);
-                let wire = Wire {
+                wires.push(Wire {
+                    name,
+                    pin,
                     node: nodes(&l)?.0,
                     up,
                     down,
@@ -564,14 +758,11 @@ impl CoDevices for Boards {
                     high: old.is_some_and(|w| w.high),
                     flip: None,
                     set: old.map_or((OFF_OHMS, OFF_OHMS), |w| w.set),
-                };
-                if let Some(slot) = wires.get_mut(usize::from(pin.0)) {
-                    *slot = Some(wire);
-                }
+                    five_volts: takes_five_volts(b.kind, pin),
+                    beyond: old.and_then(|w| w.beyond),
+                });
             }
-            b.wires.wires = wires;
-            b.wires.next_flip = None;
-            b.wires.revision += 1;
+            b.wires.connect(wires);
             out.extend(b.wires.values());
         }
         Ok(out)

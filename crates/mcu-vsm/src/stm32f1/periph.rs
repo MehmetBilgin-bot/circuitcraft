@@ -830,6 +830,13 @@ impl Stm32f103 {
         u.map_or(&[], Usart::sent)
     }
 
+    /// Empties the records of sent bytes, for a reader that has taken them.
+    pub fn clear_serial_sent(&mut self) {
+        for u in &mut self.chip.periph.usarts {
+            u.clear_sent();
+        }
+    }
+
     /// Queues bytes for the receiver of USART `port` (from 0), as a serial
     /// terminal sends them.
     pub(super) fn receive_on(&mut self, port: u8, bytes: &[u8]) -> Result<()> {

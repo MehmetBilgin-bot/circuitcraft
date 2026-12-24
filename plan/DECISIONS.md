@@ -1626,3 +1626,37 @@ are reversible; anything that changes the product's goal goes to the owner.
   matter. The dead zones a few clocks long inside the chip (synchronizers)
   are not all modelled. Nothing was measured on a real chip.
 * 93 commands, 31 examples, 112 goldens, 528 tests; exercise 39.
+
+## D57. The Blue Pill as a part of the circuit (round 50)
+* `blue_pill` is a part like `arduino_uno` (D46), and both are one piece of
+  code: `engine::boards` (was `uno`) holds a table for each board (its pins,
+  supplies, resistances, limits, LED), and `mcu.flash`, `mcu.read_program`,
+  `mcu.serial_send` and the simulations take either. No new command.
+* **Time.** The STM32 changes its clock while it runs, so a board keeps the
+  time and the cycle of the last change of speed instead of multiplying by a
+  constant. A test runs the clock example (8 to 72 MHz) in a circuit and
+  alone: the pin changes agree within 20 ns.
+* **Pins** are resistances as on the Uno, with the datasheet's values: 50 ohm
+  for an output (0.4 V at 8 mA), 40 kohm for a pull up or down. The 3.3 V
+  supply is ideal; the 5 V pin comes from USB.
+* **The receiver reads the wire.** A USART takes its bits from the RX pin, so
+  two boards talk over a wire, unlike the Uno, whose text comes only from the
+  serial monitor.
+* **5 V on a 3.3 V chip is the mistake to teach**, so each pin knows its
+  limit (3.6 V, or 5.5 V where the datasheet says FT). A voltage beyond it is
+  reported once with the farthest value (`beyond`) and shown in red in the
+  inspector. The chip is not destroyed: the simulation goes on.
+* The program's slips (`notes`, D55) are shown at the board too.
+* On the microcontroller tab the load button offers the boards that carry the
+  chip chosen there; opening a board's program chooses its chip. A HEX file
+  for the other chip is refused by its addresses.
+* The footprint `BLUE-PILL` has the two rows of 20 pins. Row order from a
+  public pin table of the board, size from its published dimensions. One
+  corner pin is GND on some boards and the USB's 5 V on others, so its pad
+  gets no net.
+* Known gaps: no program in `.op`, `.dc`, `.ac`, noise and SPICE export; no
+  RESET, VBAT, PB2 (BOOT1) or debug pins; no current limits (PC13 to PC15
+  take 3 mA only); the board LED does not load PC13; a pull is not a real
+  transistor; a live run slows down when a program keeps 72 MHz busy.
+  Nothing was measured on a real board.
+* 93 commands, 32 examples, 112 goldens, 539 tests; exercise 40.

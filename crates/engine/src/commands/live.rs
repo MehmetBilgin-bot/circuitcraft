@@ -27,7 +27,7 @@ const DEFAULT_TRACE_POINTS: usize = 32;
 pub fn specs() -> Vec<CommandSpec> {
     let indicators = json!({
         "type": "array",
-        "description": "What each part shows: led {current, level 0..1 (1 = 20 mA, averaged over the segment: PWM dims it)}, lamp {current, level 0..1 = filament temperature, 1 at the rated power}, dc_motor {rpm}, fuse {blown}, arduino_uno {level 0..1 = share of the segment its LED (D13) was on, serial (text sent since the last report), pins (what drives each: high, low, pullup, input), cycles, sleeping}, relay {energised}, switch/push_button {closed}, switch_spdt {position}, vswitch {closed}",
+        "description": "What each part shows: led {current, level 0..1 (1 = 20 mA, averaged over the segment: PWM dims it)}, lamp {current, level 0..1 = filament temperature, 1 at the rated power}, dc_motor {rpm}, fuse {blown}, arduino_uno and blue_pill {level 0..1 = share of the segment the board's LED (D13; PC13, lit when low) was on, serial (text sent since the last report, on the STM32 by the port in use) and serials (by port), pins (what drives each: high, low, pullup, pulldown, input), cycles, clock_hz, sleeping, notes (slips of the program the chip passes over in silence), beyond (pins that saw a voltage they do not take: pin, volts, limit)}, relay {energised}, switch/push_button {closed}, switch_spdt {position}, vswitch {closed}",
         "items": { "type": "object" }
     });
     vec![
@@ -143,9 +143,9 @@ fn live_start(s: &mut Session, p: &Value) -> Result<Value> {
     let sch = s.doc.schematic.flat()?;
     let c = circuit(s, temp)?;
     let mut op = run_op(&c)?;
-    crate::uno::hide_inside(&sch, &mut op.branch_currents, true);
-    crate::uno::hide_nodes(&sch, &mut op.node_voltages);
-    let mut boards = crate::uno::Boards::new(&sch)?;
+    crate::boards::hide_inside(&sch, &mut op.branch_currents, true);
+    crate::boards::hide_nodes(&sch, &mut op.node_voltages);
+    let mut boards = crate::boards::Boards::new(&sch)?;
     let value = |name: &str| -> Option<f64> {
         let (kind, inner) = name.split_once('(')?;
         let inner = inner.strip_suffix(')')?;
@@ -201,7 +201,7 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
     let mut boards = if from.is_some() || (same_boards && run.checkpoint.is_none()) {
         run.boards.clone()
     } else {
-        crate::uno::Boards::new(&sch)?
+        crate::boards::Boards::new(&sch)?
     };
     let restarted = run.checkpoint.is_some() && from.is_none();
     let t0 = from.map_or(0.0, |k| k.time());
@@ -211,7 +211,7 @@ fn live_advance(s: &mut Session, p: &Value) -> Result<Value> {
         ..TranSpec::default()
     };
     let (mut result, checkpoint) = run_tran_with(&c, &spec, from, boards.devices())?;
-    crate::uno::tidy(&sch, &mut result.signals);
+    crate::boards::tidy(&sch, &mut result.signals);
     let value = |name: &str| result.signals.get(name).and_then(|v| v.last().copied());
     let flag = |name: &str| checkpoint.flag(name);
     let mean = |name: &str| mean(&result.time, result.signals.get(name)?);
@@ -258,15 +258,14 @@ fn mean(time: &[f64], values: &[f64]) -> Option<f64> {
     Some(area / span)
 }
 
-/// The Arduino boards' reports in the form of [`indicators`].
-fn board_indicators(boards: &mut crate::uno::Boards) -> Vec<Value> {
+/// The microcontroller boards' reports in the form of [`indicators`].
+fn board_indicators(boards: &mut crate::boards::Boards) -> Vec<Value> {
     boards
         .report()
         .into_iter()
         .map(|(r, mut v)| {
             if let Value::Object(m) = &mut v {
                 m.insert("ref".into(), json!(r));
-                m.insert("kind".into(), json!("arduino_uno"));
             }
             v
         })

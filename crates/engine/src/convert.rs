@@ -1036,6 +1036,7 @@ pub(crate) fn parts_circuit<'a>(
             | ComponentKind::Lamp
             | ComponentKind::DcMotor
             | ComponentKind::ArduinoUno
+            | ComponentKind::BluePill
             | ComponentKind::OpAmpReal => continue,
         };
         c.add_between(&comp.reference, kind, &pos, &neg)?;

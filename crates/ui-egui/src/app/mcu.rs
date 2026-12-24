@@ -523,7 +523,7 @@ fn avr_example(tr: &cc_i18n::Catalog, k: usize) -> String {
 impl CircuitCraftApp {
     /// The tab's text for `key`; a chip other than the Uno's may have its
     /// own (`key.arm`).
-    fn mcu_t(&self, key: &str) -> String {
+    pub(super) fn mcu_t(&self, key: &str) -> String {
         let own = format!("{key}.arm");
         if self.mcu.chip == ChipKind::Stm32f103c8 && self.tr.has(&own) {
             self.t(&own)
@@ -533,7 +533,7 @@ impl CircuitCraftApp {
     }
 
     /// The size of the program an `mcu.load` answer reports.
-    fn mcu_size(&self, out: &Value) -> String {
+    pub(super) fn mcu_size(&self, out: &Value) -> String {
         let (key, size) = match self.mcu.chip {
             ChipKind::Atmega328p => ("mcu.size_words", field(out, "words")),
             ChipKind::Stm32f103c8 => ("mcu.size_bytes", field(out, "bytes")),
@@ -725,10 +725,20 @@ impl CircuitCraftApp {
         }
     }
 
-    /// Shows an Arduino Uno's assembly program in this tab and loads it.
-    pub(super) fn mcu_open_source(&mut self, source: String) {
+    /// Which chip the tab works with.
+    pub(super) fn mcu_chip(&self) -> ChipKind {
+        self.mcu.chip
+    }
+
+    /// Opens the tab with `chip`, its program as it was left.
+    pub(super) fn mcu_open(&mut self, chip: ChipKind) {
         self.tab = super::Tab::Mcu;
-        self.mcu.select(ChipKind::Atmega328p);
+        self.mcu.select(chip);
+    }
+
+    /// Shows a board's assembly program in this tab and loads it.
+    pub(super) fn mcu_open_source(&mut self, chip: ChipKind, source: String) {
+        self.mcu_open(chip);
         self.mcu.source = source;
         self.mcu.inputs.clear();
         self.mcu_load();
@@ -1032,11 +1042,8 @@ impl CircuitCraftApp {
             {
                 self.mcu_export_hex();
             }
-            // The schematic has an Arduino Uno only.
-            if self.mcu.chip == ChipKind::Atmega328p {
-                ui.separator();
-                self.uno_flash_button(ui);
-            }
+            ui.separator();
+            self.board_flash_button(ui);
         });
         ui.add_space(2.0);
     }
