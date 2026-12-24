@@ -8,7 +8,7 @@ one_window 3.03205e-03
 meet_1 3.34532e-04
 meet_rise 8.39314e-04
 meet_last 4.83928e-03
-meet_value -4.233155e+00
+meet_value 4.233668e+00
 value 2.923836e+00
 cycle 1.000002e-03
 backwards -1.911645e-03

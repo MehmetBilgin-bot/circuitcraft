@@ -13,7 +13,7 @@ C1 out 0 100n
 .meas tran meet_1 WHEN v(in)=v(out) CROSS=1
 .meas tran meet_rise WHEN v(in)=v(out) RISE=1
 .meas tran meet_last WHEN v(in)=v(out) CROSS=LAST
-.meas tran meet_value FIND v(in) WHEN v(out)=v(in) CROSS=3
+.meas tran meet_value FIND v(in) WHEN v(in)=v(out) TD=1m FALL=1
 .meas tran value FIND v(out) WHEN v(in)=1 FALL=2
 .meas tran cycle TRIG v(out) VAL=0 RISE=1 TARG v(out) VAL=0 RISE=2
 .meas tran backwards TRIG v(in) VAL=2.5 TD=1.5m RISE=1 TARG v(out) VAL=2.5 RISE=1
