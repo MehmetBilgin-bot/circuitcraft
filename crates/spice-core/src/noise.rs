@@ -174,6 +174,25 @@ fn generators(
                 ef = n.ef;
                 found.push((a, b, n.white, n.flicker));
             }
+            ElementKind::Bsim4 {
+                device: Some(d),
+                gate,
+                bulk,
+                ..
+            } => {
+                let n = d.noise(j, kt4);
+                ef = n.ef;
+                found.push((a, b, n.white, n.flicker));
+                for (to, shot) in [b, a, idx(*bulk)].into_iter().zip(n.gate) {
+                    found.push((idx(*gate), to, shot, 0.0));
+                }
+            }
+            ElementKind::Bsim4Access { access, .. } => {
+                found.push((a, b, kt4 * access.conductance(j), 0.0));
+            }
+            ElementKind::Bsim4Junction { junction } => {
+                found.push((a, b, 2.0 * CHARGE * junction.current(j[0]).0.abs(), 0.0));
+            }
             _ => {}
         }
         if let Some(n) = e.noise {

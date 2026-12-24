@@ -103,6 +103,31 @@ pub enum ElementKind {
         #[serde(skip)]
         device: Option<std::sync::Arc<crate::bsim3::Device>>,
     },
+    /// BSIM4 MOSFET ([`crate::bsim4`]), kept like `Bsim3`.
+    Bsim4 {
+        card: std::sync::Arc<crate::bsim4::Bsim4Card>,
+        #[serde(default)]
+        geometry: crate::bsim4::Bsim4Geometry,
+        gate: NodeId,
+        bulk: NodeId,
+        #[serde(skip)]
+        device: Option<std::sync::Arc<crate::bsim4::Device>>,
+    },
+    /// The bias-dependent drain or source resistance of a BSIM4 transistor,
+    /// from its terminal to the internal node. Only in circuits
+    /// [`Circuit::for_analysis`] made.
+    #[serde(skip)]
+    Bsim4Access {
+        access: std::sync::Arc<crate::bsim4::Access>,
+        gate: NodeId,
+        bulk: NodeId,
+    },
+    /// A bulk junction of a BSIM4 transistor, anode first. Only in circuits
+    /// [`Circuit::for_analysis`] made.
+    #[serde(skip)]
+    Bsim4Junction {
+        junction: std::sync::Arc<crate::bsim4::Junction>,
+    },
     /// `E`: voltage-controlled voltage source,
     /// `v(1) - v(2) = gain · (v(ctrl.0) - v(ctrl.1))`.
     Vcvs {
@@ -463,9 +488,34 @@ impl ElementKind {
                 | Self::Bjt { .. }
                 | Self::Mosfet { .. }
                 | Self::Bsim3 { .. }
+                | Self::Bsim4 { .. }
+                | Self::Bsim4Access { .. }
+                | Self::Bsim4Junction { .. }
                 | Self::Behavioural { .. }
                 | Self::Switch { .. }
         )
+    }
+
+    /// The device, gate and bulk of a transistor whose model gives the
+    /// currents and charges of its four terminals, once it is evaluated for
+    /// the temperature.
+    pub(crate) fn four_terminal(&self) -> Option<(&dyn crate::bsim::FourTerminal, NodeId, NodeId)> {
+        match self {
+            Self::Bsim3 {
+                device: Some(d),
+                gate,
+                bulk,
+                ..
+            } => Some((d.as_ref(), *gate, *bulk)),
+            Self::Bsim4 {
+                device: Some(d),
+                gate,
+                bulk,
+                ..
+            } => Some((d.as_ref(), *gate, *bulk)),
+            Self::Bsim4Access { access, gate, bulk } => Some((access.as_ref(), *gate, *bulk)),
+            _ => None,
+        }
     }
 
     /// Nodes an element uses besides its two terminals.
@@ -477,7 +527,10 @@ impl ElementKind {
                 ..
             } => vec![*a, *b],
             Self::Bjt { base, .. } => vec![*base],
-            Self::Mosfet { gate, bulk, .. } | Self::Bsim3 { gate, bulk, .. } => vec![*gate, *bulk],
+            Self::Mosfet { gate, bulk, .. }
+            | Self::Bsim3 { gate, bulk, .. }
+            | Self::Bsim4 { gate, bulk, .. }
+            | Self::Bsim4Access { gate, bulk, .. } => vec![*gate, *bulk],
             Self::Behavioural { inputs, .. } => inputs
                 .iter()
                 .flat_map(|q| match q {
@@ -591,6 +644,12 @@ impl ElementKind {
                 crate::bsim3::Device::new(card, geometry, DEFAULT_TEMP_C, DEFAULT_TEMP_C)
                     .map(|_| ())
             }
+            Self::Bsim4 { card, geometry, .. } => {
+                crate::bsim4::Device::new(card, geometry, DEFAULT_TEMP_C, DEFAULT_TEMP_C)
+                    .map(|_| ())
+            }
+            // Made from a checked transistor.
+            Self::Bsim4Access { .. } | Self::Bsim4Junction { .. } => Ok(()),
             Self::Behavioural { expr, inputs, .. } => {
                 if inputs.len() > crate::expr::MAX_PROBES {
                     return Err(format!(
@@ -886,6 +945,11 @@ impl Circuit {
                         .params
                         .insert("tnom".into(), self.tnom_c);
                 }
+                (ElementKind::Bsim4 { card, .. }, _) if card.given("tnom").is_none() => {
+                    std::sync::Arc::make_mut(card)
+                        .params
+                        .insert("tnom".into(), self.tnom_c);
+                }
                 _ => {}
             }
         }
@@ -930,6 +994,17 @@ impl Circuit {
             {
                 let (device, bulk) = (device.clone(), *bulk);
                 c.expand_bsim3(i, &device, bulk)?;
+                continue;
+            }
+            if let ElementKind::Bsim4 {
+                device: Some(device),
+                gate,
+                bulk,
+                ..
+            } = &e.kind
+            {
+                let (device, gate, bulk) = (device.clone(), *gate, *bulk);
+                c.expand_bsim4(i, &device, gate, bulk)?;
                 continue;
             }
             if let ElementKind::Mosfet {
@@ -1130,7 +1205,80 @@ impl Circuit {
         Ok(())
     }
 
-    fn split_off(&mut self, device: &str, outer: NodeId, ohms: f64, tag: &str) -> Result<NodeId> {
+    /// Splits element `i`, a BSIM4 transistor, into what the solver stamps:
+    /// diffusion and gate resistances to internal nodes, the substrate
+    /// network, and the bulk junctions. Channel, tunnelling currents and
+    /// gate charges stay in the element.
+    fn expand_bsim4(
+        &mut self,
+        i: usize,
+        device: &crate::bsim4::Device,
+        gate: NodeId,
+        bulk: NodeId,
+    ) -> Result<()> {
+        let Some(e) = self.elements.get(i) else {
+            return Ok(());
+        };
+        let (name, (drain, source)) = (e.name.clone(), e.nodes);
+        let net = &device.network;
+        let mut split = |outer: NodeId, ohms: f64, tag: &str| -> Result<NodeId> {
+            if ohms <= 0.0 {
+                return Ok(outer);
+            }
+            self.split_off(&name, outer, ohms, tag)
+        };
+        let g = split(gate, net.rg, "g")?;
+        let mut d = split(drain, net.rd, "d")?;
+        let mut s = split(source, net.rs, "s")?;
+        // Body below the channel, and below the drain and source junctions.
+        let mut body = [bulk; 3];
+        if let Some([rbpb, rbpd, rbps, rbdb, rbsb]) = net.body {
+            let b = self.split_off(&name, bulk, rbpb, "b")?;
+            let below_d = self.split_off(&name, b, rbpd, "bd")?;
+            let below_s = self.split_off(&name, b, rbps, "bs")?;
+            for (tag, node, ohms) in [("rbdb", below_d, rbdb), ("rbsb", below_s, rbsb)] {
+                self.add_internal(&name, tag, ElementKind::Resistor { ohms }, (node, bulk))?;
+            }
+            body = [b, below_d, below_s];
+        }
+        let [b, below_d, below_s] = body;
+        if let Some((of_drain, of_source)) = &net.access {
+            for (node, access, tag) in [(&mut d, of_drain, "d"), (&mut s, of_source, "s")] {
+                let inner = self.internal_node(&name, tag)?;
+                let kind = ElementKind::Bsim4Access {
+                    access: access.clone(),
+                    gate: g,
+                    bulk: b,
+                };
+                self.add_internal(&name, &format!("r{tag}"), kind, (*node, inner))?;
+                *node = inner;
+            }
+        }
+        if let Some(m) = self.elements.get_mut(i) {
+            m.nodes = (d, s);
+            if let ElementKind::Bsim4 { gate, bulk, .. } = &mut m.kind {
+                (*gate, *bulk) = (g, b);
+            }
+        }
+        for (tag, diffusion, below, junction) in [
+            ("dbd", d, below_d, &net.drain),
+            ("dbs", s, below_s, &net.source),
+        ] {
+            let nodes = if device.channel == crate::mosfet::Channel::N {
+                (below, diffusion)
+            } else {
+                (diffusion, below)
+            };
+            let kind = ElementKind::Bsim4Junction {
+                junction: junction.clone(),
+            };
+            self.add_internal(&name, tag, kind, nodes)?;
+        }
+        Ok(())
+    }
+
+    /// A new node `<device>:<tag>`.
+    fn internal_node(&mut self, device: &str, tag: &str) -> Result<NodeId> {
         if self.node_names.len() >= MAX_NODES || self.elements.len() >= MAX_ELEMENTS {
             return Err(SpiceError::Limit(
                 "internal device nodes exceed the circuit size limits".into(),
@@ -1140,6 +1288,11 @@ impl Circuit {
         let node_name = format!("{device}:{tag}");
         self.node_names.push(node_name.clone());
         self.lookup.insert(node_name, internal);
+        Ok(internal)
+    }
+
+    fn split_off(&mut self, device: &str, outer: NodeId, ohms: f64, tag: &str) -> Result<NodeId> {
+        let internal = self.internal_node(device, tag)?;
         self.push(Element {
             name: format!("{device}:r{tag}"),
             kind: ElementKind::Resistor { ohms },
@@ -1241,6 +1394,18 @@ impl Circuit {
                         *device = Some(std::sync::Arc::new(d));
                     }
                 }
+                ElementKind::Bsim4 {
+                    card,
+                    geometry,
+                    device,
+                    ..
+                } => {
+                    if device.is_none() {
+                        let d = crate::bsim4::Device::new(card, geometry, t, t0)
+                            .map_err(|m| SpiceError::InvalidCircuit(format!("{}: {m}", e.name)))?;
+                        *device = Some(std::sync::Arc::new(d));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1330,7 +1495,10 @@ impl Circuit {
             mark(e.nodes.1);
             if matches!(
                 e.kind,
-                ElementKind::Bjt { .. } | ElementKind::Mosfet { .. } | ElementKind::Bsim3 { .. }
+                ElementKind::Bjt { .. }
+                    | ElementKind::Mosfet { .. }
+                    | ElementKind::Bsim3 { .. }
+                    | ElementKind::Bsim4 { .. }
             ) {
                 e.kind.extra_nodes().into_iter().for_each(mark);
             }

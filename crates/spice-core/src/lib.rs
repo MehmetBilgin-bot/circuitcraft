@@ -9,8 +9,8 @@
 //!   controlled sources and junction diodes (Newton-Raphson with junction
 //!   limiting, gmin and source stepping); `.ac` small-signal. Linear systems
 //!   above 100 unknowns use a sparse LU.
-//! * Transistors: Gummel-Poon BJT, MOSFET levels 1 and 3, and BSIM3v3
-//!   ([`bsim3`], `LEVEL` 8/49).
+//! * Transistors: Gummel-Poon BJT, MOSFET levels 1 and 3, BSIM3v3
+//!   ([`bsim3`], `LEVEL` 8/49) and BSIM4 ([`bsim4`], `LEVEL` 14/54).
 //! * `.noise`: thermal, shot and flicker noise at the operating point, with
 //!   each device's share.
 //! * Temperature: one circuit temperature (`.temp`) and nominal temperature
@@ -22,6 +22,7 @@ pub mod analysis;
 pub mod bjt;
 mod bsim;
 pub mod bsim3;
+pub mod bsim4;
 pub mod circuit;
 pub mod cosim;
 mod dual;

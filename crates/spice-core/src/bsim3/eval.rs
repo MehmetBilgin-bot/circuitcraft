@@ -9,7 +9,7 @@
 
 use super::Device;
 use crate::bsim::{
-    EPS_SI, EXP_LIMIT, MAX_EXP, MIN_EXP, Terminals, ZERO, exp_bounded, floor_factor, floor_half,
+    EPS_SI, EXP_LIMIT, FourTerminal, MAX_EXP, MIN_EXP, Terminals, ZERO, exp_bounded, floor_factor, floor_half,
     floor_mobility, floor_value, overlap_charge, partition, poly_depletion, recip_factor,
     saturation_lambda, smooth_min,
 };
@@ -33,8 +33,18 @@ pub(crate) struct Point {
     pub qd: Dual,
 }
 
+impl FourTerminal for Device {
+    fn sign(&self) -> f64 {
+        self.channel.sign()
+    }
+
+    fn terminals(&self, v: [f64; 3]) -> Terminals {
+        self.point(v).terminals()
+    }
+}
+
 impl Point {
-    pub(crate) fn terminals(&self) -> Terminals {
+    fn terminals(&self) -> Terminals {
         Terminals {
             into: [ZERO, self.ids + self.idb, -(self.idb + self.isb)],
             charge: [self.qg, self.qd, self.qb],

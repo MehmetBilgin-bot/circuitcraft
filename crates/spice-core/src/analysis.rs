@@ -193,29 +193,27 @@ fn junction_voltages(e: &crate::Element, volt: impl Fn(crate::NodeId) -> f64) ->
                 p * (volt(*bulk) - vs),
             ]
         }
-        ElementKind::Bsim3 {
-            card, gate, bulk, ..
-        } => {
-            let (p, vs) = (card.channel.sign(), volt(e.nodes.1));
+        ElementKind::Bsim4Junction { .. } => [volt(e.nodes.0) - volt(e.nodes.1), 0.0, 0.0],
+        kind => kind.four_terminal().map_or([0.0; 3], |(d, gate, bulk)| {
+            let (p, vs) = (d.sign(), volt(e.nodes.1));
             [
-                p * (volt(*gate) - vs),
+                p * (volt(gate) - vs),
                 p * (volt(e.nodes.0) - vs),
-                p * (volt(*bulk) - vs),
+                p * (volt(bulk) - vs),
             ]
-        }
-        _ => [0.0; 3],
+        }),
     }
 }
 
 /// Reactive state of a junction device starting at junction voltages
 /// `j` with no charging current. A MOSFET keeps its gate-source,
-/// gate-drain and gate-bulk voltages, a BSIM3 transistor its charges.
+/// gate-drain and gate-bulk voltages, a BSIM transistor its charges.
 fn junction_state(kind: &ElementKind, [a, b, c]: mna::Junction) -> ReactiveState {
-    if let ElementKind::Bsim3 {
-        device: Some(d), ..
-    } = kind
-    {
-        return mna::bsim3_charge_state(d, [a, b, c], None);
+    if let Some((d, ..)) = kind.four_terminal() {
+        return mna::terminal_charge_state(d, [a, b, c], None);
+    }
+    if let ElementKind::Bsim4Junction { junction } = kind {
+        return mna::junction_charge_state(junction, a, None);
     }
     let (v, v2, v3) = match kind {
         ElementKind::Mosfet { .. } => (a, a - b, a - c),
@@ -461,7 +459,9 @@ fn collect_op(c: &Circuit, layout: &Layout, x: &[f64], discrete: &[ReactiveState
                 }
                 None
             }
-            ElementKind::Mosfet { .. } | ElementKind::Bsim3 { .. } => {
+            ElementKind::Mosfet { .. }
+            | ElementKind::Bsim3 { .. }
+            | ElementKind::Bsim4 { .. } => {
                 let id = drain_current(c, e, x, drain_junction(c, &e.name));
                 branch_currents.insert(format!("id({})", e.name), id);
                 None
@@ -1020,14 +1020,15 @@ fn advance_state(
                     ..*s
                 };
             }
-            ElementKind::Bsim3 {
-                device: Some(ref device),
-                ..
-            } => {
-                let j = junction_voltages(e, |n| mna::node_voltage(x, n));
-                *s = mna::bsim3_charge_state(device, j, Some((h, method, *s)));
+            ElementKind::Bsim4Junction { ref junction } => {
+                *s = mna::junction_charge_state(junction, v, Some((h, method, *s)));
             }
-            _ => {}
+            _ => {
+                if let Some((device, ..)) = e.kind.four_terminal() {
+                    let j = junction_voltages(e, |n| mna::node_voltage(x, n));
+                    *s = mna::terminal_charge_state(device, j, Some((h, method, *s)));
+                }
+            }
         }
     }
 }
@@ -1169,7 +1170,10 @@ fn uic_start(
                 ElementKind::Diode { .. }
                 | ElementKind::Bjt { .. }
                 | ElementKind::Mosfet { .. }
-                | ElementKind::Bsim3 { .. } => {
+                | ElementKind::Bsim3 { .. }
+                | ElementKind::Bsim4 { .. }
+                | ElementKind::Bsim4Access { .. }
+                | ElementKind::Bsim4Junction { .. } => {
                     junction_state(&e.kind, junction_voltages(e, terminal_ic))
                 }
                 _ => ReactiveState::default(),
@@ -1340,7 +1344,10 @@ pub fn run_tran_with(
                 ElementKind::Diode { .. }
                 | ElementKind::Bjt { .. }
                 | ElementKind::Mosfet { .. }
-                | ElementKind::Bsim3 { .. } => {
+                | ElementKind::Bsim3 { .. }
+                | ElementKind::Bsim4 { .. }
+                | ElementKind::Bsim4Access { .. }
+                | ElementKind::Bsim4Junction { .. } => {
                     junction_state(&e.kind, junction_voltages(e, |n| mna::node_voltage(&x0, n)))
                 }
                 ElementKind::Switch { .. } => *d,
@@ -1382,6 +1389,12 @@ pub fn run_tran_with(
                 estimate: Estimate::Truncation,
             }),
             ElementKind::Diode { model } if model.has_charge() => Some(Checked {
+                a: mna::idx(e.nodes.0),
+                b: mna::idx(e.nodes.1),
+                abstol: LTE_VNTOL,
+                estimate: Estimate::Truncation,
+            }),
+            ElementKind::Bsim4Junction { .. } => Some(Checked {
                 a: mna::idx(e.nodes.0),
                 b: mna::idx(e.nodes.1),
                 abstol: LTE_VNTOL,
@@ -1648,7 +1661,12 @@ fn signal_names(c: &Circuit, layout: &Layout) -> Vec<(String, Probe)> {
                     v.push((format!("{key}({})", e.name), Probe::Terminal(ei, k)));
                 }
             }
-            (None, ElementKind::Mosfet { .. } | ElementKind::Bsim3 { .. }) => {
+            (
+                None,
+                ElementKind::Mosfet { .. }
+                | ElementKind::Bsim3 { .. }
+                | ElementKind::Bsim4 { .. },
+            ) => {
                 let junction = drain_junction(c, &e.name);
                 v.push((format!("id({})", e.name), Probe::Drain(ei, junction)));
             }
@@ -1706,14 +1724,14 @@ fn drain_current(c: &Circuit, e: &crate::Element, x: &[f64], junction: Option<us
             let d = crate::mosfet::dc(vgs, vds, vbs, model, geometry, c.thermal_voltage());
             (model.channel.sign(), d.ids)
         }
-        // The impact-ionisation current also enters at the drain.
-        ElementKind::Bsim3 {
-            device: Some(d), ..
-        } => {
-            let at = d.point(v);
-            (d.channel.sign(), at.ids.v + at.idb.v)
+        // With the impact ionisation and tunnelling at the drain.
+        kind => {
+            let Some((d, ..)) = kind.four_terminal() else {
+                return 0.0;
+            };
+            let [_, into_drain, _] = d.terminals(v).into;
+            (d.sign(), into_drain.v)
         }
-        _ => return 0.0,
     };
     let channel = p * channel;
     let diode = junction
@@ -1722,6 +1740,10 @@ fn drain_current(c: &Circuit, e: &crate::Element, x: &[f64], junction: Option<us
             ElementKind::Diode { model } => {
                 let v = mna::node_voltage(x, d.nodes.0) - mna::node_voltage(x, d.nodes.1);
                 Some(mna::diode_iv(v, model, c.thermal_voltage()).0)
+            }
+            ElementKind::Bsim4Junction { junction } => {
+                let v = mna::node_voltage(x, d.nodes.0) - mna::node_voltage(x, d.nodes.1);
+                Some(junction.current(v).0 + mna::GMIN * v)
             }
             _ => None,
         })

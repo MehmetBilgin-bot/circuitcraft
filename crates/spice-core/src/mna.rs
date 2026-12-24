@@ -5,6 +5,7 @@
 //! (`guess`); `.ac` uses a complex-valued system linearised at the operating
 //! point.
 
+use crate::bsim::FourTerminal;
 use crate::analysis::IntegrationMethod;
 use crate::circuit::{Circuit, DiodeModel, ElementKind, NodeId, Quantity, SwitchControl};
 use crate::error::{Result, SpiceError};
@@ -145,8 +146,9 @@ pub fn behavioural(
 /// the current it drives (capacitors, junctions, inductors). A transistor
 /// uses two pairs: base-emitter (`v`, `i`) and base-collector (`v2`, `i2`);
 /// a MOSFET's Meyer capacitances use three: gate-source, gate-drain and
-/// gate-bulk (`v3`, `i3`). A BSIM3 transistor keeps charges in `v`, `v2`
-/// and `v3` (gate, bulk, drain) with their charging currents.
+/// gate-bulk (`v3`, `i3`). A BSIM transistor keeps charges in `v`, `v2`
+/// and `v3` (gate, bulk, drain) with their charging currents, a BSIM4
+/// junction its charge in `v`.
 ///
 /// Devices with a discrete state keep it here too: a switch whether it is
 /// energised (`flag`), a fuse whether it has blown (`flag`) and its heat
@@ -683,27 +685,41 @@ fn stamp_terminals<T: Scalar + From<f64>>(
     Ok(())
 }
 
-/// Terminal charges of a BSIM3 transistor carried between time steps:
-/// gate, bulk and drain, each with its charging current.
-pub fn bsim3_charge_state(
-    device: &crate::bsim3::Device,
+/// Terminal charges of a [`FourTerminal`] transistor carried between time
+/// steps: gate, bulk and drain, each with its charging current.
+pub(crate) fn terminal_charge_state(
+    device: &dyn FourTerminal,
     v: Junction,
     s: Option<(f64, IntegrationMethod, ReactiveState)>,
 ) -> ReactiveState {
-    let p = device.point(v);
+    let [qg, qd, qb] = device.terminals(v).charge.map(|q| q.v);
     let current = |q: f64, q0: f64, i0: f64| match s {
         Some((h, method, _)) => charge_current(q, q0, i0, h, method),
         None => 0.0,
     };
     let old = s.map(|(_, _, s)| s).unwrap_or_default();
     ReactiveState {
-        v: p.qg.v,
-        i: current(p.qg.v, old.v, old.i),
-        v2: p.qb.v,
-        i2: current(p.qb.v, old.v2, old.i2),
-        v3: p.qd.v,
-        i3: current(p.qd.v, old.v3, old.i3),
+        v: qg,
+        i: current(qg, old.v, old.i),
+        v2: qb,
+        i2: current(qb, old.v2, old.i2),
+        v3: qd,
+        i3: current(qd, old.v3, old.i3),
         ..old
+    }
+}
+
+/// Charge of a BSIM4 bulk junction carried between time steps.
+pub(crate) fn junction_charge_state(
+    junction: &crate::bsim4::Junction,
+    v: f64,
+    s: Option<(f64, IntegrationMethod, ReactiveState)>,
+) -> ReactiveState {
+    let (q, _) = junction.charge(v);
+    ReactiveState {
+        v: q,
+        i: s.map_or(0.0, |(h, method, s)| charge_current(q, s.v, s.i, h, method)),
+        ..s.map(|(_, _, s)| s).unwrap_or_default()
     }
 }
 
@@ -882,6 +898,29 @@ pub fn assemble(
                 add_rhs(&mut rhs, a, -ieq);
                 add_rhs(&mut rhs, b, ieq);
             }
+            ElementKind::Bsim4Junction { junction: device } => {
+                let proposed = node_voltage(guess, e.nodes.0) - node_voltage(guess, e.nodes.1);
+                let old = junction.get(ei).map_or(0.0, |j| j[0]);
+                let (v, lim) = device.limit(proposed, old);
+                limited |= lim;
+                if let Some(slot) = junction.get_mut(ei) {
+                    *slot = [v, 0.0, 0.0];
+                }
+                let (mut i, mut g) = device.current(v);
+                (i, g) = (i + GMIN * v, g + GMIN);
+                if let Mode::Tran {
+                    h, method, state, ..
+                } = mode
+                {
+                    let s = state.get(ei).copied().unwrap_or_default();
+                    let (q, c) = device.charge(v);
+                    i += charge_current(q, s.v, s.i, *h, *method);
+                    g += charge_factor(*h, *method) * c;
+                }
+                stamp_g(&mut m, a, b, g)?;
+                add_rhs(&mut rhs, a, g * v - i);
+                add_rhs(&mut rhs, b, i - g * v);
+            }
             ElementKind::Bjt { model, base } => {
                 let p = model.polarity.sign();
                 let vb = node_voltage(guess, *base);
@@ -957,18 +996,18 @@ pub fn assemble(
                     }
                 }
             }
-            ElementKind::Bsim3 {
-                device: Some(device),
-                gate,
-                bulk,
-                ..
-            } => {
-                let p = device.channel.sign();
+            ElementKind::Bsim3 { .. }
+            | ElementKind::Bsim4 { .. }
+            | ElementKind::Bsim4Access { .. } => {
+                let Some((device, gate, bulk)) = e.kind.four_terminal() else {
+                    continue;
+                };
+                let p = device.sign();
                 let vs = node_voltage(guess, e.nodes.1);
                 let proposed = [
-                    p * (node_voltage(guess, *gate) - vs),
+                    p * (node_voltage(guess, gate) - vs),
                     p * (node_voltage(guess, e.nodes.0) - vs),
-                    p * (node_voltage(guess, *bulk) - vs),
+                    p * (node_voltage(guess, bulk) - vs),
                 ];
                 let old = junction.get(ei).copied().unwrap_or_default();
                 let (v, lim) = crate::mosfet::limit(proposed, old);
@@ -976,30 +1015,23 @@ pub fn assemble(
                 if let Some(slot) = junction.get_mut(ei) {
                     *slot = v;
                 }
-                let at = device.point(v);
+                let at = device.terminals(v);
                 // Currents into gate, drain and bulk.
-                let mut into = [
-                    crate::dual::Dual::constant(0.0),
-                    at.ids + at.idb,
-                    -(at.idb + at.isb),
-                ];
+                let mut into = at.into;
                 if let Mode::Tran {
                     h, method, state, ..
                 } = mode
                 {
                     let s = state.get(ei).copied().unwrap_or_default();
                     let k = charge_factor(*h, *method);
-                    for (i, (q, q0, i0)) in into.iter_mut().zip([
-                        (at.qg, s.v, s.i),
-                        (at.qd, s.v3, s.i3),
-                        (at.qb, s.v2, s.i2),
-                    ]) {
+                    let old = [(s.v, s.i), (s.v3, s.i3), (s.v2, s.i2)];
+                    for ((i, q), (q0, i0)) in into.iter_mut().zip(at.charge).zip(old) {
                         let mut charging = q * k;
                         charging.v = charge_current(q.v, q0, i0, *h, *method);
                         *i = *i + charging;
                     }
                 }
-                let nodes = [idx(*gate), a, idx(*bulk), b];
+                let nodes = [idx(gate), a, idx(bulk), b];
                 stamp_terminals(&mut m, nodes, &into.map(|i| i.d))?;
                 let mut into_source = 0.0;
                 for (n, i) in nodes.into_iter().zip(into) {
@@ -1165,13 +1197,13 @@ pub fn assemble_ac(
                     }
                 }
             }
-            ElementKind::Bsim3 {
-                device: Some(device),
-                gate,
-                bulk,
-                ..
-            } => {
-                let at = device.point(junction.get(ei).copied().unwrap_or_default());
+            ElementKind::Bsim3 { .. }
+            | ElementKind::Bsim4 { .. }
+            | ElementKind::Bsim4Access { .. } => {
+                let Some((device, gate, bulk)) = e.kind.four_terminal() else {
+                    continue;
+                };
+                let at = device.terminals(junction.get(ei).copied().unwrap_or_default());
                 let row = |i: [f64; 3], q: [f64; 3]| {
                     let ([g0, g1, g2], [q0, q1, q2]) = (i, q);
                     [
@@ -1180,12 +1212,14 @@ pub fn assemble_ac(
                         Complex::new(g2, omega * q2),
                     ]
                 };
-                let rows = [
-                    row([0.0; 3], at.qg.d),
-                    row((at.ids + at.idb).d, at.qd.d),
-                    row((-(at.idb + at.isb)).d, at.qb.d),
-                ];
-                stamp_terminals(&mut m, [idx(*gate), a, idx(*bulk), b], &rows)?;
+                let ([ig, id, ib], [qg, qd, qb]) = (at.into, at.charge);
+                let rows = [row(ig.d, qg.d), row(id.d, qd.d), row(ib.d, qb.d)];
+                stamp_terminals(&mut m, [idx(gate), a, idx(bulk), b], &rows)?;
+            }
+            ElementKind::Bsim4Junction { junction: device } => {
+                let v = junction.get(ei).map_or(0.0, |j| j[0]);
+                let g = Complex::new(device.current(v).1 + GMIN, omega * device.charge(v).1);
+                stamp_g(&mut m, a, b, g)?;
             }
             // Linear at the operating point's state (`junction[ei][0]`).
             ElementKind::Switch { model, .. } => {

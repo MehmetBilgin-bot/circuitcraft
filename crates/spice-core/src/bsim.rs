@@ -35,7 +35,7 @@ macro_rules! sized_parameters {
         const SIZED: &[(&str, f64)] = &[$((stringify!($field), $default)),*];
 
         impl Sized {
-            fn from(value: impl Fn(&str, f64) -> f64) -> Self {
+            pub(crate) fn from(value: impl Fn(&str, f64) -> f64) -> Self {
                 Self { $($field: value(stringify!($field), $default)),* }
             }
         }
@@ -153,6 +153,15 @@ impl Terminals {
             .chain(&self.charge)
             .all(|x| x.v.is_finite() && x.d.iter().all(|d| d.is_finite()))
     }
+}
+
+/// A transistor the solver sees as four terminals whose currents and
+/// charges are functions of `(vgs, vds, vbs)`.
+pub(crate) trait FourTerminal {
+    /// 1 for an n-channel, −1 for a p-channel device.
+    fn sign(&self) -> f64;
+    /// Currents and charges in the n-channel frame.
+    fn terminals(&self, v: [f64; 3]) -> Terminals;
 }
 
 pub(crate) const ZERO: Dual = Dual::constant(0.0);

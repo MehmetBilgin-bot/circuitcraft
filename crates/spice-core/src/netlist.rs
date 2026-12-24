@@ -23,6 +23,7 @@
 use crate::analysis::{AcSpec, AcSweep, DcSweepSpec, IntegrationMethod, TranSpec};
 use crate::bjt::{BjtModel, Polarity};
 use crate::bsim3::{Bsim3Card, Bsim3Geometry};
+use crate::bsim4::{Bsim4Card, Bsim4Geometry, INSTANCE_PARAMS};
 use crate::circuit::{
     Circuit, DEFAULT_TEMP_C, DiodeModel, ElementKind, NodeId, Quantity, TempCoeffs,
 };
@@ -61,9 +62,9 @@ pub struct Netlist {
     pub subcircuits: BTreeMap<String, Subcircuit>,
     /// Top-level `X` cards, in deck order.
     pub instances: Vec<Instance>,
-    /// Model names of the top-level BSIM3 transistors, by element name
-    /// (without the bin number of a binned model).
-    pub bsim3_models: BTreeMap<String, String>,
+    /// Model names of the top-level BSIM3 and BSIM4 transistors, by element
+    /// name (without the bin number of a binned model).
+    pub bsim_models: BTreeMap<String, String>,
     /// The deck's top-level `.param` and `.model` cards and `.subckt`
     /// definitions as one model library (see [`parse_library`]).
     pub library: String,
@@ -168,7 +169,7 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
     let mut temp: Option<f64> = None;
     let mut node_ic: BTreeMap<String, f64> = BTreeMap::new();
     let mut instances = Vec::new();
-    let mut bsim3_models = BTreeMap::new();
+    let mut bsim_models = BTreeMap::new();
     for (ln, card) in top {
         let raw = card.to_ascii_lowercase();
         let head = head_word(&raw);
@@ -212,10 +213,13 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
         if let Some(m) = tokens.get(5)
             && matches!(
                 circuit.elements().last(),
-                Some(e) if matches!(e.kind, ElementKind::Bsim3 { .. })
+                Some(e) if matches!(
+                    e.kind,
+                    ElementKind::Bsim3 { .. } | ElementKind::Bsim4 { .. }
+                )
             )
         {
-            bsim3_models.insert(head.clone(), m.clone());
+            bsim_models.insert(head.clone(), m.clone());
         }
     }
     // `.temp` wins over `.options temp=`; both apply wherever they stand.
@@ -240,7 +244,7 @@ fn parse_expanded(text: &str) -> Result<Netlist> {
         analyses,
         subcircuits,
         instances,
-        bsim3_models,
+        bsim_models,
         library,
     })
 }
@@ -350,7 +354,8 @@ pub struct MosModelCards {
     /// the bin number.
     pub name: String,
     pub channel: Channel,
-    /// SPICE `LEVEL`: 1, 3, or 49 for BSIM3v3 (written as 8 or 49).
+    /// SPICE `LEVEL`: 1, 3, 49 for BSIM3v3 (written as 8 or 49) or 54 for
+    /// BSIM4 (written as 14 or 54).
     pub level: u8,
     /// Number of size bins, 0 for a model of one card.
     pub bins: usize,
@@ -367,10 +372,11 @@ pub fn mos_models(text: &str) -> Result<Vec<MosModelCards>> {
         let (channel, level) = match model {
             Model::Mos(m) => (m.channel, m.level),
             Model::Bsim3(card) => (card.channel, 49),
+            Model::Bsim4(card) => (card.channel, 54),
             _ => continue,
         };
-        // Only BSIM3 cards select themselves by size.
-        let base = bin_of(key).filter(|_| level == 49);
+        // Only BSIM cards select themselves by size.
+        let base = bin_of(key).filter(|_| level >= 49);
         let name = base.unwrap_or(key);
         let entry = found.entry(name).or_insert_with(|| MosModelCards {
             name: name.to_owned(),
@@ -829,16 +835,21 @@ impl<'a> Scope<'a> {
             .or_else(|| self.global.get(m))
     }
 
-    /// The BSIM3 card of a binned model (`nch.1`, `nch.2` … each for a
-    /// range of sizes) that a transistor of model `m` and size `g` uses.
-    fn binned(&self, m: &str, g: Bsim3Geometry) -> Option<&Model> {
+    /// The BSIM card of a binned model (`nch.1`, `nch.2` … each for a
+    /// range of sizes) that a transistor of model `m`, size `l` × `w` and
+    /// `nf` fingers uses.
+    fn binned(&self, m: &str, l: f64, w: f64, nf: f64) -> Option<&Model> {
         let prefix = format!("{m}.");
         [self.local, Some(self.global)]
             .into_iter()
             .flatten()
             .flat_map(|models| models.range(prefix.clone()..))
             .take_while(|(name, _)| name.starts_with(&prefix))
-            .find(|(_, model)| matches!(model, Model::Bsim3(card) if card.fits(g.l, g.w)))
+            .find(|(_, model)| match model {
+                Model::Bsim3(card) => card.fits(l, w),
+                Model::Bsim4(card) => card.fits(l, w / nf),
+                _ => false,
+            })
             .map(|(_, model)| model)
     }
 
@@ -1554,11 +1565,15 @@ fn mosfet(
     bulk: NodeId,
 ) -> Result<ElementKind> {
     let sized = match scope.model(m) {
-        // Only a binned model needs the size here; other errors in
-        // the parameters are reported below.
-        None => bsim3_geometry(ln, params)
-            .ok()
-            .and_then(|g| scope.binned(m, g)),
+        None if scope.has_bins(m) => {
+            let given = instance_params(ln, params)?;
+            let of = |name: &str, default: f64| {
+                let found = given.iter().rev().find(|(k, _)| k == name);
+                found.map_or(default, |(_, v)| *v)
+            };
+            let d = Bsim4Geometry::DEFAULT;
+            scope.binned(m, of("l", d.l), of("w", d.w), of("nf", d.nf))
+        }
         found => found,
     };
     Ok(match sized {
@@ -1575,11 +1590,25 @@ fn mosfet(
             bulk,
             device: None,
         },
+        Some(Model::Bsim4(card)) => {
+            let mut geometry = Bsim4Geometry::DEFAULT;
+            for (key, v) in instance_params(ln, params)? {
+                if !geometry.set(&key, v) {
+                    return Err(unknown_instance_param(ln, &format!("{key}={v}")));
+                }
+            }
+            ElementKind::Bsim4 {
+                card: Arc::clone(card),
+                geometry,
+                gate,
+                bulk,
+                device: None,
+            }
+        }
         Some(_) => {
             return Err(perr(ln, format!("model {m:?} is not an NMOS/PMOS model")));
         }
         None if scope.has_bins(m) => {
-            bsim3_geometry(ln, params)?;
             return Err(perr(
                 ln,
                 format!("no size range of the binned MOSFET model {m:?} holds this L and W"),
@@ -1850,6 +1879,11 @@ fn parse_model(ln: usize, lower: &str) -> Result<(String, Model)> {
         "nmos" | "pmos" if pairs.contains(&("level", 8.0)) || pairs.contains(&("level", 49.0)) => {
             Model::Bsim3(Arc::new(bsim3_card(ln, kind, &pairs)?))
         }
+        "nmos" | "pmos"
+            if pairs.contains(&("level", 14.0)) || pairs.contains(&("level", 54.0)) =>
+        {
+            Model::Bsim4(Arc::new(bsim4_card(ln, kind, &pairs)?))
+        }
         "nmos" | "pmos" => Model::Mos(mos_model(ln, kind, &pairs)?),
         "sw" => Model::Switch(switch_model(ln, ["vt", "vh"], &pairs)?),
         "csw" => Model::CurrentSwitch(switch_model(ln, ["it", "ih"], &pairs)?),
@@ -1866,6 +1900,8 @@ enum Model {
     Mos(MosModel),
     /// `NMOS`/`PMOS` with `LEVEL=8` or `LEVEL=49`.
     Bsim3(Arc<Bsim3Card>),
+    /// `NMOS`/`PMOS` with `LEVEL=14` or `LEVEL=54`.
+    Bsim4(Arc<Bsim4Card>),
     /// `SW`: voltage-controlled switch.
     Switch(crate::SwitchModel),
     /// `CSW`: current-controlled switch.
@@ -1961,7 +1997,7 @@ fn mos_model(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<MosModel> {
         return Err(perr(
             ln,
             format!(
-                "not yet supported: MOSFET level {level} (only levels 1 and 3, and BSIM3 as level 8 or 49)"
+                "not yet supported: MOSFET level {level} (only levels 1 and 3, BSIM3 as level 8 or 49 and BSIM4 as level 14 or 54)"
             ),
         ));
     }
@@ -2072,20 +2108,49 @@ fn bsim3_card(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<Bsim3Card>
     Ok(card)
 }
 
+/// A BSIM4 card (`LEVEL` 14 or 54).
+fn bsim4_card(ln: usize, kind: &str, pairs: &[(&str, f64)]) -> Result<Bsim4Card> {
+    let mut card = Bsim4Card {
+        channel: if kind == "pmos" {
+            Channel::P
+        } else {
+            Channel::N
+        },
+        ..Bsim4Card::default()
+    };
+    for (k, v) in pairs.iter().filter(|(k, _)| *k != "level") {
+        card.set(k, *v).map_err(|e| perr(ln, e))?;
+    }
+    Ok(card)
+}
+
+fn unknown_instance_param(ln: usize, item: &str) -> SpiceError {
+    perr(
+        ln,
+        format!("not yet supported: MOSFET instance parameter {item:?}"),
+    )
+}
+
+/// The `NAME=VALUE` parameters of an `M` card.
+fn instance_params(ln: usize, params: &[String]) -> Result<Vec<(String, f64)>> {
+    let joined = params.join(" ").replace(" =", "=").replace("= ", "=");
+    joined
+        .split_whitespace()
+        .map(|item| {
+            let (key, v) = item
+                .split_once('=')
+                .ok_or_else(|| unknown_instance_param(ln, item))?;
+            Ok((key.to_owned(), value(ln, v)?))
+        })
+        .collect()
+}
+
 /// Instance parameters of a BSIM3 `M` card: `L`, `W`, `AD`, `AS`, `PD`,
 /// `PS`, `NRD`, `NRS` and `M`.
 fn bsim3_geometry(ln: usize, params: &[String]) -> Result<Bsim3Geometry> {
-    let joined = params.join(" ").replace(" =", "=").replace("= ", "=");
     let mut g = Bsim3Geometry::DEFAULT;
-    for item in joined.split_whitespace() {
-        let unsupported = || {
-            perr(
-                ln,
-                format!("not yet supported: MOSFET instance parameter {item:?}"),
-            )
-        };
-        let (key, v) = item.split_once('=').ok_or_else(unsupported)?;
-        let slot = match key {
+    for (key, v) in instance_params(ln, params)? {
+        let slot = match key.as_str() {
             "l" => &mut g.l,
             "w" => &mut g.w,
             "ad" => &mut g.ad,
@@ -2095,9 +2160,9 @@ fn bsim3_geometry(ln: usize, params: &[String]) -> Result<Bsim3Geometry> {
             "nrd" => &mut g.nrd,
             "nrs" => &mut g.nrs,
             "m" => &mut g.m,
-            _ => return Err(unsupported()),
+            _ => return Err(unknown_instance_param(ln, &format!("{key}={v}"))),
         };
-        *slot = value(ln, v)?;
+        *slot = v;
     }
     Ok(g)
 }
@@ -3271,16 +3336,16 @@ fn mos_model_card(m: &MosModel) -> String {
     format!("{kind}({params})")
 }
 
-/// `NMOS(...)` / `PMOS(...)` card body of a BSIM3 card: what it states, a
+/// `NMOS(...)` / `PMOS(...)` card body of a BSIM card: what it states, a
 /// few parameters per line.
-fn bsim3_model_card(card: &Bsim3Card) -> String {
+fn bsim_model_card(level: u8, channel: Channel, params: &BTreeMap<String, f64>) -> String {
     use std::fmt::Write as _;
-    let kind = match card.channel {
+    let kind = match channel {
         Channel::N => "NMOS",
         Channel::P => "PMOS",
     };
-    let mut text = format!("{kind}(LEVEL=49");
-    for (i, (k, v)) in card.params.iter().enumerate() {
+    let mut text = format!("{kind}(LEVEL={level}");
+    for (i, (k, v)) in params.iter().enumerate() {
         let sep = if i % 8 == 7 { "\n+ " } else { " " };
         let _ = write!(text, "{sep}{}=", k.to_ascii_uppercase());
         // `3.24` is version 3.2.4.
@@ -3328,7 +3393,11 @@ fn type_letter(name: &str, kind: &ElementKind) -> char {
         ElementKind::CurrentSource { .. } => 'i',
         ElementKind::Diode { .. } => 'd',
         ElementKind::Bjt { .. } => 'q',
-        ElementKind::Mosfet { .. } | ElementKind::Bsim3 { .. } => 'm',
+        ElementKind::Mosfet { .. }
+        | ElementKind::Bsim3 { .. }
+        | ElementKind::Bsim4 { .. }
+        | ElementKind::Bsim4Access { .. } => 'm',
+        ElementKind::Bsim4Junction { .. } => 'd',
         ElementKind::Vcvs { .. } => 'e',
         ElementKind::Vccs { .. } => 'g',
         ElementKind::Cccs { .. } => 'f',
@@ -3407,6 +3476,7 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
     );
     let mut models = String::new();
     let mut bsim3_cards: Vec<(Arc<Bsim3Card>, String)> = Vec::new();
+    let mut bsim4_cards: Vec<(Arc<Bsim4Card>, String)> = Vec::new();
     let names: BTreeMap<&str, String> = circuit
         .elements()
         .iter()
@@ -3518,7 +3588,7 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                     m.clone()
                 } else {
                     let m = format!("mm_{}", e.name);
-                    let _ = writeln!(models, ".model {m} {}", bsim3_model_card(card));
+                    let _ = writeln!(models, ".model {m} {}", bsim_model_card(49, card.channel, &card.params));
                     bsim3_cards.push((Arc::clone(card), m.clone()));
                     m
                 };
@@ -3539,6 +3609,29 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
                 }
                 text
             }
+            ElementKind::Bsim4 { card, geometry, .. } => {
+                let known = bsim4_cards
+                    .iter()
+                    .find(|(c, _)| Arc::ptr_eq(c, card) || c == card);
+                let m = if let Some((_, m)) = known {
+                    m.clone()
+                } else {
+                    let m = format!("mm_{}", e.name);
+                    let text = bsim_model_card(54, card.channel, &card.params);
+                    let _ = writeln!(models, ".model {m} {text}");
+                    bsim4_cards.push((Arc::clone(card), m.clone()));
+                    m
+                };
+                let mut text = m;
+                for key in INSTANCE_PARAMS {
+                    if let Some(v) = geometry.stated(key) {
+                        let _ = write!(text, " {}={v:e}", key.to_ascii_uppercase());
+                    }
+                }
+                text
+            }
+            // The solver's own elements are never part of a deck.
+            ElementKind::Bsim4Access { .. } | ElementKind::Bsim4Junction { .. } => continue,
             ElementKind::Vcvs { gain, ctrl } | ElementKind::Vccs { gm: gain, ctrl } => {
                 format!("{} {} {gain:e}", node(ctrl.0), node(ctrl.1))
             }
@@ -3618,7 +3711,9 @@ pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Direc
         };
         let terminals = match &e.kind {
             ElementKind::Bjt { base, .. } => format!("{p} {} {n}", node(*base)),
-            ElementKind::Mosfet { gate, bulk, .. } | ElementKind::Bsim3 { gate, bulk, .. } => {
+            ElementKind::Mosfet { gate, bulk, .. }
+            | ElementKind::Bsim3 { gate, bulk, .. }
+            | ElementKind::Bsim4 { gate, bulk, .. } => {
                 format!("{p} {} {n} {}", node(*gate), node(*bulk))
             }
             _ => format!("{p} {n}"),

@@ -62,6 +62,16 @@ impl Dual {
         self.chain(self.v.powi(n), f64::from(n) * self.v.powi(n - 1))
     }
 
+    /// `self^k` for a positive base.
+    pub(crate) fn powf(self, k: f64) -> Dual {
+        if self.v > 0.0 {
+            let f = self.v.powf(k);
+            self.chain(f, k * f / self.v)
+        } else {
+            Dual::constant(0.0)
+        }
+    }
+
     pub(crate) fn recip(self) -> Dual {
         let r = 1.0 / self.v;
         self.chain(r, -r * r)
