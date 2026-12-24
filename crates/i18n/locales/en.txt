@@ -340,6 +340,7 @@ example.diode_thermometer = Diode thermometer (temperature sweep)
 example.diode_recovery = Diode reverse recovery (stored charge)
 example.zener_regulator = Zener regulator (DC sweep)
 example.ce_amplifier = Common-emitter amplifier (transistor)
+example.class_ab_stage = Crossover distortion: class B and class AB (distortion analysis)
 example.cmos_inverter = CMOS inverter (MOSFET, DC sweep)
 example.opamp_inverting = Inverting op-amp amplifier (gain −4.7)
 cmd.document.list_examples = List the built-in teaching examples.

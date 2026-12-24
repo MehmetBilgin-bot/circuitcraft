@@ -359,9 +359,13 @@ fn difference(signal: &str) -> Option<(&str, &str)> {
 /// The samples of `signal` in a transient, also of `v(a,b)`.
 fn samples(r: &TranResult, signal: &str) -> Result<Vec<f64>> {
     let get = |name: &str| {
-        r.signals
-            .get(name)
-            .ok_or_else(|| bad(format!("Fourier analysis: no signal {name:?}")))
+        r.signals.get(name).ok_or_else(|| {
+            let known: Vec<&str> = r.signals.keys().map(String::as_str).take(40).collect();
+            bad(format!(
+                "Fourier analysis: no signal {name:?}; available: {}",
+                known.join(", ")
+            ))
+        })
     };
     let node = |n: &str| match n {
         "0" | "gnd" => Ok(vec![0.0; r.time.len()]),
@@ -603,12 +607,15 @@ mod tests {
     #[test]
     fn a_polynomial_source_distorts_as_the_formulas_say() {
         // x = sin: a·x² gives a/2 at 2f, b·x³ gives b/4 at 3f and 3b/4 at f.
-        let c =
-            circuit("V1 in 0 SIN(0 1 1k)\nB1 out 0 V=v(in)+0.02*v(in)^2+0.01*v(in)^3\nR1 out 0 1k");
+        // (`v^3` would be |v|³ in a B source.)
+        let c = circuit(
+            "V1 in 0 SIN(0 1 1k)\n\
+             B1 out 0 V=v(in)+0.02*v(in)*v(in)+0.01*v(in)*v(in)*v(in)\nR1 out 0 1k",
+        );
         let r = run_fourier(&c, &spec(1e3, "v(out)"), None).unwrap();
         let s = &r.spectra["v(out)"];
         let m = |k: usize| s.harmonics[k - 1].magnitude;
-        assert!((s.dc - 0.01).abs() < 1e-7);
+        assert!((s.dc - 0.01).abs() < 1e-8);
         assert!((m(1) - 1.0075).abs() < 1e-7, "{}", m(1));
         assert!((m(2) - 0.01).abs() < 1e-7);
         assert!((m(3) - 0.0025).abs() < 1e-7);

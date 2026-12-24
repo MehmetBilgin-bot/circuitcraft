@@ -341,6 +341,7 @@ example.diode_thermometer = Diyot termometre (sıcaklık taraması)
 example.diode_recovery = Diyodun ters toparlanması (depolanan yük)
 example.zener_regulator = Zener regülatör (DC tarama)
 example.ce_amplifier = Ortak emetörlü yükselteç (transistör)
+example.class_ab_stage = Geçiş distorsiyonu: B ve AB sınıfı çıkış katı (distorsiyon analizi)
 example.cmos_inverter = CMOS evirici (MOSFET, DC tarama)
 example.opamp_inverting = Eviren op-amp yükselteç (kazanç −4,7)
 cmd.document.list_examples = Hazır öğretim örneklerini listeler.

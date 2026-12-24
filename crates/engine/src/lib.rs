@@ -177,6 +177,7 @@ pub struct Session {
     pub last_dc: Option<DcSweepResult>,
     pub last_ac: Option<AcResult>,
     pub last_noise: Option<cc_spice_core::NoiseResult>,
+    pub last_fourier: Option<cc_spice_core::FourierResult>,
     /// The last `sim.monte_carlo` result, as the command returned it.
     pub last_monte_carlo: Option<serde_json::Value>,
     /// Incremented on every successful mutating command.
@@ -224,6 +225,7 @@ impl Session {
         self.last_dc = None;
         self.last_ac = None;
         self.last_noise = None;
+        self.last_fourier = None;
         self.last_monte_carlo = None;
     }
 
@@ -236,6 +238,7 @@ impl Session {
             last_dc: None,
             last_ac: None,
             last_noise: None,
+            last_fourier: None,
             last_monte_carlo: None,
             revision: 0,
             live: None,
@@ -250,6 +253,8 @@ mod analog_tests;
 mod blue_pill_tests;
 #[cfg(test)]
 mod bus_tests;
+#[cfg(test)]
+mod fourier_tests;
 #[cfg(test)]
 mod ipc2581_tests;
 #[cfg(test)]

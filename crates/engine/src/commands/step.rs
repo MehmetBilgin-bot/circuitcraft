@@ -1,10 +1,10 @@
 //! `sim.step`: one analysis repeated over values of a part's value, one of
 //! its parameters or the temperature, giving a family of curves (D32).
 
-use super::{sim, str_param};
+use super::{fourier, sim, str_param};
 use crate::registry::CommandSpec;
 use crate::{EngineError, Result, Session};
-use cc_doc::ComponentKind;
+use cc_doc::{ComponentKind, SourceWave};
 use cc_math::complex::Complex;
 use cc_spice_core::{AcResult, DcSweepResult, TEMP_RANGE_C, TranResult};
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "sim.step",
         category: "simulation",
-        summary: "Parameter sweep: run sim.run_op, sim.run_tran, sim.run_ac or sim.run_dc once per value of a part's value (R, C, L, E, G), one of its parameters, or the temperature; returns each signal once per value, named \"v(out) #1 C1=10n\" (op: the signals against the values, like a DC sweep).",
+        summary: "Parameter sweep: run sim.run_op, sim.run_tran, sim.run_ac or sim.run_dc once per value of a part's value (R, C, L, E, G), one of its parameters, or the temperature; returns each signal once per value, named \"v(out) #1 C1=10n\" (op: the signals against the values, like a DC sweep; sim.run_fourier: the distortion of each signal in % against the values, named \"thd(v(out))\").",
         mutates: false,
         input_schema: json!({
             "type": "object",
@@ -28,9 +28,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 "ref": { "type": "string", "maxLength": 200,
                          "description": "Part whose value steps (\"C1\"), or \"temp\" for the temperature in °C" },
                 "param": { "type": "string", "maxLength": 32,
-                           "description": "Step this parameter of the part instead of its value (\"bf\" of Q1, \"fc\" of block X1)" },
+                           "description": "Step this parameter of the part instead of its value (\"bf\" of Q1, \"fc\" of block X1), or a field of a source's waveform (\"amplitude\", \"freq\", \"offset\", \"v2\", \"width\" …)" },
                 "values": { "type": "array", "items": { "type": "number" }, "minItems": 1, "maxItems": MAX_STEPS },
-                "analysis": { "type": "string", "enum": ["sim.run_op", "sim.run_tran", "sim.run_ac", "sim.run_dc"] },
+                "analysis": { "type": "string", "enum": ["sim.run_op", "sim.run_tran", "sim.run_ac", "sim.run_dc", fourier::ID] },
                 "params": { "type": "object", "description": "Parameters of the analysis, as for the command itself (no signals)" },
                 "signals": { "type": "array", "items": { "type": "string", "maxLength": 200 },
                              "minItems": 1, "maxItems": MAX_STEP_SIGNALS }
@@ -42,7 +42,9 @@ pub fn specs() -> Vec<CommandSpec> {
             "properties": {
                 "steps": { "type": "array", "items": { "type": "object",
                     "properties": { "value": { "type": "number" }, "label": { "type": "string" } } } },
-                "signals": { "type": "object" }
+                "signals": { "type": "object" },
+                "fundamental": { "type": "object", "description": "sim.run_fourier: peak value of the fundamental of each signal per step" },
+                "settled": { "type": "boolean", "description": "sim.run_fourier: whether every step reached its steady state" }
             }
         }),
         handler: step,
@@ -53,6 +55,8 @@ pub fn specs() -> Vec<CommandSpec> {
 enum Target {
     Value(String),
     Param(String, String),
+    /// A field of a source's waveform.
+    Wave(String, String),
     Temperature,
 }
 
@@ -61,7 +65,7 @@ impl Target {
         let text = crate::spice_io::part_value(v);
         match self {
             Self::Value(r) => format!("{r}={text}"),
-            Self::Param(r, p) => format!("{r}.{p}={text}"),
+            Self::Param(r, p) | Self::Wave(r, p) => format!("{r}.{p}={text}"),
             Self::Temperature => format!("T={text}°C"),
         }
     }
@@ -84,7 +88,14 @@ fn target(doc: &cc_doc::Document, p: &Value) -> Result<Target> {
         .get(r)
         .ok_or_else(|| EngineError::InvalidParams(format!("no component {r:?}")))?;
     if let Some(name) = param {
-        return Ok(Target::Param(r.to_owned(), name.to_ascii_lowercase()));
+        let name = name.to_ascii_lowercase();
+        if c.source
+            .as_ref()
+            .is_some_and(|w| wave_with(w, &name, 0.0).is_some())
+        {
+            return Ok(Target::Wave(r.to_owned(), name));
+        }
+        return Ok(Target::Param(r.to_owned(), name));
     }
     match c.kind {
         ComponentKind::Resistor
@@ -97,6 +108,15 @@ fn target(doc: &cc_doc::Document, p: &Value) -> Result<Target> {
             other.as_str()
         ))),
     }
+}
+
+/// The waveform with its field `name` set to `v`; `None` when it has no
+/// such field.
+fn wave_with(wave: &SourceWave, name: &str, v: f64) -> Option<SourceWave> {
+    let mut fields = serde_json::to_value(wave).ok()?;
+    let slot = fields.get_mut(name).filter(|f| f.is_number())?;
+    *slot = json!(v);
+    serde_json::from_value(fields).ok()
 }
 
 /// Signal names as the analyses give them.
@@ -136,6 +156,7 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
     let analysis = str_param(p, "analysis")?;
     let spec = sim::specs()
         .into_iter()
+        .chain(fourier::specs())
         .find(|c| c.id == analysis)
         .ok_or_else(|| EngineError::InvalidParams(format!("unknown analysis {analysis:?}")))?;
     let mut inner = match p.get("params") {
@@ -175,6 +196,11 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             Target::Param(r, name) => trial.doc.schematic.set_param(r, name, Some(v))?,
+            Target::Wave(r, name) => {
+                if let Some(c) = trial.doc.schematic.components.get_mut(r) {
+                    c.source = c.source.as_ref().and_then(|w| wave_with(w, name, v));
+                }
+            }
             Target::Temperature => put(&mut params, "temp", json!(v)),
         }
         crate::schema::validate(&spec.input_schema, &params).map_err(EngineError::InvalidParams)?;
@@ -244,6 +270,44 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             let out = json!({ "sweep": merged.sweep, "signals": merged.signals });
+            s.last_dc = Some(merged);
+            out
+        }
+        fourier::ID => {
+            let mut merged = DcSweepResult {
+                sweep: values.clone(),
+                signals: BTreeMap::new(),
+            };
+            // The signals as the analysis names them.
+            let names: Vec<String> = runs
+                .first()
+                .and_then(|r| r.2.last_fourier.as_ref())
+                .map(|f| f.spectra.keys().cloned().collect())
+                .unwrap_or_default();
+            let mut fundamental = serde_json::Map::new();
+            for sig in names {
+                let spectra = || {
+                    runs.iter().map(|(.., run)| {
+                        let f = run.last_fourier.as_ref();
+                        f.and_then(|f| f.spectra.get(&sig))
+                    })
+                };
+                let thd = |s: Option<&cc_spice_core::Spectrum>| {
+                    s.and_then(|s| s.thd).map_or(f64::NAN, |t| 100.0 * t)
+                };
+                merged
+                    .signals
+                    .insert(format!("thd({sig})"), spectra().map(thd).collect());
+                let first: Vec<Option<f64>> = spectra()
+                    .map(|s| s.and_then(|s| s.harmonics.first()).map(|h| h.magnitude))
+                    .collect();
+                fundamental.insert(sig, json!(first));
+            }
+            let settled = runs
+                .iter()
+                .all(|r| r.2.last_fourier.as_ref().is_some_and(|f| f.settled));
+            let out = json!({ "sweep": merged.sweep, "signals": merged.signals,
+                              "fundamental": fundamental, "settled": settled });
             s.last_dc = Some(merged);
             out
         }

@@ -3,6 +3,7 @@ mod capture;
 mod design;
 mod document;
 mod fab;
+pub(crate) mod fourier;
 pub mod live;
 pub mod mcu;
 pub mod mcu_arm;
@@ -30,6 +31,7 @@ pub fn all() -> Vec<CommandSpec> {
     v.extend(live::specs());
     v.extend(mcu::specs());
     v.extend(noise::specs());
+    v.extend(fourier::specs());
     v.extend(step::specs());
     v.extend(monte_carlo::specs());
     v.extend(design::specs());

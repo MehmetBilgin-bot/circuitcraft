@@ -1,0 +1,26 @@
+Class B and class AB output stage (class_ab_stage example)
+* golden-tol: 1e-6
+* golden-ref-tmax: 0.1u
+* golden-options: reltol=1e-7 vntol=1e-10 abstol=1e-14
+d1 up in dm_d1
+d2 in dn dm_d2
+q1 +12v in b qm_q1
+q2 -12v in b qm_q2
+q3 +12v up ab qm_q3
+q4 -12v dn ab qm_q4
+r1 +12v up 4.7e3
+r2 dn -12v 4.7e3
+rl1 b 0 1e2
+rl2 ab 0 1e2
+v1 in 0 SIN(0e0 2e0 1e3 0e0 0e0)
+vn 0 -12v DC 1.2e1
+vp +12v 0 DC 1.2e1
+.model dm_d1 D(IS=1e-14 N=1e0)
+.model dm_d2 D(IS=1e-14 N=1e0)
+.model qm_q1 NPN(IS=1e-14 BF=2e2 ISE=1e-14 BR=3e0 RB=1e1 RC=1e0 RE=5e-1 CJE=8e-12 CJC=4e-12 TF=4e-10 TR=5e-8 VAF=1e2 IKF=1e-1)
+.model qm_q2 PNP(IS=1e-14 BF=1.5e2 ISE=1e-14 BR=3e0 RB=1e1 RC=1e0 RE=5e-1 CJE=1e-11 CJC=5e-12 TF=5e-10 TR=6e-8 VAF=8e1 IKF=1e-1)
+.model qm_q3 NPN(IS=1e-14 BF=2e2 ISE=1e-14 BR=3e0 RB=1e1 RC=1e0 RE=5e-1 CJE=8e-12 CJC=4e-12 TF=4e-10 TR=5e-8 VAF=1e2 IKF=1e-1)
+.model qm_q4 PNP(IS=1e-14 BF=1.5e2 ISE=1e-14 BR=3e0 RB=1e1 RC=1e0 RE=5e-1 CJE=1e-11 CJC=5e-12 TF=5e-10 TR=6e-8 VAF=8e1 IKF=1e-1)
+.tran 1u 2m
+.four 1k v(b) v(ab)
+.end

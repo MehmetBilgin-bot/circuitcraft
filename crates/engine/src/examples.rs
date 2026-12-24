@@ -11,7 +11,7 @@ use cc_doc::{ComponentKind, Document, PinRef, SourceWave};
 use serde_json::{Value, json};
 
 /// Names accepted by `document.load_example`, in menu order.
-pub const NAMES: [&str; 32] = [
+pub const NAMES: [&str; 33] = [
     "rc_lowpass",
     "rc_discharge",
     "voltage_divider",
@@ -23,6 +23,7 @@ pub const NAMES: [&str; 32] = [
     "diode_recovery",
     "zener_regulator",
     "ce_amplifier",
+    "class_ab_stage",
     "cmos_inverter",
     "opamp_inverting",
     "opamp_bandwidth",
@@ -65,8 +66,8 @@ pub fn topic(name: &str) -> &'static str {
         | "diode_thermometer"
         | "diode_recovery"
         | "zener_regulator" => "diodes",
-        "ce_amplifier" | "cmos_inverter" | "mos_body_effect" | "mos_short_channel"
-        | "mos_model_card" | "mos_leakage" => "transistors",
+        "ce_amplifier" | "class_ab_stage" | "cmos_inverter" | "mos_body_effect"
+        | "mos_short_channel" | "mos_model_card" | "mos_leakage" => "transistors",
         "opamp_inverting" | "opamp_bandwidth" | "opamp_slew" | "noise_preamp"
         | "tolerance_filter" | "sheet_filter" | "filter_bank" | "am_modulator" | "soft_limiter" => {
             "analog"
@@ -223,6 +224,11 @@ pub fn info(name: &str) -> Option<Info> {
             "Common-emitter transistor amplifier (gain about -4.6)",
             "sim.run_tran",
             json!({ "tstop": 0.003, "tstep": 1e-5 }),
+        ),
+        "class_ab_stage" => (
+            "Crossover distortion: a push-pull output stage without bias (class B) and one biased by two diodes (class AB) (distortion analysis)",
+            "sim.run_fourier",
+            json!({ "freq": 1000.0, "signals": ["v(b)", "v(ab)"] }),
         ),
         "cmos_inverter" => (
             "CMOS inverter transfer curve (DC sweep)",
@@ -697,6 +703,61 @@ pub fn build(name: &str) -> Result<Document> {
                 .wire("RE.2", "GND2.1", None)?
                 .wire("V1.2", "GND1.1", None)?
                 .wire("V2.2", "GND3.1", None)?;
+        }
+        "class_ab_stage" => {
+            // Two emitter-follower pairs on the same sine. Around 0 V the
+            // class B pair (Q1, Q2) conducts nothing; D1 and D2 keep the
+            // class AB pair (Q3, Q4) just switched on.
+            let sine = SourceWave::Sine {
+                offset: 0.0,
+                amplitude: 2.0,
+                freq: 1e3,
+                delay: 0.0,
+                damping: 0.0,
+            };
+            b.rails(12.0, (-14.0, 0.0))?
+                .part(K::VoltageSource, "V1", None, Some(sine), (-4.0, 4.0), 0)?
+                .part(K::Ground, "GND2", None, None, (-4.0, 9.0), 0)?
+                .part(K::Npn, "Q1", None, None, (6.0, -6.0), 0)?
+                .part(K::Pnp, "Q2", None, None, (6.0, 6.0), 0)?
+                .part(K::PowerPort, "PWR3", Some("+12V"), None, (7.0, -12.0), 0)?
+                .part(K::PowerPort, "PWR4", Some("-12V"), None, (7.0, 12.0), 0)?
+                .part(K::Resistor, "RL1", Some("100"), None, (13.0, 4.0), 0)?
+                .part(K::Ground, "GND3", None, None, (13.0, 9.0), 0)?
+                .part(K::NetLabel, "LBL1", Some("in"), None, (18.0, 0.0), 0)?
+                .part(K::Resistor, "R1", Some("4.7k"), None, (22.0, -10.0), 0)?
+                .part(K::Diode, "D1", None, None, (22.0, -3.0), 0)?
+                .part(K::Diode, "D2", None, None, (22.0, 3.0), 0)?
+                .part(K::Resistor, "R2", Some("4.7k"), None, (22.0, 10.0), 0)?
+                .part(K::Npn, "Q3", None, None, (30.0, -6.0), 0)?
+                .part(K::Pnp, "Q4", None, None, (30.0, 6.0), 0)?
+                .part(K::PowerPort, "PWR5", Some("+12V"), None, (22.0, -15.0), 0)?
+                .part(K::PowerPort, "PWR6", Some("-12V"), None, (22.0, 15.0), 0)?
+                .part(K::PowerPort, "PWR7", Some("+12V"), None, (31.0, -12.0), 0)?
+                .part(K::PowerPort, "PWR8", Some("-12V"), None, (31.0, 12.0), 0)?
+                .part(K::Resistor, "RL2", Some("100"), None, (37.0, 4.0), 0)?
+                .part(K::Ground, "GND4", None, None, (37.0, 9.0), 0)?
+                .wire("V1.2", "GND2.1", None)?
+                .wire("V1.1", "Q1.B", Some("in"))?
+                .wire("V1.1", "Q2.B", None)?
+                .wire("Q1.C", "PWR3.1", None)?
+                .wire("Q2.C", "PWR4.1", None)?
+                .wire("Q1.E", "Q2.E", Some("b"))?
+                .wire("Q2.E", "RL1.1", None)?
+                .wire("RL1.2", "GND3.1", None)?
+                .wire("LBL1.1", "D1.2", None)?
+                .wire("D1.2", "D2.1", None)?
+                .wire("PWR5.1", "R1.1", None)?
+                .wire("R1.2", "D1.1", Some("up"))?
+                .wire("D1.1", "Q3.B", None)?
+                .wire("D2.2", "R2.1", Some("dn"))?
+                .wire("D2.2", "Q4.B", None)?
+                .wire("R2.2", "PWR6.1", None)?
+                .wire("Q3.C", "PWR7.1", None)?
+                .wire("Q4.C", "PWR8.1", None)?
+                .wire("Q3.E", "Q4.E", Some("ab"))?
+                .wire("Q4.E", "RL2.1", None)?
+                .wire("RL2.2", "GND4.1", None)?;
         }
         "cmos_inverter" => {
             // PMOS on top (source at 5 V), NMOS below (source at ground),

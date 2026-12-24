@@ -30,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
             mutates: true,
             input_schema: json!({
                 "type": "object", "required": ["name"],
-                "properties": { "name": { "type": "string", "enum": crate::examples::NAMES } },
+                "properties": { "name": { "type": "string", "enum": crate::examples::NAMES.as_slice() } },
                 "additionalProperties": false
             }),
             output_schema: json!({ "type": "object" }),

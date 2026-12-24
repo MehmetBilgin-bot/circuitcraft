@@ -232,11 +232,11 @@ fn run_tran_cmd(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Most nets `sim.run_tran` accepts in `ic`.
-const MAX_IC_NETS: usize = 1024;
+pub(super) const MAX_IC_NETS: usize = 1024;
 
 /// Parses the `ic` object (net name → volts) of `sim.run_tran`. Net names
 /// are matched case-insensitively, like everywhere in the simulator.
-fn ic_param(p: &Value) -> Result<BTreeMap<String, f64>> {
+pub(super) fn ic_param(p: &Value) -> Result<BTreeMap<String, f64>> {
     let map = match p.get("ic") {
         None | Some(Value::Null) => return Ok(BTreeMap::new()),
         Some(Value::Object(map)) => map,

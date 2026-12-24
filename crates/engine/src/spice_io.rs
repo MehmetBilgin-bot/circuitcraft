@@ -13,6 +13,7 @@ use crate::spice_sheets::Outcome;
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, MosModelDef, PinRef, SourceWave};
 use cc_spice_core::bsim3::Bsim3Geometry;
+use cc_spice_core::fourier::FourierPeriod;
 use cc_spice_core::include::{NoFiles, Source};
 use cc_spice_core::netlist::{self, Directive};
 use cc_spice_core::{
@@ -240,6 +241,35 @@ fn sweep_params(a: &cc_spice_core::AcSpec) -> Value {
     })
 }
 
+/// `.ic` values by net: imported nets are labelled with `ident(node)`.
+fn node_ic(ic: &BTreeMap<String, f64>) -> Value {
+    Value::Object(ic.iter().map(|(n, v)| (ident(n), json!(v))).collect())
+}
+
+/// `v(node)`, `v(a,b)` or `i(card)` of a deck with the names the
+/// schematic gives them.
+fn signal_ref(signal: &str, refs: &BTreeMap<String, String>) -> String {
+    let inside = |p: &str| signal.strip_prefix(p).and_then(|r| r.strip_suffix(')'));
+    if let Some(nodes) = inside("v(") {
+        let nodes: Vec<String> = nodes.split(',').map(|n| ident(n.trim())).collect();
+        return format!("v({})", nodes.join(","));
+    }
+    match inside("i(").and_then(|card| refs.get(card)) {
+        Some(r) => format!("i({})", r.to_ascii_lowercase()),
+        None => signal.to_owned(),
+    }
+}
+
+/// The analysis a deck is about: a `.four` says more than the `.tran` it
+/// needs, else the first card counts.
+fn leading(deck: &netlist::Netlist) -> Option<&Directive> {
+    let four = deck
+        .analyses
+        .iter()
+        .find(|d| matches!(d, Directive::Fourier(_)));
+    four.or_else(|| deck.analyses.first())
+}
+
 fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
     match d {
         Directive::Op => json!({ "command": "sim.run_op", "params": {} }),
@@ -253,10 +283,7 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
                     o.insert("uic".into(), json!(true));
                 }
                 if !t.ic.is_empty() {
-                    // Imported nets are labelled with `ident(node)`.
-                    let ic: serde_json::Map<String, Value> =
-                        t.ic.iter().map(|(n, v)| (ident(n), json!(v))).collect();
-                    o.insert("ic".into(), Value::Object(ic));
+                    o.insert("ic".into(), node_ic(&t.ic));
                 }
             }
             json!({ "command": "sim.run_tran", "params": params })
@@ -283,6 +310,25 @@ fn suggestion(d: &Directive, refs: &BTreeMap<String, String>) -> Value {
                 );
             }
             json!({ "command": "sim.run_noise", "params": params })
+        }
+        Directive::Fourier(f) => {
+            let signals: Vec<String> = f.signals.iter().map(|s| signal_ref(s, refs)).collect();
+            let mut params = json!({ "freq": f.freq, "signals": signals });
+            if let Some(o) = params.as_object_mut() {
+                if let FourierPeriod::EndingAt(t) = f.period {
+                    o.insert("tstop".into(), json!(t));
+                }
+                if let Some(r) = f.reltol {
+                    o.insert("reltol".into(), json!(r));
+                }
+                if f.uic {
+                    o.insert("uic".into(), json!(true));
+                }
+                if !f.ic.is_empty() {
+                    o.insert("ic".into(), node_ic(&f.ic));
+                }
+            }
+            json!({ "command": "sim.run_fourier", "params": params })
         }
     }
 }
@@ -408,8 +454,9 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
     // Under `uic`, `.ic` node values only set the starting voltage of
     // capacitors without `IC=`: fold them into those capacitors so the
     // document reproduces the deck on its own.
-    let uic_node_ic = match deck.analyses.first() {
+    let uic_node_ic = match leading(&deck) {
         Some(Directive::Tran(t)) if t.uic && !t.ic.is_empty() => Some(&t.ic),
+        Some(Directive::Fourier(f)) if f.uic && !f.ic.is_empty() => Some(&f.ic),
         _ => None,
     };
 
@@ -846,7 +893,7 @@ pub fn import_with(text: &str, files: &mut dyn Source) -> Result<(Document, Opti
     }
     sch.validate()?;
     let temp = deck.circuit.temperature();
-    let suggested = deck.analyses.first().map(|d| {
+    let suggested = leading(&deck).map(|d| {
         let mut s = suggestion(d, &refs);
         // The deck's `.temp` travels with the analysis it applies to.
         if temp != DEFAULT_TEMP_C
