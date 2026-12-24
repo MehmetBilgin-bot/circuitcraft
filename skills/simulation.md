@@ -183,6 +183,40 @@
   "sim.run_fourier", "signals": ["v(out)"]}` returns `thd(v(out))` in %
   (`param` may be any number of the source's waveform). Example:
   `class_ab_stage`.
+* Measurements: `sim.measure {"script": "…"}` runs the analysis cards of a
+  script and evaluates its SPICE `.meas` statements in one call. Prefer it to
+  reading curves yourself. It returns `passed`, `failed` (names) and
+  `results` (`value`, `unit`, `low`, `high`, `ok`, `error`, `marks`).
+
+  ```
+  .tran 2u 5m
+  .meas tran final FIND v(out) AT=4.5m LOW=0.99 HIGH=1.01
+  .meas tran top MAX v(out)
+  .meas tran overshoot PARAM='100*(top-final)/final' HIGH=5
+  .meas tran rise TRIG v(out) VAL='0.1*final' RISE=1 TARG v(out) VAL='0.9*final' RISE=1
+  .meas tran p_in AVG par('-v(in)*i(v1)')
+  .ac dec 50 10 100k
+  .meas ac corner WHEN vdb(out)=-3.0103 FALL=1 LOW=1k HIGH=1.2k
+  .meas ac margin FIND par('180+vp(out)') WHEN vdb(out)=0 FALL=1
+  .four 1k v(out)
+  .meas four distortion FIND thd(v(out)) HIGH=1
+  ```
+
+  Statements: `TRIG … TARG …`, `WHEN`, `FIND … AT=|WHEN …`, `DERIV`,
+  `AVG RMS MIN MAX PP INTEG MIN_AT MAX_AT` (with `FROM=`/`TO=`), `PARAM=`.
+  Events take `RISE=`, `FALL=` or `CROSS=` with a number or `LAST`, and
+  `TD=`. Any value may be an expression of parameters and earlier results,
+  also of another analysis. `LOW=`/`HIGH=` make a statement a test. In
+  `.meas ac`, `v(out)` is the magnitude, `vdb` decibels, `vp` degrees. A
+  statement belongs to the analysis card of its kind above it; without a
+  card it reads the last result of the session. `sim.set_measure_script`
+  keeps a script with the design, then `sim.measure {}` runs it. `sim.step`
+  and `sim.monte_carlo` take `"analysis": "sim.measure"` with measurement
+  names as `signals`: a curve of a result against a part's value, or the
+  yield against the script's limits (top-level `yield`: all limits at once).
+  Decks with `.meas` keep them as the document's script. Command line:
+  `circuitcraft-cli measure --doc FILE` exits with 1 when a limit is not met.
+  Example: `filter_spec`.
 * Tolerances: give parts a `tol` parameter (%), then `sim.monte_carlo
   {"analysis": "sim.run_ac", "params": {"fstart": 10, "fstop": 1e5},
   "signals": ["v(out)"], "runs": 500, "measures": [{"signal": "v(out)",

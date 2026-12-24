@@ -313,6 +313,16 @@ else here.
   frequency in `sim.step`; Distortion tab and settings window.
 * `class_ab_stage` example (33), guide exercise 41, four goldens.
 
+## Done (round 52)
+* Measurement scripts (D59): `sim.measure` and `sim.set_measure_script`
+  (96 commands) run analysis cards with `.meas` statements: rise time, delay,
+  overshoot, settling, corner frequency, phase margin, power, noise,
+  distortion, with limits that pass or fail. Results may use earlier results.
+* The same script in the parameter sweep and in Monte Carlo (yield against
+  the script's limits), and `circuitcraft-cli measure` with an exit code.
+* Measurements tab with templates and the measured points on the curve;
+  `filter_spec` example; six goldens against ngspice (122); exercise 42.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -344,7 +354,7 @@ round 33 is provisional. Large rounds may be split.
 | 49 | STM32F103: timers with PWM, USART with the serial monitor, ADC (done) |
 | 50 | Blue Pill part on the schematic, in transient and live simulation (done) |
 | 51 | Distortion (`.four`) (done) |
-| 52 | Measurement scripting |
+| 52 | Measurement scripting (done) |
 
 Later, unnumbered: STM32 SPI, I2C, DMA, watchdogs, low-power modes, flash
 wait states in the cycle count and fault handlers; Cortex-M4 (STM32F407).

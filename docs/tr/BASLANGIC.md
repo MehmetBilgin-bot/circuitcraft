@@ -241,6 +241,7 @@ kılavuzda **Dosya → Örnekler → …** yazan yerlerde önce konuyu, sonra
 | Gerçek op-amp: yükselme hızı ve çıkış sınırı (LM741) | Geçici durum, 200 µs | Osiloskop, Alıştırma 28 |
 | Ön yükselteç gürültüsü (NE5532) | Gürültü analizi, 1 Hz … 1 MHz | Gürültü sekmesi, Alıştırma 30 |
 | Toleranslar: Sallen-Key süzgeci | Monte Carlo, 500 devre | Monte Carlo sekmesi, Alıştırma 29 |
+| Ölçümler: veri sayfasına göre sınanan süzgeç | Ölçüm betiği: geçici durum ve AC | Ölçümler sekmesi, Alıştırma 42 |
 | Sayfalar: iki kez kullanılan süzgeç katı | AC tarama, 10 Hz … 100 kHz | Bode ve Şema, Alıştırma 32 |
 | Sayfalar: tek bant geçiren süzgeç, üç ayrı frekans | AC tarama, 10 Hz … 100 kHz | Bode ve Şema, Alıştırma 35 |
 | Parametreli RC alçak geçiren bloklar | AC tarama, 10 Hz … 1 MHz | Bode sekmesi |
@@ -2133,6 +2134,106 @@ sim.run_fourier {"signals": ["v(b)", "v(ab)"]}
 sim.step {"ref": "V1", "param": "amplitude", "values": [0.5, 1, 2, 5, 10], "analysis": "sim.run_fourier", "signals": ["v(b)"]}
 ```
 
+### Alıştırma 42: Veri sayfasına göre ölçmek (ölçüm betiği)
+
+Bir süzgeç "iyi görünüyor" diye teslim edilmez. Veri sayfasında aşımın,
+yükselme süresinin, köşe frekansının sınırları yazar ve her değişiklikten
+sonra hepsi yeniden ölçülür. **Ölçüm betiği** bunu tek düğmeye indirir:
+hangi analizlerin yapılacağını, eğrilerden hangi sayıların okunacağını ve
+kabul sınırlarını yazarsınız, program hepsini ölçüp karşılaştırır.
+
+**Dosya → Örnekler → Op-amp ve davranışsal kaynaklar → Ölçümler: veri
+sayfasına göre sınanan süzgeç (ölçüm betiği)** devresini açın. Bu, Alıştırma
+29'daki Sallen-Key süzgecidir. **Ölçümler** sekmesi kendiliğinden açılır.
+
+![Ölçüm betiği, sonuçlar ve ölçülen noktalar](../screenshots/desktop-tr-measure.png)
+
+Solda betik, sağda sonuç tablosu, altında seçili ölçümün okunduğu eğri var.
+Tablodaki bir ada tıklayınca betikteki satırı ve eğrideki noktaları
+işaretlenir.
+
+**Beklenen sonuç:**
+
+| Ölçüm | Anlamı | Değer | Sınır | |
+|---|---|---|---|---|
+| `final` | son değer | 1 V | 0,99 … 1,01 V | tutuyor |
+| `top` | en büyük değer | 1,057 V | yok | |
+| `overshoot` | aşım (%) | 5,69 | en çok 5 | **tutmuyor** |
+| `rise` | yükselme süresi, %10 – %90 | 304,1 µs | en çok 400 µs | tutuyor |
+| `settling` | son değerin %1 yakınına yerleşme | 967,2 µs | en çok 1 ms | tutuyor |
+| `gain` | 20 Hz'te kazanç | 0 dB'ye çok yakın | ±0,1 dB | tutuyor |
+| `corner` | köşe frekansı (−3 dB) | 1,122 kHz | 1 … 1,2 kHz | tutuyor |
+| `stopband` | 10 kHz'te zayıflatma | −38,77 dB | en çok −35 dB | tutuyor |
+
+**Betik nasıl okunur?**
+
+```
+.tran 2u 5m
+.meas tran top MAX v(out)
+.meas tran overshoot PARAM='100*(top-final)/final'
++ HIGH=5
+```
+
+* `.tran 2u 5m` 5 ms'lik geçici durum analizi yapar. `.ac`, `.dc`, `.op`,
+  `.noise` ve `.four` da yazılabilir; betikte birkaç analiz olabilir.
+* `.meas tran top MAX v(out)`: geçici durum sonucunda `v(out)`'un en büyük
+  değerini ölç, adına `top` de.
+* `PARAM='…'` daha önce ölçülen sonuçlarla hesap yapar.
+* `LOW=` ve `HIGH=` kabul sınırlarıdır. Sınırı olmayan ölçüm yalnız
+  gösterilir.
+* `+` ile başlayan satır bir öncekinin devamıdır, `*` ile başlayan satır
+  açıklamadır.
+
+Ezberlemeniz gerekmez: **Ölçüm ekle** menüsü yükselme süresi, gecikme, aşım,
+yerleşme, ortalama ve etkin değer, frekans, güç, köşe frekansı, faz payı,
+gürültü ve distorsiyon ölçümlerini hazır yazar. Betik tasarımla birlikte
+kaydedilir.
+
+**Sorular:**
+
+1. Aşımı sınırın içine alın. **Şema** sekmesinde C1'i `20n` yapın, **Ölçümler**
+   sekmesinde **Betiği çalıştır**'a basın. (Aşım %4,33'e iner, köşe frekansı
+   1,125 kHz olur, bütün ölçümler tutar. Süzgecin Q değeri √(C1/C2)/2'dir:
+   0,74'ten 0,71'e, yani Butterworth süzgecine geldiniz.)
+2. Aşım C1'e nasıl bağlı? **Simülasyon → Parametre taraması…** penceresinde
+   **C1**, değerler `15n 18n 20n 22n 27n`, analiz **Değere göre ölçüm
+   betiğinin bir sonucu**, ölçüm `overshoot`. (%1,18; 2,99; 4,33; 5,69; 9,00.)
+3. Bir devre sınırları tuttu, peki üretilen 200 tanesinden kaçı tutar?
+   C1 `20n` iken **Simülasyon → Monte Carlo (toleranslar)…** penceresinde
+   **Ölçüm betiği**'ni ve `overshoot`'u seçip çalıştırın. (Aşım devrelerin
+   %82,5'inde sınırın içindedir; bütün sınırları birlikte tutanlar %82'dir.
+   Yani beş süzgeçten biri kapıdan döner. Örneğin ilk hâlinde, C1 `22n` iken
+   bu sayı yalnızca %16'dır.)
+
+   ![Ölçüm betiğiyle Monte Carlo: aşımın dağılımı ve verim](../screenshots/desktop-tr-measure-yield.png)
+
+4. Verimi %95'in üstüne çıkarın, ama toleransları değiştirmeden. (C1'i `18n`
+   yapın: aşım bütün devrelerde tutar, bütün sınırlar birlikte %98. Sınırın
+   tam kenarında değil, ortasında tasarlamak daha pahalı parçadan ucuzdur.
+   `16n` fazla gelir: bu kez yerleşme süresi bazı devrelerde 1 ms'yi aşar ve
+   verim %93'e düşer.)
+
+İpuçları:
+
+* Betikte hata varsa satır kırmızı olur ve nedeni altta yazar. Hatalı betik
+  tasarımla birlikte saklanmaz; önce düzeltin.
+* **Tabloyu kopyala** sonuçları bir hesap tablosuna yapıştırılacak biçimde
+  panoya koyar.
+* `.meas` satırları olan bir SPICE dosyası açılınca betik kendiliğinden
+  oluşur.
+
+Konsoldan aynı işler:
+
+```
+sim.measure {}
+sim.measure {"script": ".tran 2u 5m\n.meas tran top MAX v(out) HIGH=1.05"}
+sim.step {"ref": "C1", "values": [15e-9, 18e-9, 20e-9, 22e-9, 27e-9], "analysis": "sim.measure", "signals": ["overshoot"]}
+```
+
+Komut satırından `circuitcraft-cli measure --doc devre.json` bir sınır
+tutmazsa hata koduyla biter; böylece her değişiklikten sonra kendiliğinden
+çalıştırılabilir.
+
 ## 8. Fareyle devre kurmak
 
 ### Parça kütüphanesi ve yerleştirme
@@ -3290,10 +3391,15 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   ya da Blue Pill varsa gürültü analizi yapılmaz.
 * Distorsiyon analizi (Alıştırma 41) tek frekanslı sinyaller içindir: iki
   tonlu ölçüm (intermodülasyon) ve `.disto` kartı henüz yok. THD için Monte
-  Carlo yapılamaz ve bir kart pininin akımı incelenemez. Yavaş oturan
+  Carlo bir ölçüm betiğiyle yapılır (`.four` ve `.meas four`, Alıştırma 42).
+  Bir kart pininin akımı incelenemez. Yavaş oturan
   devrelerde (büyük kuplaj kondansatörleri) hesap uzun sürebilir; o sırada
   pencere yanıt vermez. Yaklaşık %0,00001'den küçük THD
   değerleri hesap hatasından ayırt edilemez.
+* Ölçüm betiği (Alıştırma 42) SPICE dosyasına yazılmaz; `.meas` satırları
+  yalnız okunur. Betikte `.step` yoktur (parametre taraması penceresi aynı işi
+  yapar). Grafikte yalnız aynı türden son analizin eğrisi gösterilir. Hata
+  açıklamaları İngilizcedir.
 * Bipolar transistör Gummel-Poon modelidir (SPICE seviye 1). Taban
   (substrat) kapasitesi, alan çarpanı, RB'nin akımla değişimi (IRB, RBM)
   ve TF'nin gerilim/akım bağımlılığı (XTF, VTF, ITF) henüz yok.
@@ -3359,6 +3465,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Toplam harmonik distorsiyon | total harmonic distortion (`thd`) |
 | Geçiş distorsiyonu | crossover distortion |
 | Kırpılma | clipping |
+| Ölçüm betiği | measurement script (`sim.measure`, `.meas`) |
+| Aşım, yerleşme süresi | overshoot, settling time |
+| Yükselme süresi, gecikme | rise time, delay |
+| Köşe frekansı, faz payı | corner frequency, phase margin |
+| Veri sayfası | data sheet |
 | 1/f gürültüsü | flicker noise (`kf`, `af`, op-amp'ta `enc`) |
 | Gerilim/akım kontrollü kaynak | vcvs (E) / vccs (G) |
 | Gerilim kaynağı | voltage_source |

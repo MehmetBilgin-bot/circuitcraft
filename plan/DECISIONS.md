@@ -1697,3 +1697,43 @@ are reversible; anything that changes the product's goal goes to the owner.
   period by period, and the window does not answer meanwhile (no shooting
   method).
 * 94 commands, 33 examples, 116 goldens, 557 tests; exercise 41.
+
+## D59. Measurement scripts (round 52)
+* A measurement script is SPICE: analysis cards and `.meas` statements in one
+  text (`sim.measure`). No new scripting language: an engineer already knows
+  the cards, decks of other tools bring them along, and a script cannot loop
+  forever or touch a file.
+* Four additions to the classic card make it a test of a data sheet:
+  expressions of parameters **and earlier results**, also of another
+  analysis; expressions of signals (`par('v(a)*i(v1)')`); `LOW=`/`HIGH=`
+  limits, so that a script passes or fails; `.meas four`, `noise` and `op`.
+* A statement belongs to the nearest analysis card of its kind above it,
+  else to the first one below it, else to the session's last result.
+* What a result means where tools differ:
+  * A crossing counts when the level is *reached*. Starting on the level or
+    leaving it does not count.
+  * In `ac`, `v(out)` is the magnitude and `vp` a continuous phase in
+    degrees. ngspice reads the real part and radians.
+  * Between points the curve is a line, in `ac` and `noise` over the
+    logarithm of the frequency; integrals of it are exact, and the ends of a
+    `FROM=`/`TO=` window are interpolated. ngspice moves them to points.
+  * Falling DC sweeps work like rising ones.
+  * `.four` without a `.tran` waits for the steady state (D58). When it was
+    not reached the measurements fail instead of giving a wrong number.
+* Every result carries the points it was read from (`marks`), which the UI
+  draws on the curve. A `PARAM` result takes over the points of the results
+  it is computed from.
+* The script is stored in the document (`sim.set_measure_script`, undoable).
+  A script with an error is not stored; the UI keeps it in the editor.
+* `sim.step` and `sim.monte_carlo` run a script as their analysis. The yield
+  is given per measurement and for all limits together.
+* Input is hostile: 64 KiB of text, 256 measurements, 16 analyses and a work
+  budget for the evaluation.
+* Goldens: six decks run by ngspice's own `.meas`. Batch mode evaluates only
+  the statements of the last analysis, so transient and AC decks are
+  separate. The filter's step response agrees within 1.1e-5, its corner
+  frequency within 1.3e-6.
+* Known gaps: scripts are not written to SPICE decks; no `.step` inside a
+  script (`sim.step` does it); the UI can draw only the last run of each
+  kind of analysis; error details are English.
+* 96 commands, 34 examples, 122 goldens, 582 tests; exercise 42.
