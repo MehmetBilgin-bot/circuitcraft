@@ -104,8 +104,6 @@ impl CircuitCraftApp {
         let Some(mut tool) = self.bus_tool.take() else {
             return;
         };
-        // Auto-fit would move the sheet under the next click.
-        self.frozen_view = Some(*view);
         let hit = hit_bus_pin(self.sch(), view, at);
         let (point, pin) = match hit {
             Some((pin, p)) => (p, Some(pin)),
@@ -341,6 +339,24 @@ impl CircuitCraftApp {
         let n = bus_lines(c.value.as_deref().unwrap_or_default()).len();
         ui.label(n.to_string());
         ui.end_row();
+        // Bus pins wired to its ends.
+        let ends: Vec<String> = self
+            .sch()
+            .connections
+            .iter()
+            .filter_map(|k| {
+                if k.a.component == c.reference {
+                    Some(k.b.to_string())
+                } else {
+                    (k.b.component == c.reference).then(|| k.a.to_string())
+                }
+            })
+            .collect();
+        if !ends.is_empty() {
+            ui.label(self.t("bus.ends"));
+            ui.label(egui::RichText::new(ends.join(", ")).monospace());
+            ui.end_row();
+        }
     }
 
     /// Inspector row of a bus entry on a bus: one of the bus's lines.
@@ -451,6 +467,31 @@ pub(super) fn bus_px(scale: f32) -> f32 {
     (cc_engine::layout::BUS_WIDTH * scale).clamp(2.6, 9.0)
 }
 
+/// The signals of a bus's lines, switched on and off together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SignalGroup {
+    pub(super) bus: String,
+    pub(super) signals: Vec<String>,
+}
+
+/// The buses of the design `flat` with two lines or more among the signals
+/// `names` (`v(d3)`); buses with the same signals count once.
+pub(super) fn signal_groups(flat: &Schematic, names: &[String]) -> Vec<SignalGroup> {
+    let mut out: Vec<SignalGroup> = Vec::new();
+    for c in flat.buses() {
+        let bus = c.value.clone().unwrap_or_default();
+        let signals: Vec<String> = bus_lines(&bus)
+            .into_iter()
+            .map(|l| format!("v({})", l.to_ascii_lowercase()))
+            .filter(|n| names.contains(n))
+            .collect();
+        if signals.len() > 1 && !out.iter().any(|g| g.signals == signals) {
+            out.push(SignalGroup { bus, signals });
+        }
+    }
+    out
+}
+
 /// `schematic.shape_bus` parameters for a finished drag of point `index` of
 /// `bus` to `at`; `None` if nothing moved.
 pub(super) fn drag_params(bus: &str, points: &[Point], index: usize, at: Point) -> Option<Value> {
@@ -490,6 +531,26 @@ mod tests {
             z.path_to((10.0, 4.0), true),
             [(0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (10.0, 4.0)]
         );
+    }
+
+    #[test]
+    fn the_lines_of_a_bus_are_one_group_of_signals() {
+        let mut s = cc_engine::Session::new();
+        let reg = cc_engine::Registry::builtin();
+        reg.call(
+            &mut s,
+            "document.load_example",
+            &json!({ "name": "uno_bus_dac" }),
+        )
+        .unwrap();
+        let flat = s.doc.schematic.flat().unwrap();
+        let mut names: Vec<String> = (0..8).map(|k| format!("v(d{k})")).collect();
+        names.push("v(out)".into());
+        let groups = signal_groups(&flat, &names);
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(groups[0].bus, "D[0..7]");
+        assert_eq!(groups[0].signals, names[..8]);
+        assert!(signal_groups(&flat, &names[7..]).is_empty());
     }
 
     #[test]

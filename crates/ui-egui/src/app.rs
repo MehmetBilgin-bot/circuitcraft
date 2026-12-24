@@ -240,9 +240,31 @@ fn signal_toggles(
     ui: &mut egui::Ui,
     pal: &Palette,
     names: &[String],
+    buses: &[buses::SignalGroup],
     hidden: &mut std::collections::BTreeSet<String>,
 ) {
     ui.horizontal_wrapped(|ui| {
+        // A bus shows or hides its lines together.
+        for g in buses {
+            let shown = g.signals.iter().any(|n| !hidden.contains(n));
+            let text = egui::RichText::new(&g.bus)
+                .monospace()
+                .strong()
+                .color(if shown { pal.text } else { pal.text_dim });
+            if ui
+                .selectable_label(shown, text)
+                .on_hover_text(g.signals.join(", "))
+                .clicked()
+            {
+                for n in &g.signals {
+                    if shown {
+                        hidden.insert(n.clone());
+                    } else {
+                        hidden.remove(n);
+                    }
+                }
+            }
+        }
         let mut drawn = 0;
         for n in names {
             let shown = !hidden.contains(n);
@@ -1566,6 +1588,10 @@ impl CircuitCraftApp {
         // Bus tool: each click is a point of the bus.
         let drawing_bus = self.bus_tool.is_some();
         if drawing_bus {
+            // As with the placement tool below: auto-fit waits.
+            if self.frozen_view.is_none() {
+                self.frozen_view = Some(view);
+            }
             if resp.clicked()
                 && let Some(at) = resp.interact_pointer_pos()
             {
@@ -2098,8 +2124,13 @@ impl CircuitCraftApp {
                     .and_then(|pin| pin_at(&pin))
                     .or_else(|| Some(editor::hit_bus(sch, &view, at)?.1))
                     .unwrap_or_else(|| editor::snap(view.to_world(at)));
+                let width = if sch.bus_at(&route.from).is_some() {
+                    buses::bus_px(view.scale)
+                } else {
+                    2.0
+                };
                 for (s0, s1) in editor::draft_screen(&view, from, &route.corners, to) {
-                    p.line_segment([s0, s1], Stroke::new(2.0, pal.select));
+                    p.line_segment([s0, s1], Stroke::new(width, pal.select));
                 }
                 for &(x, y) in &route.corners {
                     let r = Rect::from_center_size(view.to_screen(x, y), vec2(6.0, 6.0));
@@ -3713,7 +3744,8 @@ impl CircuitCraftApp {
                     .filter(|k| shows_signal(k, currents))
                     .cloned()
                     .collect();
-                signal_toggles(ui, self.theme.palette(), &names, &mut self.hidden);
+                let groups = buses::signal_groups(self.flat(), &names);
+                signal_toggles(ui, self.theme.palette(), &names, &groups, &mut self.hidden);
                 let series: Vec<(String, Vec<f64>)> = tran
                     .signals
                     .iter()
@@ -3768,7 +3800,8 @@ impl CircuitCraftApp {
             .filter(|k| shows_signal(k, currents))
             .cloned()
             .collect();
-        signal_toggles(ui, self.theme.palette(), &names, &mut self.hidden);
+        let groups = buses::signal_groups(self.flat(), &names);
+        signal_toggles(ui, self.theme.palette(), &names, &groups, &mut self.hidden);
         let series: Vec<(String, Vec<f64>)> = dc
             .signals
             .iter()
@@ -4082,6 +4115,16 @@ impl CircuitCraftApp {
             .pointer("/suggested_analysis/view")
             .and_then(Value::as_str)
             .map(|v| v == "currents");
+        let first: Vec<String> = out
+            .pointer("/suggested_analysis/signals")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         // A deck's `.temp` comes with its analysis; examples run at 27 °C.
         self.temp_c = params
             .get("temp")
@@ -4097,6 +4140,14 @@ impl CircuitCraftApp {
                     self.uno_serial.take_run(&out);
                     self.scope_currents = view.unwrap_or(false);
                     self.hide_part_internals();
+                    if !first.is_empty() {
+                        let tran = self.session.last_tran.iter();
+                        let others = tran
+                            .flat_map(|r| r.signals.keys())
+                            .filter(|n| !first.contains(n))
+                            .cloned();
+                        self.hidden.extend(others);
+                    }
                     self.tab = Tab::Scope;
                 }
             }
@@ -4164,7 +4215,8 @@ impl CircuitCraftApp {
                     series.retain(|(_, v)| !silent(v));
                 }
                 let names: Vec<String> = series.iter().map(|(k, _)| k.clone()).collect();
-                signal_toggles(ui, self.theme.palette(), &names, &mut self.hidden);
+                let groups = buses::signal_groups(self.flat(), &names);
+                signal_toggles(ui, self.theme.palette(), &names, &groups, &mut self.hidden);
                 series.retain(|(k, _)| !self.hidden.contains(k));
                 plot_xy(ui, self.theme.palette(), "", &xs, &series, "dB", &|x| {
                     si_unit(10f64.powf(x), "Hz")

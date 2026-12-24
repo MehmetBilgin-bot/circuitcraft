@@ -137,9 +137,11 @@ fn hits(sch: &Schematic, view: &View, c: &Component, at: Pos2) -> bool {
 }
 
 /// Component whose symbol contains screen point `at`. The smallest box
-/// wins; a bus, hit on its line only, comes after the parts on it.
+/// wins; a bus, hit on its line only, comes after the parts on it but
+/// before its entries, whose strokes end there.
 pub fn hit_component(sch: &Schematic, view: &View, at: Pos2) -> Option<String> {
     let rank = |c: &Component| match c.kind {
+        ComponentKind::BusEntry => f32::INFINITY,
         ComponentKind::Bus => f32::MAX,
         _ => component_bounds(sch, c).area(),
     };
@@ -513,6 +515,15 @@ mod tests {
             Some(("BUS1".to_owned(), (3.0, 6.0)))
         );
         assert_eq!(hit_bus(&s, &v, v.to_screen(3.2, 4.0)), None);
+        // On the line the bus wins over an entry, beside it the entry.
+        let be = s
+            .add_component(ComponentKind::BusEntry, None, Some("D1".into()), None)
+            .unwrap();
+        s.move_component(&be, (-7.0, 1.0)).unwrap();
+        let hit = |x: f32, y: f32| hit_component(&s, &v, v.to_screen(x, y));
+        assert_eq!(hit(-6.0, 1.9).as_deref(), Some("BUS1"));
+        assert_eq!(hit(-6.8, 1.2).as_deref(), Some(be.as_str()));
+        s.remove_component(&be).unwrap();
         // Selection boxes: a crossing box inside the bend misses it.
         let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
         assert_eq!(components_in(&s, r(4.0, 2.0, 6.0, 5.0), true).len(), 0);

@@ -154,12 +154,20 @@ pub struct Info {
     pub params: Value,
     /// What the result view should open on: `"voltages"` or `"currents"`.
     pub view: &'static str,
+    /// The signals it should start with; empty for all of them.
+    pub signals: &'static [&'static str],
 }
 
 impl Info {
     /// The `suggested_analysis` object of `document.load_example`.
     pub fn suggestion(&self) -> Value {
-        json!({ "command": self.command, "params": self.params, "view": self.view })
+        let mut out = json!({ "command": self.command, "params": self.params, "view": self.view });
+        if let Some(o) = out.as_object_mut()
+            && !self.signals.is_empty()
+        {
+            o.insert("signals".into(), json!(self.signals));
+        }
+        out
     }
 }
 
@@ -332,6 +340,11 @@ pub fn info(name: &str) -> Option<Info> {
         command,
         params,
         view,
+        // Fifteen fast curves would hide the ramp.
+        signals: match name {
+            "uno_bus_dac" => &["v(d7)", "v(out)"],
+            _ => &[],
+        },
     })
 }
 

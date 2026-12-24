@@ -901,6 +901,7 @@ example.uno_bus_dac = Veri yolu: Arduino Uno portunda 8 bit merdiven DAC (zaman 
 bus.name = Veri yolu adı
 bus.name_help = Veri yolunun taşıdığı netler: D[0..7] gibi bir aralık, SCK,MOSI,MISO gibi bir liste ya da ikisi birden: A[0..3],WR; en çok 128 hat. Ad değişince üzerindeki girişler de yeni adı alır.
 bus.lines = Hat sayısı
+bus.ends = Bağlı pin
 bus.line = Hat
 bus.line_free = bağlı değil
 bus.edit_help = Bir pini hatta bağlamak için pinden veri yoluna kablo çizin. Noktayı taşımak için karesini sürükleyin, köşe eklemek ya da silmek için veri yoluna çift tıklayın. Bir hat ile aynı adlı net etiketi aynı nettir.

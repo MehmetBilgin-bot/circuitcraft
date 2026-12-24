@@ -900,6 +900,7 @@ example.uno_bus_dac = Bus: 8-bit ladder DAC on an Arduino Uno port (transient)
 bus.name = Bus name
 bus.name_help = The nets the bus carries: a range D[0..7], a list SCK,MOSI,MISO or both A[0..3],WR; at most 128. The entries on the bus follow a new name.
 bus.lines = Lines
+bus.ends = Wired to
 bus.line = Line
 bus.line_free = not wired
 bus.edit_help = To wire a pin to a line, draw a wire from the pin to the bus. Drag a square to move a point, double-click the bus to add or remove a bend. A line and a net label of the same name are one net.
