@@ -115,15 +115,16 @@ impl Schematic {
 
     /// Moves every component in `refs` by `offset` grid units. Wires
     /// between two moved components keep their shape (their corners move
-    /// too); other wires keep their corners.
+    /// too); other wires keep their corners. The entries on a bus go with it.
     pub fn move_components(&mut self, refs: &[String], offset: (f32, f32)) -> Result<()> {
         check_delta(offset)?;
-        let group = self.group(refs)?;
+        let group = self.with_entries(self.group(refs)?);
         let mut moves = Vec::with_capacity(group.len());
         for r in &group {
             if let Some(c) = self.components.get(r) {
                 let p = (c.position.0 + offset.0, c.position.1 + offset.1);
                 check_coord(p)?;
+                shifted(&c.bus_points(), offset)?;
                 moves.push((r, p));
             }
         }
@@ -148,12 +149,13 @@ impl Schematic {
 
     /// Turns the components in `refs` together a quarter turn clockwise
     /// about the grid point nearest the middle of their positions; wires
-    /// between them turn with them.
+    /// between them turn with them, and the entries on a bus with the bus.
     pub fn rotate_components(&mut self, refs: &[String]) -> Result<()> {
-        let group = self.group(refs)?;
+        let group = self.with_entries(self.group(refs)?);
         let positions: Vec<(f32, f32)> = group
             .iter()
-            .filter_map(|r| self.components.get(r).map(|c| c.position))
+            .filter_map(|r| self.components.get(r))
+            .flat_map(|c| std::iter::once(c.position).chain(c.bus_points()))
             .collect();
         let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
         for &(x, y) in &positions {
@@ -169,6 +171,9 @@ impl Schematic {
         let mut moves = Vec::with_capacity(group.len());
         for r in &group {
             if let Some(c) = self.components.get(r) {
+                c.bus_points()
+                    .into_iter()
+                    .try_for_each(|p| turn(p).map(|_| ()))?;
                 moves.push((r, turn(c.position)?, (c.rotation + 90) % 360));
             }
         }
@@ -392,6 +397,7 @@ impl Schematic {
         for c in alone.components.values() {
             let position = (c.position.0 + offset.0, c.position.1 + offset.1);
             check_coord(position)?;
+            shifted(&c.bus_points(), offset)?;
             let reference = renamed
                 .get(&c.reference)
                 .cloned()

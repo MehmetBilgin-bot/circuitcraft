@@ -6,12 +6,13 @@
 //! parts are called in the flat schematic is their path: `SH1.R1` is `R1`
 //! on the sheet that block `SH1` opens. Net names are local to a sheet
 //! (`SH1.MID`), except ground and power ports, which are the same net on
-//! every sheet; a [`ComponentKind::SheetPort`] joins its net to the pin of
-//! the same name on the block.
+//! every sheet; a [`ComponentKind::SheetPort`] joins its net, or all lines
+//! of its bus, to the pin of the same name on the block.
 
 use super::{
     Component, ComponentKind, Connection, MAX_COMPONENTS, MAX_CONNECTIONS, PinRef, Schematic,
-    check_value_text, is_ground_name, valid_subcircuit_name,
+    bus_lines, bus_width, check_value_text, is_bus_name, is_ground_name, stored_value,
+    valid_subcircuit_name,
 };
 use crate::{DocError, Result};
 use serde::{Deserialize, Serialize};
@@ -316,7 +317,7 @@ impl Schematic {
 
     /// Takes back sheet `name` from [`Self::open_sheet`]. The wires to its
     /// blocks follow its ports: a renamed port keeps them, a removed one
-    /// loses them.
+    /// loses them, and so does one that now has another number of lines.
     pub fn close_sheet(&mut self, name: &str, edited: Schematic) -> Result<()> {
         let key = self.sheet_name(name)?;
         let old = self.sheets.get(&key).cloned().unwrap_or_default();
@@ -499,16 +500,36 @@ impl Schematic {
         known: &mut BTreeMap<String, Load>,
         open: &mut Vec<String>,
     ) -> Result<Load> {
+        // Each line of a bus wire counts as a wire.
+        let lines = |k: &Connection| {
+            components
+                .get(&k.a.component)
+                .and_then(|c| c.bus_at_pin(&k.a.pin))
+                .map_or(1, bus_width)
+        };
         let mut t = Load {
-            wires: connections.len(),
+            wires: connections
+                .iter()
+                .fold(0, |n: usize, k| n.saturating_add(lines(k))),
             ..Load::default()
         };
         for c in components.values() {
             if c.kind != ComponentKind::Sheet {
                 t.parts = t.parts.saturating_add(1);
                 // A net name counts like a reference.
-                let name = c.value.as_deref().filter(|_| c.kind.names_net());
-                t.path = t.path.max(c.reference.len().max(name.map_or(0, str::len)));
+                let bus = c.kind == ComponentKind::Bus;
+                let name = c
+                    .value
+                    .as_deref()
+                    .filter(|_| c.kind.names_net() || bus)
+                    .map_or(0, |v| {
+                        if is_bus_name(v) {
+                            bus_lines(v).iter().map(String::len).max().unwrap_or(0)
+                        } else {
+                            v.len()
+                        }
+                    });
+                t.path = t.path.max(c.reference.len().max(name));
                 continue;
             }
             let l = self.load_of(c.value.as_deref().unwrap_or_default(), known, open)?;
@@ -605,6 +626,19 @@ impl Schematic {
                 format!("{path}{n}")
             }
         };
+        // A bus name whose lines get the names their nets get.
+        let local_bus = |n: &str| {
+            let global = |l: &String| supplies.contains(&l.to_ascii_lowercase());
+            let items = n.split(',').map(|item| {
+                let lines = bus_lines(item);
+                if lines.iter().any(global) {
+                    lines.iter().map(|l| local(l)).collect::<Vec<_>>().join(",")
+                } else {
+                    local(item)
+                }
+            });
+            items.collect::<Vec<_>>().join(",")
+        };
         // This sheet's place beside the ones before it.
         let shift = if path.is_empty() {
             (0.0, 0.0)
@@ -639,7 +673,16 @@ impl Schematic {
             }
             let reference = format!("{path}{}", c.reference);
             let value = match c.kind {
-                ComponentKind::NetLabel | ComponentKind::SheetPort => c.value.as_deref().map(local),
+                ComponentKind::Bus => c.value.as_deref().map(local_bus),
+                ComponentKind::NetLabel | ComponentKind::SheetPort | ComponentKind::BusEntry => {
+                    c.value.as_deref().map(|v| {
+                        if is_bus_name(v) {
+                            local_bus(v)
+                        } else {
+                            local(v)
+                        }
+                    })
+                }
                 _ => c.value.clone(),
             };
             flat.out.components.insert(
@@ -702,7 +745,7 @@ impl Schematic {
     pub fn net_aliases(&self) -> BTreeMap<String, PinRef> {
         let mut out = BTreeMap::new();
         for c in self.components.values().filter(|c| c.kind.names_net()) {
-            if let Some(n) = &c.value {
+            if let Some(n) = c.value.as_ref().filter(|n| !is_bus_name(n)) {
                 out.entry(n.to_ascii_lowercase()).or_insert_with(|| PinRef {
                     component: c.reference.clone(),
                     pin: "1".to_owned(),
@@ -821,6 +864,8 @@ fn port_changes(old: &Sheet, new: &Sheet) -> BTreeMap<String, Option<String>> {
                         now.get(&v.to_ascii_lowercase()).copied()
                     })
             });
+        // A wire fits only a pin with as many lines.
+        let to = to.filter(|to| bus_width(to) == bus_width(pin.name));
         if to != Some(pin.name) {
             out.insert(pin.name.to_owned(), to.map(str::to_owned));
         }
@@ -834,7 +879,7 @@ fn port(reference: &str, name: &str, right: bool, at: (f32, f32)) -> Result<Comp
     Ok(Component {
         reference: reference.to_owned(),
         kind: ComponentKind::SheetPort,
-        value: Some(name.to_owned()),
+        value: Some(stored_value(ComponentKind::SheetPort, name.to_owned())),
         source: None,
         position: at,
         params: BTreeMap::new(),
@@ -842,6 +887,7 @@ fn port(reference: &str, name: &str, right: bool, at: (f32, f32)) -> Result<Comp
         footprint: None,
         pad_map: BTreeMap::new(),
         program: None,
+        path: Vec::new(),
     })
 }
 

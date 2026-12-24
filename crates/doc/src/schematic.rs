@@ -4,8 +4,13 @@
 use crate::{DocError, Result};
 use serde::{Deserialize, Serialize};
 
+mod bus;
 mod edit;
 mod sheets;
+pub use bus::{
+    BusSlip, MAX_BUS_NAME_LEN, MAX_BUS_WIDTH, bus_lines, bus_width, check_bus_name, is_bus_name,
+    line_pairs,
+};
 pub use edit::{CLIP_FORMAT, Fragment};
 pub use sheets::{MAX_PATH_LEN, MAX_SHEET_DEPTH, MAX_SHEET_INSTANCES, MAX_SHEETS, Sheet, SheetPin};
 use std::collections::BTreeMap;
@@ -114,12 +119,21 @@ pub enum ComponentKind {
     /// Port of a sheet: names the net it is wired to and brings it out as
     /// a pin of every block of that sheet. Turned by 180° (its tip to the
     /// left) the pin is on the block's right side, else on its left. On
-    /// the top sheet it is an ordinary net label.
+    /// the top sheet it is an ordinary net label. A bus name as its value
+    /// (`D[0..7]`) brings out all lines of the bus as one pin.
     SheetPort,
+    /// Bus: several nets drawn as one thick line through
+    /// [`Component::path`]. The value lists the nets (`D[0..7]`,
+    /// `SCK,MOSI`, see [`check_bus_name`]). Its ends are pins `1` and `2`,
+    /// which wire all the lines at once to another bus or a sheet block.
+    Bus,
+    /// Bus entry: the short slanted stroke that joins a wire (pin `1`) to
+    /// one line of a bus; the value is the line's net name (`D3`).
+    BusEntry,
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 35] = [
+    pub const ALL: [ComponentKind; 37] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
@@ -155,6 +169,8 @@ impl ComponentKind {
         Self::OpAmpReal,
         Self::Sheet,
         Self::SheetPort,
+        Self::Bus,
+        Self::BusEntry,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -194,6 +210,8 @@ impl ComponentKind {
             Self::OpAmpReal => "opamp_real",
             Self::Sheet => "sheet",
             Self::SheetPort => "sheet_port",
+            Self::Bus => "bus",
+            Self::BusEntry => "bus_entry",
         }
     }
 
@@ -224,6 +242,8 @@ impl ComponentKind {
             Self::NetLabel => "LBL",
             Self::Sheet => "SH",
             Self::SheetPort => "PORT",
+            Self::Bus => "BUS",
+            Self::BusEntry => "BE",
             Self::Switch | Self::SwitchSpdt | Self::PushButton | Self::Vswitch => "S",
             Self::Relay => "K",
             Self::Fuse => "F",
@@ -238,7 +258,9 @@ impl ComponentKind {
     pub fn pins(self) -> &'static [&'static str] {
         match self {
             Self::Subcircuit | Self::Sheet => &[],
-            Self::Ground | Self::PowerPort | Self::NetLabel | Self::SheetPort => &["1"],
+            Self::Ground | Self::PowerPort | Self::NetLabel | Self::SheetPort | Self::BusEntry => {
+                &["1"]
+            }
             Self::OpAmp => &["1", "2", "3"],
             Self::OpAmpReal => &["1", "2", "3", "V+", "V-"],
             Self::Npn | Self::Pnp => &["C", "B", "E"],
@@ -267,6 +289,8 @@ impl ComponentKind {
                 | Self::NetLabel
                 | Self::Sheet
                 | Self::SheetPort
+                | Self::Bus
+                | Self::BusEntry
                 | Self::Relay
                 | Self::Fuse
                 | Self::Lamp
@@ -285,11 +309,11 @@ impl ComponentKind {
         }
     }
 
-    /// Symbols that only name a net (ground, power ports, net labels,
-    /// sheet ports): no circuit element, no current, not a part of the
-    /// bill of materials.
+    /// Symbols that only name nets (ground, power ports, net labels, sheet
+    /// ports, buses and their entries): no circuit element, no current, not
+    /// a part of the bill of materials.
     pub fn is_net_symbol(self) -> bool {
-        self == Self::Ground || self.names_net()
+        matches!(self, Self::Ground | Self::Bus) || self.names_net()
     }
 
     /// Kinds whose value names a type (`LM358`) and is not a number.
@@ -297,10 +321,13 @@ impl ComponentKind {
         self == Self::OpAmpReal
     }
 
-    /// Symbols whose value is a net name (power ports, net labels, sheet
-    /// ports).
+    /// Symbols whose value is a net name (power ports, net labels, bus
+    /// entries, sheet ports; the last may also have a bus name).
     pub fn names_net(self) -> bool {
-        matches!(self, Self::PowerPort | Self::NetLabel | Self::SheetPort)
+        matches!(
+            self,
+            Self::PowerPort | Self::NetLabel | Self::SheetPort | Self::BusEntry
+        )
     }
 
     /// MOSFET parts, with or without a bulk pin.
@@ -322,6 +349,8 @@ impl ComponentKind {
     pub fn max_value_len(self) -> usize {
         if self.has_expression() {
             MAX_EXPRESSION_LEN
+        } else if matches!(self, Self::Bus | Self::SheetPort) {
+            MAX_BUS_NAME_LEN
         } else if self.names_net() {
             MAX_NET_NAME_LEN
         } else {
@@ -463,6 +492,9 @@ pub fn is_ground_name(s: &str) -> bool {
 /// Checks the length and characters of a component value.
 pub fn check_value_text(kind: ComponentKind, value: Option<&str>) -> Result<()> {
     let Some(v) = value else { return Ok(()) };
+    if kind == ComponentKind::Bus || (kind == ComponentKind::SheetPort && is_bus_name(v)) {
+        return check_bus_name(v).map(|_| ());
+    }
     if kind.names_net() && !valid_net_name(v) {
         return Err(DocError::Invalid(format!(
             "net name {:?} must be 1-{MAX_NET_NAME_LEN} ASCII letters/digits/_/+/-",
@@ -486,6 +518,16 @@ pub fn check_value_text(kind: ComponentKind, value: Option<&str>) -> Result<()> 
         ));
     }
     Ok(())
+}
+
+/// A checked component value as it is stored: bus names lose their spaces
+/// and get their ranges written as `D[0..7]`.
+pub fn stored_value(kind: ComponentKind, value: String) -> String {
+    let bus = matches!(kind, ComponentKind::Bus | ComponentKind::SheetPort) && is_bus_name(&value);
+    match check_bus_name(&value) {
+        Ok(name) if bus => name,
+        _ => value,
+    }
 }
 
 /// Source waveform as stored in the document (independent of the simulator).
@@ -539,6 +581,10 @@ pub struct Component {
     /// Program of a microcontroller part ([`ComponentKind::ArduinoUno`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<Program>,
+    /// Points of a [`ComponentKind::Bus`] after its first one, which is
+    /// [`Self::position`]; relative to it and turned by [`Self::rotation`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<(f32, f32)>,
 }
 
 /// Longest footprint name a component may carry.
@@ -578,8 +624,12 @@ pub struct PinRef {
 }
 
 impl PinRef {
+    /// Reads `R1.2`, `SH1.R1.2` or, with a bus pin, `SH1.D[0..7]`.
     pub fn parse(s: &str) -> Option<Self> {
-        let (c, p) = s.rsplit_once('.')?;
+        // The dots of a range belong to the pin's name.
+        let head = s.split_once('[').map_or(s, |(h, _)| h);
+        let (c, _) = head.rsplit_once('.')?;
+        let p = s.get(c.len() + 1..)?;
         (!c.is_empty() && !p.is_empty()).then(|| Self {
             component: c.to_owned(),
             pin: p.to_owned(),
@@ -921,7 +971,11 @@ impl Schematic {
             (ComponentKind::Subcircuit, Some(v)) => Some(self.definition_name(&v)?),
             (ComponentKind::Sheet, Some(v)) => Some(self.sheet_name(&v)?),
             (k, Some(v)) if k.is_mosfet() => self.mos_model_value(k, &v)?,
-            (_, v) => v,
+            (k, v) => v.map(|v| stored_value(k, v)),
+        };
+        let path = match (kind, &value) {
+            (ComponentKind::Bus, Some(v)) => bus::default_path(v),
+            _ => Vec::new(),
         };
         let n = self.components.len() as f32;
         let position = ((n % 8.0) * 8.0, (n / 8.0).floor() * 10.0);
@@ -938,6 +992,7 @@ impl Schematic {
                 footprint: None,
                 pad_map: BTreeMap::new(),
                 program: None,
+                path,
             },
         );
         Ok(reference)
@@ -1039,6 +1094,11 @@ impl Schematic {
             .components
             .get_mut(reference)
             .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
+        if c.kind == ComponentKind::Bus {
+            // Its entries go with it.
+            let offset = (position.0 - c.position.0, position.1 - c.position.1);
+            return self.move_components(&[reference.to_owned()], offset);
+        }
         c.position = position;
         Ok(())
     }
@@ -1054,7 +1114,12 @@ impl Schematic {
             .components
             .get_mut(reference)
             .ok_or_else(|| DocError::NotFound(format!("component {reference}")))?;
-        c.rotation = rotation;
+        let turned = Component {
+            rotation,
+            ..c.clone()
+        };
+        turned.check_path()?;
+        *c = turned;
         Ok(())
     }
 
@@ -1085,6 +1150,11 @@ impl Schematic {
         let wire = |k: &Connection| (k.a == *a && k.b == *b) || (k.a == *b && k.b == *a);
         if !self.connections.iter().any(wire) {
             return Err(DocError::NotFound(format!("connection {a} - {b}")));
+        }
+        if self.bus_at(a).is_some() {
+            return Err(DocError::Invalid(format!(
+                "the wire {a} - {b} is a bus, which is named by its own name"
+            )));
         }
         if self
             .nets()
@@ -1357,6 +1427,11 @@ impl Schematic {
                 "net label {n:?} must be 1-32 ASCII letters/digits/_/+/-"
             )));
         }
+        let bus = self.bus_at(&a);
+        let lines = Self::check_wire_kinds((&a, bus), (&b, self.bus_at(&b)), net.as_deref())?;
+        if bus.is_some() {
+            self.check_bus_room(lines)?;
+        }
         if self.connections.len() >= MAX_CONNECTIONS {
             return Err(DocError::Limit(format!(
                 "more than {MAX_CONNECTIONS} connections"
@@ -1422,6 +1497,7 @@ impl Schematic {
                 )));
             }
             check_coord(c.position)?;
+            c.check_path()?;
             check_value_text(c.kind, c.value.as_deref())
                 .map_err(|e| DocError::Invalid(format!("{k}: {e}")))?;
             if !ROTATIONS.contains(&c.rotation) {
@@ -1462,6 +1538,11 @@ impl Schematic {
             .iter()
             .map(|(k, c)| (k.as_str(), self.pins_of(c)))
             .collect();
+        let bus = |p: &'_ PinRef| -> Option<String> {
+            let c = components.get(&p.component)?;
+            c.bus_at_pin(&p.pin).map(str::to_owned)
+        };
+        let mut lines = 0usize;
         for c in connections {
             for p in [&c.a, &c.b] {
                 let known = pins
@@ -1472,6 +1553,20 @@ impl Schematic {
                 }
             }
             check_corners(&c.corners)?;
+            let (a, b) = (bus(&c.a), bus(&c.b));
+            let width = Self::check_wire_kinds(
+                (&c.a, a.as_deref()),
+                (&c.b, b.as_deref()),
+                c.net.as_deref(),
+            )?;
+            if a.is_some() {
+                lines = lines.saturating_add(width);
+            }
+        }
+        if lines > MAX_CONNECTIONS {
+            return Err(DocError::Limit(format!(
+                "more than {MAX_CONNECTIONS} lines in bus wires"
+            )));
         }
         Ok(())
     }
@@ -1515,9 +1610,12 @@ impl Schematic {
     /// name, else `N<k>` in deterministic order, skipping names in use. In
     /// a flattened schematic ([`Self::flat`]) a name given on a sheet
     /// (`SH1.MID`) counts after every name given on the sheets around it. Pins that touch no
-    /// connection (and are no net symbol) are omitted.
+    /// connection (and are no net symbol) are omitted, and so are bus pins:
+    /// a wire between two of them joins the nets named like the lines that
+    /// meet ([`line_pairs`]).
     pub fn nets(&self) -> Vec<Net> {
-        let pins = self.all_pins();
+        let mut pins = self.all_pins();
+        pins.retain(|p| self.bus_at(p).is_none());
         let index: BTreeMap<&PinRef, usize> =
             pins.iter().enumerate().map(|(i, p)| (p, i)).collect();
         let mut parent: Vec<usize> = (0..pins.len()).collect();
@@ -1572,7 +1670,7 @@ impl Schematic {
                     continue;
                 }
                 ComponentKind::PowerPort => 0,
-                ComponentKind::NetLabel => 1,
+                ComponentKind::NetLabel | ComponentKind::BusEntry => 1,
                 ComponentKind::SheetPort => 3,
                 _ => continue,
             };
@@ -1599,7 +1697,24 @@ impl Schematic {
                 }
             }
         }
+        // Lines of buses wired together: a node per name, after the pins.
         let mut first_of_name: BTreeMap<String, usize> = BTreeMap::new();
+        for k in &self.connections {
+            let (Some(a), Some(b)) = (self.bus_at(&k.a), self.bus_at(&k.b)) else {
+                continue;
+            };
+            for (x, y) in line_pairs(a, b) {
+                let [x, y] = [x, y].map(|n| {
+                    *first_of_name
+                        .entry(n.to_ascii_lowercase())
+                        .or_insert_with(|| {
+                            parent.push(parent.len());
+                            parent.len() - 1
+                        })
+                });
+                union(&mut parent, x, y);
+            }
+        }
         for &(_, n, i) in &named {
             match first_of_name.get(&n.to_ascii_lowercase()) {
                 Some(&f) => union(&mut parent, f, i),
@@ -1668,12 +1783,13 @@ impl Schematic {
             .collect()
     }
 
-    /// Pins of non-ground components that belong to no net.
+    /// Pins of non-ground components that belong to no net (bus pins aside,
+    /// see [`Self::unwired_sheet_pins`]).
     pub fn unconnected_pins(&self) -> Vec<PinRef> {
         let nets = self.nets();
         self.all_pins()
             .into_iter()
-            .filter(|p| !nets.iter().any(|n| n.pins.contains(p)))
+            .filter(|p| self.bus_at(p).is_none() && !nets.iter().any(|n| n.pins.contains(p)))
             .collect()
     }
 }
