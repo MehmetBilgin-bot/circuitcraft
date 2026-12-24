@@ -7,9 +7,10 @@ use cc_doc::{
 use cc_math::units::parse_si;
 use cc_pcb_geom::symbol::{self, Symbol};
 use cc_spice_core::{
-    BjtModel, Channel, Circuit, DiodeModel, ElementKind, MosGeometry, MosModel, Polarity, Waveform,
+    BjtModel, Channel, Circuit, DiodeModel, ElementKind, MosGeometry, MosModel, NodeId, Polarity,
+    Quantity, Waveform,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn wave(w: &SourceWave) -> Waveform {
     match *w {
@@ -425,10 +426,12 @@ pub fn subcircuit_definition(name: &str, text: &str) -> Result<SubcircuitDef> {
     })
 }
 
-/// A subcircuit block left unexpanded by [`to_circuit_and_blocks`].
+/// A subcircuit block left unexpanded by [`parts_circuit`].
 pub struct Block {
     /// SPICE instance name (`x1`).
     pub name: String,
+    /// The part's reference in lower case.
+    pub part: String,
     pub subcircuit: String,
     /// Circuit nodes of its pins, in pin order.
     pub nodes: Vec<String>,
@@ -442,7 +445,7 @@ pub struct Block {
 struct Names {
     /// Lower-case name (`sh1.mid`) → net.
     nets: BTreeMap<String, String>,
-    parts: std::collections::BTreeSet<String>,
+    parts: BTreeSet<String>,
 }
 
 impl Names {
@@ -510,101 +513,244 @@ impl Names {
 }
 
 pub fn to_circuit(doc: &Document) -> Result<Circuit> {
-    convert(doc, true).map(|(c, _)| c)
-}
-
-/// The circuit without its subcircuit blocks, and the blocks (for a
-/// hierarchical deck).
-pub fn to_circuit_and_blocks(doc: &Document) -> Result<(Circuit, Vec<Block>)> {
-    convert(doc, false)
-}
-
-fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
-    let mut blocks = Vec::new();
-    // Every sheet's parts, called by their path (`SH1.R1`).
     let flat = doc.schematic.flat()?;
-    let sch = &*flat;
-    let mut pin_net: BTreeMap<String, String> = BTreeMap::new();
-    // Pins whose net reaches no other part's pin (only power ports or
-    // labels): as good as unconnected, with the net's name.
-    let mut lonely: BTreeMap<String, String> = BTreeMap::new();
-    for n in sch.nets() {
-        let real: Vec<&cc_doc::PinRef> = n
-            .pins
-            .iter()
-            .filter(|p| {
-                sch.components
-                    .get(&p.component)
-                    .is_some_and(|c| !c.kind.is_net_symbol())
-            })
-            .collect();
-        if let [only] = real.as_slice()
-            && n.name != "0"
-        {
-            lonely.insert(only.to_string(), n.name.clone());
-        }
-        for p in &n.pins {
-            pin_net.insert(p.to_string(), n.name.to_ascii_lowercase());
-        }
+    let wiring = FlatWiring::of(&flat)?;
+    let mut models = Models::default();
+    parts_circuit(&flat.components, &flat, &wiring, &mut models, None).map(|(c, _)| c)
+}
+
+/// The circuit without its subcircuit blocks, and the blocks (for a deck
+/// that keeps them).
+pub(crate) fn to_circuit_and_blocks(
+    flat: &Schematic,
+    wiring: &FlatWiring,
+) -> Result<(Circuit, Vec<Block>)> {
+    let blocks = instance_names(
+        flat.components
+            .values()
+            .filter(|c| c.kind == ComponentKind::Subcircuit)
+            .map(|c| c.reference.as_str()),
+    );
+    let mut models = Models::default();
+    parts_circuit(&flat.components, flat, wiring, &mut models, Some(&blocks))
+}
+
+/// SPICE names (`xu1`) of blocks by their lower-case reference: an `x`
+/// before those that do not start with one, no name twice.
+pub(crate) fn instance_names<'a>(
+    references: impl Iterator<Item = &'a str>,
+) -> BTreeMap<String, String> {
+    let (own, others): (Vec<String>, Vec<String>) = references
+        .map(str::to_ascii_lowercase)
+        .partition(|r| r.starts_with('x'));
+    let mut taken: BTreeSet<String> = own.iter().cloned().collect();
+    let mut out: BTreeMap<String, String> = own.into_iter().map(|r| (r.clone(), r)).collect();
+    for r in others {
+        let name = free_name(&format!("x{r}"), &taken);
+        taken.insert(name.clone());
+        out.insert(r, name);
     }
-    let diagnosed = |kind, subject: &str, message: String| EngineError::Diagnosed {
+    out
+}
+
+/// `name`, or `name_2`, `name_3` … if it is taken.
+pub(crate) fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
+    if !taken.contains(name) {
+        return name.to_owned();
+    }
+    let mut k = 2_usize;
+    loop {
+        let n = format!("{name}_{k}");
+        if !taken.contains(&n) {
+            return n;
+        }
+        k += 1;
+    }
+}
+
+fn diagnosed(kind: Diagnosis, subject: &str, message: String) -> EngineError {
+    EngineError::Diagnosed {
         kind,
         subject: subject.to_owned(),
         message,
-    };
-    if sch.components.values().all(|c| c.kind.is_net_symbol()) {
-        return Err(diagnosed(
-            Diagnosis::EmptyCircuit,
-            "",
-            "the schematic has no parts to simulate".into(),
-        ));
     }
-    let grounds = |c: &&Component| {
-        c.kind == ComponentKind::Ground
-            || (c.kind.names_net()
-                && c.value
-                    .as_deref()
-                    .is_some_and(cc_doc::schematic::is_ground_name))
-    };
-    if !sch.components.values().any(|c| grounds(&c)) {
-        return Err(diagnosed(
-            Diagnosis::NoGround,
-            "",
-            "the schematic has no ground symbol (0 V reference)".into(),
-        ));
+}
+
+/// What the pins and expressions of parts are connected to.
+pub(crate) trait Wiring {
+    /// The net of a pin that must have one.
+    fn net(&self, part: &Component, pin: &str) -> Result<String>;
+    /// The net of a contact pin. One left unwired (or reaching only net
+    /// names) leaves its contact out.
+    fn contact(&self, part: &Component, pin: &str) -> Option<String>;
+    /// The net `v(name)` in the expression of `part` reads.
+    fn read_net(&self, part: &Component, name: &str) -> String;
+    /// The element `i(name)` in the expression of `part` reads.
+    fn read_element(&self, part: &Component, name: &str) -> String;
+    /// The net whose voltage stands for the current of `element`, if the
+    /// element itself is out of reach.
+    fn carried(&self, _element: &str) -> Option<String> {
+        None
     }
+}
+
+/// The nets of a flat schematic.
+pub(crate) struct FlatWiring {
+    pub(crate) pin_net: BTreeMap<String, String>,
+    /// Pins whose net reaches no other part's pin (only power ports or
+    /// labels): as good as unconnected, with the net's name.
+    pub(crate) lonely: BTreeMap<String, String>,
+    names: Names,
+}
+
+impl FlatWiring {
+    /// Fails if `sch` has nothing to simulate or no ground.
+    pub(crate) fn of(sch: &Schematic) -> Result<Self> {
+        let mut pin_net: BTreeMap<String, String> = BTreeMap::new();
+        let mut lonely: BTreeMap<String, String> = BTreeMap::new();
+        for n in sch.nets() {
+            let real: Vec<&cc_doc::PinRef> = n
+                .pins
+                .iter()
+                .filter(|p| {
+                    sch.components
+                        .get(&p.component)
+                        .is_some_and(|c| !c.kind.is_net_symbol())
+                })
+                .collect();
+            if let [only] = real.as_slice()
+                && n.name != "0"
+            {
+                lonely.insert(only.to_string(), n.name.clone());
+            }
+            for p in &n.pins {
+                pin_net.insert(p.to_string(), n.name.to_ascii_lowercase());
+            }
+        }
+        if sch.components.values().all(|c| c.kind.is_net_symbol()) {
+            return Err(diagnosed(
+                Diagnosis::EmptyCircuit,
+                "",
+                "the schematic has no parts to simulate".into(),
+            ));
+        }
+        let grounds = |c: &&Component| {
+            c.kind == ComponentKind::Ground
+                || (c.kind.names_net()
+                    && c.value
+                        .as_deref()
+                        .is_some_and(cc_doc::schematic::is_ground_name))
+        };
+        if !sch.components.values().any(|c| grounds(&c)) {
+            return Err(diagnosed(
+                Diagnosis::NoGround,
+                "",
+                "the schematic has no ground symbol (0 V reference)".into(),
+            ));
+        }
+        let names = Names::of(sch, &pin_net);
+        Ok(Self {
+            pin_net,
+            lonely,
+            names,
+        })
+    }
+
+    /// [`Wiring::read_net`] for a part called `at` in the flat schematic.
+    pub(crate) fn net_read_at(&self, at: &str, name: &str) -> String {
+        self.names.net(at, name)
+    }
+
+    /// [`Wiring::read_element`] for a part called `at`.
+    pub(crate) fn element_read_at(&self, at: &str, name: &str) -> String {
+        self.names.element(at, name)
+    }
+}
+
+impl Wiring for FlatWiring {
+    fn net(&self, part: &Component, pin: &str) -> Result<String> {
+        let p = format!("{}.{pin}", part.reference);
+        if let Some(name) = self.lonely.get(&p)
+            && part.kind != ComponentKind::Subcircuit
+        {
+            return Err(diagnosed(
+                Diagnosis::UnconnectedPin,
+                &p,
+                format!("pin {p} reaches no other part (only the net name {name})"),
+            ));
+        }
+        self.pin_net.get(&p).cloned().ok_or_else(|| {
+            diagnosed(
+                Diagnosis::UnconnectedPin,
+                &p,
+                format!("pin {p} is not connected"),
+            )
+        })
+    }
+
+    fn contact(&self, part: &Component, pin: &str) -> Option<String> {
+        let p = format!("{}.{pin}", part.reference);
+        if self.lonely.contains_key(&p) {
+            return None;
+        }
+        self.pin_net.get(&p).cloned()
+    }
+
+    fn read_net(&self, part: &Component, name: &str) -> String {
+        self.net_read_at(&part.reference, name)
+    }
+
+    fn read_element(&self, part: &Component, name: &str) -> String {
+        self.element_read_at(&part.reference, name)
+    }
+}
+
+/// Model libraries of the document's definitions, each parsed once.
+#[derive(Default)]
+pub(crate) struct Models<'a> {
+    subcircuits: BTreeMap<&'a str, cc_spice_core::netlist::Library>,
+    mosfets: BTreeMap<&'a str, cc_spice_core::netlist::Library>,
+}
+
+/// Node `u1.mid` inside a block as a deck calls it (`xu1.mid`), and whether
+/// `name` is inside one of the `blocks` ([`instance_names`]) at all.
+pub(crate) fn in_block(blocks: &BTreeMap<String, String>, name: String) -> (String, bool) {
+    for (i, _) in name.match_indices('.') {
+        let (block, rest) = name.split_at(i);
+        if let Some(x) = blocks.get(block) {
+            return (format!("{x}{rest}"), true);
+        }
+    }
+    (name, false)
+}
+
+/// Element `u1.v2` inside a block as SPICE calls it: `v.xu1.v2`.
+pub(crate) fn element_in_block(blocks: &BTreeMap<String, String>, name: String) -> String {
+    let (name, inside) = in_block(blocks, name);
+    let letter = name.rsplit('.').next().and_then(|d| d.chars().next());
+    match letter.filter(|_| inside) {
+        Some(l) => format!("{l}.{name}"),
+        None => name,
+    }
+}
+
+/// The circuit of `components`, whose models `sch` defines. With `blocks`
+/// (names from [`instance_names`]) the subcircuit blocks are returned
+/// rather than expanded.
+pub(crate) fn parts_circuit<'a>(
+    components: &'a BTreeMap<String, Component>,
+    sch: &'a Schematic,
+    wiring: &dyn Wiring,
+    models: &mut Models<'a>,
+    named_blocks: Option<&BTreeMap<String, String>>,
+) -> Result<(Circuit, Vec<Block>)> {
+    let mut blocks = Vec::new();
     let mut c = Circuit::new();
-    // Model libraries of the subcircuit definitions, parsed once.
-    let mut libraries: BTreeMap<&str, cc_spice_core::netlist::Library> = BTreeMap::new();
-    let mut mos_libraries: BTreeMap<&str, cc_spice_core::netlist::Library> = BTreeMap::new();
-    let names = Names::of(sch, &pin_net);
-    for comp in sch.components.values() {
+    for comp in components.values() {
         if comp.kind.is_net_symbol() {
             continue;
         }
-        let net = |pin: &str| {
-            let p = format!("{}.{pin}", comp.reference);
-            if let Some(name) = lonely.get(&p)
-                && comp.kind != ComponentKind::Subcircuit
-            {
-                return Err(diagnosed(
-                    Diagnosis::UnconnectedPin,
-                    &p,
-                    format!("pin {p} reaches no other part (only the net name {name})"),
-                ));
-            }
-            pin_net
-                .get(&format!("{}.{pin}", comp.reference))
-                .cloned()
-                .ok_or_else(|| {
-                    let p = format!("{}.{pin}", comp.reference);
-                    diagnosed(
-                        Diagnosis::UnconnectedPin,
-                        &p,
-                        format!("pin {p} is not connected"),
-                    )
-                })
-        };
+        let net = |pin: &str| wiring.net(comp, pin);
         if comp.kind == ComponentKind::Subcircuit {
             let name = comp.value.as_deref().unwrap_or_default();
             let def = sch.subcircuits.get(name).ok_or_else(|| {
@@ -626,21 +772,18 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                 .collect();
             let params: Vec<(String, f64)> =
                 comp.params.iter().map(|(k, v)| (k.clone(), *v)).collect();
-            if !expand {
+            if let Some(names) = named_blocks {
                 let r = comp.reference.to_ascii_lowercase();
                 blocks.push(Block {
-                    name: if r.starts_with('x') {
-                        r
-                    } else {
-                        format!("x{r}")
-                    },
+                    name: names.get(&r).cloned().unwrap_or_else(|| format!("x{r}")),
+                    part: r,
                     subcircuit: name.to_owned(),
                     nodes,
                     params,
                 });
                 continue;
             }
-            let lib = match libraries.entry(name) {
+            let lib = match models.subcircuits.entry(name) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::btree_map::Entry::Vacant(e) => {
                     e.insert(cc_spice_core::netlist::parse_library(&def.text)?)
@@ -655,15 +798,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                 })?;
             continue;
         }
-        // A contact pin left unwired (or reaching only net names) leaves
-        // its contact out.
-        let optional = |pin: &str| -> Result<Option<String>> {
-            let p = format!("{}.{pin}", comp.reference);
-            if lonely.contains_key(&p) {
-                return Ok(None);
-            }
-            Ok(pin_net.get(&p).cloned())
-        };
+        let optional = |pin: &str| -> Result<Option<String>> { Ok(wiring.contact(comp, pin)) };
         if crate::parts::add(&mut c, comp, &net, &optional)? {
             continue;
         }
@@ -716,7 +851,7 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                 if def.p_channel != comp.kind.is_p_channel() {
                     return Err(wrong("the model is of the other channel".into()));
                 }
-                let lib = match mos_libraries.entry(name) {
+                let lib = match models.mosfets.entry(name) {
                     std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                     std::collections::btree_map::Entry::Vacant(e) => {
                         e.insert(cc_spice_core::netlist::parse_library(&def.text)?)
@@ -844,12 +979,18 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
             }
             ComponentKind::BehaviouralVoltage | ComponentKind::BehaviouralCurrent => {
                 let text = comp.value.as_deref().unwrap_or("");
-                cc_spice_core::netlist::behavioural_element_in(
+                let mut kind = cc_spice_core::netlist::behavioural_element_in(
                     &mut c,
                     comp.kind == ComponentKind::BehaviouralCurrent,
                     text,
-                    &|n| names.net(&comp.reference, n),
-                    &|n| names.element(&comp.reference, n),
+                    &|n| {
+                        let n = wiring.read_net(comp, n);
+                        named_blocks.map_or(n.clone(), |b| in_block(b, n).0)
+                    },
+                    &|e| {
+                        let e = wiring.read_element(comp, e);
+                        named_blocks.map_or(e.clone(), |b| element_in_block(b, e))
+                    },
                 )
                 .map_err(|e| {
                     diagnosed(
@@ -857,7 +998,17 @@ fn convert(doc: &Document, expand: bool) -> Result<(Circuit, Vec<Block>)> {
                         &comp.reference,
                         format!("{}: {e}", comp.reference),
                     )
-                })?
+                })?;
+                if let ElementKind::Behavioural { inputs, .. } = &mut kind {
+                    for q in inputs {
+                        if let Quantity::Current(e) = q
+                            && let Some(net) = wiring.carried(e)
+                        {
+                            *q = Quantity::Voltage(c.node(&net)?, NodeId::GROUND);
+                        }
+                    }
+                }
+                kind
             }
             ComponentKind::OpAmp
             | ComponentKind::Npn

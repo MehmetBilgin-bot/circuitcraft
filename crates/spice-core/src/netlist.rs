@@ -3486,7 +3486,10 @@ fn type_letter(name: &str, kind: &ElementKind) -> char {
 /// (`x1.r1` → `r.x1.r1`, as SPICE lists such devices), which [`parse`]
 /// reads back as `x1.r1`.
 pub fn card_name(name: &str, kind: &ElementKind) -> String {
-    let letter = type_letter(name, kind);
+    with_letter(name, type_letter(name, kind))
+}
+
+fn with_letter(name: &str, letter: char) -> String {
     if name.starts_with(letter) {
         name.to_owned()
     } else if name.starts_with('x') && name.contains('.') {
@@ -3527,278 +3530,399 @@ fn sweep_text(a: &AcSpec) -> String {
     )
 }
 
+/// Whether `kind` is an `F` or `H` source that reads the current of
+/// something other than a voltage source. SPICE only takes a voltage source
+/// there, so such an element is written as a `B` source.
+fn reads_other_current(circuit: &Circuit, kind: &ElementKind) -> bool {
+    let (ElementKind::Cccs { ctrl, .. } | ElementKind::Ccvs { ctrl, .. }) = kind else {
+        return false;
+    };
+    circuit
+        .element(ctrl)
+        .is_some_and(|e| !matches!(e.kind, ElementKind::VoltageSource { .. }))
+}
+
+/// Card names of a circuit's elements ([`card_name`]). Two elements whose
+/// names meet once the type letter is there (`led1` and `dled1`) are kept
+/// apart by a number.
+fn card_names(circuit: &Circuit) -> BTreeMap<&str, String> {
+    let mut out = BTreeMap::new();
+    let mut taken = std::collections::BTreeSet::new();
+    let mut changed = Vec::new();
+    for e in circuit.elements() {
+        let name = if reads_other_current(circuit, &e.kind) {
+            with_letter(&e.name, 'b')
+        } else {
+            card_name(&e.name, &e.kind)
+        };
+        if name == e.name {
+            taken.insert(name.clone());
+            out.insert(e.name.as_str(), name);
+        } else {
+            changed.push((e.name.as_str(), name));
+        }
+    }
+    for (own, name) in changed {
+        let mut free = name.clone();
+        let mut k = 2_usize;
+        while !taken.insert(free.clone()) {
+            free = format!("{name}_{k}");
+            k += 1;
+        }
+        out.insert(own, free);
+    }
+    out
+}
+
+/// Writes the element cards of circuits: of a whole deck, or of the
+/// `.subckt` bodies of one deck, which then share their foundry models.
+#[derive(Debug, Default)]
+pub struct CardWriter {
+    /// Models of a foundry card go to `shared` rather than beside the
+    /// transistors, so that every body can use them.
+    share: bool,
+    shared: String,
+    bsim3_cards: Vec<(Arc<Bsim3Card>, String)>,
+    bsim4_cards: Vec<(Arc<Bsim4Card>, String)>,
+}
+
+/// Cards of one circuit (see [`CardWriter::write`]), one per line.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Cards {
+    pub elements: String,
+    /// The `.model` cards of `elements`.
+    pub models: String,
+}
+
+impl CardWriter {
+    /// A writer for the bodies of one deck: BSIM models, which are long and
+    /// used by many transistors, are collected in [`Self::shared_models`].
+    pub fn for_bodies() -> Self {
+        Self {
+            share: true,
+            ..Self::default()
+        }
+    }
+
+    /// `.model` cards that every circuit written so far may use, for the
+    /// top level of the deck.
+    pub fn shared_models(&self) -> &str {
+        &self.shared
+    }
+
+    /// The name of a foundry model by its place among all of them.
+    fn shared_name(&self, element: &str) -> String {
+        if self.share {
+            format!(
+                "bsim_{}",
+                self.bsim3_cards.len() + self.bsim4_cards.len() + 1
+            )
+        } else {
+            format!("mm_{element}")
+        }
+    }
+
+    /// Cards of `circuit`, each element under its [`card_name`]. `value`
+    /// may put a text such as `{c1}` in place of the value of a resistor,
+    /// capacitor, inductor or DC source; it gets the card's name.
+    pub fn write(
+        &mut self,
+        circuit: &Circuit,
+        value: &mut dyn FnMut(&str, f64) -> Option<String>,
+    ) -> Cards {
+        use std::fmt::Write as _;
+        let node = |id: crate::NodeId| circuit.node_name(id).unwrap_or("0").to_owned();
+        let mut out = String::new();
+        let mut models = String::new();
+        let names = card_names(circuit);
+        for e in circuit.elements() {
+            let name = names.get(e.name.as_str()).cloned().unwrap_or_default();
+            let (p, n) = (node(e.nodes.0), node(e.nodes.1));
+            let mut number = |v: f64| value(&name, v).unwrap_or_else(|| format!("{v:e}"));
+            let ctrl_name = |c: &str| names.get(c).cloned().unwrap_or_else(|| c.to_owned());
+            let body = match &e.kind {
+                ElementKind::Resistor { ohms } => match e.tc {
+                    Some(tc) => format!("{} TC1={:e} TC2={:e}", number(*ohms), tc.tc1, tc.tc2),
+                    None => number(*ohms),
+                },
+                ElementKind::Capacitor { farads } => match e.ic {
+                    Some(ic) => format!("{} IC={ic:e}", number(*farads)),
+                    None => number(*farads),
+                },
+                ElementKind::Inductor { henries } => match e.ic {
+                    Some(ic) => format!("{} IC={ic:e}", number(*henries)),
+                    None => number(*henries),
+                },
+                ElementKind::VoltageSource { wave } | ElementKind::CurrentSource { wave } => {
+                    let mut b = match *wave {
+                        Waveform::Dc { value } => format!("DC {}", number(value)),
+                        Waveform::Pulse {
+                            v1,
+                            v2,
+                            delay,
+                            rise,
+                            fall,
+                            width,
+                            period,
+                        } => format!(
+                            "PULSE({v1:e} {v2:e} {delay:e} {rise:e} {fall:e} {width:e} {period:e})"
+                        ),
+                        Waveform::Sine {
+                            offset,
+                            amplitude,
+                            freq,
+                            delay,
+                            damping,
+                        } => {
+                            format!("SIN({offset:e} {amplitude:e} {freq:e} {delay:e} {damping:e})")
+                        }
+                    };
+                    if let Some(ac) = e.ac {
+                        let _ = write!(b, " AC {:e} {:e}", ac.magnitude, ac.phase_deg);
+                    }
+                    b
+                }
+                ElementKind::Diode { model } => {
+                    let m = format!("dm_{}", e.name);
+                    let mut params = format!("IS={:e} N={:e}", model.is, model.n);
+                    if model.xti != DiodeModel::DEFAULT.xti {
+                        let _ = write!(params, " XTI={:e}", model.xti);
+                    }
+                    let d = DiodeModel::DEFAULT;
+                    for (key, v, default) in [
+                        ("EG", model.eg, d.eg),
+                        ("RS", model.rs, d.rs),
+                        ("CJO", model.cjo, d.cjo),
+                        ("VJ", model.vj, d.vj),
+                        ("M", model.m, d.m),
+                        ("FC", model.fc, d.fc),
+                        ("TT", model.tt, d.tt),
+                        ("IBV", model.ibv, d.ibv),
+                        ("KF", model.kf, d.kf),
+                        ("AF", model.af, d.af),
+                    ] {
+                        if v != default {
+                            let _ = write!(params, " {key}={v:e}");
+                        }
+                    }
+                    if let Some(bv) = model.bv {
+                        let _ = write!(params, " BV={bv:e}");
+                    }
+                    let _ = writeln!(models, ".model {m} D({params})");
+                    m
+                }
+                ElementKind::Bjt { model, .. } => {
+                    let m = format!("qm_{}", e.name);
+                    let _ = writeln!(models, ".model {m} {}", bjt_model_card(model));
+                    m
+                }
+                ElementKind::Mosfet {
+                    model, geometry, ..
+                } => {
+                    let m = format!("mm_{}", e.name);
+                    let _ = writeln!(models, ".model {m} {}", mos_model_card(model));
+                    let g = geometry;
+                    let mut card = format!("{m} L={:e} W={:e}", g.l, g.w);
+                    for (key, v, default) in [
+                        ("AD", g.ad, 0.0),
+                        ("AS", g.as_, 0.0),
+                        ("NRD", g.nrd, 1.0),
+                        ("NRS", g.nrs, 1.0),
+                    ] {
+                        if v != default {
+                            let _ = write!(card, " {key}={v:e}");
+                        }
+                    }
+                    card
+                }
+                ElementKind::Bsim3 { card, geometry, .. } => {
+                    // Transistors of one model share its card.
+                    let known = self
+                        .bsim3_cards
+                        .iter()
+                        .find(|(c, _)| Arc::ptr_eq(c, card) || c == card);
+                    let m = if let Some((_, m)) = known {
+                        m.clone()
+                    } else {
+                        let m = self.shared_name(&e.name);
+                        let text = bsim_model_card(49, card.channel, &card.params);
+                        let _ = writeln!(self.models(&mut models), ".model {m} {text}");
+                        self.bsim3_cards.push((Arc::clone(card), m.clone()));
+                        m
+                    };
+                    let g = geometry;
+                    let mut text = format!("{m} L={:e} W={:e}", g.l, g.w);
+                    for (key, v, default) in [
+                        ("AD", g.ad, 0.0),
+                        ("AS", g.as_, 0.0),
+                        ("PD", g.pd, 0.0),
+                        ("PS", g.ps, 0.0),
+                        ("NRD", g.nrd, 1.0),
+                        ("NRS", g.nrs, 1.0),
+                        ("M", g.m, 1.0),
+                    ] {
+                        if v != default {
+                            let _ = write!(text, " {key}={v:e}");
+                        }
+                    }
+                    text
+                }
+                ElementKind::Bsim4 { card, geometry, .. } => {
+                    let known = self
+                        .bsim4_cards
+                        .iter()
+                        .find(|(c, _)| Arc::ptr_eq(c, card) || c == card);
+                    let m = if let Some((_, m)) = known {
+                        m.clone()
+                    } else {
+                        let m = self.shared_name(&e.name);
+                        let text = bsim_model_card(54, card.channel, &card.params);
+                        let _ = writeln!(self.models(&mut models), ".model {m} {text}");
+                        self.bsim4_cards.push((Arc::clone(card), m.clone()));
+                        m
+                    };
+                    let mut text = m;
+                    for key in INSTANCE_PARAMS {
+                        if let Some(v) = geometry.stated(key) {
+                            let _ = write!(text, " {}={v:e}", key.to_ascii_uppercase());
+                        }
+                    }
+                    text
+                }
+                // The solver's own elements are never part of a deck.
+                ElementKind::Bsim4Access { .. } | ElementKind::Bsim4Junction { .. } => continue,
+                ElementKind::Vcvs { gain, ctrl } | ElementKind::Vccs { gm: gain, ctrl } => {
+                    format!("{} {} {gain:e}", node(ctrl.0), node(ctrl.1))
+                }
+                ElementKind::Cccs { gain, ctrl } if reads_other_current(circuit, &e.kind) => {
+                    format!("I={gain:e}*i({})", ctrl_name(ctrl))
+                }
+                ElementKind::Ccvs { r, ctrl } if reads_other_current(circuit, &e.kind) => {
+                    format!("V={r:e}*i({})", ctrl_name(ctrl))
+                }
+                ElementKind::Cccs { gain, ctrl } | ElementKind::Ccvs { r: gain, ctrl } => {
+                    format!("{} {gain:e}", ctrl_name(ctrl))
+                }
+                ElementKind::Behavioural { expr, inputs, .. }
+                    if name.starts_with(['e', 'f', 'g', 'h'])
+                        && expr.polynomial_terms().is_some() =>
+                {
+                    let (dims, coefficients) = expr.polynomial_terms().unwrap_or_default();
+                    let mut b = format!("POLY({dims})");
+                    for q in inputs {
+                        let _ = match q {
+                            crate::Quantity::Voltage(a, c) => {
+                                write!(b, " {} {}", node(*a), node(*c))
+                            }
+                            crate::Quantity::Current(c) => write!(b, " {}", ctrl_name(c)),
+                        };
+                    }
+                    for c in coefficients {
+                        let _ = write!(b, " {c:e}");
+                    }
+                    b
+                }
+                ElementKind::Behavioural {
+                    current,
+                    expr,
+                    inputs,
+                } => {
+                    let probe = |k: usize| match inputs.get(k) {
+                        Some(crate::Quantity::Voltage(a, b)) if b.0 == 0 => {
+                            format!("v({})", node(*a))
+                        }
+                        Some(crate::Quantity::Voltage(a, b)) => {
+                            format!("v({},{})", node(*a), node(*b))
+                        }
+                        Some(crate::Quantity::Current(c)) => format!("i({})", ctrl_name(c)),
+                        None => "0".to_owned(),
+                    };
+                    let key = match (name.chars().next(), current) {
+                        (Some('e' | 'g'), _) => "VALUE",
+                        (_, true) => "I",
+                        (_, false) => "V",
+                    };
+                    format!("{key}={}", expr.to_text(&probe))
+                }
+                ElementKind::Switch { model, control, on } => {
+                    let m = format!("swm_{}", e.name);
+                    let (ty, t, h, ctrl) = match control {
+                        crate::SwitchControl::Voltage(a, b) => {
+                            ("SW", "VT", "VH", format!("{} {}", node(*a), node(*b)))
+                        }
+                        crate::SwitchControl::Current(c) => ("CSW", "IT", "IH", ctrl_name(c)),
+                    };
+                    let _ = writeln!(
+                        models,
+                        ".model {m} {ty}({t}={:e} {h}={:e} RON={:e} ROFF={:e})",
+                        model.vt, model.vh, model.ron, model.roff
+                    );
+                    format!("{ctrl} {m}{}", if *on { " ON" } else { "" })
+                }
+                ElementKind::Fuse { model, blown } => {
+                    let _ = writeln!(
+                        out,
+                        "* {}: fuse (imin {:e} A, I2t {:e} A2s{}), written as its cold resistance",
+                        e.name,
+                        model.imin,
+                        model.i2t,
+                        if *blown { ", blown" } else { "" }
+                    );
+                    if *blown {
+                        format!("{:e}", crate::FUSE_OPEN_OHMS)
+                    } else {
+                        format!("{:e}", model.r)
+                    }
+                }
+            };
+            let terminals = match &e.kind {
+                ElementKind::Bjt { base, .. } => format!("{p} {} {n}", node(*base)),
+                ElementKind::Mosfet { gate, bulk, .. }
+                | ElementKind::Bsim3 { gate, bulk, .. }
+                | ElementKind::Bsim4 { gate, bulk, .. } => {
+                    format!("{p} {} {n} {}", node(*gate), node(*bulk))
+                }
+                _ => format!("{p} {n}"),
+            };
+            if let Some(n) = e.noise {
+                let _ = writeln!(
+                    out,
+                    "* {name}: adds {:e} A/rtHz of noise (1/f corner {:e} Hz), which a deck cannot carry",
+                    n.white, n.corner
+                );
+            }
+            let _ = writeln!(out, "{name} {terminals} {body}");
+        }
+        Cards {
+            elements: out,
+            models,
+        }
+    }
+
+    /// Where a foundry model is written: with its circuit or for all.
+    fn models<'a>(&'a mut self, own: &'a mut String) -> &'a mut String {
+        if self.share { &mut self.shared } else { own }
+    }
+}
+
+/// The first line of a deck.
+pub fn title_line(title: &str) -> String {
+    let title: String = title.chars().filter(|c| !c.is_control()).collect();
+    match title.trim() {
+        "" => "untitled\n".to_owned(),
+        t => format!("{t}\n"),
+    }
+}
+
 /// [`write`] with extra cards (e.g. `X` instances and the `.subckt`
 /// definitions they use) after the elements and their models.
 pub fn write_with(title: &str, circuit: &Circuit, cards: &str, analyses: &[Directive]) -> String {
     use std::fmt::Write as _;
-    let node = |id: crate::NodeId| circuit.node_name(id).unwrap_or("0").to_owned();
-    let title: String = title.chars().filter(|c| !c.is_control()).collect();
-    let mut out = format!(
-        "{}\n",
-        if title.trim().is_empty() {
-            "untitled"
-        } else {
-            title.trim()
-        }
-    );
-    let mut models = String::new();
-    let mut bsim3_cards: Vec<(Arc<Bsim3Card>, String)> = Vec::new();
-    let mut bsim4_cards: Vec<(Arc<Bsim4Card>, String)> = Vec::new();
-    let names: BTreeMap<&str, String> = circuit
-        .elements()
-        .iter()
-        .map(|e| (e.name.as_str(), card_name(&e.name, &e.kind)))
-        .collect();
-    for e in circuit.elements() {
-        let name = names.get(e.name.as_str()).cloned().unwrap_or_default();
-        let (p, n) = (node(e.nodes.0), node(e.nodes.1));
-        let ctrl_name = |c: &str| names.get(c).cloned().unwrap_or_else(|| c.to_owned());
-        let body = match &e.kind {
-            ElementKind::Resistor { ohms } => match e.tc {
-                Some(tc) => format!("{ohms:e} TC1={:e} TC2={:e}", tc.tc1, tc.tc2),
-                None => format!("{ohms:e}"),
-            },
-            ElementKind::Capacitor { farads } => match e.ic {
-                Some(ic) => format!("{farads:e} IC={ic:e}"),
-                None => format!("{farads:e}"),
-            },
-            ElementKind::Inductor { henries } => match e.ic {
-                Some(ic) => format!("{henries:e} IC={ic:e}"),
-                None => format!("{henries:e}"),
-            },
-            ElementKind::VoltageSource { wave } | ElementKind::CurrentSource { wave } => {
-                let mut b = match *wave {
-                    Waveform::Dc { value } => format!("DC {value:e}"),
-                    Waveform::Pulse {
-                        v1,
-                        v2,
-                        delay,
-                        rise,
-                        fall,
-                        width,
-                        period,
-                    } => format!(
-                        "PULSE({v1:e} {v2:e} {delay:e} {rise:e} {fall:e} {width:e} {period:e})"
-                    ),
-                    Waveform::Sine {
-                        offset,
-                        amplitude,
-                        freq,
-                        delay,
-                        damping,
-                    } => format!("SIN({offset:e} {amplitude:e} {freq:e} {delay:e} {damping:e})"),
-                };
-                if let Some(ac) = e.ac {
-                    let _ = write!(b, " AC {:e} {:e}", ac.magnitude, ac.phase_deg);
-                }
-                b
-            }
-            ElementKind::Diode { model } => {
-                let m = format!("dm_{}", e.name);
-                let mut params = format!("IS={:e} N={:e}", model.is, model.n);
-                if model.xti != DiodeModel::DEFAULT.xti {
-                    let _ = write!(params, " XTI={:e}", model.xti);
-                }
-                let d = DiodeModel::DEFAULT;
-                for (key, v, default) in [
-                    ("EG", model.eg, d.eg),
-                    ("RS", model.rs, d.rs),
-                    ("CJO", model.cjo, d.cjo),
-                    ("VJ", model.vj, d.vj),
-                    ("M", model.m, d.m),
-                    ("FC", model.fc, d.fc),
-                    ("TT", model.tt, d.tt),
-                    ("IBV", model.ibv, d.ibv),
-                    ("KF", model.kf, d.kf),
-                    ("AF", model.af, d.af),
-                ] {
-                    if v != default {
-                        let _ = write!(params, " {key}={v:e}");
-                    }
-                }
-                if let Some(bv) = model.bv {
-                    let _ = write!(params, " BV={bv:e}");
-                }
-                let _ = writeln!(models, ".model {m} D({params})");
-                m
-            }
-            ElementKind::Bjt { model, .. } => {
-                let m = format!("qm_{}", e.name);
-                let _ = writeln!(models, ".model {m} {}", bjt_model_card(model));
-                m
-            }
-            ElementKind::Mosfet {
-                model, geometry, ..
-            } => {
-                let m = format!("mm_{}", e.name);
-                let _ = writeln!(models, ".model {m} {}", mos_model_card(model));
-                let g = geometry;
-                let mut card = format!("{m} L={:e} W={:e}", g.l, g.w);
-                for (key, v, default) in [
-                    ("AD", g.ad, 0.0),
-                    ("AS", g.as_, 0.0),
-                    ("NRD", g.nrd, 1.0),
-                    ("NRS", g.nrs, 1.0),
-                ] {
-                    if v != default {
-                        let _ = write!(card, " {key}={v:e}");
-                    }
-                }
-                card
-            }
-            ElementKind::Bsim3 { card, geometry, .. } => {
-                // Transistors of one model share its card.
-                let known = bsim3_cards
-                    .iter()
-                    .find(|(c, _)| Arc::ptr_eq(c, card) || c == card);
-                let m = if let Some((_, m)) = known {
-                    m.clone()
-                } else {
-                    let m = format!("mm_{}", e.name);
-                    let _ = writeln!(
-                        models,
-                        ".model {m} {}",
-                        bsim_model_card(49, card.channel, &card.params)
-                    );
-                    bsim3_cards.push((Arc::clone(card), m.clone()));
-                    m
-                };
-                let g = geometry;
-                let mut text = format!("{m} L={:e} W={:e}", g.l, g.w);
-                for (key, v, default) in [
-                    ("AD", g.ad, 0.0),
-                    ("AS", g.as_, 0.0),
-                    ("PD", g.pd, 0.0),
-                    ("PS", g.ps, 0.0),
-                    ("NRD", g.nrd, 1.0),
-                    ("NRS", g.nrs, 1.0),
-                    ("M", g.m, 1.0),
-                ] {
-                    if v != default {
-                        let _ = write!(text, " {key}={v:e}");
-                    }
-                }
-                text
-            }
-            ElementKind::Bsim4 { card, geometry, .. } => {
-                let known = bsim4_cards
-                    .iter()
-                    .find(|(c, _)| Arc::ptr_eq(c, card) || c == card);
-                let m = if let Some((_, m)) = known {
-                    m.clone()
-                } else {
-                    let m = format!("mm_{}", e.name);
-                    let text = bsim_model_card(54, card.channel, &card.params);
-                    let _ = writeln!(models, ".model {m} {text}");
-                    bsim4_cards.push((Arc::clone(card), m.clone()));
-                    m
-                };
-                let mut text = m;
-                for key in INSTANCE_PARAMS {
-                    if let Some(v) = geometry.stated(key) {
-                        let _ = write!(text, " {}={v:e}", key.to_ascii_uppercase());
-                    }
-                }
-                text
-            }
-            // The solver's own elements are never part of a deck.
-            ElementKind::Bsim4Access { .. } | ElementKind::Bsim4Junction { .. } => continue,
-            ElementKind::Vcvs { gain, ctrl } | ElementKind::Vccs { gm: gain, ctrl } => {
-                format!("{} {} {gain:e}", node(ctrl.0), node(ctrl.1))
-            }
-            ElementKind::Cccs { gain, ctrl } | ElementKind::Ccvs { r: gain, ctrl } => {
-                format!("{} {gain:e}", ctrl_name(ctrl))
-            }
-            ElementKind::Behavioural { expr, inputs, .. }
-                if name.starts_with(['e', 'f', 'g', 'h']) && expr.polynomial_terms().is_some() =>
-            {
-                let (dims, coefficients) = expr.polynomial_terms().unwrap_or_default();
-                let mut b = format!("POLY({dims})");
-                for q in inputs {
-                    let _ = match q {
-                        crate::Quantity::Voltage(a, c) => {
-                            write!(b, " {} {}", node(*a), node(*c))
-                        }
-                        crate::Quantity::Current(c) => write!(b, " {}", ctrl_name(c)),
-                    };
-                }
-                for c in coefficients {
-                    let _ = write!(b, " {c:e}");
-                }
-                b
-            }
-            ElementKind::Behavioural {
-                current,
-                expr,
-                inputs,
-            } => {
-                let probe = |k: usize| match inputs.get(k) {
-                    Some(crate::Quantity::Voltage(a, b)) if b.0 == 0 => {
-                        format!("v({})", node(*a))
-                    }
-                    Some(crate::Quantity::Voltage(a, b)) => {
-                        format!("v({},{})", node(*a), node(*b))
-                    }
-                    Some(crate::Quantity::Current(c)) => format!("i({})", ctrl_name(c)),
-                    None => "0".to_owned(),
-                };
-                let key = match (name.chars().next(), current) {
-                    (Some('e' | 'g'), _) => "VALUE",
-                    (_, true) => "I",
-                    (_, false) => "V",
-                };
-                format!("{key}={}", expr.to_text(&probe))
-            }
-            ElementKind::Switch { model, control, on } => {
-                let m = format!("swm_{}", e.name);
-                let (ty, t, h, ctrl) = match control {
-                    crate::SwitchControl::Voltage(a, b) => {
-                        ("SW", "VT", "VH", format!("{} {}", node(*a), node(*b)))
-                    }
-                    crate::SwitchControl::Current(c) => ("CSW", "IT", "IH", ctrl_name(c)),
-                };
-                let _ = writeln!(
-                    models,
-                    ".model {m} {ty}({t}={:e} {h}={:e} RON={:e} ROFF={:e})",
-                    model.vt, model.vh, model.ron, model.roff
-                );
-                format!("{ctrl} {m}{}", if *on { " ON" } else { "" })
-            }
-            ElementKind::Fuse { model, blown } => {
-                let _ = writeln!(
-                    out,
-                    "* {}: fuse (imin {:e} A, I2t {:e} A2s{}), written as its cold resistance",
-                    e.name,
-                    model.imin,
-                    model.i2t,
-                    if *blown { ", blown" } else { "" }
-                );
-                if *blown {
-                    format!("{:e}", crate::FUSE_OPEN_OHMS)
-                } else {
-                    format!("{:e}", model.r)
-                }
-            }
-        };
-        let terminals = match &e.kind {
-            ElementKind::Bjt { base, .. } => format!("{p} {} {n}", node(*base)),
-            ElementKind::Mosfet { gate, bulk, .. }
-            | ElementKind::Bsim3 { gate, bulk, .. }
-            | ElementKind::Bsim4 { gate, bulk, .. } => {
-                format!("{p} {} {n} {}", node(*gate), node(*bulk))
-            }
-            _ => format!("{p} {n}"),
-        };
-        if let Some(n) = e.noise {
-            let _ = writeln!(
-                out,
-                "* {name}: adds {:e} A/rtHz of noise (1/f corner {:e} Hz), which a deck cannot carry",
-                n.white, n.corner
-            );
-        }
-        let _ = writeln!(out, "{name} {terminals} {body}");
-    }
-    out.push_str(&models);
+    let mut out = title_line(title);
+    let own = CardWriter::default().write(circuit, &mut |_, _| None);
+    out.push_str(&own.elements);
+    out.push_str(&own.models);
+    let names = card_names(circuit);
     for line in cards.lines() {
         let line = line.trim_end();
         if !line.is_empty() {

@@ -8,7 +8,8 @@
 //! joins every pin of a node to its first pin; layout is for editing only,
 //! connectivity is exact.
 
-use crate::convert::{bjt_model, bjt_param, mos_geometry, mos_model, mos_param};
+use crate::convert::{FlatWiring, bjt_model, bjt_param, mos_geometry, mos_model, mos_param};
+use crate::spice_sheets::Outcome;
 use crate::{EngineError, Result};
 use cc_doc::{ComponentKind, Document, MosModelDef, PinRef, SourceWave};
 use cc_spice_core::bsim3::Bsim3Geometry;
@@ -35,21 +36,68 @@ fn unique_ref(taken: &mut BTreeSet<String>, name: &str) -> String {
     r
 }
 
-/// SPICE deck for `doc` (no analysis cards unless given).
-pub fn export(doc: &Document, analyses: &[Directive]) -> Result<String> {
-    if let Some(c) = crate::uno::parts(&*doc.schematic.flat()?).next() {
+/// A SPICE deck and what became of the design's sheets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deck {
+    pub netlist: String,
+    /// Whether sheets are `.subckt` definitions in it.
+    pub hierarchical: bool,
+}
+
+/// The model texts of the document's subcircuits `used`, each once, and
+/// every (lower-case) name they define. Two different texts may not define
+/// the same `.subckt`.
+fn model_texts(doc: &Document, used: &BTreeSet<&str>) -> Result<(String, BTreeSet<String>)> {
+    let mut texts: Vec<&str> = Vec::new();
+    let mut defined = BTreeSet::new();
+    for name in used {
+        let Some(def) = doc.schematic.subcircuits.get(*name) else {
+            continue;
+        };
+        if texts.contains(&def.text.as_str()) {
+            continue;
+        }
+        for name in netlist::parse_library(&def.text)?.subcircuits.into_keys() {
+            if !defined.insert(name.clone()) {
+                return Err(EngineError::Unsupported(format!(
+                    "exporting two different model texts that both define .subckt {name}"
+                )));
+            }
+        }
+        texts.push(&def.text);
+    }
+    Ok((texts.join("\n"), defined))
+}
+
+/// SPICE deck for `doc`, without analysis cards. Sheets become `.subckt`
+/// definitions; with `flat` every part of every sheet is written on the top
+/// level under its path, as in the simulator's results.
+pub fn export(doc: &Document, flat: bool) -> Result<Deck> {
+    let sch = doc.schematic.flat()?;
+    if let Some(c) = crate::uno::parts(&*sch).next() {
         return Err(EngineError::Unsupported(format!(
             "exporting {} (an Arduino Uno runs a program, which SPICE has no element for)",
             c.reference
         )));
     }
-    let (circuit, blocks) = crate::convert::to_circuit_and_blocks(doc)?;
-    if blocks.is_empty() {
-        return Ok(netlist::write(&doc.title, &circuit, analyses));
+    let wiring = FlatWiring::of(&sch)?;
+    let (circuit, blocks) = crate::convert::to_circuit_and_blocks(&sch, &wiring)?;
+    let mut note = String::new();
+    if !flat && doc.schematic.is_hierarchical() {
+        match crate::spice_sheets::deck(doc, &wiring, &|used| model_texts(doc, used))? {
+            Outcome::Deck(netlist) => {
+                return Ok(Deck {
+                    netlist,
+                    hierarchical: true,
+                });
+            }
+            Outcome::NotPossible(why) => {
+                note = format!("* Sheets are written expanded: {why}\n");
+            }
+        }
     }
-    // Subcircuit blocks stay `X` cards; the model texts they use follow,
-    // each once. Two different texts may not define the same `.subckt`.
-    let mut cards = String::new();
+    // Subcircuit blocks stay `X` cards; the model texts they use follow.
+    let mut cards = note;
     for b in &blocks {
         cards.push_str(&format!(
             "{} {} {}",
@@ -62,29 +110,12 @@ pub fn export(doc: &Document, analyses: &[Directive]) -> Result<String> {
         }
         cards.push('\n');
     }
-    let mut texts: Vec<&str> = Vec::new();
-    let mut defined: BTreeMap<String, usize> = BTreeMap::new();
-    for b in &blocks {
-        let Some(def) = doc.schematic.subcircuits.get(&b.subcircuit) else {
-            continue;
-        };
-        if texts.contains(&def.text.as_str()) {
-            continue;
-        }
-        for name in netlist::parse_library(&def.text)?.subcircuits.keys() {
-            if defined.insert(name.clone(), texts.len()).is_some() {
-                return Err(EngineError::Unsupported(format!(
-                    "exporting two different model texts that both define .subckt {name}"
-                )));
-            }
-        }
-        texts.push(&def.text);
-    }
-    for t in texts {
-        cards.push_str(t);
-        cards.push('\n');
-    }
-    Ok(netlist::write_with(&doc.title, &circuit, &cards, analyses))
+    let used = blocks.iter().map(|b| b.subcircuit.as_str()).collect();
+    cards.push_str(&model_texts(doc, &used)?.0);
+    Ok(Deck {
+        netlist: netlist::write_with(&doc.title, &circuit, &cards, &[]),
+        hierarchical: false,
+    })
 }
 
 fn doc_wave(w: &Waveform) -> SourceWave {

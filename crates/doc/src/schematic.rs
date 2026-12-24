@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 mod bus;
 mod edit;
+mod level;
 mod own;
 mod sheets;
 pub use bus::{
@@ -13,6 +14,7 @@ pub use bus::{
     line_pairs,
 };
 pub use edit::{CLIP_FORMAT, Fragment};
+pub use level::{Level, LevelPin};
 pub use own::{OwnEntry, OwnFootprint, OwnMap, OwnValues};
 pub use sheets::{MAX_PATH_LEN, MAX_SHEET_DEPTH, MAX_SHEET_INSTANCES, MAX_SHEETS, Sheet, SheetPin};
 use std::collections::BTreeMap;

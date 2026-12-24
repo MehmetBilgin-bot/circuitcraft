@@ -120,12 +120,21 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "document.export_spice",
             category: "document",
-            summary: "Return the design as a classic SPICE netlist (what the simulator runs; op-amps become E sources).",
+            summary: "Return the design as a classic SPICE netlist (what the simulator runs; op-amps become E sources). Every sheet is a .subckt, every block an X card, own values are parameters.",
             mutates: false,
-            input_schema: no_params(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "flat": { "type": "boolean", "description": "Write the parts of every sheet on the top level under their paths, as the simulator's results name them (default false)." }
+                },
+                "additionalProperties": false
+            }),
             output_schema: json!({
                 "type": "object",
-                "properties": { "netlist": { "type": "string" } }
+                "properties": {
+                    "netlist": { "type": "string" },
+                    "hierarchical": { "type": "boolean", "description": "Whether sheets are .subckt definitions in it (false without sheets)." }
+                }
             }),
             handler: export_spice,
         },
@@ -232,7 +241,7 @@ fn is_spice_path(path: &str) -> bool {
 fn save(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path")?;
     let text = if is_spice_path(path) {
-        crate::spice_io::export(&s.doc, &[])?
+        crate::spice_io::export(&s.doc, false)?.netlist
     } else {
         s.doc.to_json()?
     };
@@ -314,8 +323,10 @@ fn open_link(s: &mut Session, p: &Value) -> Result<Value> {
     ))
 }
 
-fn export_spice(s: &mut Session, _p: &Value) -> Result<Value> {
-    Ok(json!({ "netlist": crate::spice_io::export(&s.doc, &[])? }))
+fn export_spice(s: &mut Session, p: &Value) -> Result<Value> {
+    let flat = p.get("flat").and_then(Value::as_bool).unwrap_or(false);
+    let deck = crate::spice_io::export(&s.doc, flat)?;
+    Ok(json!({ "netlist": deck.netlist, "hierarchical": deck.hierarchical }))
 }
 
 fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {

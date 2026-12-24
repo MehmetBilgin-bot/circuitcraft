@@ -289,7 +289,7 @@ fn bsim_decks_import_and_export() {
                 cc_spice_core::run_op(&c).unwrap()
             };
             let want = op(&deck.circuit);
-            let back = spice_io::export(&doc, &[]).unwrap();
+            let back = spice_io::export(&doc, false).unwrap().netlist;
             let again = cc_spice_core::netlist::parse(&back).unwrap().circuit;
             let here = crate::convert::to_circuit(&doc).unwrap();
             for c in [&here, &again] {

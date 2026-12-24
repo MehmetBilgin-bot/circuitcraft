@@ -20,6 +20,7 @@ pub mod registry;
 pub mod schema;
 pub mod sheets;
 pub mod spice_io;
+mod spice_sheets;
 pub mod uno;
 pub mod zip;
 
