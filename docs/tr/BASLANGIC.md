@@ -2597,7 +2597,7 @@ kart her zaman aynı dosyayı versin diye); menü bilgisayarın saatini kullanı
    yalnızca yüzey montaj pedlerine sürülür; bu kartın bütün parçaları
    deliklidir. Bir direncin ayak izini `CHIP-0805` yapıp deneyin.)
 
-## 10. Mikrodenetleyici: Arduino Uno'nun işlemcisi
+## 10. Mikrodenetleyici: Arduino Uno ve STM32
 
 Arduino Uno kartının beyni **ATmega328P** mikrodenetleyicisidir: 16 MHz'te
 çalışan 8 bitlik bir işlemci, 32 KB program belleği (flash), 2 KB veri
@@ -2606,7 +2606,8 @@ sekmesinde bu işlemciyi AVR **assembly** diliyle programlar, komut komut
 çalıştırır, kayıtlarını ve pinlerini izlersiniz. Bu sekmede
 program bir devreye bağlanmadan çalışır; aynı programı şemadaki bir
 Arduino Uno'ya yükleyip devreyle birlikte çalıştırmayı Alıştırma 27'de
-göreceksiniz.
+göreceksiniz. 32 bitlik bir ARM işlemcisi (STM32F103) Alıştırma
+38'dedir.
 
 Temel kavramlar:
 
@@ -2825,6 +2826,86 @@ Uno olabilir. HEX dosyası yüklemek için Mikrodenetleyici sekmesinde **HEX
 aç…**, sonra **U1 kartına yükle**. Konsoldan: `mcu.flash {"ref": "U1",
 "source": "..."}` ve `mcu.read_program {"ref": "U1"}`.
 
+### Alıştırma 38: 32 bitlik bir işlemci: STM32F103 (Blue Pill)
+
+Arduino Uno'nun işlemcisi 8 bitliktir. Bugünkü cihazların çoğunda ise 32
+bitlik bir **ARM Cortex-M** bulunur. Ucuz ve yaygın "Blue Pill" kartının
+çipi olan **STM32F103C8** bunlardan biridir: 72 MHz'e kadar çalışan bir
+Cortex-M3, 64 KB flash ve 20 KB SRAM. Bu alıştırmada onu assembly ile
+programlarsınız.
+
+Uno'nun işlemcisinden farklar:
+
+| Konu | ATmega328P | STM32F103C8 |
+|---|---|---|
+| Kayıtlar | 32 adet, 8 bitlik | r0–r12, sp, lr, pc; her biri 32 bitlik |
+| Saat | 16 MHz, sabit | 8 MHz ile başlar, program 72 MHz'e çıkarır |
+| Çevre birimleri | Hep açık | Her birinin saatini program açar (`RCC_APB2ENR`) |
+| Pin ayarı | DDRx, PORTx | Her pin için 4 bit: `GPIOx_CRL` (0–7), `GPIOx_CRH` (8–15) |
+| Programın başı | İlk komut | Vektör tablosu: yığının sonu, ilk komutun adresi, kesmelerin adresleri |
+| Lojik gerilimi | 5 V | 3,3 V |
+
+1. **Mikrodenetleyici** sekmesinde soldaki kutudan **STM32F103C8 (Blue
+   Pill)** seçin. **Yanıp sönen LED (PC13)** örneği gelir; Uno için
+   yazdığınız program saklanır ve çipi geri seçince döner. **Derle ve
+   yükle**'ye tıklayın.
+2. **Adım**'a 13 kez tıklayın. İlk dört komut C portunun saatini açar,
+   sonraki beşi PC13'ü çıkış yapar. 12. komuttan sonra pinin çıkış
+   değeri hâlâ 0'dır ve **LED yanar**: karttaki LED 3,3 V ile PC13
+   arasındadır, bu yüzden pin 0 iken yanar. 13. komut (`str r1, [r4]`)
+   pini 1 yapar ve LED söner.
+3. **Çalıştır**'a tıklayın. İç döngü (`subs` 1 çevrim + `bne` 2 çevrim)
+   bir milyon kez döner. Bir tur toplam **3 000 006 çevrim** sürer; çip
+   8 MHz ile başladığı için bu 3 000 006 / 8 000 000 = **375,0 ms** eder.
+4. **Örnekler → 72 MHz saat ve SysTick**'i seçip çalıştırın. Program 8 MHz
+   kristali açar, PLL ile 9'a çarpar ve sistem saatini ona bağlar.
+   **Saatler** bölümünde "PLL · çekirdek 72 MHz · APB1 36 MHz · APB2 72
+   MHz" yazar. LED'i artık bir döngü değil, SysTick sayacının kesmesi
+   değiştirir: 14 400 000 çevrimde bir, yani tam **200 ms**'de bir.
+   Aradaki sürede işlemci `wfi` ile uyur.
+5. Bu programda `movs r1, #0x12` satırındaki `0x12`'yi `0x10` yapıp
+   yeniden çalıştırın. Program durur ve nedeni yazar: 72 MHz'te flash
+   belleğe iki **bekleme durumu** (wait state) gerekir. Gerçek çip burada
+   uyarı vermeden bozuk komutlar okurdu.
+6. **Örnekler → Kesme ile sayaç (EXTI)**'yi çalıştırın. **PA0** kutusuna
+   tıklayın: pine 0 verilir (butona basılır), EXTI0 kesmesi çalışır ve
+   sayı PA1–PA4'te ikilik düzende görünür. Yeniden basmak için kutuya iki
+   kez tıklayıp (1, sonra serbest) bir kez daha tıklayın. Üç basıştan sonra
+   PA1 ve PA2 yanar.
+
+![STM32F103: adım adım çalıştırma, PC13 = 0 iken kart LED'i yanık](../screenshots/desktop-tr-stm32-step.png)
+
+![72 MHz saat ve SysTick kesmesi](../screenshots/desktop-tr-stm32-clock.png)
+
+**Beklenen sonuçlar:**
+
+| Ölçü | Değer |
+|---|---|
+| 12 adımdan sonra | 16 çevrim, PC 0x08000028, LED yanık |
+| LED'in iki değişimi arası (8 MHz) | 3 000 006 çevrim = 375,0 ms |
+| LED'in iki değişimi arası (SysTick, 72 MHz) | 14 400 000 çevrim = 200,0 ms |
+| Üç basıştan sonra (sayaç) | PA1 ve PA2 yanık |
+
+**Sorular:**
+
+1. İlk programın C portunun saatini açan dört satırını silerseniz ne
+   olur? (Pine yazılanlar kaybolur, LED yanmaz.
+   Panelin altındaki not, portun saatinin kapalı olduğunu söyler. Gerçek
+   kartta en sık yapılan hatalardan biridir ve orada hiçbir uyarı çıkmaz.)
+2. Vektör tablosunda `main` neden `.thumb_func` ister? (Cortex-M yalnızca
+   Thumb komutlarını çalıştırır ve bunu adresin en alt bitinin 1 olmasından
+   anlar. `.thumb_func` etiketin tablodaki değerine bu 1'i ekletir.)
+3. Döngüyle beklemek yerine SysTick kullanmanın üstünlüğü nedir? (Süre
+   komutların kaç çevrim sürdüğüne bağlı kalmaz ve işlemci beklerken
+   uyuyabilir.)
+
+**İpuçları:** Yorumlar `@` ile başlar. `ldr r0, =değer` 32 bitlik herhangi
+bir sayıyı ya da adresi yükler. `1:` yerel bir etikettir; `1b` geriye, `1f`
+ileriye en yakın olanıdır. Kayıt adları (`GPIOC_ODR`, `RCC_CR_PLLON`)
+üreticinin belgesindekilerle aynıdır. Bir HEX dosyası açtığınızda çip
+dosyadaki adreslerden kendiliğinden seçilir. Konsoldan: `mcu.run {"chip":
+"stm32f103c8", "source": "..."}`.
+
 ## 11. Komut konsolunu kullanmak
 
 **Çıktı** panelinin en altındaki komut satırına (› işaretli) `komut {json}`
@@ -2994,6 +3075,11 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
   yazılır, yüzey kaplaması ve maske rengi yazılmaz: program bunları
   bilmez, siparişte üreticiye ayrıca söyleyin. Malzeme listesinde üretici
   parça numarası da yoktur. IPC-2581 dosyası açılamaz, yalnızca yazılır.
+* STM32F103'ün (Alıştırma 38) zamanlayıcıları, seri portları, ADC'si, SPI,
+  I2C ve DMA birimleri henüz yok; bunları kullanan bir program hangisinin
+  eksik olduğunu söyleyerek durur. Çip şemaya henüz yerleştirilemez. Çevrim
+  sayıları beklemesiz bellek içindir: 72 MHz'te gerçek çip flash bellek
+  yüzünden biraz daha yavaştır (SysTick ile ölçülen süreler etkilenmez).
 * Sıcaklık bütün devre için tektir; parça başına sıcaklık henüz yok.
 * Anahtarlar ve butonlar canlı simülasyonda (F6) şemada tıklanarak,
   diğer analizlerde denetçideki **Kapalı** / **Basılı** parametresiyle
@@ -3048,6 +3134,8 @@ kendiliğinden devreye girer; yüzlerce parçalı devreler de hızlı çözülü
 | Kayıt | register |
 | Çevrim (saat tıkı) | clock cycle |
 | Kesme | interrupt (INT0, `reti`) |
+| Vektör tablosu | vector table |
+| Bekleme durumu (flash) | wait state (`FLASH_ACR`) |
 | Yığın, yığın işaretçisi | stack, stack pointer (SP) |
 | Derlemek (assembly → makine kodu) | assemble (`mcu.assemble`) |
 | Antet (başlık bloğu) | title block |

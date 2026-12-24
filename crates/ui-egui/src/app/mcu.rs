@@ -1076,12 +1076,12 @@ impl CircuitCraftApp {
             .id_salt("mcu_source")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let rows = (ui.available_height() / 16.0).max(10.0) as usize;
+                let size = vec2(0.0, ui.available_height());
                 ui.add(
                     egui::TextEdit::multiline(&mut self.mcu.source)
                         .code_editor()
                         .desired_width(f32::INFINITY)
-                        .desired_rows(rows)
+                        .min_size(size)
                         .layouter(&mut layouter),
                 );
             });
@@ -1337,9 +1337,13 @@ impl CircuitCraftApp {
             ChipKind::Stm32f103c8 => format!("PC 0x{:08x}  → {next}", num("pc")),
         }));
         let pal = self.pal();
-        if field(st, "sleeping") == true {
-            ui.label(egui::RichText::new(self.mcu_t("mcu.sleeping")).color(pal.text_dim));
-        }
+        // An empty line while awake, so that the pins below stay in place.
+        let asleep = if field(st, "sleeping") == true {
+            self.mcu_t("mcu.sleeping")
+        } else {
+            String::new()
+        };
+        ui.label(egui::RichText::new(asleep).color(pal.text_dim));
         if let Some(f) = field(st, "fault").as_str() {
             ui.label(egui::RichText::new(f).color(pal.error));
         }

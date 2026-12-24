@@ -1588,4 +1588,4 @@ are reversible; anything that changes the product's goal goes to the owner.
   schematic yet; no ELF loader.
 * Found on the way: deeply nested parentheses overflowed the stack in the AVR
   assembler; both assemblers now have a limit and a test.
-* 93 commands, 31 examples, 112 goldens, @@TESTS@@ tests; exercise 38.
+* 93 commands, 31 examples, 112 goldens, 492 tests; exercise 38.
