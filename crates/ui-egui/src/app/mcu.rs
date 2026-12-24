@@ -357,8 +357,10 @@ pub(super) struct McuState {
     speed: usize,
     /// Levels and voltages applied to pins from outside, by pin name.
     inputs: BTreeMap<String, Applied>,
-    /// What the program sent on its serial port.
-    serial: String,
+    /// What the program sent, by serial port ("" on a chip with one).
+    serial: BTreeMap<String, String>,
+    /// The port the serial monitor shows; the one in use when none.
+    serial_port: Option<String>,
     /// The line to send in the serial monitor.
     serial_line: String,
     serial_newline: bool,
@@ -378,7 +380,8 @@ impl McuState {
             running: false,
             speed: SPEEDS.len() - 1,
             inputs: BTreeMap::new(),
-            serial: String::new(),
+            serial: BTreeMap::new(),
+            serial_port: None,
             serial_line: String::new(),
             serial_newline: true,
             hex: None,
@@ -398,20 +401,39 @@ impl McuState {
         self.running = false;
         self.inputs.clear();
         self.serial.clear();
+        self.serial_port = None;
         self.hex = None;
     }
 
     fn take_serial(&mut self, out: &Value) {
-        if let Some(text) = field(out, "serial").as_str() {
-            self.serial.push_str(text);
-            if self.serial.len() > SERIAL_KEEP {
-                let mut cut = self.serial.len() - SERIAL_KEEP;
-                while !self.serial.is_char_boundary(cut) {
+        let texts = match field(out, "serials").as_object() {
+            Some(m) => m.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+            None => vec![("", field(out, "serial"))],
+        };
+        for (port, text) in texts {
+            let kept = self.serial.entry(port.to_owned()).or_default();
+            kept.push_str(text.as_str().unwrap_or_default());
+            if kept.len() > SERIAL_KEEP {
+                let mut cut = kept.len() - SERIAL_KEEP;
+                while !kept.is_char_boundary(cut) {
                     cut += 1;
                 }
-                self.serial.drain(..cut);
+                kept.drain(..cut);
             }
         }
+    }
+
+    /// The state of the port the serial monitor shows, and the other ports
+    /// that are on.
+    fn shown_port(&self) -> (Value, Vec<String>) {
+        let Some(st) = &self.state else {
+            return (Value::Null, Vec::new());
+        };
+        let on = || field(st, "usarts").as_array().into_iter().flatten();
+        let name = |u: &Value| field(u, "name").as_str().map(str::to_owned);
+        let chosen = on().find(|u| self.serial_port.is_some() && name(u) == self.serial_port);
+        let shown = chosen.unwrap_or(field(st, "usart")).clone();
+        (shown, on().filter_map(name).collect())
     }
 }
 
@@ -732,11 +754,19 @@ impl CircuitCraftApp {
         if text.is_empty() {
             return;
         }
-        if let Err(e) = self.registry.call(
-            &mut self.session,
-            "mcu.serial_send",
-            &json!({ "text": text }),
+        let mut params = json!({ "text": text });
+        // USART2 is port 2.
+        let port = self.mcu.serial_port.as_deref();
+        if let (Some(n), Value::Object(p)) = (
+            port.and_then(|p| p.strip_prefix("USART")?.parse::<u8>().ok()),
+            &mut params,
         ) {
+            p.insert("port".into(), json!(n));
+        }
+        if let Err(e) = self
+            .registry
+            .call(&mut self.session, "mcu.serial_send", &params)
+        {
             self.log_error("mcu.serial_send", &e);
         }
         self.mcu_refresh();
@@ -864,13 +894,7 @@ impl CircuitCraftApp {
         self.mcu_toolbar(ui);
         let full = ui.available_rect_before_wrap();
         let split = (full.width() * 0.55).max(260.0);
-        // The STM32's serial ports are not modelled yet: no monitor.
-        let serial = self.mcu.chip == ChipKind::Atmega328p;
-        let serial_h = if serial {
-            (full.height() * 0.3).clamp(110.0, 190.0) + 6.0
-        } else {
-            0.0
-        };
+        let serial_h = (full.height() * 0.3).clamp(110.0, 190.0) + 6.0;
         let left = Rect::from_min_size(
             full.min,
             vec2(split - 4.0, (full.height() - serial_h).max(80.0)),
@@ -883,10 +907,8 @@ impl CircuitCraftApp {
         ui.allocate_rect(full, Sense::hover());
         let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(left));
         self.mcu_editor(&mut lui);
-        if serial {
-            let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
-            self.mcu_serial(&mut sui);
-        }
+        let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
+        self.mcu_serial(&mut sui);
         let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right));
         egui::ScrollArea::vertical()
             .id_salt("mcu_state")
@@ -1094,20 +1116,40 @@ impl CircuitCraftApp {
     /// The serial monitor: what the program sent, and a line to send it.
     fn mcu_serial(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal();
-        let usart = self
-            .mcu
-            .state
-            .as_ref()
-            .map(|s| field(s, "usart").clone())
-            .unwrap_or(Value::Null);
+        let (usart, ports) = self.mcu.shown_port();
+        let name = field(&usart, "name").as_str().unwrap_or_default();
         let on = field(&usart, "tx") == true || field(&usart, "rx") == true;
         let mut clear = false;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(self.t("mcu.serial")).strong());
+            if ports.len() > 1 {
+                let mut port = name.to_owned();
+                egui::ComboBox::from_id_salt("mcu_serial_port")
+                    .selected_text(&port)
+                    .width(80.0)
+                    .show_ui(ui, |ui| {
+                        for p in &ports {
+                            ui.selectable_value(&mut port, p.clone(), p);
+                        }
+                    });
+                if port != name {
+                    self.mcu.serial_port = Some(port);
+                }
+            }
             let state = if on {
                 let baud = field(&usart, "baud").as_f64().unwrap_or(0.0);
-                self.tr
-                    .tf("mcu.serial_state", &[("baud", &format!("{baud:.0}"))])
+                let baud = format!("{baud:.0}");
+                let pin = |k: &str| field(&usart, k).as_str().unwrap_or("-").to_owned();
+                let mut state = self.tr.tf("mcu.serial_state", &[("baud", &baud)]);
+                if !name.is_empty() {
+                    let args = [
+                        ("name", name),
+                        ("tx", &pin("tx_pin")),
+                        ("rx", &pin("rx_pin")),
+                    ];
+                    state = format!("{} · {state}", self.tr.tf("mcu.serial_port", &args));
+                }
+                state
             } else {
                 self.t("mcu.serial_off")
             };
@@ -1129,6 +1171,7 @@ impl CircuitCraftApp {
         if clear {
             self.mcu.serial.clear();
         }
+        let shown = self.mcu.serial.get(name).map_or("", String::as_str);
         let text_h = (ui.available_height() - 36.0).max(30.0);
         egui::Frame::new()
             .fill(pal.window)
@@ -1144,9 +1187,7 @@ impl CircuitCraftApp {
                     .show(ui, |ui| {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(&self.mcu.serial)
-                                    .monospace()
-                                    .color(pal.text),
+                                egui::RichText::new(shown).monospace().color(pal.text),
                             )
                             .wrap(),
                         );
@@ -1157,13 +1198,13 @@ impl CircuitCraftApp {
             let w = (ui.available_width() - 190.0).max(80.0);
             let resp = ui
                 .add(egui::TextEdit::singleline(&mut self.mcu.serial_line).desired_width(w))
-                .on_hover_text(self.t("mcu.serial_hint"));
+                .on_hover_text(self.mcu_t("mcu.serial_hint"));
             send = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let newline = self.t("mcu.serial_newline");
             ui.checkbox(&mut self.mcu.serial_newline, newline);
             send |= ui
                 .button(self.t("mcu.serial_send"))
-                .on_hover_text(self.t("mcu.serial_hint"))
+                .on_hover_text(self.mcu_t("mcu.serial_hint"))
                 .clicked();
         });
         if send {
@@ -1171,61 +1212,67 @@ impl CircuitCraftApp {
         }
     }
 
-    fn pwm_line(&self, pin: &str, hz: f64, duty: f64) -> String {
+    /// A wave on a pin, with the pin's or the wave's `other` name.
+    fn pwm_line(&self, pin: &str, other: &str, hz: f64, duty: f64) -> String {
         self.tr.tf(
             "mcu.pwm_line",
             &[
                 ("pin", pin),
-                ("uno", &arduino_name(pin)),
+                ("uno", other),
                 ("hz", &format!("{hz:.1}")),
                 ("duty", &format!("{:.1}", duty * 100.0)),
             ],
         )
     }
 
-    /// Sliders for the voltages on A0..A5.
-    fn mcu_analog(&mut self, ui: &mut egui::Ui, st: &Value) {
+    /// Sliders for the voltages on the analog pins, given with their labels.
+    fn mcu_analog(&mut self, ui: &mut egui::Ui, pins: &[(String, String)], columns: usize) {
         let pal = self.pal();
         ui.add_space(6.0);
-        ui.label(egui::RichText::new(self.t("mcu.analog")).strong())
+        ui.label(egui::RichText::new(self.mcu_t("mcu.analog")).strong())
             .on_hover_text(self.t("mcu.analog_hint"));
+        let supply = match self.mcu.chip {
+            ChipKind::Atmega328p => 5.0,
+            ChipKind::Stm32f103c8 => 3.3,
+        };
         let mut change = None;
         egui::Grid::new("mcu_analog")
-            .num_columns(3)
+            .num_columns(3 * columns)
             .spacing(vec2(8.0, 2.0))
             .show(ui, |ui| {
-                for b in 0..6 {
-                    let pin = format!("PC{b}");
-                    let applied = match self.mcu.inputs.get(&pin) {
-                        Some(Applied::Volts(v)) => Some(*v),
-                        _ => None,
-                    };
-                    let mut v = applied.unwrap_or(0.0);
-                    let label = egui::RichText::new(format!("A{b}")).monospace();
-                    ui.label(if applied.is_some() {
-                        label
-                    } else {
-                        label.color(pal.text_dim)
-                    });
-                    let resp = ui.add(
-                        egui::Slider::new(&mut v, 0.0..=5.0)
-                            .step_by(0.01)
-                            .fixed_decimals(2)
-                            .suffix(" V"),
-                    );
-                    if resp.changed() {
-                        change = Some((pin.clone(), Applied::Volts(v)));
-                    }
-                    if applied.is_some() {
-                        if ui
-                            .small_button("×")
-                            .on_hover_text(self.t("mcu.analog_remove"))
-                            .clicked()
-                        {
-                            change = Some((pin, Applied::Level("float")));
+                for row in pins.chunks(columns.max(1)) {
+                    for (pin, label) in row {
+                        let applied = match self.mcu.inputs.get(pin) {
+                            Some(Applied::Volts(v)) => Some(*v),
+                            _ => None,
+                        };
+                        let mut v = applied.unwrap_or(0.0);
+                        let label = egui::RichText::new(label).monospace();
+                        ui.label(if applied.is_some() {
+                            label
+                        } else {
+                            label.color(pal.text_dim)
+                        });
+                        let resp = ui.add(
+                            egui::Slider::new(&mut v, 0.0..=supply)
+                                .step_by(0.01)
+                                .fixed_decimals(2)
+                                .suffix(" V"),
+                        );
+                        if resp.changed() {
+                            change = Some((pin.clone(), Applied::Volts(v)));
                         }
-                    } else {
-                        ui.label("");
+                        if applied.is_some() {
+                            if ui
+                                .small_button("×")
+                                .on_hover_text(self.t("mcu.analog_remove"))
+                                .clicked()
+                            {
+                                change = Some((pin.clone(), Applied::Level("float")));
+                            }
+                        } else {
+                            ui.label("");
+                        }
                     }
                     ui.end_row();
                 }
@@ -1233,12 +1280,6 @@ impl CircuitCraftApp {
         if let Some((pin, a)) = change {
             self.mcu_apply(&pin, a);
         }
-        let adc = field(st, "adc").as_u64().unwrap_or(0);
-        ui.label(
-            egui::RichText::new(self.tr.tf("mcu.adc_value", &[("value", &adc.to_string())]))
-                .monospace()
-                .color(pal.text_dim),
-        );
     }
 
     /// The timers that run, and watchdog resets.
@@ -1524,7 +1565,7 @@ impl CircuitCraftApp {
                     );
                     if let Some((hz, duty)) = wave {
                         hover.push('\n');
-                        hover.push_str(&self.pwm_line(&name, hz, duty));
+                        hover.push_str(&self.pwm_line(&name, &uno, hz, duty));
                     }
                     if resp.on_hover_text(hover).clicked() {
                         clicked = Some(name);
@@ -1539,21 +1580,28 @@ impl CircuitCraftApp {
             ui.add_space(6.0);
             ui.label(egui::RichText::new(self.t("mcu.pwm")).strong());
             for (pin, (hz, duty)) in &pwm {
-                ui.label(mono(self.pwm_line(pin, *hz, *duty)));
+                ui.label(mono(self.pwm_line(pin, &arduino_name(pin), *hz, *duty)));
             }
         }
-        self.mcu_analog(ui, st);
+        let pins: Vec<_> = (0..6)
+            .map(|b| (format!("PC{b}"), format!("A{b}")))
+            .collect();
+        self.mcu_analog(ui, &pins, 1);
+        let adc = field(st, "adc").as_u64().unwrap_or(0).to_string();
+        ui.label(mono(self.tr.tf("mcu.adc_value", &[("value", &adc)])).color(pal.text_dim));
         self.mcu_timers(ui, st);
     }
 
     fn mcu_changes(&self, ui: &mut egui::Ui, st: &Value) {
         // Recent pin changes (the serial line's bits are in the monitor).
-        let tx_on = field(field(st, "usart"), "tx") == true;
+        let usart = field(st, "usart");
+        let tx = field(usart, "tx_pin").as_str().unwrap_or("PD1");
+        let tx_on = field(usart, "tx") == true;
         let changes: Vec<Value> = field(st, "changes")
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|c| !(tx_on && field(c, "pin") == "PD1"))
+            .filter(|c| !(tx_on && field(c, "pin") == tx))
             .cloned()
             .collect();
         if !changes.is_empty() && !self.mcu.running {

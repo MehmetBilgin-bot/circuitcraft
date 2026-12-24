@@ -4,13 +4,17 @@
 use super::{CircuitCraftApp, field, flag_key, mono};
 use egui::{Sense, Stroke, vec2};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Example programs: the catalog key of the name and the engine's tested
 /// source. Its comments are the catalog's `<name>.c0`, `<name>.c1`...
-pub(super) const EXAMPLES: [(&str, &str); 3] = [
+pub(super) const EXAMPLES: [(&str, &str); 6] = [
     ("mcu.ex.arm_blink", cc_engine::STM32_BLINK_ASM),
     ("mcu.ex.arm_clock", cc_engine::STM32_CLOCK_ASM),
     ("mcu.ex.arm_button", cc_engine::STM32_BUTTON_ASM),
+    ("mcu.ex.arm_timer", cc_engine::STM32_TIMER_ASM),
+    ("mcu.ex.arm_adc", cc_engine::STM32_ADC_ASM),
+    ("mcu.ex.arm_serial", cc_engine::STM32_SERIAL_ASM),
 ];
 
 /// Example `k` with its comments in the catalog's language.
@@ -54,6 +58,11 @@ fn frequency(hz: u64) -> String {
     }
 }
 
+/// The items of an array of the state.
+fn list<'a>(st: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {
+    field(st, name).as_array().into_iter().flatten()
+}
+
 /// The names in an array of the state.
 fn names(v: &Value) -> String {
     v.as_array()
@@ -72,6 +81,14 @@ impl CircuitCraftApp {
         self.mcu_flags(ui, &flags, flag_key);
         self.mcu_arm_registers(ui, st);
         self.mcu_arm_pins(ui, st);
+        let pins: Vec<_> = (0..8)
+            .map(|k| format!("PA{k}"))
+            .chain((0..2).map(|k| format!("PB{k}")))
+            .map(|pin| (pin.clone(), pin))
+            .collect();
+        self.mcu_analog(ui, &pins, 2);
+        self.mcu_arm_converters(ui, st);
+        self.mcu_arm_timers(ui, st);
         self.mcu_arm_system(ui, st);
     }
 
@@ -114,6 +131,14 @@ impl CircuitCraftApp {
                 .small()
                 .color(pal.text_dim),
         );
+        // The waves that reach a pin.
+        let waves: BTreeMap<&str, (f64, String)> = list(st, "pwm")
+            .filter(|w| field(w, "blocked").is_null())
+            .filter_map(|w| {
+                let duty = field(w, "duty").as_f64()?;
+                Some((field(w, "pin").as_str()?, (duty, self.mcu_arm_wave(w))))
+            })
+            .collect();
         let mut clicked = None;
         for (port, high, low) in [
             ("A", 15u8, 8u8),
@@ -127,11 +152,16 @@ impl CircuitCraftApp {
                 ui.label(mono(format!("P{port} ")));
                 for b in (low..=high).rev() {
                     let name = format!("P{port}{b}");
+                    let wave = waves.get(name.as_str());
                     let below = if name == "PC13" { "LED" } else { "" };
-                    let (resp, what) = self.mcu_pin(ui, st, &name, below, None);
-                    let hover = self
+                    let (resp, what) = self.mcu_pin(ui, st, &name, below, wave.map(|w| w.0));
+                    let mut hover = self
                         .tr
                         .tf("mcu.pin_hover.arm", &[("pin", &name), ("drive", &what)]);
+                    if let Some((_, line)) = wave {
+                        hover.push('\n');
+                        hover.push_str(line);
+                    }
                     if resp.on_hover_text(hover).clicked() {
                         clicked = Some(name);
                     }
@@ -155,6 +185,74 @@ impl CircuitCraftApp {
                 .circle_stroke(r.center(), 7.0, Stroke::new(1.5, pal.border));
             ui.label(self.t(if lit { "mcu.led_on" } else { "mcu.led_off" }));
         });
+    }
+
+    /// A line about a PWM wave.
+    fn mcu_arm_wave(&self, w: &Value) -> String {
+        let num = |k: &str| field(w, k).as_f64().unwrap_or(0.0);
+        let text = |k: &str| field(w, k).as_str().unwrap_or("-");
+        self.pwm_line(text("pin"), text("signal"), num("hz"), num("duty"))
+    }
+
+    /// What the converters measured last.
+    fn mcu_arm_converters(&self, ui: &mut egui::Ui, st: &Value) {
+        for a in list(st, "adcs") {
+            let (Some(channel), Some(value)) =
+                (field(a, "channel").as_u64(), field(a, "value").as_u64())
+            else {
+                continue;
+            };
+            let volts = value as f64 * 3.3 / 4096.0;
+            let line = self.tr.tf(
+                "mcu.adc_line",
+                &[
+                    ("name", field(a, "name").as_str().unwrap_or("")),
+                    ("channel", &channel.to_string()),
+                    ("value", &value.to_string()),
+                    ("volts", &format!("{volts:.3}")),
+                ],
+            );
+            ui.label(mono(line).color(self.pal().text_dim));
+        }
+    }
+
+    /// PWM waves, with what keeps one from its pin, and the timers that
+    /// run.
+    fn mcu_arm_timers(&self, ui: &mut egui::Ui, st: &Value) {
+        let pal = self.pal();
+        let mut waves = list(st, "pwm").peekable();
+        if waves.peek().is_some() {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(self.t("mcu.pwm")).strong());
+        }
+        for w in waves {
+            ui.label(mono(self.mcu_arm_wave(w)));
+            if let Some(why) = field(w, "blocked").as_str() {
+                let why = self.t(&format!("mcu.pwm_blocked.{why}"));
+                ui.label(egui::RichText::new(why).color(pal.text_dim));
+            }
+        }
+        let mut timers = list(st, "timers")
+            .filter(|t| field(t, "running") == true)
+            .peekable();
+        if timers.peek().is_some() {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(self.t("mcu.timers")).strong());
+        }
+        for t in timers {
+            let num = |k: &str| field(t, k).as_u64().unwrap_or(0).to_string();
+            let mode = field(t, "mode").as_str().unwrap_or("up");
+            ui.label(mono(self.tr.tf(
+                "mcu.timer_line.arm",
+                &[
+                    ("name", field(t, "name").as_str().unwrap_or("")),
+                    ("mode", &self.t(&format!("mcu.mode.{mode}"))),
+                    ("div", &num("prescaler")),
+                    ("count", &num("counter")),
+                    ("top", &num("top")),
+                ],
+            )));
+        }
     }
 
     /// Clocks, SysTick, interrupts and the core's notes.
