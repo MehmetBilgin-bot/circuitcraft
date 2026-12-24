@@ -150,6 +150,7 @@ inspector.delete_wire = Delete wire
 inspector.net_name = Net name
 inspector.net_name_help = Name this wire's net (letters, digits, _, + and -). A name another net already has joins the two nets, as net labels do. Behavioural sources read it as v(name). Leave empty for an automatic name.
 inspector.wave = Waveform
+inspector.from_layout = auto
 inspector.all_params = Show all model parameters
 wave.dc = DC
 wave.pulse = Pulse
@@ -249,13 +250,13 @@ field.nrd = Drain squares NRD
 field.nrs = Source squares NRS
 field.pd = Drain perimeter PD (m)
 field.ps = Source perimeter PS (m)
-field.nf_mos = Number of fingers NF (W is their total width)
+field.nf_mos = Number of fingers NF
 field.geomod = Diffusion sharing GEOMOD (0-10)
-field.min = End diffusions of even NF: MIN (0 = drain, 1 = source shared more)
-field.sa = Gate to isolation edge, source side SA (m, 0 = no stress)
-field.sb = Gate to isolation edge, drain side SB (m, 0 = no stress)
+field.min = End diffusion choice MIN (0 / 1)
+field.sa = Isolation distance, source side SA (m)
+field.sb = Isolation distance, drain side SB (m)
 field.sd = Distance between fingers SD (m)
-field.sc = Distance to the well edge SC (m, 0 = far)
+field.sc = Distance to the well edge SC (m)
 field.sca = Well edge integral SCA
 field.scb = Well edge integral SCB
 field.scc = Well edge integral SCC

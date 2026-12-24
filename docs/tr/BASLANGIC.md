@@ -1747,6 +1747,8 @@ akımı görmek için imleci grafiğin sol ucuna götürün.
 
 BSIM4 kartı kullanan bir transistörde boyutlara şunlar eklenir:
 
+![BSIM4 transistörünün parametreleri](../screenshots/desktop-tr-bsim4.png)
+
 | Alan | Anlamı |
 |---|---|
 | NF | Parmak sayısı: W genişliği yan yana NF parçaya bölünür |
@@ -1757,8 +1759,9 @@ BSIM4 kartı kullanan bir transistörde boyutlara şunlar eklenir:
 
 İpuçları:
 
-* AD, AS, PD, PS, NRD ve NRS boş bırakılırsa bu kez sıfır sayılmaz; W, NF ve
-  GEOMOD'dan hesaplanır.
+* AD, AS, PD, PS, NRD ve NRS bu kez verilmezse sıfır sayılmaz; W, NF ve
+  GEOMOD'dan hesaplanır (denetçide **otomatik** yazar).
+* SA, SB ve SC sıfırsa kenar uzakta sayılır, yani etkisi olmaz.
 * Kartta `VERSION` yazmıyorsa 4.8 kabul edilir. 4.0'dan 4.8'e kadar olan
   sürümler okunur.
 * Bazı seçenekler (`TRNQSMOD`, `ACNQSMOD`, `TNOIMOD=1`, `MTRLMOD`,

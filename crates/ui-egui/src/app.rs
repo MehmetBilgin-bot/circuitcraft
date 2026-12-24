@@ -818,11 +818,19 @@ fn set_field(v: &mut Value, key: &str, value: Value) {
 
 /// Numeric field shown and typed in engineering notation (`4.7k`, `1n`).
 fn si_drag(ui: &mut egui::Ui, v: &mut f64) -> egui::Response {
+    si_drag_or(ui, v, None)
+}
+
+/// The same, showing the text `unset` instead of 0.
+fn si_drag_or(ui: &mut egui::Ui, v: &mut f64, unset: Option<&str>) -> egui::Response {
     let speed = (v.abs() * 0.005).max(1e-12);
     ui.add(
         egui::DragValue::new(v)
             .speed(speed)
-            .custom_formatter(|n, _| format_si(n))
+            .custom_formatter(|n, _| match unset {
+                Some(text) if n == 0.0 => text.to_owned(),
+                _ => format_si(n),
+            })
             .custom_parser(|t| cc_math::units::parse_si(t.trim()).ok()),
     )
 }
@@ -3411,6 +3419,11 @@ impl CircuitCraftApp {
                     }
                     let model = self.sch().mos_model_of(&c);
                     let accepted = model.map_or(c.kind.param_names(), |m| m.size_params());
+                    // What a BSIM4 transistor works out from its layout.
+                    let from_layout: &[&str] = match model {
+                        Some(m) if m.level == 54 => &["ad", "as", "pd", "ps", "nrd", "nrs"],
+                        _ => &[],
+                    };
                     let essential = essential_params(c.kind, model.is_some());
                     let long = essential.is_some();
                     for name in accepted {
@@ -3419,8 +3432,11 @@ impl CircuitCraftApp {
                         }
                         let current = c.params.get(*name).copied();
                         // Shown default: what the simulation uses when unset.
+                        let unset = (current.is_none() && from_layout.contains(name))
+                            .then(|| self.t("inspector.from_layout"));
                         let mut v = current
                             .or_else(|| cc_engine::component_default(&c, name))
+                            .filter(|_| unset.is_none())
                             .unwrap_or(0.0);
                         let label = match (c.kind, *name) {
                             // An inductor's initial condition is a current.
@@ -3440,7 +3456,7 @@ impl CircuitCraftApp {
                             _ => format!("field.{name}"),
                         };
                         ui.label(self.t(&label));
-                        let resp = si_drag(ui, &mut v);
+                        let resp = si_drag_or(ui, &mut v, unset.as_deref());
                         if (resp.drag_stopped() || (resp.changed() && !resp.dragged()))
                             && Some(v) != current
                         {

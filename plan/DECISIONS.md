@@ -1396,4 +1396,4 @@ are reversible; anything that changes the product's goal goes to the owner.
   BSIM4 part takes more parameters than the others. Files of round 41 read
   unchanged. Replacing a model by one that does not take a parameter some part
   sets is refused.
-* 86 commands, 29 examples, 109 goldens; exercise 33.
+* 86 commands, 29 examples, 109 goldens, 387 tests; exercise 33.

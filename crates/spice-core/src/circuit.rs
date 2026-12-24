@@ -1410,12 +1410,10 @@ impl Circuit {
                     geometry,
                     device,
                     ..
-                } => {
-                    if device.is_none() {
-                        let d = crate::bsim4::Device::new(card, geometry, t, t0)
-                            .map_err(|m| SpiceError::InvalidCircuit(format!("{}: {m}", e.name)))?;
-                        *device = Some(std::sync::Arc::new(d));
-                    }
+                } if device.is_none() => {
+                    let d = crate::bsim4::Device::new(card, geometry, t, t0)
+                        .map_err(|m| SpiceError::InvalidCircuit(format!("{}: {m}", e.name)))?;
+                    *device = Some(std::sync::Arc::new(d));
                 }
                 _ => {}
             }
