@@ -16,16 +16,23 @@
 //!
 //! `{1}`, `{2}` … number the values in the order of the English text. `{1s}`
 //! is an English plural ending (`s` or nothing), which other languages leave
-//! out. `ext:` instead of `en:` marks a text that comes from a library or the
-//! system, not from our code. `\n` is a line break and `\s` a space at the
-//! end of a line. `cargo xtask messages` compares the pairs with the code.
+//! out. `\n` is a line break and `\s` a space at the end of a line.
+//!
+//! `ext:` instead of `en:` marks a text that does not stand in our code as it
+//! is: it comes from a library or the system, or the code puts it together
+//! from pieces. `word:` pairs translate a value of a single word (`resistor`),
+//! but only where the translation asks for it with `{1w}`: elsewhere the same
+//! word may be the name somebody gave a part or a net.
+//!
+//! `cargo xtask messages` compares the pairs with the code.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 /// Longest text that is translated; longer ones are returned unchanged.
 pub const MAX_TEXT: usize = 16 * 1024;
 /// Explanations inside explanations that are followed.
-const MAX_DEPTH: usize = 10;
+const MAX_DEPTH: usize = 48;
 /// Ways one template may fit one text that are compared.
 const MAX_FITS: usize = 12;
 /// Texts looked at for one explanation, a bound for hostile input.
@@ -35,11 +42,29 @@ const MAX_WORK: usize = 4_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Piece {
     Text(String),
-    /// Value number `n`; `plural` for an English plural ending.
-    Value {
-        n: usize,
-        plural: bool,
-    },
+    Value { n: usize, kind: Kind },
+}
+
+/// What stands for a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// `{1}`: anything.
+    Any,
+    /// `{1s}`: an English plural ending.
+    Plural,
+    /// `{1w}`: possibly one of the `word:` entries.
+    Word,
+}
+
+/// Where the English text of a pair comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// `en:`, a message of our code.
+    Code,
+    /// `ext:`, a library, the system or several pieces.
+    External,
+    /// `word:`, a value of a single word.
+    Word,
 }
 
 /// Splits a template into fixed text and values.
@@ -68,18 +93,21 @@ pub fn pieces(template: &str) -> Vec<Piece> {
     out
 }
 
-/// The value at the start of `s` (`{3}`, `{3s}`) and the text after it.
+/// The value at the start of `s` (`{3}`, `{3s}`, `{3w}`) and the text after it.
 fn value_at(s: &str) -> Option<(Piece, &str)> {
     let (inner, after) = s.strip_prefix('{')?.split_once('}')?;
-    let (digits, plural) = match inner.strip_suffix('s') {
-        Some(d) => (d, true),
-        None => (inner, false),
+    let (digits, kind) = if let Some(d) = inner.strip_suffix('s') {
+        (d, Kind::Plural)
+    } else if let Some(d) = inner.strip_suffix('w') {
+        (d, Kind::Word)
+    } else {
+        (inner, Kind::Any)
     };
     if digits.is_empty() || digits.len() > 2 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let n = digits.parse().ok()?;
-    Some((Piece::Value { n, plural }, after))
+    Some((Piece::Value { n, kind }, after))
 }
 
 /// An entry of an `errors.<lang>.txt` file.
@@ -89,8 +117,7 @@ pub struct Pair {
     pub line: usize,
     pub english: String,
     pub translation: String,
-    /// The text comes from a library or the system.
-    pub external: bool,
+    pub origin: Origin,
 }
 
 fn unescape(s: &str) -> String {
@@ -104,23 +131,29 @@ pub fn pairs(text: &str) -> (Vec<Pair>, Vec<String>) {
     let mut out: Vec<Pair> = Vec::new();
     let mut problems = Vec::new();
     let mut seen = BTreeMap::new();
-    let mut open: Option<(usize, String, bool)> = None;
+    let mut open: Option<(usize, String, Origin)> = None;
     for (i, line) in text.lines().enumerate() {
         let at = i + 1;
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
         let Some((mark, body)) = line.split_once(": ") else {
-            problems.push(format!("line {at}: expected `en: `, `ext: ` or `tr: `"));
+            problems.push(format!("line {at}: expected a mark such as `en: `"));
             continue;
         };
-        if mark == "en" || mark == "ext" {
-            if let Some((l, ..)) = open.replace((at, unescape(body), mark == "ext")) {
+        let origin = match mark {
+            "en" => Some(Origin::Code),
+            "ext" => Some(Origin::External),
+            "word" => Some(Origin::Word),
+            _ => None,
+        };
+        if let Some(origin) = origin {
+            if let Some((l, ..)) = open.replace((at, unescape(body), origin)) {
                 problems.push(format!("line {l}: no translation"));
             }
             continue;
         }
-        let Some((line, english, external)) = open.take() else {
+        let Some((line, english, origin)) = open.take() else {
             problems.push(format!("line {at}: a translation without its English text"));
             continue;
         };
@@ -132,7 +165,7 @@ pub fn pairs(text: &str) -> (Vec<Pair>, Vec<String>) {
             let mut v: Vec<usize> = pieces(s)
                 .into_iter()
                 .filter_map(|p| match p {
-                    Piece::Value { n, plural: false } => Some(n),
+                    Piece::Value { n, kind } if kind != Kind::Plural => Some(n),
                     _ => None,
                 })
                 .collect();
@@ -150,7 +183,7 @@ pub fn pairs(text: &str) -> (Vec<Pair>, Vec<String>) {
             line,
             english,
             translation,
-            external,
+            origin,
         });
     }
     if let Some((l, ..)) = open {
@@ -165,6 +198,11 @@ struct Template {
     to: Vec<Piece>,
     /// Letters of the fixed text: how much of a text the template explains.
     weight: usize,
+    /// All of the fixed text.
+    length: usize,
+    /// Only says where or about what the explanation at its end is, as
+    /// `line {1}: {2}` does.
+    context: bool,
 }
 
 /// Writes English error explanations in another language.
@@ -174,6 +212,7 @@ pub struct Explainer {
     /// Templates by the first byte of their fixed text; those that start
     /// with a value are under `None`.
     index: BTreeMap<Option<u8>, Vec<usize>>,
+    words: BTreeMap<String, String>,
 }
 
 /// The best translation of a text found so far, and the letters explained.
@@ -193,18 +232,28 @@ impl Explainer {
     pub fn new(source: &str) -> Self {
         let mut out = Self::default();
         for pair in pairs(source).0 {
+            if pair.origin == Origin::Word {
+                out.words.insert(pair.english, pair.translation);
+                continue;
+            }
             let from = pieces(&pair.english);
             let first = match from.first() {
                 Some(Piece::Text(t)) => t.bytes().next(),
                 _ => None,
             };
-            let weight = from
-                .iter()
-                .map(|p| match p {
-                    Piece::Text(t) => t.chars().filter(|c| c.is_alphabetic()).count(),
-                    Piece::Value { .. } => 0,
-                })
-                .sum();
+            let count = |wanted: fn(char) -> bool| {
+                from.iter()
+                    .map(|p| match p {
+                        Piece::Text(t) => t.chars().filter(|c| wanted(*c)).count(),
+                        Piece::Value { .. } => 0,
+                    })
+                    .sum()
+            };
+            let (weight, length) = (count(char::is_alphabetic), count(|_| true));
+            let context = matches!(
+                from.as_slice(),
+                [.., Piece::Text(t), Piece::Value { .. }] if t.ends_with(": ") || t.ends_with("; ")
+            );
             out.index
                 .entry(first)
                 .or_default()
@@ -213,6 +262,8 @@ impl Explainer {
                 from,
                 to: pieces(&pair.translation),
                 weight,
+                length,
+                context,
             });
         }
         out
@@ -243,6 +294,7 @@ impl Explainer {
         }
         search.work += 1;
         let mut best: Best = None;
+        let mut best_rank = None;
         for key in [text.bytes().next(), None] {
             for i in self.index.get(&key).into_iter().flatten() {
                 let Some(t) = self.templates.get(*i) else {
@@ -265,8 +317,21 @@ impl Explainer {
                             (None, None) => None,
                         });
                     }
-                    if score > best.as_ref().map_or(0, |(_, s)| *s) {
-                        best = Some((write(&t.to, &said), score));
+                    if score == 0 {
+                        continue;
+                    }
+                    // Between equals, a context stays outside, the first
+                    // one outermost; then the template that says more.
+                    let lead = match t.from.first() {
+                        Some(Piece::Value { n, .. }) if t.context => {
+                            values.get(*n).copied().flatten().map_or(0, |(_, end)| end)
+                        }
+                        _ => 0,
+                    };
+                    let rank = (score, t.context, Reverse(lead), t.weight, t.length);
+                    if best_rank.is_none_or(|r| rank > r) {
+                        best_rank = Some(rank);
+                        best = Some((self.write(&t.to, &said), score));
                     }
                 }
             }
@@ -274,21 +339,22 @@ impl Explainer {
         search.known.insert((start, end), best.clone());
         best
     }
-}
 
-fn write(to: &[Piece], values: &[Option<String>]) -> String {
-    let mut out = String::new();
-    for p in to {
-        match p {
-            Piece::Text(t) => out.push_str(t),
-            Piece::Value { n, .. } => {
-                if let Some(Some(v)) = values.get(*n) {
-                    out.push_str(v);
+    fn write(&self, to: &[Piece], values: &[Option<String>]) -> String {
+        let mut out = String::new();
+        for p in to {
+            match p {
+                Piece::Text(t) => out.push_str(t),
+                Piece::Value { n, kind } => {
+                    if let Some(Some(v)) = values.get(*n) {
+                        let word = self.words.get(v).filter(|_| *kind == Kind::Word);
+                        out.push_str(word.unwrap_or(v));
+                    }
                 }
             }
         }
+        out
     }
-    out
 }
 
 /// Where each value of a template lies in a text it fits.
@@ -338,13 +404,13 @@ fn fit(
                 fit(later, text, at + t.len(), so_far, out, steps);
             }
         }
-        Piece::Value { n, plural } => {
+        Piece::Value { n, kind } => {
             let old = so_far.get(*n).copied().flatten();
-            let mut take = |end: usize, out: &mut Vec<Fit>, steps: &mut usize| {
+            let take = |end: usize, out: &mut Vec<Fit>, steps: &mut usize| {
                 let here = text.get(at..end);
                 // A value that comes twice is the same both times.
                 let same = old.is_none_or(|(a, b)| text.get(a..b) == here);
-                if !same || (*plural && !matches!(here, Some("" | "s"))) {
+                if !same || (*kind == Kind::Plural && !matches!(here, Some("" | "s"))) {
                     return;
                 }
                 let mut values = so_far.clone();

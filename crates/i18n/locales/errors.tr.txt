@@ -1,0 +1,2759 @@
+# Turkish error explanations: pairs of an English template of the code and
+# its translation. The format is described in `src/explain.rs`; after a change
+# of an English message, `cargo xtask messages` lists what is missing here.
+
+# doc/src/lib.rs
+en: invalid document: {1}
+tr: geçersiz belge: {1}
+en: not found: {1}
+tr: bulunamadı: {1}
+en: unsupported document format version {1} (expected {2})
+tr: belge biçiminin sürümü {1} desteklenmiyor (beklenen: {2})
+en: limit exceeded: {1}
+tr: sınır aşıldı: {1}
+en: document larger than {1} bytes
+tr: belge {1} bayttan büyük
+en: measurement script longer than {1} bytes
+tr: ölçüm betiği {1} bayttan uzun
+en: missing format_version
+tr: format_version alanı yok
+
+# doc/src/schematic/bus.rs
+en: bus name {1} {2}
+tr: veri yolu adı {1} geçersiz: {2}
+en: is longer than {1} characters
+tr: {1} karakterden uzun
+en: must list 1 to {1} nets as D[0..7], SCK,MOSI,MISO or A[0..3],WR
+tr: D[0..7], SCK,MOSI,MISO ya da A[0..3],WR biçiminde 1 ile {1} arasında net sıralamalı
+en: has a line {1} that is no net name
+tr: {1} hattı bir net adı değil
+en: holds ground, which needs no line: ground symbols are one net
+tr: toprağı içeriyor; toprağa hat gerekmez, bütün toprak sembolleri tek nettir
+en: lists {1} twice
+tr: {1} iki kez yazılmış
+en: {1}: only a bus has points
+tr: {1}: yalnızca veri yolunun noktaları olur
+en: a bus with more than {1} points
+tr: veri yolunda {1} noktadan fazlası var
+en: {1}: a bus needs two different points
+tr: {1}: veri yoluna iki farklı nokta gerekir
+en: {1} carries {2} ({3} lines) and {4} carries {5} ({6} lines): only buses with as many lines can be wired together
+tr: {1} üzerinde {2} ({3} hat), {4} üzerinde {5} ({6} hat) var: yalnızca hat sayıları eşit veri yolları birbirine bağlanabilir
+en: the wire {1} - {2} is a bus, which is named by its own name
+tr: {1} - {2} kablosu bir veri yolu; adını kendi adından alır
+en: {1} is a bus and {2} a single wire: join it through a bus entry (schematic.connect_bus)
+tr: {1} bir veri yolu, {2} ise tek kablo: ikisini bir veri yolu girişiyle birleştirin (schematic.connect_bus)
+en: more than {1} lines in bus wires
+tr: veri yolu kablolarında toplam {1} hattan fazlası var
+en: component {1}
+tr: {1} adlı parça
+en: {1} is a {2}, not a bus
+tr: {1} bir veri yolu değil, {2w}
+en: a bus needs two different points
+tr: veri yoluna iki farklı nokta gerekir
+en: bus {1}
+tr: {1} adlı veri yolu
+
+# doc/src/schematic/edit.rs
+en: offset ({1}, {2}) must be finite
+tr: kaydırma ({1}, {2}) sonlu sayılardan oluşmalı
+en: no components given
+tr: hiç parça verilmedi
+en: more than {1} components
+tr: {1} parçadan fazlası var
+en: connection {1} - {2}
+tr: {1} - {2} bağlantısı
+en: clipboard format {1} is not {2}
+tr: panodaki biçim {1}, beklenen {2}
+en: nothing to paste
+tr: yapıştırılacak bir şey yok
+en: more than {1} connections
+tr: {1} bağlantıdan fazlası var
+en: component {1} appears twice
+tr: {1} parçası iki kez geçiyor
+en: subcircuit {1} differs from the one in this document
+tr: {1} alt devresi bu belgedekinden farklı
+en: more than {1} subcircuit definitions
+tr: {1} alt devre tanımından fazlası var
+en: MOSFET model {1} differs from the one in this document
+tr: {1} MOSFET modeli bu belgedekinden farklı
+en: sheet {1} differs from the one in this document
+tr: {1} sayfası bu belgedekinden farklı
+en: more than {1} sheets
+tr: {1} sayfadan fazlası var
+en: no free {1} reference
+tr: boşta {1} numarası kalmadı
+
+# doc/src/schematic/level.rs
+en: the design has too many sheets
+tr: tasarımda çok fazla sayfa var
+en: the sheet of {1}{2}
+tr: {1}{2} bloğunun sayfası
+en: sheet {1} has more than {2} pins
+tr: {1} sayfasında {2} pinden fazlası var
+en: pin {1}.{2} has no net
+tr: {1}.{2} pini hiçbir nete bağlı değil
+
+# doc/src/schematic/own.rs
+en: sheet block {1}
+tr: {1} adlı sayfa bloğu
+en: {1} is a {2}, which is the same in every place of its sheet: edit it on the sheet
+tr: {1} ({2w}) sayfasının kullanıldığı her yerde aynıdır: onu sayfada düzenleyin
+en: only values can differ between the places of a sheet: edit the sheet of {1} itself
+tr: bir sayfanın kullanıldığı yerler arasında yalnızca değerler farklı olabilir: {1} için sayfanın kendisini düzenleyin
+en: {1}: only a sheet block has values for the parts of its sheet
+tr: {1}: yalnızca bir sayfa bloğu, sayfasındaki parçalara kendi değerlerini verebilir
+en: {1} has values for {2}, which is not on its sheet
+tr: {1} bloğunda {2} için değer var ama bu parça sayfasında yok
+en: {1} is a {2}, which is the same in every place of its sheet
+tr: {1} ({2w}) sayfasının kullanıldığı her yerde aynıdır
+en: {1}: only a microcontroller board (arduino_uno, blue_pill) takes a program
+tr: {1}: yalnızca bir mikrodenetleyici kartı (arduino_uno, blue_pill) program alır
+en: {1} needs a value
+tr: {1w} için bir değer gerekli
+en: {1} has other pins than the part on the sheet
+tr: {1} parçasının pinleri sayfadaki parçanınkilerden farklı
+
+# doc/src/schematic/sheets.rs
+en: sheet {1} (create it with schematic.add_sheet)
+tr: {1} sayfası (schematic.add_sheet ile oluşturun)
+en: sheet name {1} must be 1-64 ASCII letters, digits, _ - + #
+tr: sayfa adı {1} 1-64 karakter olmalı: ASCII harf, rakam, _ - + #
+en: sheet {1} already exists
+tr: {1} sayfası zaten var
+en: sheet {1} is still used by {2}
+tr: {1} sayfası hâlâ kullanılıyor: {2}
+en: sheet name {1} must be 1-64 lower-case ASCII letters, digits, _ - + #
+tr: sayfa adı {1} 1-64 karakter olmalı: küçük ASCII harf, rakam, _ - + #
+en: sheet {1}: {2}
+tr: {1} sayfası: {2}
+en: sheet {1}: more than {2} ports
+tr: {1} sayfası: {2} uçtan fazlası var
+en: more than {1} {2} in all sheets together
+tr: bütün sayfalarda toplam {1} sınırı aşıldı ({2w})
+en: placed sheets
+tr: yerleştirilen sayfa
+en: sheet {1} would contain itself ({2} > {1})
+tr: {1} sayfası kendini içerirdi ({2} > {1})
+en: sheets nested deeper than {1} levels
+tr: iç içe sayfaların derinliği {1} düzeyi aşıyor
+en: sheet {1}
+tr: {1} sayfası
+en: a path through the sheets longer than {1} characters
+tr: sayfalar içindeki bir yol {1} karakterden uzun
+en: the sheets together hold too many parts
+tr: sayfalarda toplam çok fazla parça var
+en: more than {1} ports
+tr: {1} uçtan fazlası var
+en: port {1} is given twice
+tr: {1} ucu iki kez verilmiş
+
+# doc/src/schematic.rs
+en: program longer than {1} bytes
+tr: program {1} bayttan uzun
+en: net name {1} must be 1-{2} ASCII letters/digits/_/+/-
+tr: net adı {1} 1-{2} karakter olmalı: ASCII harf, rakam, _ + -
+en: ground needs no port: ground symbols are the same net on every sheet
+tr: toprağa uç gerekmez: toprak sembolleri her sayfada aynı nettir
+en: value longer than {1} characters
+tr: değer {1} karakterden uzun
+en: value contains control characters
+tr: değerde denetim karakterleri var
+en: MOSFET model name {1} must be 1-{2} lower-case ASCII letters, digits, _ - + # .
+tr: MOSFET model adı {1} 1-{2} karakter olmalı: küçük ASCII harf, rakam, _ - + # .
+en: MOSFET model {1}: text longer than {2} bytes
+tr: {1} MOSFET modeli: metin {2} bayttan uzun
+en: more than {1} MOSFET models or {2} bytes of model text
+tr: {1} MOSFET modelinden ya da {2} baytlık model metninden fazlası var
+en: subcircuit name {1} must be 1-64 lower-case ASCII letters, digits, _ - + #
+tr: alt devre adı {1} 1-64 karakter olmalı: küçük ASCII harf, rakam, _ - + #
+en: subcircuit {1} must have 1 to {2} pins
+tr: {1} alt devresinin 1 ile {2} arasında pini olmalı
+en: subcircuit {1}: pin {2} must be 1-32 ASCII letters, digits, _ - + # (no dots)
+tr: {1} alt devresi: {2} pininin adı 1-32 karakter olmalı: ASCII harf, rakam, _ - + # (nokta olmaz)
+en: subcircuit {1}: pin {2} is listed twice
+tr: {1} alt devresi: {2} pini iki kez yazılmış
+en: subcircuit {1}: model text longer than {2} bytes
+tr: {1} alt devresi: model metni {2} bayttan uzun
+en: subcircuit {1}: more than {2} parameters
+tr: {1} alt devresi: {2} parametreden fazlası var
+en: subcircuit {1}: parameter name {2} must be 1-32 lower-case ASCII letters, digits, _
+tr: {1} alt devresi: parametre adı {2} 1-32 karakter olmalı: küçük ASCII harf, rakam, _
+en: subcircuit {1}: default of {2} longer than {3} bytes
+tr: {1} alt devresi: {2} parametresinin varsayılan değeri {3} bayttan uzun
+en: subcircuit {1}: parameter {2} is listed twice
+tr: {1} alt devresi: {2} parametresi iki kez yazılmış
+en: position ({1}, {2}) must be finite and within ±{3}
+tr: konum ({1}, {2}) sonlu ve ±{3} içinde olmalı
+en: a wire with more than {1} corners
+tr: bir kabloda {1} köşeden fazlası var
+en: {1} has no pin {2} (pins: {3})
+tr: {1} parçasında {2} pini yok (pinleri: {3})
+en: reference {1} must be 1-32 ASCII letters/digits/_
+tr: parça adı {1} 1-32 karakter olmalı: ASCII harf, rakam, _
+en: reference {1} already exists
+tr: {1} adlı parça zaten var
+en: {1} is a {2}: only a microcontroller board (arduino_uno, blue_pill) takes a program
+tr: {1} bir mikrodenetleyici kartı değil ({2w}): yalnızca arduino_uno ve blue_pill program alır
+en: subcircuit {1}
+tr: {1} alt devresi
+en: {1} of model {2}
+tr: {2} modelini kullanan {1w}
+en: {1} takes no parameters (given {2})
+tr: {1w} parametre almaz (verilen: {2})
+en: {1} does not take parameter {2} (accepted: {3})
+tr: {1w} {2} parametresini almaz (kabul edilenler: {3})
+en: parameter {1} must be finite, got {2}
+tr: {1} parametresi sonlu bir sayı olmalı; verilen: {2}
+en: rotation {1} must be 0, 90, 180 or 270
+tr: döndürme açısı {1} olamaz; 0, 90, 180 ya da 270 olmalı
+en: net label {1} must be 1-32 ASCII letters/digits/_/+/- (and not 0 or gnd)
+tr: net etiketi {1} 1-32 karakter olmalı: ASCII harf, rakam, _ + - (0 ve gnd olmaz)
+en: the ground net is always called 0
+tr: toprak netinin adı her zaman 0'dır
+en: subcircuit definition {1} (define it first)
+tr: {1} alt devre tanımı (önce tanımlayın)
+en: subcircuit {1} is used by {2} with pins {3}; the new definition has pins {4}
+tr: {1} alt devresini kullananlar: {2}, pinleri: {3}; yeni tanımın pinleri ise {4}
+en: {1} sets parameter {2}, which the new definition of {3} does not have
+tr: {1} parçasında {2} parametresi ayarlı, ama {3} için verilen yeni tanımda bu parametre yok
+en: subcircuit {1} is still used by {2}
+tr: {1} alt devresi hâlâ kullanılıyor: {2}
+en: subcircuit definition {1}
+tr: {1} alt devre tanımı
+en: MOSFET model {1} (define it first)
+tr: {1} MOSFET modeli (önce tanımlayın)
+en: MOSFET model {1} is {2}, which a {3} part cannot use
+tr: {1} MOSFET modeli {2} tipinde; {3w} parçası onu kullanamaz
+en: MOSFET model {1} is used by {2}, which need the other channel
+tr: {1} MOSFET modelini kullanan parçalar ({2}) öbür kanal tipini gerektiriyor
+en: {1} sets parameter {2}, which the new MOSFET model {3} does not take
+tr: {1} parçasında {2} parametresi ayarlı, ama yeni {3} MOSFET modeli bu parametreyi almıyor
+en: MOSFET model {1} is still used by {2}
+tr: {1} MOSFET modeli hâlâ kullanılıyor: {2}
+en: MOSFET model {1}
+tr: {1} MOSFET modeli
+en: cannot connect {1} to itself
+tr: {1} kendisine bağlanamaz
+en: net label {1} must be 1-32 ASCII letters/digits/_/+/-
+tr: net etiketi {1} 1-32 karakter olmalı: ASCII harf, rakam, _ + -
+en: {1}: sheet block without a stored sheet
+tr: {1}: sayfa bloğunun kayıtlı sayfası yok
+en: component key {1} mismatches reference
+tr: parça anahtarı {1} parçanın adıyla uyuşmuyor
+en: {1}: rotation {2} must be 0, 90, 180 or 270
+tr: {1}: döndürme açısı {2} olamaz; 0, 90, 180 ya da 270 olmalı
+en: {1}: subcircuit block without a stored definition
+tr: {1}: alt devre bloğunun kayıtlı tanımı yok
+en: {1}: footprint name over {2} characters or pad map too large
+tr: {1}: ayak izi adı {2} karakterden uzun ya da ped eşlemesi çok büyük
+en: {1}: invalid parameter {2}={3}
+tr: {1}: geçersiz parametre {2}={3}
+
+# engine/src/boards.rs
+en: more than {1} microcontroller boards with a program
+tr: programı olan {1} mikrodenetleyici kartından fazlası var
+en: the program cannot be loaded: {1}
+tr: program yüklenemiyor: {1}
+en: the program has errors: {1}
+tr: programda hatalar var: {1}
+en: a transient of {1} s with a program on {2} ({3}): at most {4} s
+tr: {2} ({3}) üzerinde programla {1} s süren geçici durum analizi: en çok {4} s olabilir
+en: {1} is not a microcontroller board with a program in the live simulation
+tr: {1} canlı simülasyonda programı olan bir mikrodenetleyici kartı değil
+en: microcontroller element {1} is missing
+tr: {1} mikrodenetleyici elemanı eksik
+
+# engine/src/bus.rs
+en: no bus {1}
+tr: {1} adlı veri yolu yok
+en: give at least one pin
+tr: en az bir pin verin
+en: `at` and `corners` draw the wire of a single pin
+tr: `at` ve `corners` tek bir pinin kablosunu çizer
+en: {1} names no lines
+tr: {1} hiçbir hattı göstermiyor
+en: bus {1} ({2}) has no line {3}
+tr: {1} veri yolunda ({2}) {3} hattı yok
+en: {1} pins for {2} lines: give one line per pin
+tr: {2} hat için {1} pin verildi: her pine bir hat verin
+en: no pin {1}
+tr: {1} pini yok
+en: no room for another entry on bus {1}: make it longer (schematic.shape_bus; entries need a level or upright stretch)
+tr: {1} veri yolunda yeni bir girişe yer yok: yolu uzatın (schematic.shape_bus; girişler yatay ya da düşey bir parça ister)
+
+# engine/src/capture.rs
+en: image size must be 1..={1}
+tr: görüntü boyutu 1 ile {1} arasında olmalı
+en: gpu: unavailable (no GPU backend registered in headless engine)
+tr: gpu: kullanılamıyor (penceresiz motorda GPU arka ucu yok)
+en: software-adapter: unavailable (no backend registered)
+tr: software-adapter: kullanılamıyor (arka uç yok)
+
+# engine/src/commands/buses.rs
+en: {1} is no bus pin
+tr: {1} bir veri yolu pini değil
+en: pins: expected COMPONENT.PIN, got {1}
+tr: pins: PARÇA.PİN bekleniyordu, verilen: {1}
+en: bus entry {1}{2} ({3}) sits on no bus
+tr: {1}{2} veri yolu girişi ({3}) hiçbir veri yolunun üzerinde değil
+en: bus entry {1}{2}: {3} is no line of bus {1}{4} ({5})
+tr: {1}{2} veri yolu girişi: {3}, {1}{4} veri yolunun ({5}) bir hattı değil
+en: buses {1}{2} and {1}{3} touch but share no line
+tr: {1}{2} ve {1}{3} veri yolları birbirine değiyor ama ortak hatları yok
+
+# engine/src/commands/capture.rs
+en: no transient result; run sim.run_tran first
+tr: geçici durum sonucu yok; önce sim.run_tran çalıştırın
+en: no AC result; run sim.run_ac first
+tr: AC sonucu yok; önce sim.run_ac çalıştırın
+
+# engine/src/commands/design.rs
+en: no net named {1}
+tr: {1} adlı net yok
+en: rule limits must lie between 0 and {1} mm
+tr: kural sınırları 0 ile {1} mm arasında olmalı
+en: unknown language `{1}`
+tr: bilinmeyen dil `{1}`
+en: separator must be `,`, `;` or a tab, not `{1}`
+tr: ayırıcı `,`, `;` ya da sekme olmalı; `{1}` olamaz
+
+# engine/src/commands/document.rs
+en: {1}: file too large
+tr: {1}: dosya çok büyük
+en: link: bad base64: {1}
+tr: bağlantı: bozuk base64: {1}
+en: link: document is not UTF-8
+tr: bağlantı: belge UTF-8 değil
+en: link has no `#doc=` or `#example=` part
+tr: bağlantıda `#doc=` ya da `#example=` bölümü yok
+en: nothing to undo
+tr: geri alınacak işlem yok
+en: nothing to redo
+tr: yinelenecek işlem yok
+
+# engine/src/commands/fab.rs
+en: points[{1}] must be [x, y] in ±{2} mm
+tr: points[{1}] ±{2} mm içinde [x, y] olmalı
+en: no pad on the board is on net {1}
+tr: kartta {1} netine bağlı ped yok
+en: the board holds at most {1} pours
+tr: kartta en çok {1} bakır dolgu olabilir
+en: the board has no outline yet: give the pour's `points` or set the board size
+tr: kartın henüz kenarı yok: dolgunun `points` noktalarını verin ya da kart boyutunu ayarlayın
+en: clearance: {1}
+tr: aralık: {1}
+en: no pour {1} on the board
+tr: kartta {1} numaralı dolgu yok
+en: the board has no pours
+tr: kartta bakır dolgu yok
+en: {1} connections are not routed yet
+tr: {1} bağlantı henüz çizilmedi
+en: {1} design rule violations (verify.drc)
+tr: {1} tasarım kuralı ihlali var (verify.drc)
+en: {1} parts differ from the schematic (pcb.update_from_schematic)
+tr: {1} parça şemadakinden farklı (pcb.update_from_schematic)
+
+# engine/src/commands/fourier.rs
+en: give freq: the sources have no common frequency to take as the fundamental
+tr: freq değerini verin: kaynakların temel frekans olarak alınacak ortak bir frekansı yok
+en: periods and tstop exclude each other
+tr: periods ve tstop birlikte verilemez
+
+# engine/src/commands/live.rs
+en: temp must be a number (°C)
+tr: temp bir sayı olmalı (°C)
+en: dt must be in (0, {1}] s, got {2}
+tr: dt 0 ile {1} s arasında olmalı (0 olamaz); verilen: {2}
+en: no live simulation is running: call sim.live_start first
+tr: çalışan bir canlı simülasyon yok: önce sim.live_start çağırın
+en: no component {1}
+tr: {1} adlı parça yok
+en: {1} is a {2}: only switches, push buttons and changeover switches toggle
+tr: {1} ({2w}) çevrilemez: yalnızca anahtarlar, butonlar ve komütatör anahtarlar çevrilir
+en: {1}: {2} is {3} or {4}, got {5}
+tr: {1}: {2} {3} ya da {4} olmalı; verilen: {5}
+
+# engine/src/commands/mcu.rs
+en: chip must be "atmega328p" or "stm32f103c8"
+tr: chip "atmega328p" ya da "stm32f103c8" olmalı
+en: the STM32 has no clock_hz: it starts at 8 MHz and the program sets its clock
+tr: STM32 için clock_hz verilmez: çip 8 MHz ile başlar, saatini program ayarlar
+en: give the program as `source` (assembly) or `hex` (Intel HEX), one of them
+tr: programı `source` (assembly) ya da `hex` (Intel HEX) olarak verin; ikisinden yalnızca birini
+en: the image of {1} bytes does not fit in the 32 KiB flash
+tr: {1} baytlık program 32 KiB flash belleğe sığmıyor
+en: the ATmega328P has one serial port: give no `port`
+tr: ATmega328P'nin tek seri portu var: `port` vermeyin
+en: volts must be -0.5..5.5 V
+tr: volts -0,5 ile 5,5 V arasında olmalı
+en: give either `level` or `volts`
+tr: `level` ya da `volts` verin, ikisinden yalnızca birini
+en: level must be "high", "low" or "float"
+tr: level "high", "low" ya da "float" olmalı
+en: no general I/O pin {1} ({2})
+tr: {1} adlı genel amaçlı G/Ç pini yok ({2})
+en: the STM32F103 has no EEPROM
+tr: STM32F103'te EEPROM yok
+en: at_us must be 0..1e9 µs
+tr: at_us 0 ile 1e9 µs arasında olmalı
+en: a serial input takes no pin or level
+tr: seri girişe pin ya da seviye verilmez
+en: `port` goes with a `serial` input
+tr: `port` yalnızca `serial` girişiyle kullanılır
+en: at most {1} bytes of serial input
+tr: seri giriş en çok {1} bayt olabilir
+en: no program is loaded: run mcu.load first
+tr: yüklü program yok: önce mcu.load çalıştırın
+en: no microcontroller board (arduino_uno, blue_pill) {1} on the schematic
+tr: şemada {1} adlı mikrodenetleyici kartı (arduino_uno, blue_pill) yok
+en: erase takes no program
+tr: erase ile birlikte program verilmez
+
+# engine/src/commands/mcu_arm.rs
+en: the image of {1} bytes does not fit in the 64 KiB flash
+tr: {1} baytlık program 64 KiB flash belleğe sığmıyor
+en: {1} bytes from {2} are not all in the flash (0x08000000 to 0x0800ffff) or the SRAM (0x20000000 to 0x20004fff)
+tr: {2} adresinden başlayan {1} baytın tamamı flash (0x08000000 - 0x0800ffff) ya da SRAM (0x20000000 - 0x20004fff) içinde değil
+
+# engine/src/commands/measure.rs
+en: script line {1}: {2}
+tr: betik satırı {1}: {2}
+en: there is nothing to measure: the script needs a line such as `.meas tran top MAX v(out)`
+tr: ölçülecek bir şey yok: betikte `.meas tran top MAX v(out)` gibi bir satır olmalı
+en: unknown measurement {1}; the script has {2}
+tr: bilinmeyen ölçüm {1}; betikteki ölçümler: {2}
+
+# engine/src/commands/mod.rs
+en: missing string {1}
+tr: {1} metni eksik
+en: missing number {1}
+tr: {1} sayısı eksik
+
+# engine/src/commands/monte_carlo.rs
+en: vary: no component {1}
+tr: vary: {1} adlı parça yok
+en: vary: {1} has no value for parameter {2}; set it first
+tr: vary: {1} için {2} parametresinin değeri yok; önce ayarlayın
+en: vary: {1} needs either tol (%) or abs
+tr: vary: {1} için tol (%) ya da abs verin
+en: vary: {1} is 0, so a tolerance in % leaves it unchanged; use abs
+tr: vary: {1} sıfır olduğundan % tolerans onu değiştirmez; abs kullanın
+en: nothing varies: set a part's tol parameter, or give tolerance or vary
+tr: değişen bir şey yok: bir parçanın tol parametresini ayarlayın ya da tolerance veya vary verin
+en: varying the value of {1} ({2}); vary one of its parameters with "param"
+tr: {1} ({2w}) değerini değiştirme; "param" ile parametrelerinden birini değiştirin
+en: measures: {1} is not one of the signals
+tr: measures: {1} sinyaller arasında yok
+en: measures: {1} does not apply to {2}
+tr: measures: {1} {2} analizinde kullanılamaz
+en: measures: "at" needs x and "cross" needs level
+tr: measures: "at" için x, "cross" için level gerekir
+en: unknown signal {1}
+tr: bilinmeyen sinyal {1}
+en: run {1}: {2}
+tr: {1}. çalışma: {2}
+en: unknown analysis {1}
+tr: bilinmeyen analiz {1}
+en: no run could be solved: {1}
+tr: hiçbir çalışma çözülemedi: {1}
+
+# engine/src/commands/mos_models.rs
+en: model text longer than {1} bytes
+tr: model metni {1} bayttan uzun
+en: the text has no NMOS or PMOS .model card named {1}
+tr: metinde {1} adlı NMOS ya da PMOS .model kartı yok
+en: the text has no NMOS or PMOS .model card
+tr: metinde NMOS ya da PMOS .model kartı yok
+
+# engine/src/commands/noise.rs
+en: noise analysis with the microcontroller board {1}
+tr: {1} mikrodenetleyici kartıyla gürültü analizi
+
+# engine/src/commands/pcb.rs
+en: {1} is a {2} symbol, not a part on the board
+tr: {1} kartta yer alan bir parça değil, bir semboldür ({2w})
+en: {1} has no footprint, so pins cannot be mapped to pads
+tr: {1} için ayak izi yok, bu yüzden pinler pedlere eşlenemez
+en: the board has no parts yet: run pcb.update_from_schematic first
+tr: kartta henüz parça yok: önce pcb.update_from_schematic çalıştırın
+en: {1} is not on the board
+tr: {1} kartta yok
+en: {1} would leave the ±{2} mm area
+tr: {1} ±{2} mm alanının dışına çıkardı
+
+# engine/src/commands/routing.rs
+en: {1} must be above 0 and at most {2} mm
+tr: {1} 0'dan büyük ve en çok {2} mm olmalı
+en: {1} must be a number
+tr: {1} bir sayı olmalı
+en: {1} must lie within ±{2} mm
+tr: {1} ±{2} mm içinde olmalı
+en: layer {1}: use top or bottom
+tr: katman {1} geçersiz: top ya da bottom kullanın
+en: the board holds at most {1} traces and {1} vias
+tr: kartta en çok {1} yol ve {1} via olabilir
+en: {1} would join net {2} and net {3}: that is a short
+tr: {1}, {2} netini {3} netiyle birleştirirdi: bu bir kısa devredir
+en: {1} touches no copper with a net: start or end it on a pad, or give `net`
+tr: {1}, neti olan hiçbir bakıra değmiyor: bir pedde başlatın ya da bitirin, ya da `net` verin
+en: missing layer (top or bottom)
+tr: layer eksik (top ya da bottom)
+en: missing points
+tr: points eksik
+en: a trace needs 2 to {1} points
+tr: bir yolun 2 ile {1} arasında noktası olmalı
+en: points[{1}] must be [x, y]
+tr: points[{1}] [x, y] olmalı
+en: a trace needs two different points
+tr: bir yola iki farklı nokta gerekir
+en: the trace
+tr: yol
+en: a via's diameter must be larger than its drill
+tr: viaların çapı deliğinden büyük olmalı
+en: the via
+tr: via
+en: {1}: no number {2} on the board
+tr: {1}: kartta {2} numarası yok
+en: give the numbers of the traces or vias to delete
+tr: silinecek yolların ya da viaların numaralarını verin
+en: {1}: name a pad like R1.2
+tr: {1}: bir pedi R1.2 gibi adlandırın
+en: {1} has no pad {2}
+tr: {1} parçasında {2} pedi yok
+en: {1} is on net {2} and {3} on net {4}: joining them would be a short
+tr: {1} {2} netinde, {3} ise {4} netinde: birleştirmek kısa devre olur
+en: {1} and {2} must both be on a net
+tr: {1} ve {2} bir nete bağlı olmalı
+en: {1} and {2} have no copper layer in common: add a via
+tr: {1} ve {2} için ortak bakır katman yok: bir via ekleyin
+en: no free way from {1} to {2} on the {3} layer: move parts apart, use a thinner trace or another layer
+tr: {3w} katmanında {1} ile {2} arasında boş yol yok: parçaları aralayın, daha ince bir yol ya da başka bir katman kullanın
+en: layers: use top or bottom
+tr: layers: top ya da bottom kullanın
+en: the board holds at most {1} traces ({2} were free)
+tr: kartta en çok {1} yol olabilir ({2} yer boştu)
+en: via_diameter must be larger than via_drill
+tr: via_diameter via_drill değerinden büyük olmalı
+en: trace_width must be at least min_trace_width
+tr: trace_width en az min_trace_width kadar olmalı
+
+# engine/src/commands/schematic.rs
+en: unknown component kind {1}
+tr: bilinmeyen parça türü {1}
+en: source: {1}
+tr: source: {1}
+en: {1} does not take a source waveform
+tr: {1w} dalga biçimi almaz
+en: {1} needs either value or source
+tr: {1w} için value ya da source gerekir
+en: rotation {1} out of range
+tr: döndürme açısı {1} aralık dışında
+en: give both x and y, or neither
+tr: x ve y değerlerinin ikisini birden verin ya da hiçbirini vermeyin
+en: x and y are required
+tr: x ve y gerekli
+en: clip: {1}
+tr: clip: {1}
+en: clip is required
+tr: clip gerekli
+en: {1}: expected COMPONENT.PIN, got {2}
+tr: {1}: PARÇA.PİN bekleniyordu, verilen: {2}
+en: no subcircuit definition {1} (define it first)
+tr: {1} alt devre tanımı yok (önce tanımlayın)
+en: {1} has pins {2}; subcircuit {3} has pins {4} (place a new block instead)
+tr: {1} bloğunun pinleri {2}; {3} alt devresinin pinleri {4} (yerine yeni bir blok koyun)
+en: {1} sets parameter {2}, which subcircuit {3} does not have (remove it first)
+tr: {1} bloğunda {2} parametresi ayarlı, ama {3} alt devresinde bu parametre yok (önce kaldırın)
+en: {1} has a wire at pin {2}, which sheet {3} does not have (its pins: {4})
+tr: {1} bloğunun {2} pininde kablo var, ama {3} sayfasında bu pin yok (pinleri: {4})
+en: the model text has no .subckt definition
+tr: model metninde .subckt tanımı yok
+en: the model text defines several subcircuits ({1}); give "name"
+tr: model metni birden çok alt devre tanımlıyor ({1}); "name" verin
+en: ground has no value
+tr: toprağın değeri olmaz
+en: {1} is not a source
+tr: {1} bir kaynak değil
+en: {1} sets parameter {2}, which {3} does not take (give it as null to remove it)
+tr: {1} parçasında {2} parametresi ayarlı; bu parametreyi almayan: {3} (kaldırmak için null verin)
+en: model {1}
+tr: {1} modeli
+en: a {1} without a model
+tr: modelsiz {1w}
+
+# engine/src/commands/sheets.rs
+en: {1} has no {2} of its own
+tr: {1} için kendine ait {2w} yok
+en: {1} has no values of its own
+tr: {1} için kendine ait değer yok
+
+# engine/src/commands/sim.rs
+en: reltol must be a number
+tr: reltol bir sayı olmalı
+en: uic must be true or false
+tr: uic true ya da false olmalı
+en: unknown signal {1}; available: {2}
+tr: bilinmeyen sinyal {1}; var olanlar: {2}
+en: ic must be an object of net name → volts
+tr: ic, net adı → volt eşlemesi olan bir nesne olmalı
+en: ic sets {1} nets; at most {2} are allowed
+tr: ic {1} neti ayarlıyor; en çok {2} olabilir
+en: ic: net name {1} must be 1–200 characters
+tr: ic: net adı {1} 1–200 karakter olmalı
+en: ic.{1} must be a number
+tr: ic.{1} bir sayı olmalı
+en: ic names net {1} twice (net names ignore case)
+tr: ic {1} netini iki kez veriyor (net adlarında büyük-küçük harf ayrımı yoktur)
+
+# engine/src/commands/step.rs
+en: the temperature has no parameters
+tr: sıcaklığın parametresi yoktur
+en: stepping the value of a {1} part ({2}); step one of its parameters with "param"
+tr: {2} ({1w}) değerini tarama; "param" ile parametrelerinden birini tarayın
+en: values must be 1..={1} finite numbers
+tr: values 1 ile {1} arasında sonlu sayı içermeli
+en: temperatures must be in {1}..={2} °C
+tr: sıcaklıklar {1} ile {2} °C arasında olmalı
+en: params must be an object
+tr: params bir nesne olmalı
+en: params.temp and stepping the temperature exclude each other
+tr: params.temp ile sıcaklık taraması birlikte kullanılamaz
+en: the script's .temp card and stepping the temperature exclude each other
+tr: betikteki .temp kartı ile sıcaklık taraması birlikte kullanılamaz
+en: {1}: unknown signal {2}
+tr: {1}: bilinmeyen sinyal {2}
+
+# engine/src/convert.rs
+en: the model text does not define .subckt {1}
+tr: model metni .subckt {1} tanımını içermiyor
+en: the schematic has no parts to simulate
+tr: şemada simüle edilecek parça yok
+en: the schematic has no ground symbol (0 V reference)
+tr: şemada toprak sembolü yok (0 V referansı)
+en: pin {1} reaches no other part (only the net name {2})
+tr: {1} pini başka hiçbir parçaya ulaşmıyor (yalnızca {2} net adına bağlı)
+en: pin {1} is not connected
+tr: {1} pini bağlı değil
+en: {1}: no subcircuit definition {2}
+tr: {1}: {2} alt devre tanımı yok
+en: {1} (subcircuit {2}): {3}
+tr: {1} ({2} alt devresi): {3}
+en: {1}: no MOSFET model {2} in this document
+tr: {1}: bu belgede {2} MOSFET modeli yok
+en: {1} (model {2}): {3}
+tr: {1} ({2} modeli): {3}
+en: the model is of the other channel
+tr: model öbür kanal tipinde
+en: the stored text is of the other channel
+tr: kayıtlı metin öbür kanal tipinde
+en: {1} has no value
+tr: {1} için değer verilmemiş
+en: {1} needs a value or source
+tr: {1} için bir değer ya da kaynak gerekli
+
+# engine/src/job.rs
+en: the simulation ended without a result
+tr: simülasyon sonuç vermeden bitti
+
+# engine/src/lib.rs
+en: unknown command {1}
+tr: bilinmeyen komut {1}
+en: invalid parameters: {1}
+tr: geçersiz parametreler: {1}
+en: not yet supported: {1}
+tr: henüz desteklenmiyor: {1}
+en: i/o error: {1}
+tr: giriş/çıkış hatası: {1}
+en: batch step {1} ({2}) failed: {3}
+tr: toplu işlemin {1}. adımı ({2}) başarısız: {3}
+
+# engine/src/opamp.rs
+en: {1} must not be negative, got {2}
+tr: {1} negatif olamaz; verilen: {2}
+
+# engine/src/parts.rs
+en: {1} must be positive, got {2}
+tr: {1} pozitif olmalı; verilen: {2}
+en: {1} must be 0 or 1, got {2}
+tr: {1} 0 ya da 1 olmalı; verilen: {2}
+en: value {1} must be a positive {2}
+tr: {1} değeri geçersiz; pozitif bir sayı olmalı: {2w}
+en: position must be 1 or 2, got {1}
+tr: position 1 ya da 2 olmalı; verilen: {1}
+en: vt must be finite and vh not negative
+tr: vt sonlu olmalı, vh negatif olamaz
+en: rated current, e.g. 1A
+tr: anma akımı, örn. 1A
+en: nominal coil voltage, e.g. 5V
+tr: anma bobin gerilimi, örn. 5V
+en: voff must be at least 0 and below von ({1}), got {2}
+tr: voff en az 0 ve von ({1}) değerinden küçük olmalı; verilen: {2}
+en: value {1} must give a voltage and a power, e.g. 12V 5W
+tr: {1} değeri bir gerilim ve bir güç vermeli, örn. 12V 5W
+en: ratio must be at least 1, got {1}
+tr: ratio en az 1 olmalı; verilen: {1}
+en: b must be at least 0, got {1}
+tr: b en az 0 olmalı; verilen: {1}
+en: tl must be finite, got {1}
+tr: tl sonlu olmalı; verilen: {1}
+
+# engine/src/pcb.rs
+en: {1}: footprint {2} has {3} pads, the part has {4} pins
+tr: {1}: {2} ayak izinde {3} ped var, parçanın ise {4} pini var
+en: {1}: no pin {2} (pins: {3})
+tr: {1}: {2} pini yok (pinleri: {3})
+en: {1}: footprint {2} has no pad {3} (pads: {4})
+tr: {1}: {2} ayak izinde {3} pedi yok (pedleri: {4})
+en: {1}: pins {2} and {3} would both land on pad {4}
+tr: {1}: {2} ve {3} pinlerinin ikisi de {4} pedine düşerdi
+
+# engine/src/print.rs
+en: printing more than {1} schematic sheets
+tr: {1} şema sayfasından fazlasını yazdırma
+
+# engine/src/registry.rs
+en: give either sheet or place
+tr: sheet ya da place verin, ikisinden yalnızca birini
+en: batch expects an array of steps
+tr: batch bir adım dizisi bekler
+en: batch longer than {1} steps
+tr: batch {1} adımdan uzun
+
+# engine/src/schema.rs
+en: {1}: nesting too deep
+tr: {1}: çok derin iç içe geçmiş
+en: {1}: expected {2}
+tr: {1}: beklenen tür {2w}
+en: {1}: must be one of {2}
+tr: {1}: şunlardan biri olmalı: {2}
+en: {1}: must be >= {2}
+tr: {1}: >= {2} olmalı
+en: {1}: must be > {2}
+tr: {1}: > {2} olmalı
+en: {1}: must be <= {2}
+tr: {1}: <= {2} olmalı
+en: {1}: needs at least {2} characters
+tr: {1}: en az {2} karakter gerekir
+en: {1}: longer than {2} characters
+tr: {1}: {2} karakterden uzun
+en: {1}: more than {2} items
+tr: {1}: {2} öğeden fazlası var
+en: {1}: fewer than {2} items
+tr: {1}: {2} öğeden azı var
+en: {1}: missing required property {2}
+tr: {1}: gerekli {2} alanı eksik
+en: {1}: more than {2} properties
+tr: {1}: {2} alandan fazlası var
+en: {1}: unknown property {2}
+tr: {1}: bilinmeyen alan {2}
+
+# engine/src/sheets.rs
+en: {1} reads v({2}), an automatic net name that may change: name that wire first (schematic.label_wire)
+tr: {1} v({2}) değerini okuyor; bu otomatik net adı değişebilir: önce o kabloya ad verin (schematic.label_wire)
+en: {1} reads v({2}), a net that would move onto the sheet: move {3} too
+tr: {1} v({2}) değerini okuyor ve bu net sayfaya taşınacak: {3} parçasını da taşıyın
+en: {1} reads i({2}), a part that would move onto the sheet: move {3} too
+tr: {1} i({2}) değerini okuyor ve bu parça sayfaya taşınacak: {3} parçasını da taşıyın
+en: select at least one part to put on the sheet
+tr: sayfaya koymak için en az bir parça seçin
+en: more buses that leave the group
+tr: gruptan daha fazla veri yolunun çıkması
+en: putting this group on a sheet (its connections would change)
+tr: bu grubu bir sayfaya koyma (bağlantıları değişirdi)
+
+# engine/src/spice_io.rs
+en: exporting two different model texts that both define .subckt {1}
+tr: ikisi de .subckt {1} tanımlayan iki farklı model metnini dışa aktarma
+en: exporting {1}: a microcontroller board runs a program, which SPICE has no element for
+tr: {1} parçasını dışa aktarma: mikrodenetleyici kartı bir program çalıştırır, SPICE'ta bunun için eleman yoktur
+en: {1} is outside the deck's folder
+tr: {1} netlist dosyasının klasörü dışında
+en: {1} is not a file
+tr: {1} bir dosya değil
+en: netlist has no element cards (the first line is the title)
+tr: netlistte eleman kartı yok (ilk satır başlıktır)
+en: subcircuits in a deck whose TNOM is not 27 °C
+tr: TNOM değeri 27 °C olmayan bir netlistte alt devreler
+en: {1}: unknown node {2}
+tr: {1}: bilinmeyen düğüm {2}
+en: a behavioural expression longer than {1} characters in the schematic ({2})
+tr: şemada {1} karakterden uzun davranışsal ifade ({2})
+en: a current-controlled switch (W card {1}) in the schematic
+tr: şemada akım kontrollü anahtar (W kartı {1})
+en: element {1} in a SPICE deck
+tr: SPICE netlistinde {1} elemanı
+
+# engine/src/spice_sheets.rs
+en: the net of {1}{2}
+tr: {1}{2} pininin neti
+en: sheet {1} would need more than {2} pins
+tr: {1} sayfasına {2} pinden fazlası gerekirdi
+en: {1} more
+tr: {1} tane daha
+en: a placed sheet
+tr: yerleştirilmiş bir sayfa
+
+# engine/src/zip.rs
+en: not yet supported: archives over 4 GiB or 65535 files
+tr: henüz desteklenmiyor: 4 GiB ya da 65535 dosyadan büyük arşivler
+
+# math/src/error.rs
+en: matrix is singular or ill-conditioned at column {1}
+tr: matris {1}. sütunda tekil ya da kötü koşullu
+en: dimension mismatch: expected {1}, got {2}
+tr: boyut uyuşmazlığı: beklenen {1}, gelen {2}
+en: index ({1}, {2}) is outside a {3}x{3} matrix
+tr: ({1}, {2}) konumu {3}x{3} matrisin dışında
+en: non-finite value encountered: {1}
+tr: sonlu olmayan değer: {1}
+en: cannot parse engineering value {1}: {2}
+tr: {1} değeri okunamıyor: {2}
+
+# math/src/linalg.rs
+en: matrix stamp
+tr: matris katkısı
+
+# math/src/sparse.rs
+en: LU multiplier
+tr: LU çarpanı
+
+# math/src/units.rs
+en: length out of range
+tr: uzunluk aralık dışında
+en: empty value
+tr: değer boş
+en: value too long
+tr: değer çok uzun
+en: invalid number
+tr: geçersiz sayı
+en: unknown suffix
+tr: bilinmeyen sonek
+en: value is not finite
+tr: değer sonlu değil
+
+# mcu-vsm/src/avr/adc.rs
+en: ADC reference AREF (ADMUX.REFS = 0): the AREF pin is not modelled; use AVCC (REFS0 = 1, Arduino's default) or the internal 1.1 V (REFS = 3) (at program address 0x{1})
+tr: ADC referansı AREF (ADMUX.REFS = 0): AREF pini modellenmedi; AVCC (REFS0 = 1, Arduino'nun varsayılanı) ya da 1,1 V iç referansı (REFS = 3) kullanın (program adresi 0x{1})
+en: ADMUX.REFS = 2 is reserved in the datasheet (at program address 0x{1})
+tr: ADMUX.REFS = 2 veri sayfasında ayrılmış (program adresi 0x{1})
+en: ADMUX = 0x{1}: ADC6 and ADC7 are not on the Arduino Uno's DIP package (at program address 0x{2})
+tr: ADMUX = 0x{1}: ADC6 ve ADC7 Arduino Uno'nun DIP kılıfında yok (program adresi 0x{2})
+en: ADMUX = 0x{1}: channel {2} is reserved in the datasheet (at program address 0x{3})
+tr: ADMUX = 0x{1}: {2}. kanal veri sayfasında ayrılmış (program adresi 0x{3})
+en: ADCSRB.ACME: the analog comparator is not modelled (at program address 0x{1})
+tr: ADCSRB.ACME: analog karşılaştırıcı modellenmedi (program adresi 0x{1})
+en: ADC auto trigger source 1 (analog comparator): the analog comparator is not modelled (at program address 0x{1})
+tr: ADC otomatik tetikleme kaynağı 1 (analog karşılaştırıcı): analog karşılaştırıcı modellenmedi (program adresi 0x{1})
+
+# mcu-vsm/src/avr/asm.rs
+en: the source is larger than {1} KiB
+tr: kaynak metin {1} KiB'tan büyük
+en: `{1}` is not a valid label name
+tr: `{1}` geçerli bir etiket adı değil
+en: label beyond the flash
+tr: etiket flash belleğin ötesinde
+en: label `{1}` is defined twice
+tr: `{1}` etiketi iki kez tanımlanmış
+en: `{1}` is a register or built-in name
+tr: `{1}` bir saklayıcı adı ya da yerleşik ad
+en: unknown instruction `{1}`
+tr: bilinmeyen komut `{1}`
+en: the program does not fit in the {1}-word flash
+tr: program {1} sözcüklük flash belleğe sığmıyor
+en: address 0x{1} is used twice (check .org)
+tr: 0x{1} adresi iki kez kullanılmış (.org satırlarına bakın)
+en: .org {1} is outside the flash (0..{2})
+tr: .org {1} flash belleğin dışında (0..{2})
+en: `{1}` is not a valid name
+tr: `{1}` geçerli bir ad değil
+en: `{1}` is not a register
+tr: `{1}` bir saklayıcı değil
+en: {1} does not fit in a byte
+tr: {1} bir bayta sığmıyor
+en: {1} does not fit in a word
+tr: {1} bir sözcüğe sığmıyor
+en: not yet supported: device {1}
+tr: henüz desteklenmiyor: {1} çipi
+en: unknown directive `.{1}`
+tr: bilinmeyen yönerge `.{1}`
+en: expected a register (r0..r31), found `{1}`
+tr: bir saklayıcı (r0..r31) bekleniyordu, bulunan: `{1}`
+en: this instruction takes r{1}..r{2}, not r{3}
+tr: bu komut r{1}..r{2} saklayıcılarını alır, r{3} olmaz
+en: `{1}` is not a register pair
+tr: `{1}` bir saklayıcı çifti değil
+en: this instruction takes the pair starting at {1}, not r{2}
+tr: bu komut {1} ile başlayan çifti alır, r{2} olmaz
+en: {1} {2} is out of range ({3}..{4})
+tr: {1w} {2} aralık dışında ({3}..{4})
+en: jump target is {1} words away; this instruction reaches {2}..{3} (use jmp or rjmp)
+tr: atlama hedefi {1} sözcük uzakta; bu komut {2}..{3} arasına ulaşır (jmp ya da rjmp kullanın)
+en: expected X, Y or Z (with + or -), found `{1}`
+tr: X, Y ya da Z (+ ya da - ile) bekleniyordu, bulunan: `{1}`
+en: expected Y+q or Z+q, found `{1}`
+tr: Y+q ya da Z+q bekleniyordu, bulunan: `{1}`
+en: displacement works with Y or Z, not `{1}`
+tr: öteleme Y ya da Z ile çalışır, `{1}` ile çalışmaz
+en: unknown symbol `{1}`
+tr: bilinmeyen sembol `{1}`
+en: `{1}` takes {2} operand{3s}, found {4}
+tr: `{1}` {2} işlenen alır, bulunan: {4}
+en: I/O address
+tr: G/Ç adresi
+en: SREG bit
+tr: SREG biti
+en: lpm reads through Z or Z+
+tr: lpm Z ya da Z+ üzerinden okur
+en: `lpm` takes no operands or two (lpm r0, Z+)
+tr: `lpm` ya hiç işlenen almaz ya da iki tane alır (lpm r0, Z+)
+en: expected `name = value`, found `{1}`
+tr: `ad = değer` bekleniyordu, bulunan: `{1}`
+
+# mcu-vsm/src/avr/eeprom.rs
+en: EECR.EEPM = 3 is reserved in the datasheet (at program address 0x{1})
+tr: EECR.EEPM = 3 veri sayfasında ayrılmış (program adresi 0x{1})
+
+# mcu-vsm/src/avr/mod.rs
+en: image of {1} bytes exceeds 32 KiB flash
+tr: {1} baytlık program 32 KiB flash belleği aşıyor
+en: program of {1} words exceeds the {2}-word flash
+tr: {1} sözcüklük program {2} sözcüklük flash belleği aşıyor
+en: {1} (at program address 0x{2})
+tr: {1} (program adresi 0x{2})
+en: read outside data memory (0x0000..0x08ff)
+tr: veri belleğinin dışından okuma (0x0000..0x08ff)
+en: write outside data memory (0x0000..0x08ff)
+tr: veri belleğinin dışına yazma (0x0000..0x08ff)
+en: write of 0x{1} to reserved I/O address 0x{2} (at program address 0x{3})
+tr: ayrılmış G/Ç adresi 0x{2} üzerine 0x{1} yazma (program adresi 0x{3})
+en: {1} = 0x{2}: this peripheral is not modelled yet (at program address 0x{3})
+tr: {1} = 0x{2}: bu çevre birimi henüz modellenmedi (program adresi 0x{3})
+en: interrupt vectors in the boot section (MCUCR.IVSEL)
+tr: kesme vektörlerinin önyükleme bölümünde olması (MCUCR.IVSEL)
+en: stack overflow: the stack pointer left SRAM
+tr: yığın taştı: yığın işaretçisi SRAM'in dışına çıktı
+en: stack underflow: nothing left to pop
+tr: yığın boşaldı: çekilecek değer kalmadı
+en: SLEEP with SMCR.SM = {1}, which is reserved in the datasheet (at program address 0x{2})
+tr: SMCR.SM = {1} ile SLEEP; bu değer veri sayfasında ayrılmış (program adresi 0x{2})
+en: SPM (writing flash) at program address 0x{1}
+tr: 0x{1} program adresinde SPM (flash belleğe yazma)
+en: the program ran into empty flash at address 0x{1} (missing jump or loop at the end?)
+tr: program 0x{1} adresinde boş flash belleğe girdi (sonda bir atlama ya da döngü mü eksik?)
+en: AVR opcode {1} at program address 0x{2}
+tr: 0x{2} program adresinde AVR işlem kodu {1}
+
+# mcu-vsm/src/avr/timer.rs
+en: {1}: waveform generation mode {2} is reserved in the datasheet (at program address 0x{3})
+tr: {1}: {2} numaralı dalga üretme kipi veri sayfasında ayrılmış (program adresi 0x{3})
+en: ASSR = 0x{1}: Timer2's asynchronous (32 kHz crystal) clock is not modelled; on the Arduino Uno the TOSC pins carry the main crystal (at program address 0x{2})
+tr: ASSR = 0x{1}: Timer2'nin asenkron (32 kHz kristal) saati modellenmedi; Arduino Uno'da TOSC pinlerinde ana kristal var (program adresi 0x{2})
+
+# mcu-vsm/src/avr/usart.rs
+en: UCSR0A.MPCM0: the multi-processor communication mode is not modelled (at program address 0x{1})
+tr: UCSR0A.MPCM0: çok işlemcili haberleşme kipi modellenmedi (program adresi 0x{1})
+en: UCSR0C = 0x{1}: synchronous USART and master SPI modes are not modelled (at program address 0x{2})
+tr: UCSR0C = 0x{1}: senkron USART ve ana SPI kipleri modellenmedi (program adresi 0x{2})
+en: UCSR0C = 0x{1}: parity mode 1 is reserved in the datasheet (at program address 0x{2})
+tr: UCSR0C = 0x{1}: 1 numaralı eşlik kipi veri sayfasında ayrılmış (program adresi 0x{2})
+en: USART character size: UCSZ0 = 4, 5 and 6 are reserved in the datasheet (at program address 0x{1})
+tr: USART karakter boyu: UCSZ0 = 4, 5 ve 6 veri sayfasında ayrılmış (program adresi 0x{1})
+en: more than {1} bytes are waiting for the serial receiver
+tr: seri alıcı için {1} bayttan fazlası bekliyor
+
+# mcu-vsm/src/avr/wdt.rs
+en: WDTCSR = 0x{1}: watchdog prescaler {2} is reserved in the datasheet (at program address 0x{3})
+tr: WDTCSR = 0x{1}: {2} numaralı watchdog ön bölücüsü veri sayfasında ayrılmış (program adresi 0x{3})
+
+# mcu-vsm/src/cortex_m/asm/operands.rs
+en: expected a register, not `{1}`
+tr: bir saklayıcı bekleniyordu, `{1}` değil
+en: the address is more than 4095 bytes away (a `.ltorg` nearer by brings literals closer)
+tr: adres 4095 bayttan uzakta (daha yakına konan bir `.ltorg` sabitleri yaklaştırır)
+en: {1} by {2} is out of range (0 to {3})
+tr: {1} miktarı {2} aralık dışında (0 ile {3} arası)
+en: `{1}` needs more operands
+tr: `{1}` daha fazla işlenen ister
+en: {1} to {2}
+tr: {1} ile {2} arası
+en: `{1}` takes {2} operands, not {3}
+tr: `{1}` {2} işlenen alır, {3} değil
+en: {1} is out of range ({2} to {3})
+tr: {1} aralık dışında ({2} ile {3} arası)
+en: {1} is out of range
+tr: {1} aralık dışında
+en: expected a shift such as `lsl #2`, not `{1}`
+tr: `lsl #2` gibi bir kaydırma bekleniyordu, `{1}` değil
+en: `{1}` cannot shift by a register: shift with a separate instruction
+tr: `{1}` saklayıcıyla kaydıramaz: ayrı bir komutla kaydırın
+en: a branch goes to an even address
+tr: dallanma çift bir adrese gider
+en: the target is too far for this branch
+tr: hedef bu dallanma için çok uzak
+en: expected an address such as [r0], not `{1}`
+tr: [r0] gibi bir adres bekleniyordu, `{1}` değil
+en: expected an address such as [r0, #4], not `{1}`
+tr: [r0, #4] gibi bir adres bekleniyordu, `{1}` değil
+en: expected an address such as [r0], #4
+tr: [r0], #4 gibi bir adres bekleniyordu
+en: `!` goes with a constant offset only
+tr: `!` yalnızca sabit ötelemeyle kullanılır
+en: an index register can only be added
+tr: indis saklayıcısı yalnızca toplanabilir
+en: an index register can be shifted by lsl #0 to #3 only
+tr: indis saklayıcısı yalnızca lsl #0 ile #3 arasında kaydırılabilir
+en: cannot read the address `{1}`
+tr: `{1}` adresi okunamıyor
+en: the offset {1} is out of range
+tr: {1} ötelemesi aralık dışında
+en: expected registers such as {r0-r3, lr}, not `{1}`
+tr: {r0-r3, lr} gibi saklayıcılar bekleniyordu, `{1}` değil
+en: `{1}` runs backwards
+tr: `{1}` aralığı tersten yazılmış
+en: {1} is in the list twice
+tr: {1} listede iki kez var
+en: an offset from pc is 4095 at most
+tr: pc'ye göre öteleme en çok 4095 olabilir
+en: `mvn` cannot shift by a register
+tr: `mvn` saklayıcıyla kaydıramaz
+en: a store cannot use an address relative to pc
+tr: yazma komutu pc'ye göre adres kullanamaz
+en: `{1}` takes an address such as [r0, #4]
+tr: `{1}` [r0, #4] gibi bir adres alır
+en: `{1}` takes an address such as [r0]
+tr: `{1}` [r0] gibi bir adres alır
+en: `{1}` takes no offset
+tr: `{1}` öteleme almaz
+en: unknown special register `{1}`
+tr: bilinmeyen özel saklayıcı `{1}`
+en: `adr` takes a label
+tr: `adr` bir etiket alır
+en: the label is more than 4095 bytes away: use `ldr rX, =label`
+tr: etiket 4095 bayttan uzakta: `ldr rX, =etiket` kullanın
+en: `bfi` cannot use pc
+tr: `bfi` pc'yi kullanamaz
+en: `{1}` shifts by lsl or asr #0 to #31
+tr: `{1}` lsl ya da asr ile #0 ile #31 arasında kaydırır
+en: `{1}` rotates by ror #8, #16 or #24
+tr: `{1}` ror #8, #16 ya da #24 ile döndürür
+en: `{1}` takes a constant offset only
+tr: `{1}` yalnızca sabit öteleme alır
+en: `blx` takes a register: call a label with `bl`
+tr: `blx` bir saklayıcı alır: etiketi `bl` ile çağırın
+en: CBZ and CBNZ only jump forwards, by 126 bytes at most; use CMP and a branch
+tr: CBZ ve CBNZ yalnızca ileriye, en çok 126 bayt atlar; CMP ve bir dallanma kullanın
+en: `tbh` takes [rn, rm, lsl #1]
+tr: `tbh` [rn, rm, lsl #1] alır
+en: `tbb` takes [rn, rm]
+tr: `tbb` [rn, rm] alır
+en: `{1}` takes i, f or if
+tr: `{1}` i, f ya da if alır
+en: not yet supported: `{1}`
+tr: henüz desteklenmiyor: `{1}`
+en: a field of {1} bits from bit {2} goes past bit 31
+tr: {2}. bitten başlayan {1} bitlik alan 31. biti aşıyor
+
+# mcu-vsm/src/cortex_m/asm.rs
+en: a comment opened with /* is never closed
+tr: /* ile açılan açıklama kapatılmamış
+en: expected `.{1} name, value`
+tr: `.{1} ad, değer` bekleniyordu
+en: comments start with @ or //
+tr: açıklamalar @ ya da // ile başlar
+en:  (`;` separates statements: comments start with @ or //)
+tr:  (`;` komutları ayırır: açıklamalar @ ya da // ile başlar)
+en: the addresses in this program do not settle
+tr: bu programdaki adresler kararlı hâle gelmiyor
+en: unknown name `{1}`
+tr: bilinmeyen ad `{1}`
+en: no local label `{1}:` {2}
+tr: {2} `{1}:` yerel etiketi yok
+en: after this
+tr: bundan sonra
+en: before this
+tr: bundan önce
+en: the {1} KiB SRAM
+tr: {1} KiB SRAM
+en: the {1} KiB flash
+tr: {1} KiB flash
+en: the program does not fit in {1}
+tr: program sığmıyor: {1}
+en: the program ends inside an IT block
+tr: program bir IT bloğunun içinde bitiyor
+en: the program does not fit in the {1} KiB flash
+tr: program {1} KiB flash belleğe sığmıyor
+en: an IT block must be followed by its instructions
+tr: IT bloğundan sonra komutları gelmeli
+en: instructions go to .text, not .bss
+tr: komutlar .bss bölümüne değil .text bölümüne yazılır
+en: an instruction at an odd address: put `.align 1` before it
+tr: tek adreste bir komut: önüne `.align 1` koyun
+en: no condition
+tr: koşul yok
+en: the IT block asks for {1} on this instruction
+tr: IT bloğu bu komutta şunu istiyor: {1}
+en: a conditional instruction needs an IT block: put `it {1}` before it
+tr: koşullu komut bir IT bloğu ister: önüne `it {1}` koyun
+en: a jump must be the last instruction of an IT block
+tr: atlama, IT bloğunun son komutu olmalı
+en: `{1}` cannot stand in an IT block
+tr: `{1}` bir IT bloğunda yer alamaz
+en: no 32-bit form
+tr: 32 bitlik biçimi yok
+en: no 16-bit form
+tr: 16 bitlik biçimi yok
+en: `{1}` has {2} with these operands
+tr: `{1}` komutunun bu işlenenlerle {2}
+en: the offset is out of range (-255..4095, and -255..255 with `!` or after the bracket)
+tr: öteleme aralık dışında (-255..4095; `!` ile ya da köşeli ayraçtan sonra -255..255)
+en: the constant {1} does not fit in this instruction: load it into a register with `ldr rX, ={1}`
+tr: {1} sabiti bu komuta sığmıyor: `ldr rX, ={1}` ile bir saklayıcıya yükleyin
+en: `{1}` does not take these operands
+tr: `{1}` bu işlenenleri almaz
+en: an IT block inside an IT block
+tr: IT bloğunun içinde IT bloğu
+en: expected a condition such as `it eq`
+tr: `it eq` gibi bir koşul bekleniyordu
+en: `it al` has no else
+tr: `it al` için else olmaz
+en: `it` does not take this condition
+tr: `it` bu koşulu almaz
+en: {1} does not fit in 32 bits
+tr: {1} 32 bite sığmıyor
+en: {1} does not fit in {2} bytes
+tr: {1} {2} bayta sığmıyor
+en: .{1} takes text in double quotes
+tr: .{1} çift tırnak içinde metin alır
+en: .{1} takes a number of bytes
+tr: .{1} bir bayt sayısı alır
+en: .{1} {2} is out of range
+tr: .{1} {2} aralık dışında
+en: .org {1} is outside the flash
+tr: .org {1} flash belleğin dışında
+en: .org goes back: the program has already reached {1}
+tr: .org geriye gidiyor: program zaten {1} adresine ulaştı
+en: the Cortex-M3 has no ARM state: only Thumb code
+tr: Cortex-M3'te ARM durumu yok: yalnızca Thumb kodu
+en: not yet supported: `.{1}`
+tr: henüz desteklenmiyor: `.{1}`
+en: .{1} cannot stand in .bss: the SRAM holds nothing at the start (use .space)
+tr: .{1} .bss içinde olamaz: SRAM başlangıçta boştur (.space kullanın)
+en: not yet supported: .data (variables with a start value). Keep constants in the flash with .word, and variables in .bss, set by the program
+tr: henüz desteklenmiyor: .data (başlangıç değeri olan değişkenler). Sabitleri .word ile flash bellekte, değişkenleri .bss içinde tutun ve programda ayarlayın
+
+# mcu-vsm/src/cortex_m/mod.rs
+en: no program
+tr: program yok
+en: the flash is erased: it must start with the vector table (the first stack pointer, then the address of the reset handler)
+tr: flash bellek silinmiş: vektör tablosuyla başlamalı (önce ilk yığın işaretçisi, sonra reset işleyicisinin adresi)
+en: the reset vector {1} has no Thumb bit (bit 0): mark the handler with .thumb_func, or add 1 to its address in the vector table
+tr: reset vektörü {1} Thumb bitini (bit 0) taşımıyor: işleyiciyi .thumb_func ile işaretleyin ya da vektör tablosundaki adresine 1 ekleyin
+en: wrong setting
+tr: yanlış ayar
+en: {1} (at program address {2})
+tr: {1} (program adresi {2})
+en: system registers need privileged code
+tr: sistem saklayıcıları ayrıcalıklı kod ister
+en: the address {1} is not a multiple of {2}
+tr: {1} adresi {2} ile bölünmüyor
+en: {1} has no handler: its vector at {2} is {3} (a handler address with bit 0 set is needed there)
+tr: {1} için işleyici yok: {2} adresindeki vektörü {3} (orada bit 0'ı 1 olan bir işleyici adresi gerekir)
+en: no room on the stack to enter {1}: SP is {2}
+tr: {1} işleyicisine girmek için yığında yer yok: SP = {2}
+en: {1} is no valid exception return value
+tr: {1} geçerli bir kural dışı durum dönüş değeri değil
+en: exception return from an exception that is not active
+tr: etkin olmayan bir kural dışı durumdan dönüş
+en: the registers saved on the stack at {1} are damaged (PC {2}, xPSR {3})
+tr: {1} adresinde yığına saklanan saklayıcılar bozulmuş (PC {2}, xPSR {3})
+en: the stop and standby modes (SCB_SCR.SLEEPDEEP, at program address {1})
+tr: stop ve standby kipleri (SCB_SCR.SLEEPDEEP, program adresi {1})
+en: a jump to {1}, an address without the Thumb bit (bit 0): the Cortex-M3 only runs Thumb code
+tr: {1} adresine atlama; adreste Thumb biti (bit 0) yok: Cortex-M3 yalnızca Thumb kodu çalıştırır
+en: division by zero
+tr: sıfıra bölme
+en: SVC while its priority is masked: interrupts are off, or a handler as urgent is running
+tr: önceliği maskeliyken SVC: kesmeler kapalı ya da en az onun kadar öncelikli bir işleyici çalışıyor
+en: the permanently undefined instruction udf #{1}
+tr: kalıcı olarak tanımsız komut udf #{1}
+en: thread mode
+tr: iş parçacığı kipi
+en: exception {1}
+tr: {1} numaralı kural dışı durum
+
+# mcu-vsm/src/cortex_m/nvic.rs
+en: system registers are read as whole words
+tr: sistem saklayıcıları tam sözcük olarak okunur
+en: no register of the processor is there
+tr: orada işlemcinin bir saklayıcısı yok
+en: system registers are written as whole words
+tr: sistem saklayıcıları tam sözcük olarak yazılır
+en: the DWT beyond its cycle counter
+tr: DWT'nin çevrim sayacı dışındaki bölümleri
+en: SCB_AIRCR takes a write only with 0x05FA in its upper half
+tr: SCB_AIRCR yalnızca üst yarısında 0x05FA olan yazmaları kabul eder
+en: the ITM trace port
+tr: ITM izleme portu
+en: this chip has no memory protection unit
+tr: bu çipte bellek koruma birimi yok
+en: no writable register of the processor is there
+tr: orada işlemcinin yazılabilir bir saklayıcısı yok
+
+# mcu-vsm/src/hex.rs
+en: data after end-of-file record
+tr: dosya sonu kaydından sonra veri var
+en: record must start with ':'
+tr: kayıt ':' ile başlamalı
+en: malformed record length
+tr: kayıt uzunluğu bozuk
+en: invalid hex digit
+tr: geçersiz onaltılık basamak
+en: checksum mismatch
+tr: sağlama toplamı uyuşmuyor
+en: truncated record
+tr: kayıt yarım kalmış
+en: record shorter than its length field
+tr: kayıt, uzunluk alanında yazandan kısa
+en: record length does not match length field
+tr: kayıt uzunluğu uzunluk alanıyla uyuşmuyor
+en: address overflow
+tr: adres taşması
+en: firmware image larger than {1} bytes
+tr: program dosyası {1} bayttan büyük
+en: segment/linear address record needs 2 bytes
+tr: segment/doğrusal adres kaydı 2 bayt ister
+en: unknown record type
+tr: bilinmeyen kayıt türü
+en: missing end-of-file record
+tr: dosya sonu kaydı eksik
+
+# mcu-vsm/src/lib.rs
+en: firmware image error at line {1}: {2}
+tr: program dosyasının {1}. satırında hata: {2}
+en: bus fault at address {1}: {2}
+tr: {1} adresinde veri yolu hatası: {2}
+en: {1} at program address {2}: {3}
+tr: {2} program adresinde {1}: {3}
+en: the serial port of this chip
+tr: bu çipin seri portu
+en: this chip has one serial port
+tr: bu çipin tek seri portu var
+
+# mcu-vsm/src/scheduler.rs
+en: device {1} has no clock
+tr: {1} aygıtının saati yok
+en: simulation time overflow
+tr: simülasyon zamanı taştı
+
+# mcu-vsm/src/stm32f1/adc.rs
+en: {1} measures channel {2}, an internal voltage, while it is off: set ADC_CR2_TSVREFE
+tr: {1} kapalı olan bir iç gerilimi ({2}. kanal) ölçüyor: ADC_CR2_TSVREFE bitini 1 yapın
+en: {1} channel {2} is PC{3}, which the 48-pin chip has no pin for
+tr: {1} {2}. kanalı PC{3} pinidir; 48 pinli çipte bu pin yok
+en: {1} has no channel {2}
+tr: {1} biriminde {2}. kanal yok
+en: {1} would run at {2} MHz: 14 MHz at most, so raise RCC_CFGR_ADCPRE
+tr: {1} {2} MHz ile çalışırdı: en çok 14 MHz olabilir, RCC_CFGR_ADCPRE değerini büyütün
+en: the dual modes of ADC1 and ADC2 (ADC_CR1_DUALMOD)
+tr: ADC1 ve ADC2'nin ikili kipleri (ADC_CR1_DUALMOD)
+en: DMA requests of {1} (ADC_CR2_DMA)
+tr: {1} DMA istekleri (ADC_CR2_DMA)
+
+# mcu-vsm/src/stm32f1/io.rs
+en: the boot loader
+tr: önyükleyici
+en: the option bytes
+tr: seçenek baytları
+
+# mcu-vsm/src/stm32f1/mod.rs
+en: a program of {1} bytes does not fit in the 64 KiB flash
+tr: {1} baytlık program 64 KiB flash belleğe sığmıyor
+en: this is just below the SRAM: the stack has grown too far
+tr: burası SRAM'in hemen altı: yığın çok büyümüş
+en: the chip has nothing at this address
+tr: çipin bu adresinde bir şey yok
+en: the chip has no register at this address
+tr: çipin bu adresinde saklayıcı yok
+en: {1} was written while the clock of {2} was off, so nothing happened: set {3} first
+tr: {2} biriminin saati kapalıyken {1} saklayıcısına yazıldı, bu yüzden hiçbir şey olmadı: önce {3} bitini 1 yapın
+en: writing or erasing the flash from the program
+tr: programdan flash belleğe yazma ya da silme
+en: the event output (AFIO_EVCR)
+tr: olay çıkışı (AFIO_EVCR)
+en: PD0 and PD1 as general I/O (AFIO_MAPR_PD01_REMAP): the board's crystal is on them
+tr: PD0 ve PD1'in genel amaçlı G/Ç olması (AFIO_MAPR_PD01_REMAP): kartın kristali bu pinlerde
+en: locking the configuration of pins (GPIOx_LCKR)
+tr: pin ayarlarını kilitleme (GPIOx_LCKR)
+en: {1} belongs to the debug port after a reset and is no output until AFIO_MAPR_SWJ_CFG frees it
+tr: {1} resetten sonra hata ayıklama portuna aittir ve AFIO_MAPR_SWJ_CFG onu serbest bırakana kadar çıkış olmaz
+en: the program ran into erased flash
+tr: program silinmiş flash belleğe girdi
+en: {1} starts a coprocessor or floating-point instruction, and the Cortex-M3 has none: compile the program for the Cortex-M3
+tr: {1} bir yardımcı işlemci ya da kayan nokta komutunun başı; Cortex-M3'te bunlar yok: programı Cortex-M3 için derleyin
+en: {1} is no instruction of the Cortex-M3
+tr: {1} bir Cortex-M3 komutu değil
+en: no program memory at this address
+tr: bu adreste program belleği yok
+en: {1} is no instruction of the Cortex-M3 (the program runs in SRAM)
+tr: {1} bir Cortex-M3 komutu değil (program SRAM'de çalışıyor)
+en: a peripheral register needs an address that is a multiple of {1}
+tr: çevre birimi saklayıcısının adresi {1} ile bölünebilmeli
+en: the flash is no memory a store can write (put variables in SRAM, from 0x20000000 on)
+tr: flash bellek yazma komutuyla yazılamaz (değişkenleri 0x20000000'dan başlayan SRAM'e koyun)
+en: the chip has no memory there (flash from 0x08000000 to 0x0800ffff, SRAM from 0x20000000 to 0x20004fff)
+tr: çipin orada belleği yok (flash 0x08000000 - 0x0800ffff, SRAM 0x20000000 - 0x20004fff)
+
+# mcu-vsm/src/stm32f1/periph.rs
+en: {1} is no alternate function output: set its CNF bits to 2 and MODE to an output in GPIO{2}_CR{3}
+tr: {1} alternatif işlev çıkışı değil: GPIO{2}_CR{3} içinde CNF bitlerini 2, MODE bitlerini çıkış yapın
+en: AFIO_MAPR moves it to a pin this package does not have
+tr: AFIO_MAPR onu bu kılıfta olmayan bir pine taşıyor
+en: {1} sends, but nothing leaves the chip: {2}
+tr: {1} gönderiyor ama çipten hiçbir şey çıkmıyor: {2}
+en: {1} was not calibrated: on the chip its results are then a few steps off (set ADC_CR2_RSTCAL and then ADC_CR2_CAL, and wait for each to clear)
+tr: {1} kalibre edilmedi: gerçek çipte sonuçları birkaç basamak kayar (önce ADC_CR2_RSTCAL, sonra ADC_CR2_CAL bitini 1 yapıp her birinin sıfırlanmasını bekleyin)
+en: {1} measures {2}, which is no analog input: its driver or its pull changes the voltage (clear its CNF and MODE bits)
+tr: {1} analog giriş olmayan {2} pinini ölçüyor: pinin sürücüsü ya da direnci gerilimi değiştirir (CNF ve MODE bitlerini sıfırlayın)
+en: USART{1}_DR was written while the transmitter was off, so nothing is sent: set USART_CR1_UE and USART_CR1_TE of USART{1} first
+tr: verici kapalıyken USART{1}_DR saklayıcısına yazıldı, bu yüzden hiçbir şey gönderilmiyor: önce USART{1} için USART_CR1_UE ve USART_CR1_TE bitlerini 1 yapın
+en: ADC{1}_CR2_SWSTART and JSWSTART start nothing unless they are the chosen trigger: set EXTSEL (or JEXTSEL) to 7 and EXTTRIG (or JEXTTRIG)
+tr: ADC{1}_CR2_SWSTART ve JSWSTART, seçili tetikleyici olmadıkça hiçbir şey başlatmaz: EXTSEL (ya da JEXTSEL) değerini 7 yapın ve EXTTRIG (ya da JEXTTRIG) bitini 1 yapın
+en: the chip has USART1 to USART3
+tr: çipte USART1 ile USART3 arası var
+
+# mcu-vsm/src/stm32f1/rcc.rs
+en: RCC_CFGR_SW = 3 selects no clock
+tr: RCC_CFGR_SW = 3 hiçbir saati seçmez
+en: a system clock of {1}: the chip runs at 72 MHz at most
+tr: {1} sistem saati: çip en çok 72 MHz ile çalışır
+en: a system clock of {1} needs {2} flash wait states and FLASH_ACR_LATENCY is {3}: raise it before switching to the faster clock
+tr: {1} sistem saati {2} flash bekleme durumu ister, FLASH_ACR_LATENCY ise {3}: hızlı saate geçmeden önce onu büyütün
+en: an APB1 clock of {1}: 36 MHz at most, so set RCC_CFGR_PPRE1 before switching to the faster clock
+tr: {1} APB1 saati: en çok 36 MHz olabilir, hızlı saate geçmeden önce RCC_CFGR_PPRE1 değerini ayarlayın
+en: the PLL was turned on before its source: set RCC_CR_HSEON and wait for RCC_CR_HSERDY first
+tr: PLL kaynağından önce açıldı: önce RCC_CR_HSEON bitini 1 yapın ve RCC_CR_HSERDY bitini bekleyin
+en: a PLL output of {1}: it must be 16 MHz to 72 MHz
+tr: {1} PLL çıkışı: 16 MHz ile 72 MHz arasında olmalı
+en: the clock output on PA8 (RCC_CFGR_MCO)
+tr: PA8 üzerindeki saat çıkışı (RCC_CFGR_MCO)
+en: the backup domain: the 32 kHz crystal and the RTC (RCC_BDCR)
+tr: yedek alan: 32 kHz kristal ve RTC (RCC_BDCR)
+en: RCC has no register there (offsets 0 to {1})
+tr: RCC'nin orada saklayıcısı yok (öteleme 0 ile {1} arası)
+
+# mcu-vsm/src/stm32f1/timer.rs
+en: preloaded channel settings of {1} (TIM_CR2_CCPC, TIM_CR2_CCUS)
+tr: {1} kanal ayarlarının önceden yüklenmesi (TIM_CR2_CCPC, TIM_CR2_CCUS)
+en: DMA requests of {1} (TIM_DIER)
+tr: {1} DMA istekleri (TIM_DIER)
+en: locking the settings of TIM1 (TIM_BDTR_LOCK)
+tr: TIM1 ayarlarını kilitleme (TIM_BDTR_LOCK)
+en: DMA bursts of {1} (TIM_DCR, TIM_DMAR)
+tr: {1} DMA toplu aktarımları (TIM_DCR, TIM_DMAR)
+en: clearing outputs of {1} from its ETR pin (OC{2}CE)
+tr: {1} çıkışlarını ETR pininden sıfırlama (OC{2}CE)
+en: captures of the internal trigger of {1} (CC{2}S = 3)
+tr: {1} iç tetikleyicisini yakalama (CC{2}S = 3)
+
+# mcu-vsm/src/stm32f1/usart.rs
+en: {1} of {2}
+tr: {2}: {1}
+en: {1} has no baud rate: {1}_BRR is {2} and must be at least {3} (the clock of its bus divided by the baud rate)
+tr: {1} için baud hızı yok: {1}_BRR {2}, en az {3} olmalı (veri yolunun saati bölü baud hızı)
+en: the mute mode (USART_CR1_RWU)
+tr: sessiz kip (USART_CR1_RWU)
+en: the synchronous mode (USART_CR2_CLKEN)
+tr: senkron kip (USART_CR2_CLKEN)
+en: the LIN mode (USART_CR2_LINEN)
+tr: LIN kipi (USART_CR2_LINEN)
+en: DMA requests (USART_CR3_DMAR, USART_CR3_DMAT)
+tr: DMA istekleri (USART_CR3_DMAR, USART_CR3_DMAT)
+en: hardware flow control (USART_CR3_RTSE, USART_CR3_CTSE)
+tr: donanımsal akış denetimi (USART_CR3_RTSE, USART_CR3_CTSE)
+en: the IrDA mode (USART_CR3_IREN)
+tr: IrDA kipi (USART_CR3_IREN)
+en: the half-duplex mode (USART_CR3_HDSEL)
+tr: yarı çift yönlü kip (USART_CR3_HDSEL)
+en: the smartcard mode (USART_CR3_SCEN)
+tr: akıllı kart kipi (USART_CR3_SCEN)
+
+# mcu-vsm/src/text.rs
+en: line {1}: {2}
+tr: satır {1}: {2}
+en: unknown escape \{1}
+tr: bilinmeyen kaçış dizisi \{1}
+en: `{1}` is not an ASCII character
+tr: `{1}` bir ASCII karakteri değil
+en: cannot read `{1}`
+tr: `{1}` okunamıyor
+en: shift out of range
+tr: kaydırma aralık dışında
+en: the expression is nested too deeply
+tr: ifade çok derin iç içe geçmiş
+en: missing `)`
+tr: `)` eksik
+en: bad character constant
+tr: karakter sabiti bozuk
+en: unknown function `{1}`
+tr: bilinmeyen işlev `{1}`
+en: expected a value in `{1}`
+tr: `{1}` içinde bir değer bekleniyordu
+en: `{1}` is not a number
+tr: `{1}` bir sayı değil
+
+# pcb-geom/src/board.rs
+en: {1} {2} mm is out of range
+tr: {1w} {2} mm aralık dışında
+en: {1} lies outside the ±1 m area
+tr: {1} ±1 m alanının dışında
+en: rule {1} {2} mm is out of range
+tr: {1} kuralı {2} mm aralık dışında
+en: {1} {2} on the board (at most {3})
+tr: kartta {1} {2w} var (en çok {3})
+en: the board's stackup has too many layers
+tr: kartın katman yapısında çok fazla katman var
+en: a stackup layer's thickness
+tr: katman yapısındaki bir katmanın kalınlığı
+en: the board outline has too many points
+tr: kart kenarında çok fazla nokta var
+en: an outline point
+tr: kart kenarının bir noktası
+en: footprint of {1} is too large
+tr: {1} parçasının ayak izi çok büyük
+en: a pad size
+tr: bir ped boyutu
+en: a drill
+tr: bir delik
+en: a trace has too many points
+tr: bir yolda çok fazla nokta var
+en: a trace width
+tr: bir yol genişliği
+en: a trace point
+tr: bir yol noktası
+en: a via
+tr: bir via
+en: a via drill
+tr: bir via deliği
+en: a via diameter
+tr: bir via çapı
+en: a pour has too many points
+tr: bir bakır dolguda çok fazla nokta var
+en: a pour point
+tr: bir dolgu noktası
+en: pour clearance
+tr: dolgu aralığı
+en: a pour has too many pieces
+tr: bir bakır dolguda çok fazla parça var
+en: a pour fill point
+tr: bir dolgu alanı noktası
+en: the pours' fill has too many points
+tr: dolgu alanlarında çok fazla nokta var
+
+# pcb-geom/src/drc.rs
+en: trace width {1} mm < {2} mm
+tr: yol genişliği {1} mm < {2} mm
+en: {1}: {2} mm of copper around the hole < {3} mm
+tr: {1w}: deliğin çevresindeki bakır {2} mm < {3} mm
+en: {1} ({2}) touches {3} ({4}): short circuit
+tr: {1} ({2}) {3} ({4}) ile temas ediyor: kısa devre
+en: copper gap {1} mm < {2} mm between {3} ({4}) and {5} ({6})
+tr: {3} ({4}) ile {5} ({6}) arasındaki bakır aralığı {1} mm < {2} mm
+en: {1} is outside the board
+tr: {1} kartın dışında
+en: {1} is {2} mm from the board edge < {3} mm
+tr: {1} kart kenarına {2} mm uzakta < {3} mm
+en: {1} and {2} overlap on the {3} side
+tr: {1} ve {2} {3w} yüzde üst üste biniyor
+en: {1} is not inside the board outline
+tr: {1} kart kenarının içinde değil
+
+# pcb-geom/src/erc.rs
+en: net {1} connects only one pin
+tr: {1} neti yalnızca bir pini bağlıyor
+en: label {1} is connected to no pin
+tr: {1} etiketi hiçbir pine bağlı değil
+en: net {1} has {2} outputs driving it
+tr: {1} netini süren {2} çıkış var
+en: design has no ground reference; simulation needs node 0
+tr: tasarımda toprak referansı yok; simülasyon için 0 düğümü gerekir
+
+# pcb-geom/src/export.rs
+en: the board has no outline yet: set one with pcb.set_outline
+tr: kartın henüz kenarı yok: pcb.set_outline ile ayarlayın
+en: fabrication output for boards with inner copper layers
+tr: iç bakır katmanı olan kartlar için üretim çıktısı
+
+# pcb-geom/src/footprint.rs
+en: footprint name must have 1 to {1} characters
+tr: ayak izi adı 1 ile {1} karakter arasında olmalı
+en: footprint {1} (the library has {2} and the families {3})
+tr: {1} ayak izi (kütüphanede {2} ve şu aileler var: {3})
+en: Chip resistor or capacitor, EIA {1} ({2} × {3} mm)
+tr: Çip direnç ya da kondansatör, EIA {1} ({2} × {3} mm)
+en: Axial leaded part (resistor, inductor), lead pitch {1} mm
+tr: Eksenel bacaklı parça (direnç, bobin), bacak aralığı {1} mm
+en: Axial diode {1}, lead pitch {2} mm; pad 1 is the cathode
+tr: Eksenel diyot {1}, bacak aralığı {2} mm; 1 numaralı ped katot
+en: SMD diode SOD-123; pad 1 is the cathode
+tr: SMD diyot SOD-123; 1 numaralı ped katot
+en: Ceramic capacitor, lead pitch {1} mm
+tr: Seramik kondansatör, bacak aralığı {1} mm
+en: Radial part (electrolytic capacitor), pitch {1} mm, body Ø{2} mm; pad 1 is +
+tr: Dik parça (elektrolitik kondansatör), bacak aralığı {1} mm, gövde Ø{2} mm; 1 numaralı ped +
+en: Round LED Ø{1} mm, lead pitch 2.54 mm; pad 1 is the cathode
+tr: Yuvarlak LED Ø{1} mm, bacak aralığı 2,54 mm; 1 numaralı ped katot
+en: TO-92, leads in line at 1.27 mm, flat face down; pad 1 on the left
+tr: TO-92, bacaklar 1,27 mm aralıkla sıralı, düz yüz aşağıda; 1 numaralı ped solda
+en: TO-220 upright, leads at 2.54 mm, metal tab at the back; pad 1 on the left
+tr: TO-220 dik, bacak aralığı 2,54 mm, metal sırt arkada; 1 numaralı ped solda
+en: SOT-23: pads 1 and 2 on the lower edge, 3 on the upper
+tr: SOT-23: 1 ve 2 numaralı pedler alt kenarda, 3 üstte
+en: SOT-223: pads 1 to 3 on the lower edge, the tab is joined to pad 2
+tr: SOT-223: 1 ile 3 arası pedler alt kenarda, metal sırt 2 numaralı pede bağlı
+en: DIP-{1}, {2} mm rows, pitch 2.54 mm; pin 1 top left
+tr: DIP-{1}, sıra aralığı {2} mm, bacak aralığı 2,54 mm; 1 numaralı pin sol üstte
+en: SOIC-{1}, {2} mm body, pitch 1.27 mm; pin 1 top left
+tr: SOIC-{1}, gövde {2} mm, bacak aralığı 1,27 mm; 1 numaralı pin sol üstte
+en: Pin header {1} × {2}, pitch 2.54 mm; pin 1 top left
+tr: Pin başlığı {1} × {2}, aralık 2,54 mm; 1 numaralı pin sol üstte
+en: Screw terminal block, {1} ways, pitch 5.08 mm; wires enter from below
+tr: Vidalı klemens, {1} yollu, aralık 5,08 mm; kablolar alttan girer
+en: Tactile push button 6 × 6 mm; the two pads named 1 (and 2) are joined inside
+tr: Buton 6 × 6 mm; 1 (ve 2) adlı iki ped içeride birleşiktir
+en: Changeover relay, 5 pins: coil A1/A2, contacts COM, NO, NC
+tr: Komütatör kontaklı röle, 5 pin: bobin A1/A2, kontaklar COM, NO, NC
+en: Arduino Uno R3 headers (shield side): 32 pins on the Uno's own grid, 68.6 × 53.3 mm board
+tr: Arduino Uno R3 başlıkları (shield tarafı): Uno'nun kendi düzeninde 32 pin, 68,6 × 53,3 mm kart
+en: Blue Pill board (STM32F103C8): two rows of 20 pins, 15.24 mm apart, 23 × 53 mm board
+tr: Blue Pill kartı (STM32F103C8): 15,24 mm aralıklı 20 pinlik iki sıra, 23 × 53 mm kart
+
+# pcb-geom/src/ipc2581.rs
+en: date {1} must look like 2026-05-17T09:30:00Z (a real day, UTC)
+tr: tarih {1} 2026-05-17T09:30:00Z biçiminde olmalı (gerçek bir gün, UTC)
+en: two parts on the board are called {1}
+tr: karttaki iki parçanın adı aynı: {1}
+
+# pcb-geom/src/lib.rs
+en: invalid geometry: {1}
+tr: geçersiz geometri: {1}
+
+# spice-core/src/analysis.rs
+en: Newton-Raphson did not converge in {1} iterations
+tr: Newton-Raphson {1} yinelemede yakınsamadı
+en: operating point: {1}; gmin stepping, source stepping and pseudo-transient continuation also failed ({2})
+tr: çalışma noktası: {1}; gmin adımlama, kaynak adımlama ve sözde geçici durum yöntemi de başarısız oldu ({2})
+en: too many steps
+tr: çok fazla adım
+en: circuit has no elements
+tr: devrede eleman yok
+en: no independent source or resistor named {1}
+tr: {1} adlı bağımsız kaynak ya da direnç yok
+en: sweep start/stop/step must be finite and step non-zero
+tr: tarama başlangıcı, sonu ve adımı sonlu olmalı, adım sıfır olamaz
+en: sweep must produce 1..{1} points
+tr: tarama 1 ile {1} arasında nokta üretmeli
+en: {1} swept to {2}: {3}
+tr: {1} {2} değerine tarandığında: {3}
+en: AC sweep needs 0 < fstart <= fstop (finite)
+tr: AC taraması için 0 < fstart <= fstop gerekir (sonlu)
+en: AC points must be 1..={1}
+tr: AC nokta sayısı 1 ile {1} arasında olmalı
+en: AC sweep exceeds {1} points
+tr: AC taraması {1} noktayı aşıyor
+en: no source has an AC excitation (e.g. `V1 in 0 DC 0 AC 1`)
+tr: hiçbir kaynakta AC uyarımı yok (örn. `V1 in 0 DC 0 AC 1`)
+en: tstep and tstop must be positive and finite
+tr: tstep ve tstop pozitif ve sonlu olmalı
+en: tstop {1} s must be after the start {2} s
+tr: tstop {1} s, başlangıç {2} s değerinden sonra olmalı
+en: reltol {1} outside 1e-9..=0.1
+tr: reltol {1}, 1e-9 ile 0.1 aralığının dışında
+en: tstop/tstep exceeds {1} points
+tr: tstop/tstep {1} noktayı aşıyor
+en: too many source breakpoints
+tr: kaynaklarda çok fazla kırılma noktası var
+en: more than {1} time points
+tr: {1} zaman noktasından fazlası var
+en: too many .ic entries
+tr: çok fazla .ic girdisi var
+en: .ic v({1}) must be finite
+tr: .ic v({1}) sonlu olmalı
+en: .ic names unknown node {1}
+tr: .ic bilinmeyen bir düğümü gösteriyor: {1}
+en: .ic cannot set the ground node
+tr: .ic toprak düğümünü ayarlayamaz
+en: {1}: initial condition must be finite
+tr: {1}: başlangıç koşulu sonlu olmalı
+en: initial conditions (uic): {1}
+tr: başlangıç koşulları (uic): {1}
+en: the circuit's elements or nodes changed since the checkpoint
+tr: kayıt noktasından bu yana devrenin elemanları ya da düğümleri değişti
+en: transient at t={1} s: {2}
+tr: geçici durum, t={1} s: {2}
+
+# spice-core/src/bjt.rs
+en: {1} must be in {2}..={3}, got {4}
+tr: {1w} {2} ile {3} arasında olmalı; verilen: {4}
+en: saturation current IS (A)
+tr: doyma akımı IS (A)
+en: forward beta BF
+tr: ileri beta BF
+en: emission coefficient NF
+tr: emisyon katsayısı NF
+en: Early voltage VAF (V)
+tr: Early gerilimi VAF (V)
+en: knee current IKF (A)
+tr: diz akımı IKF (A)
+en: leakage current ISE (A)
+tr: kaçak akım ISE (A)
+en: emission coefficient NE
+tr: emisyon katsayısı NE
+en: reverse beta BR
+tr: ters beta BR
+en: emission coefficient NR
+tr: emisyon katsayısı NR
+en: Early voltage VAR (V)
+tr: Early gerilimi VAR (V)
+en: knee current IKR (A)
+tr: diz akımı IKR (A)
+en: leakage current ISC (A)
+tr: kaçak akım ISC (A)
+en: emission coefficient NC
+tr: emisyon katsayısı NC
+en: resistance {1} (Ω)
+tr: {1} direnci (Ω)
+en: capacitance CJ{1} (F)
+tr: CJ{1} kapasitesi (F)
+en: junction potential VJ{1} (V)
+tr: jonksiyon potansiyeli VJ{1} (V)
+en: grading coefficient MJ{1}
+tr: jonksiyon derecelenme katsayısı MJ{1}
+en: capacitance coefficient FC
+tr: kapasite katsayısı FC
+en: transit time TF (s)
+tr: geçiş süresi TF (s)
+en: transit time TR (s)
+tr: geçiş süresi TR (s)
+en: beta temperature exponent XTB
+tr: beta sıcaklık üsteli XTB
+en: activation energy EG (eV)
+tr: aktivasyon enerjisi EG (eV)
+en: temperature exponent XTI
+tr: sıcaklık üsteli XTI
+
+# spice-core/src/bsim.rs
+en: {1} parameter {2} = {3} is out of range
+tr: {1} parametresi {2} = {3} aralık dışında
+en: not yet supported: {1} {2} = {3}
+tr: henüz desteklenmiyor: {1} {2} = {3}
+en: not yet supported: {1} {2} = {3} (only {4})
+tr: henüz desteklenmiyor: {1} {2} = {3} (yalnızca {4})
+en: not yet supported: {1} version {2} ({3})
+tr: henüz desteklenmiyor: {1} sürüm {2} ({3})
+en: not yet supported: {1} parameter {2}
+tr: henüz desteklenmiyor: {1} parametresi {2}
+en: {1}: {2} must be in {3}..={4}, got {5}
+tr: {1}: {2w} {3} ile {4} arasında olmalı; verilen: {5}
+
+# spice-core/src/bsim3/mod.rs
+en: 3.1 to 3.3
+tr: 3.1 ile 3.3 arası
+en: channel width W (m)
+tr: kanal genişliği W (m)
+en: channel length L (m)
+tr: kanal uzunluğu L (m)
+en: drain area AD (m²)
+tr: akaç alanı AD (m²)
+en: source area AS (m²)
+tr: kaynak alanı AS (m²)
+en: drain perimeter PD (m)
+tr: akaç çevresi PD (m)
+en: source perimeter PS (m)
+tr: kaynak çevresi PS (m)
+en: drain squares NRD
+tr: akaç kare sayısı NRD
+en: source squares NRS
+tr: kaynak kare sayısı NRS
+en: parallel count M
+tr: paralel sayısı M
+en: BSIM3 CAPMOD=3 needs VERSION 3.2 or later
+tr: BSIM3 CAPMOD=3 için VERSION 3.2 ya da üstü gerekir
+en: oxide thickness TOX (m)
+tr: oksit kalınlığı TOX (m)
+en: oxide thickness TOXM (m)
+tr: oksit kalınlığı TOXM (m)
+en: nominal temperature TNOM (°C)
+tr: anma sıcaklığı TNOM (°C)
+en: XL or XW leaves no channel
+tr: XL ya da XW geriye kanal bırakmıyor
+en: effective channel length
+tr: etkin kanal uzunluğu
+en: effective channel width
+tr: etkin kanal genişliği
+en: effective channel length for the capacitances
+tr: kapasiteler için etkin kanal uzunluğu
+en: effective channel width for the capacitances
+tr: kapasiteler için etkin kanal genişliği
+en: {1} {2} m is not positive (check LINT/WINT and L/W)
+tr: {1} {2} m, pozitif değil (LINT/WINT ve L/W değerlerine bakın)
+en: mobility U0 (m²/V·s) at this temperature
+tr: bu sıcaklıkta hareketlilik U0 (m²/V·s)
+en: saturation velocity VSAT (m/s)
+tr: doyma hızı VSAT (m/s)
+en: channel doping NCH (cm⁻³)
+tr: kanal katkısı NCH (cm⁻³)
+en: substrate doping NSUB (cm⁻³)
+tr: alttaş katkısı NSUB (cm⁻³)
+en: junction depth XJ (m)
+tr: jonksiyon derinliği XJ (m)
+en: smoothing DELTA (V)
+tr: yumuşatma DELTA (V)
+en: W0 plus the effective width (m)
+tr: W0 artı etkin genişlik (m)
+en: B1 plus the effective width (m)
+tr: B1 artı etkin genişlik (m)
+en: saturation parameter A2
+tr: doyma parametresi A2
+en: surface potential PHI (V)
+tr: yüzey potansiyeli PHI (V)
+en: overlap capacitance {1} (F)
+tr: örtüşme kapasitesi {1} (F)
+en: junction emission coefficient NJ
+tr: jonksiyon emisyon katsayısı NJ
+en: junction capacitance CJ/CJSW/CJSWG
+tr: jonksiyon kapasitesi CJ/CJSW/CJSWG
+en: junction potential PB/PBSW/PBSWG (V)
+tr: jonksiyon potansiyeli PB/PBSW/PBSWG (V)
+en: junction grading MJ/MJSW/MJSWG
+tr: jonksiyon derecelenme katsayısı MJ/MJSW/MJSWG
+en: junction saturation current (A)
+tr: jonksiyon doyma akımı (A)
+en: sheet resistance RSH (Ω)
+tr: tabaka direnci RSH (Ω)
+en: junction limit current IJTH (A)
+tr: jonksiyon sınır akımı IJTH (A)
+en: the BSIM3 parameters do not give finite currents and charges
+tr: BSIM3 parametreleri sonlu akım ve yük vermiyor
+
+# spice-core/src/bsim4/card.rs
+en: 4.0 to 4.8
+tr: 4.0 ile 4.8 arası
+en: number of fingers NF
+tr: parmak sayısı NF
+en: isolation distance SA (m)
+tr: yalıtım uzaklığı SA (m)
+en: isolation distance SB (m)
+tr: yalıtım uzaklığı SB (m)
+en: finger distance SD (m)
+tr: parmak aralığı SD (m)
+en: well distance SC (m)
+tr: kuyu uzaklığı SC (m)
+en: well integral SCA
+tr: kuyu integrali SCA
+en: well integral SCB
+tr: kuyu integrali SCB
+en: well integral SCC
+tr: kuyu integrali SCC
+en: threshold shift DELVTO (V)
+tr: eşik kayması DELVTO (V)
+en: mobility factor MULU0
+tr: hareketlilik çarpanı MULU0
+en: diffusion sharing GEOMOD
+tr: difüzyon paylaşımı GEOMOD
+en: {1} must be a whole number, got {2}
+tr: {1} tam sayı olmalı; verilen: {2}
+
+# spice-core/src/bsim4/junction.rs
+en: junction emission coefficient NJS/NJD
+tr: jonksiyon emisyon katsayısı NJS/NJD
+en: junction limit current IJTHSFWD/IJTHDFWD (A)
+tr: jonksiyon sınır akımı IJTHSFWD/IJTHDFWD (A)
+en: junction limit current IJTHSREV/IJTHDREV (A)
+tr: jonksiyon sınır akımı IJTHSREV/IJTHDREV (A)
+en: breakdown coefficient XJBVS/XJBVD
+tr: kırılma katsayısı XJBVS/XJBVD
+en: junction breakdown voltage BVS/BVD (V)
+tr: jonksiyon kırılma gerilimi BVS/BVD (V)
+en: junction tunnelling current JTS (A)
+tr: jonksiyon tünelleme akımı JTS (A)
+en: junction tunnelling coefficient NJTS
+tr: jonksiyon tünelleme katsayısı NJTS
+en: junction tunnelling voltage VTS (V)
+tr: jonksiyon tünelleme gerilimi VTS (V)
+en: junction capacitance CJ
+tr: jonksiyon kapasitesi CJ
+en: junction potential PB (V)
+tr: jonksiyon potansiyeli PB (V)
+en: junction grading MJ
+tr: jonksiyon derecelenme katsayısı MJ
+
+# spice-core/src/bsim4/mod.rs
+en: oxide thickness {1} (m)
+tr: oksit kalınlığı {1} (m)
+en: dielectric constant EPSROX
+tr: dielektrik sabiti EPSROX
+en: effective width of the junctions
+tr: jonksiyonların etkin genişliği
+en: {1} {2} m is not positive (check LINT/WINT/DWJ and L/W/NF)
+tr: {1} {2} m, pozitif değil (LINT/WINT/DWJ ve L/W/NF değerlerine bakın)
+en: channel doping NDEP (cm⁻³)
+tr: kanal katkısı NDEP (cm⁻³)
+en: diffusion doping NSD (cm⁻³)
+tr: difüzyon katkısı NSD (cm⁻³)
+en: oxide thickness TOXREF (m)
+tr: oksit kalınlığı TOXREF (m)
+en: gate contacts NGCON
+tr: kapı kontak sayısı NGCON
+en: gate length less XGL (m)
+tr: kapı uzunluğu eksi XGL (m)
+en: gate resistance (Ω)
+tr: kapı direnci (Ω)
+en: substrate resistance RBxx (Ω)
+tr: alttaş direnci RBxx (Ω)
+en: the BSIM4 parameters do not give finite currents and charges
+tr: BSIM4 parametreleri sonlu akım ve yük vermiyor
+
+# spice-core/src/circuit.rs
+en: {1} {2} °C outside {3}..={4} °C
+tr: {1w} {2} °C, {3} ile {4} °C aralığının dışında
+en: flicker noise coefficient KF must be in 0..=1, got {1}
+tr: kırpışma gürültüsü katsayısı KF 0 ile 1 arasında olmalı; verilen: {1}
+en: flicker noise exponent AF must be in 0.1..=10, got {1}
+tr: kırpışma gürültüsü üssü AF 0.1 ile 10 arasında olmalı; verilen: {1}
+en: {1} must be positive and finite, got {2}
+tr: {1w} pozitif ve sonlu olmalı; verilen: {2}
+en: saturation current IS
+tr: doyma akımı IS
+en: emission coefficient N
+tr: emisyon katsayısı N
+en: series resistance RS (Ω)
+tr: seri direnç RS (Ω)
+en: junction capacitance CJO (F)
+tr: jonksiyon kapasitesi CJO (F)
+en: junction potential VJ (V)
+tr: jonksiyon potansiyeli VJ (V)
+en: grading coefficient M
+tr: jonksiyon derecelenme katsayısı M
+en: transit time TT (s)
+tr: geçiş süresi TT (s)
+en: breakdown current IBV (A)
+tr: kırılma akımı IBV (A)
+en: breakdown voltage BV (V)
+tr: kırılma gerilimi BV (V)
+en: switch on resistance RON
+tr: anahtarın iletim direnci RON
+en: switch off resistance ROFF
+tr: anahtarın kesim direnci ROFF
+en: switch threshold must be finite, got {1}
+tr: anahtar eşiği sonlu olmalı; verilen: {1}
+en: switch hysteresis must be finite and not negative, got {1}
+tr: anahtar histerezisi sonlu olmalı, negatif olamaz; verilen: {1}
+en: fuse resistance
+tr: sigorta direnci
+en: minimum fusing current
+tr: en küçük eritme akımı
+en: melting integral I²t
+tr: erime integrali I²t
+en: a behavioural source reads at most {1} quantities
+tr: davranışsal kaynak en çok {1} büyüklük okur
+en: unknown parameter {1} in a behavioural source
+tr: davranışsal kaynakta bilinmeyen parametre {1}
+en: controlled-source gain must be finite, got {1}
+tr: kontrollü kaynağın kazancı sonlu olmalı; verilen: {1}
+en: pulse timing parameters must be non-negative
+tr: darbe zamanlama parametreleri negatif olamaz
+en: source parameters must be finite
+tr: kaynak parametreleri sonlu olmalı
+en: name must not be empty
+tr: ad boş olamaz
+en: name longer than {1} characters
+tr: ad {1} karakterden uzun
+en: name {1} contains unsupported characters
+tr: {1} adında desteklenmeyen karakterler var
+en: more than {1} nodes
+tr: {1} düğümden fazlası var
+en: more than {1} elements
+tr: {1} elemandan fazlası var
+en: duplicate element name {1}
+tr: {1} eleman adı iki kez kullanılmış
+en: element {1} references unknown node {2}
+tr: {1} elemanı bilinmeyen {2} düğümüne bağlı
+en: nominal temperature
+tr: anma sıcaklığı
+en: {1}: temperature coefficients must be finite and at most 1 in magnitude
+tr: {1}: sıcaklık katsayıları sonlu ve mutlak değerce en çok 1 olmalı
+en: no element named {1}
+tr: {1} adlı eleman yok
+en: not yet supported: temperature coefficients on {1} (resistors only)
+tr: henüz desteklenmiyor: {1} üzerinde sıcaklık katsayıları (yalnızca dirençlerde var)
+en: internal device elements exceed the circuit size limits
+tr: aygıtların iç elemanları devrenin boyut sınırlarını aşıyor
+en: internal device nodes exceed the circuit size limits
+tr: aygıtların iç düğümleri devrenin boyut sınırlarını aşıyor
+en: {1}: resistance {2} Ω at {3} °C is not positive (check tc1/tc2)
+tr: {1}: {3} °C sıcaklıkta {2} Ω direnç pozitif değil (tc1/tc2 değerlerine bakın)
+en: {1}: saturation current {2} A at {3} °C is out of range (check XTI/EG)
+tr: {1}: {3} °C sıcaklıkta {2} A doyma akımı aralık dışında (XTI/EG değerlerine bakın)
+en: {1}: breakdown voltage BV={2} V is too low for IBV={3} A and IS={4} A at {5} °C (the breakdown knee would pass 0 V)
+tr: {1}: {5} °C sıcaklıkta BV={2} V kırılma gerilimi, IBV={3} A ve IS={4} A için çok düşük (kırılma dizi 0 V'u geçerdi)
+en: {1}: junction potential {2} V / capacitance {3} F at {4} °C is out of range
+tr: {1}: {4} °C sıcaklıkta {2} V jonksiyon potansiyeli / {3} F kapasite aralık dışında
+en: {1}: transistor parameters at {2} °C are out of range (check XTI/EG/XTB)
+tr: {1}: {2} °C sıcaklıkta transistör parametreleri aralık dışında (XTI/EG/XTB değerlerine bakın)
+en: {1}: MOSFET parameters at {2} °C are out of range (PHI, PB or KP)
+tr: {1}: {2} °C sıcaklıkta MOSFET parametreleri aralık dışında (PHI, PB ya da KP)
+en: {1}: only capacitors and inductors take an initial condition
+tr: {1}: yalnızca kondansatör ve bobinler başlangıç koşulu alır
+en: {1}: noise density must be in 0..=1 A/√Hz and its corner in 0..=1e12 Hz
+tr: {1}: gürültü yoğunluğu 0 ile 1 A/√Hz, köşe frekansı 0 ile 1e12 Hz arasında olmalı
+en: {1}: AC magnitude/phase must be finite
+tr: {1}: AC genliği ve fazı sonlu olmalı
+en: {1}: only independent sources take an AC excitation
+tr: {1}: yalnızca bağımsız kaynaklar AC uyarımı alır
+en: {1}: v({2}) reads a net that no part is connected to
+tr: {1}: v({2}) hiçbir parçanın bağlı olmadığı bir neti okuyor
+en: {1}: i({2}) needs a voltage source, inductor or voltage-output source called {2}
+tr: {1}: i({2}) için {2} adlı bir gerilim kaynağı, bobin ya da gerilim çıkışlı kaynak gerekir
+en: {1}: controlling element {2} must be a voltage source, inductor or E/H source
+tr: {1}: kontrol eden eleman {2} bir gerilim kaynağı, bobin ya da E/H kaynağı olmalı
+en: {1}: a source cannot be controlled by itself
+tr: {1}: bir kaynak kendi kendini kontrol edemez
+
+# spice-core/src/cosim.rs
+en: a co-simulated device set a resistance of {1} Ω
+tr: birlikte simüle edilen bir aygıt {1} Ω direnç ayarladı
+en: a co-simulated device set element {1}, which is not a resistor
+tr: birlikte simüle edilen bir aygıt direnç olmayan {1}. elemanı ayarladı
+
+# spice-core/src/error.rs
+en: invalid circuit: {1}
+tr: geçersiz devre: {1}
+en: invalid circuit: singular circuit matrix near unknown {1} (floating node, voltage-source loop or current-source cut-set?)
+tr: geçersiz devre: devre matrisi {1} bilinmeyeni yakınında tekil (boşta kalan düğüm, gerilim kaynağı çevrimi ya da akım kaynağı kesiti olabilir)
+en: netlist line {1}: {2}
+tr: netlist satırı {1}: {2}
+en: no convergence: {1}
+tr: yakınsama yok: {1}
+en: the simulation was stopped
+tr: simülasyon durduruldu
+en: numerical failure: {1}
+tr: sayısal hata: {1}
+
+# spice-core/src/expr.rs
+en: more than {1} tokens
+tr: {1} simgeden fazlası var
+en: bad number {1}: {2}
+tr: bozuk sayı {1}: {2}
+en: {1}( without `)`
+tr: {1}( ifadesinin `)` ayracı yok
+en: {1}(...) takes {2} name
+tr: {1}(...) {2} adı alır
+en: one or two node
+tr: bir ya da iki düğüm
+en: one element
+tr: bir eleman
+en: more than {1} circuit quantities
+tr: {1} devre büyüklüğünden fazlası var
+en: unexpected character {1}
+tr: beklenmeyen karakter {1}
+en: expected `{1}`
+tr: `{1}` bekleniyordu
+en: a `(` is not closed
+tr: bir `(` kapatılmamış
+en: expected `,` or `)`
+tr: `,` ya da `)` bekleniyordu
+en: nested deeper than {1} levels
+tr: iç içe {1} düzeyden derin
+en: not yet supported: function {1}()
+tr: henüz desteklenmiyor: {1}() işlevi
+en: {1}() takes {2} arguments, not {3}
+tr: {1}() {2} argüman alır, {3} değil
+en: {1}() expands to more than {2} terms
+tr: {1}() açılınca {2} terimi aşıyor
+en: {1}() nests deeper than {2} levels
+tr: {1}() iç içe {2} düzeyi aşıyor
+en: {1}() takes {2}..{3} arguments, not {4}
+tr: {1}() {2} ile {3} arasında argüman alır, {4} değil
+en: unexpected `{1}`
+tr: beklenmeyen `{1}`
+en: expression ends too early
+tr: ifade erken bitiyor
+en: expression longer than {1} bytes
+tr: ifade {1} bayttan uzun
+en: empty expression
+tr: ifade boş
+en: in {1}: {2}
+tr: {1} içinde: {2}
+en: in {1}: unexpected {2} after the expression
+tr: {1} içinde: ifadeden sonra beklenmeyen {2}
+en: in {1}: more than {2} terms
+tr: {1} içinde: {2} terimden fazlası var
+en: in {1}: nested deeper than {2} levels
+tr: {1} içinde: iç içe {2} düzeyden derin
+en: in {1}: the slope ({2}) is not finite at this point
+tr: {1} içinde: eğim ({2}) bu noktada sonlu değil
+en: {1} is not a finite number
+tr: {1} sonlu bir sayı değil
+en: unknown parameter {1}
+tr: bilinmeyen parametre {1}
+en: a circuit quantity is not available here
+tr: burada devre büyüklüğü kullanılamaz
+en: the result
+tr: sonuç
+en: {1}^{2} with a varying exponent needs a positive base
+tr: {1}^{2}: üs değişkense taban pozitif olmalı
+en: sqrt of a negative number ({1})
+tr: negatif bir sayının karekökü ({1})
+en: logarithm of a number that is not positive ({1})
+tr: pozitif olmayan bir sayının logaritması ({1})
+
+# spice-core/src/fourier.rs
+en: the fundamental frequency must be positive and finite, got {1} Hz
+tr: temel frekans pozitif ve sonlu olmalı; verilen: {1} Hz
+en: harmonics must be 1..={1}, got {2}
+tr: harmonik sayısı 1 ile {1} arasında olmalı; verilen: {2}
+en: the waveform does not cover the period {1}..{2} s
+tr: dalga biçimi {1}..{2} s periyodunu kapsamıyor
+en: the waveform holds values that are not finite
+tr: dalga biçiminde sonlu olmayan değerler var
+en: Fourier analysis: no signal {1}; available: {2}
+tr: Fourier analizi: {1} sinyali yok; var olanlar: {2}
+en: the fundamental frequency must be in 1e-6..=1e15 Hz, got {1}
+tr: temel frekans 1e-6 ile 1e15 Hz arasında olmalı; verilen: {1}
+en: harmonics must be 2..={1}, got {2}
+tr: harmonik sayısı 2 ile {1} arasında olmalı; verilen: {2}
+en: Fourier analysis takes 1..={1} signals, got {2}
+tr: Fourier analizi 1 ile {1} arasında sinyal alır; verilen: {2}
+en: a transient of {1} s is shorter than one period of {2} Hz
+tr: {1} s süren geçici durum analizi, {2} Hz'in bir periyodundan kısa
+en: Fourier analysis simulates 1..={1} periods, got {2}
+tr: Fourier analizi 1 ile {1} arasında periyot simüle eder; verilen: {2}
+en: Fourier analysis simulated no period
+tr: Fourier analizi hiç periyot simüle etmedi
+
+# spice-core/src/include.rs
+en: not yet supported: .include/.lib of {1} in a netlist that is not opened from a file (open the deck from its folder, or paste the file's text in its place)
+tr: henüz desteklenmiyor: dosyadan açılmamış bir netlistte .include/.lib {1} (netlisti klasöründen açın ya da o dosyanın metnini yerine yapıştırın)
+en: {1} line {2}: {3}
+tr: {1}, satır {2}: {3}
+en: netlist with its included files larger than {1} bytes
+tr: netlist, içerdiği dosyalarla birlikte {1} bayttan büyük
+en: {1} line {2}:\s
+tr: {1}, satır {2}:\s
+en: .lib section {1} starts inside section {2} (missing .endl)
+tr: .lib bölümü {1}, {2} bölümünün içinde başlıyor (.endl eksik)
+en: .endl without a .lib section
+tr: .lib bölümü olmadan .endl
+en: .lib section {1} has no .endl
+tr: .lib bölümü {1} için .endl yok
+en: files included more than {1} levels deep
+tr: iç içe {1} düzeyden derin dosya ekleme
+en: more than {1} included files
+tr: {1} eklenen dosyadan fazlası var
+en: {1} includes itself
+tr: {1} kendisini ekliyor
+en: library {1} has no section {2}
+tr: {1} kütüphanesinde {2} bölümü yok
+en: {1} needs one file name
+tr: {1} bir dosya adı ister
+en: .lib needs a file and a section (or, in a library, a section name)
+tr: .lib bir dosya ve bir bölüm adı ister (kütüphanenin içinde yalnızca bölüm adı)
+en: a {1} quote is not closed
+tr: bir {1} tırnağı kapatılmamış
+en: an empty file name
+tr: boş bir dosya adı
+
+# spice-core/src/measure.rs
+en: `{1}` without its opening bracket
+tr: `{1}` var ama açılış ayracı yok
+en: a `{1}` is missing
+tr: bir `{1}` eksik
+en: expected {1}, found `=`
+tr: beklenen: {1w}; bulunan: `=`
+en: expected {1} at the end
+tr: sonda eksik olan: {1w}
+en: a distortion analysis has thd({1}(…)), dc(…), mag(…, n) and phase(…, n), not {1}(…) itself
+tr: distorsiyon analizinde thd({1}(…)), dc(…), mag(…, n) ve phase(…, n) vardır, {1}(…) tek başına kullanılamaz
+en: {1}(…) needs a distortion analysis: write `.meas four`
+tr: {1}(…) distorsiyon analizi ister: `.meas four` yazın
+en: {1}({2}): expected 1..={3} names
+tr: {1}({2}): 1 ile {3} arasında ad bekleniyordu
+en: {1} needs a noise analysis: write `.meas noise`
+tr: {1} gürültü analizi ister: `.meas noise` yazın
+en: unknown name {1}: neither a parameter nor measured before this line (a net is v({1}))
+tr: bilinmeyen ad {1}: ne bir parametre ne de bu satırdan önce ölçülmüş bir değer (net için v({1}) yazılır)
+en: a value after {1}=
+tr: {1}= sonrasında bir değer
+en: {1}= needs a single value; measure the signal first and use the result
+tr: {1}= tek bir değer ister; önce sinyali ölçün, sonra sonucu kullanın
+en: unexpected `=`
+tr: beklenmeyen `=`
+en: a keyword
+tr: bir anahtar sözcük
+en: {1} does not fit here; expected {2}
+tr: {1} buraya uymuyor; beklenen: {2}
+en: {1} needs `=value`
+tr: {1} için `=değer` gerekir
+en: {1} is given twice
+tr: {1} iki kez verilmiş
+en: RISE, FALL and CROSS exclude each other
+tr: RISE, FALL ve CROSS birlikte kullanılamaz
+en: a value after VAL=
+tr: VAL= sonrasında bir değer
+en: a signal
+tr: bir sinyal
+en: a value after `=`
+tr: `=` sonrasında bir değer
+en: the signal needs a level: v(out)=2.5 or v(out) VAL=2.5
+tr: sinyal için bir seviye gerekir: v(out)=2.5 ya da v(out) VAL=2.5
+en: neither side of the condition is a signal
+tr: koşulun iki yanı da sinyal değil
+en: AT needs `=value`
+tr: AT için `=değer` gerekir
+en: what to measure (such as MAX, WHEN, TRIG or PARAM)
+tr: neyin ölçüleceği (MAX, WHEN, TRIG ya da PARAM gibi)
+en: `.meas {1}` has single values, not curves: use FIND or PARAM
+tr: `.meas {1}` eğri değil tek değerler verir: FIND ya da PARAM kullanın
+en: TRIG needs a TARG after it
+tr: TRIG'den sonra TARG gerekir
+en: FIND needs AT=… or WHEN …
+tr: FIND için AT=… ya da WHEN … gerekir
+en: DERIV needs AT=… or WHEN …
+tr: DERIV için AT=… ya da WHEN … gerekir
+en: PARAM needs `='expression'`
+tr: PARAM için `='ifade'` gerekir
+en: an expression
+tr: bir ifade
+en: PARAM works on results: take the signal's value first with FIND … AT=…
+tr: PARAM sonuçlarla çalışır: önce sinyalin değerini FIND … AT=… ile alın
+en: unknown measurement {1}: expected TRIG, WHEN, FIND, DERIV, AVG, RMS, MIN, MAX, PP, INTEG, MIN_AT, MAX_AT or PARAM after the name
+tr: bilinmeyen ölçüm {1}: addan sonra TRIG, WHEN, FIND, DERIV, AVG, RMS, MIN, MAX, PP, INTEG, MIN_AT, MAX_AT ya da PARAM bekleniyordu
+en: more than {1} measurements
+tr: {1} ölçümden fazlası var
+en: not yet supported: tnom in a measurement script (it belongs to the parts)
+tr: henüz desteklenmiyor: ölçüm betiğinde tnom (parçalara aittir)
+en: .temp takes one temperature in °C
+tr: .temp °C cinsinden tek bir sıcaklık alır
+en: not yet supported: {1} in a measurement script
+tr: henüz desteklenmiyor: ölçüm betiğinde {1}
+en: a measurement script has lines such as `.tran 1u 1m` and `.meas tran top MAX v(out)`; the parts are those of the schematic
+tr: ölçüm betiğinde `.tran 1u 1m` ve `.meas tran top MAX v(out)` gibi satırlar olur; parçalar şemadakilerdir
+en: more than {1} analyses
+tr: {1} analizden fazlası var
+en: temperature {1} °C outside {2}..={3} °C
+tr: sıcaklık {1} °C, {2} ile {3} °C aralığının dışında
+en: a measurement needs a name of letters, digits and _: `.meas tran top MAX v(out)`
+tr: ölçümün harf, rakam ve _ içeren bir adı olmalı: `.meas tran top MAX v(out)`
+en: the name {1} goes on with something other than letters, digits and _
+tr: {1} adı harf, rakam ve _ dışında bir şeyle sürüyor
+en: {1} cannot be a measurement's name
+tr: {1} bir ölçümün adı olamaz
+en: the name {1} is taken
+tr: {1} adı zaten kullanılıyor
+en: {1} is outside the result, which goes from {2} to {3}
+tr: {1} sonucun dışında; sonuç {2} ile {3} arasını kapsıyor
+en: the value is not a finite number
+tr: değer sonlu bir sayı değil
+en: no signal {1}; there are {2}
+tr: {1} sinyali yok; var olanlar: {2}
+en: {1}: magnitude, dB and phase need an AC analysis (`.meas ac`)
+tr: {1}: genlik, dB ve faz AC analizi ister (`.meas ac`)
+en: {1}; name it in the .four card
+tr: {1}; onu .four kartında belirtin
+en: {1}: harmonics go from 1 to {2}
+tr: {1}: harmonikler 1 ile {2} arasındadır
+en: {1} has no fundamental, so no distortion figure
+tr: {1} sinyalinde temel bileşen yok, bu yüzden distorsiyon değeri de yok
+en: {1}: a noise analysis has onoise, inoise, onoise_total and inoise_total
+tr: {1}: gürültü analizinde onoise, inoise, onoise_total ve inoise_total vardır
+en: the script computes too much: fewer points or simpler expressions
+tr: betik çok fazla hesap yapıyor: daha az nokta ya da daha basit ifadeler kullanın
+en: there is no result to read
+tr: okunacak sonuç yok
+en: needs {1}, which was not measured
+tr: ölçülememiş olan {1} gerekli
+en: FROM={1} is after TO={2}
+tr: FROM={1}, TO={2} değerinden sonra
+en: crossing number {1} is not a whole number from 1 on
+tr: geçiş numarası {1}, 1 ya da daha büyük bir tam sayı değil
+en: rises through
+tr: yükselerek
+en: falls through
+tr: düşerek
+en: {1} {2} {3} only {4} time{5s}, not {6}
+tr: {1} {3} seviyesinden {2w} yalnızca {4} kez geçiyor, {6} kez değil
+en: {1} never {2} {3}
+tr: {1} {3} seviyesinden {2w} hiç geçmiyor
+en: the result has no points
+tr: sonuçta nokta yok
+en: there is no result to measure
+tr: ölçülecek sonuç yok
+en: the waveform still changes after {1} periods, so it has no steady harmonics
+tr: dalga biçimi {1} periyottan sonra hâlâ değişiyor, bu yüzden kararlı harmonikleri yok
+en: single values are no curve
+tr: tek değerler eğri oluşturmaz
+en: {1} is no signal
+tr: {1} bir sinyal değil
+en: there is no result: put a .{1} card in the script
+tr: sonuç yok: betiğe bir .{1} kartı koyun
+
+# spice-core/src/mosfet.rs
+en: MOSFET level must be 1 or 3, got {1}
+tr: MOSFET seviyesi 1 ya da 3 olmalı; verilen: {1}
+en: threshold voltage VTO (V)
+tr: eşik gerilimi VTO (V)
+en: transconductance KP (A/V²)
+tr: geçiş iletkenliği KP (A/V²)
+en: body effect GAMMA (√V)
+tr: gövde etkisi GAMMA (√V)
+en: channel-length modulation LAMBDA (1/V)
+tr: kanal boyu modülasyonu LAMBDA (1/V)
+en: capacitance {1}
+tr: {1} kapasitesi
+en: junction saturation current IS (A)
+tr: jonksiyon doyma akımı IS (A)
+en: grading coefficient MJ
+tr: jonksiyon derecelenme katsayısı MJ
+en: mobility U0 (cm²/V·s)
+tr: hareketlilik U0 (cm²/V·s)
+en: lateral diffusion LD (m)
+tr: yanal difüzyon LD (m)
+en: mobility modulation THETA (1/V)
+tr: hareketlilik modülasyonu THETA (1/V)
+en: static feedback ETA
+tr: statik geri besleme ETA
+en: saturation field factor KAPPA
+tr: doyma alanı çarpanı KAPPA
+en: saturation velocity VMAX (m/s)
+tr: doyma hızı VMAX (m/s)
+en: width effect DELTA
+tr: genişlik etkisi DELTA
+en: fast surface states NFS (cm⁻²)
+tr: hızlı yüzey durumları NFS (cm⁻²)
+en: channel width W and length L must be in 1e-9..=1 m, got W={1} L={2}
+tr: kanal genişliği W ve uzunluğu L 1e-9 ile 1 m arasında olmalı; verilen: W={1} L={2}
+en: diffusion areas AD/AS must be in 0..=1 m², got AD={1} AS={2}
+tr: difüzyon alanları AD/AS 0 ile 1 m² arasında olmalı; verilen: AD={1} AS={2}
+en: diffusion squares NRD/NRS must be in 0..=1e6, got NRD={1} NRS={2}
+tr: difüzyon kare sayıları NRD/NRS 0 ile 1e6 arasında olmalı; verilen: NRD={1} NRS={2}
+en: effective channel length L − 2·LD = {1} m is not positive
+tr: etkin kanal uzunluğu L − 2·LD = {1} m pozitif değil
+
+# spice-core/src/netlist.rs
+en: netlist larger than {1} bytes
+tr: netlist {1} bayttan büyük
+en: .temp needs a temperature in °C
+tr: .temp °C cinsinden bir sıcaklık ister
+en: not yet supported: several .temp values (use .dc temp to sweep)
+tr: henüz desteklenmiyor: birden çok .temp değeri (taramak için .dc temp kullanın)
+en: not yet supported: directive {1}
+tr: henüz desteklenmiyor: {1} yönergesi
+en: .four needs a .tran card: it analyses the last period of the transient
+tr: .four bir .tran kartı ister: geçici durumun son periyodunu inceler
+en: model library larger than {1} bytes
+tr: model kütüphanesi {1} bayttan büyük
+en: a model library holds only .subckt definitions, .model, .param and .func cards
+tr: model kütüphanesinde yalnızca .subckt tanımları, .model, .param ve .func kartları bulunur
+en: the bins of MOSFET model {1} are not all of one channel and level
+tr: {1} MOSFET modelinin boyut aralıkları aynı kanal tipinde ve seviyede değil
+en: MOSFET models of more than {1} bytes in total
+tr: toplamda {1} bayttan büyük MOSFET modelleri
+en: .param needs `name=value`
+tr: .param `ad=değer` ister
+en: .func needs `name(args) {body}`
+tr: .func `ad(argümanlar) {gövde}` ister
+en: subcircuit instance names and nodes must not be empty or contain `=`, braces or quotes
+tr: alt devre örneklerinin adları ve düğümleri boş olamaz, içlerinde `=`, süslü ayraç ya da tırnak bulunamaz
+en: parameter {1} = {2} is not a finite number
+tr: {1} = {2} parametresi sonlu bir sayı değil
+en: continuation line without a preceding card
+tr: devam satırından önce bir kart yok
+en: .ends without a matching .subckt
+tr: .ends var ama karşılığı olan .subckt yok
+en: not yet supported: a .subckt defined inside another .subckt
+tr: henüz desteklenmiyor: başka bir .subckt içinde tanımlanan .subckt
+en: .subckt {1} (line {2}) is missing its .ends
+tr: .subckt {1} (satır {2}) için .ends eksik
+en: .ends {1} closes .subckt {2} (line {3})
+tr: .ends {1}, .subckt {2} tanımını (satır {3}) kapatıyor
+en: subcircuit {1} is defined twice
+tr: {1} alt devresi iki kez tanımlanmış
+en: .subckt {1} is missing its .ends
+tr: .subckt {1} için .ends eksik
+en: .subckt needs a name and its ports
+tr: .subckt bir ad ve uçlarını ister
+en: unsupported subcircuit name {1}
+tr: desteklenmeyen alt devre adı {1}
+en: unsupported port name {1}
+tr: desteklenmeyen uç adı {1}
+en: ground (0) cannot be a subcircuit port
+tr: toprak (0) bir alt devre ucu olamaz
+en: port {1} is listed twice
+tr: {1} ucu iki kez yazılmış
+en: subcircuit with more than {1} ports
+tr: {1} uçtan fazlası olan alt devre
+en: parameter {1} is listed twice
+tr: {1} parametresi iki kez yazılmış
+en: empty subcircuit card
+tr: alt devre kartı boş
+en: subcircuit card needs `X name node... subcircuit`
+tr: alt devre kartı `X ad düğüm... altdevre` biçiminde olmalı
+en: subcircuit card: only parameter values may be expressions
+tr: alt devre kartı: yalnızca parametre değerleri ifade olabilir
+en: unknown subcircuit {1}
+tr: bilinmeyen alt devre {1}
+en: {1} connects {2} nodes but subcircuit {3} has {4} ports ({5})
+tr: {1} {2} düğüm bağlıyor, ama {3} alt devresinin {4} ucu var ({5})
+en: subcircuit {1} contains itself
+tr: {1} alt devresi kendisini içeriyor
+en: subcircuits nested deeper than {1} levels
+tr: alt devreler iç içe {1} düzeyden derin
+en: more than {1} subcircuit instances
+tr: {1} alt devre örneğinden fazlası var
+en: subcircuit {1} has no parameters (given {2})
+tr: {1} alt devresinin parametresi yok (verilen: {2})
+en: subcircuit {1} has no parameter {2} (it has {3})
+tr: {1} alt devresinde {2} parametresi yok (var olanlar: {3})
+en: parameter {1} is given twice
+tr: {1} parametresi iki kez verilmiş
+en: not yet supported: {1} inside a .subckt
+tr: henüz desteklenmiyor: .subckt içinde {1}
+en: B source needs `B name n+ n- V=expr` or `I=expr`
+tr: B kaynağı `B ad n+ n- V=ifade` ya da `I=ifade` biçiminde olmalı
+en: B source needs `V=expr` or `I=expr`
+tr: B kaynağı `V=ifade` ya da `I=ifade` ister
+en: an expression is not closed (odd `'`)
+tr: bir ifade kapatılmamış (tek kalan `'`)
+en: POLY(n) needs a whole number of controls from 1 to {1}
+tr: POLY(n) 1 ile {1} arasında bir tam sayı ister
+en: POLY({1}) needs {1} source names and at least one coefficient
+tr: POLY({1}) {1} kaynak adı ve en az bir katsayı ister
+en: POLY({1}) needs {1} node pairs and at least one coefficient
+tr: POLY({1}) {1} düğüm çifti ve en az bir katsayı ister
+en: POLY has more than {1} coefficients
+tr: POLY {1} katsayıdan fazlasını içeriyor
+en: not yet supported: POLY initial conditions (IC=)
+tr: henüz desteklenmiyor: POLY başlangıç koşulları (IC=)
+en: element card needs a name and two nodes
+tr: eleman kartı bir ad ve iki düğüm ister
+en: not yet supported: E/G form other than `n+ n- nc+ nc- gain`
+tr: henüz desteklenmiyor: `n+ n- nc+ nc- kazanç` dışındaki E/G biçimi
+en: not yet supported: F/H form other than `n+ n- vctrl gain`
+tr: henüz desteklenmiyor: `n+ n- vctrl kazanç` dışındaki F/H biçimi
+en: model {1} is not a diode model
+tr: {1} modeli bir diyot modeli değil
+en: unknown diode model {1}
+tr: bilinmeyen diyot modeli {1}
+en: diode card needs a model name
+tr: diyot kartı bir model adı ister
+en: not yet supported: diode area/instance parameters
+tr: henüz desteklenmiyor: diyotun alan/örnek parametreleri
+en: not yet supported: transistor area/instance parameters
+tr: henüz desteklenmiyor: transistörün alan/örnek parametreleri
+en: not yet supported: transistor substrate node
+tr: henüz desteklenmiyor: transistörün alttaş (substrate) düğümü
+en: transistor card needs `Q c b e model`
+tr: transistör kartı `Q c b e model` biçiminde olmalı
+en: model {1} is not an NPN/PNP model
+tr: {1} modeli bir NPN/PNP modeli değil
+en: unknown transistor model {1}
+tr: bilinmeyen transistör modeli {1}
+en: MOSFET card needs `M d g s b model`
+tr: MOSFET kartı `M d g s b model` biçiminde olmalı
+en: switch card needs `W n+ n- vctrl model [ON|OFF]`
+tr: anahtar kartı `W n+ n- vctrl model [ON|OFF]` biçiminde olmalı
+en: switch card needs `S n+ n- nc+ nc- model [ON|OFF]`
+tr: anahtar kartı `S n+ n- nc+ nc- model [ON|OFF]` biçiminde olmalı
+en: not yet supported: switch flag {1}
+tr: henüz desteklenmiyor: anahtar seçeneği {1}
+en: model {1} is not an SW model
+tr: {1} modeli bir SW modeli değil
+en: model {1} is not a CSW model
+tr: {1} modeli bir CSW modeli değil
+en: unknown switch model {1}
+tr: bilinmeyen anahtar modeli {1}
+en: not yet supported: element type of {1}
+tr: henüz desteklenmiyor: {1} elemanının türü
+en: model {1} is not an NMOS/PMOS model
+tr: {1} modeli bir NMOS/PMOS modeli değil
+en: no size range of the binned MOSFET model {1} holds this L and W
+tr: {1} MOSFET modelinin boyut aralıklarından hiçbiri bu L ve W değerlerini kapsamıyor
+en: unknown MOSFET model {1}
+tr: bilinmeyen MOSFET modeli {1}
+en: not yet supported: .options flag {1}
+tr: henüz desteklenmiyor: .options seçeneği {1}
+en: not yet supported: .options {1}
+tr: henüz desteklenmiyor: .options {1}
+en: missing value
+tr: değer eksik
+en: not yet supported: resistor parameter {1}
+tr: henüz desteklenmiyor: direnç parametresi {1}
+en: not yet supported: element model parameters
+tr: henüz desteklenmiyor: eleman model parametreleri
+en: not yet supported: .ic entry {1} (use v(node)=value)
+tr: henüz desteklenmiyor: .ic girdisi {1} (v(düğüm)=değer yazın)
+en: not yet supported: differential .ic
+tr: henüz desteklenmiyor: iki düğüm arasındaki .ic
+en: {1} expects {2}..={3} parameters, got {4}
+tr: {1} {2} ile {3} arasında parametre bekler; verilen: {4}
+en: DC needs a value
+tr: DC bir değer ister
+en: AC needs a magnitude
+tr: AC bir genlik ister
+en: source has more than one transient function
+tr: kaynakta birden çok zaman işlevi var
+en: unexpected source token {1}
+tr: kaynakta beklenmeyen {1}
+en: not yet supported: DC value combined with a transient function
+tr: henüz desteklenmiyor: zaman işleviyle birlikte DC değeri
+en: source needs a value
+tr: kaynak bir değer ister
+en: .model needs a name and a type
+tr: .model bir ad ve bir tür ister
+en: model parameters must be NAME=VALUE pairs
+tr: model parametreleri AD=DEĞER çiftleri olmalı
+en: not yet supported: model type {1}
+tr: henüz desteklenmiyor: model türü {1}
+en: not yet supported: negative switch hysteresis
+tr: henüz desteklenmiyor: negatif anahtar histerezisi
+en: not yet supported: switch model parameter {1}
+tr: henüz desteklenmiyor: anahtar modeli parametresi {1}
+en: not yet supported: MOSFET instance parameter {1}
+tr: henüz desteklenmiyor: MOSFET örnek parametresi {1}
+en: not yet supported: MOSFET level {1} (only levels 1 and 3, BSIM3 as level 8 or 49 and BSIM4 as level 14 or 54)
+tr: henüz desteklenmiyor: MOSFET seviyesi {1} (yalnızca 1 ve 3, BSIM3 için 8 ya da 49, BSIM4 için 14 ya da 54)
+en: MOSFET level 3 has no LAMBDA: its channel-length modulation comes from KAPPA and NSUB
+tr: MOSFET seviye 3'te LAMBDA yok: kanal boyu modülasyonu KAPPA ve NSUB ile belirlenir
+en: not yet supported: MOSFET parameter {1} at level 1 (it is a level-3 parameter)
+tr: henüz desteklenmiyor: seviye 1'de MOSFET parametresi {1} (bu bir seviye 3 parametresi)
+en: not yet supported: MOSFET parameter {1}
+tr: henüz desteklenmiyor: MOSFET parametresi {1}
+en: not yet supported: a level-3 model with NSUB but without VTO or PHI (deriving them from NSUB, NSS and TPG); give VTO and PHI
+tr: henüz desteklenmiyor: NSUB verilip VTO ya da PHI verilmeyen seviye 3 modeli (bunları NSUB, NSS ve TPG'den türetme); VTO ve PHI verin
+en: {1} is not a model version
+tr: {1} bir model sürümü değil
+en: not yet supported: transistor parameter {1}
+tr: henüz desteklenmiyor: transistör parametresi {1}
+en: not yet supported: diode parameter {1}
+tr: henüz desteklenmiyor: diyot parametresi {1}
+en: .ac needs DEC, OCT or LIN
+tr: .ac DEC, OCT ya da LIN ister
+en: .ac point count must be an integer 1..=100000
+tr: .ac nokta sayısı 1 ile 100000 arasında bir tam sayı olmalı
+en: .noise needs V(node) or V(node,ref), then a source and a sweep
+tr: .noise önce V(düğüm) ya da V(düğüm,ref), sonra bir kaynak ve bir tarama ister
+en: .noise takes at most one number after the sweep
+tr: .noise taramadan sonra en çok bir sayı alır
+en: .four needs a frequency and signals such as V(out) or I(V1)
+tr: .four bir frekans ve V(out) ya da I(V1) gibi sinyaller ister
+en: .four needs a positive frequency
+tr: .four pozitif bir frekans ister
+en: .four takes at most {1} signals
+tr: .four en çok {1} sinyal alır
+en: not yet supported: non-zero .tran tstart
+tr: henüz desteklenmiyor: sıfırdan farklı .tran tstart
+en: .dc needs a source name
+tr: .dc bir kaynak adı ister
+
+# spice-core/src/noise.rs
+en: no node named {1}
+tr: {1} adlı düğüm yok
+en: the noise output and its reference are the same node
+tr: gürültü çıkışı ile referansı aynı düğüm
+en: the noise input {1} must be an independent voltage or current source
+tr: gürültü girişi {1} bağımsız bir gerilim ya da akım kaynağı olmalı
+en: {1} noise sources at {2} frequencies; use fewer points
+tr: {2} frekansta {1} gürültü kaynağı; daha az nokta kullanın
+en: {1} has no effect on the noise output at {2} Hz, so its input-referred noise is infinite
+tr: {1} {2} Hz'de gürültü çıkışını etkilemiyor, bu yüzden girişe indirgenmiş gürültü sonsuz
+
+# spice-core/src/params.rs
+en: parameter expressions need more than {1} bytes of evaluation
+tr: parametre ifadelerinin hesabı {1} bayttan fazlasını istiyor
+en: .func body is not closed
+tr: .func gövdesi kapatılmamış
+en: .func name {1} is not a name
+tr: .func adı {1} geçerli bir ad değil
+en: not yet supported: redefining the built-in function {1}
+tr: henüz desteklenmiyor: yerleşik {1} işlevini yeniden tanımlama
+en: {1}() has more than {2} arguments
+tr: {1}() {2} argümandan fazlasını içeriyor
+en: {1}(): {2} is not a name
+tr: {1}(): {2} geçerli bir ad değil
+en: {1}(): argument {2} is given twice
+tr: {1}(): {2} argümanı iki kez verilmiş
+en: {1}() has an empty body
+tr: {1}() işlevinin gövdesi boş
+en: expected `name=value`, found {1}
+tr: `ad=değer` bekleniyordu, bulunan: {1}
+en: parameter {1} needs `={value}`
+tr: {1} parametresi `={değer}` ister
+en: parameter {1}: `{` without `}`
+tr: {1} parametresi: `{` var ama `}` yok
+en: parameter {1}: unclosed quote
+tr: {1} parametresi: kapatılmamış tırnak
+en: parameter {1} has no value
+tr: {1} parametresinin değeri yok
+en: more than {1} parameters in one place
+tr: bir yerde {1} parametreden fazlası var
+en: more than {1} parameters in one scope
+tr: bir kapsamda {1} parametreden fazlası var
+en: more than {1} .func definitions in one scope
+tr: bir kapsamda {1} .func tanımından fazlası var
+en: parameter {1}: {2}
+tr: {1} parametresi: {2}
+en: parameters depend on each other: {1} -> {2}
+tr: parametreler birbirine bağlı: {1} -> {2}
+en: an expression is not closed (`{` without `}` or an odd `'`)
+tr: bir ifade kapatılmamış (`}` olmadan `{` ya da tek kalan `'`)
+en: `}` without `{`
+tr: `}` var ama `{` yok
+
+# engine/src/examples.rs
+en: unknown example {1}
+tr: bilinmeyen örnek {1}
+
+# Put together from several pieces of the code
+ext: {1}: {2}
+tr: {1}: {2}
+ext: {1}; {2}
+tr: {1}; {2}
+ext: {1}, {2}
+tr: {1}, {2}
+ext: read of {1}: {2}
+tr: {1} adresinden okuma: {2}
+ext: write to {1}: {2}
+tr: {1} adresine yazma: {2}
+ext: vector table read of {1}: {2}
+tr: {1} adresindeki vektör tablosunu okuma: {2}
+ext: instruction fetch from {1}: {2}
+tr: {1} adresinden komut okuma: {2}
+ext: exception return: read of {1}: {2}
+tr: kural dışı durumdan dönüş: {1} adresinden okuma: {2}
+ext: {1} (`;` separates statements: comments start with @ or //)
+tr: {1} (`;` komutları ayırır: açıklamalar @ ya da // ile başlar)
+ext: {1} or {2}
+tr: {1w} ya da {2w}
+
+# Libraries (JSON, base64) and the operating system
+ext: No such file or directory (os error {1})
+tr: böyle bir dosya ya da klasör yok (sistem hatası {1})
+ext: The system cannot find the file specified. (os error {1})
+tr: böyle bir dosya yok (sistem hatası {1})
+ext: The system cannot find the path specified. (os error {1})
+tr: böyle bir klasör yok (sistem hatası {1})
+ext: Permission denied (os error {1})
+tr: erişim izni yok (sistem hatası {1})
+ext: Access is denied. (os error {1})
+tr: erişim izni yok (sistem hatası {1})
+ext: Is a directory (os error {1})
+tr: bu bir klasör (sistem hatası {1})
+ext: Not a directory (os error {1})
+tr: bu bir klasör değil (sistem hatası {1})
+ext: File exists (os error {1})
+tr: dosya zaten var (sistem hatası {1})
+ext: No space left on device (os error {1})
+tr: diskte yer kalmadı (sistem hatası {1})
+ext: Read-only file system (os error {1})
+tr: dosya sistemi salt okunur (sistem hatası {1})
+ext: stream did not contain valid UTF-8
+tr: dosya UTF-8 metin değil
+ext: {1} at line {2} column {3}
+tr: {1} (satır {2}, sütun {3})
+ext: EOF while parsing {1} at line {2} column {3}
+tr: metin erken bitiyor (okunan: {1}; satır {2}, sütun {3})
+ext: EOF while parsing {1}
+tr: metin erken bitiyor (okunan: {1})
+ext: an object
+tr: nesne
+ext: a value
+tr: değer
+ext: a list
+tr: dizi
+ext: a string
+tr: metin
+ext: expected value
+tr: bir değer bekleniyordu
+ext: expected ident
+tr: true, false ya da null bekleniyordu
+ext: expected `,` or `}`
+tr: `,` ya da `}` bekleniyordu
+ext: expected `,` or `]`
+tr: `,` ya da `]` bekleniyordu
+ext: key must be a string
+tr: anahtar bir metin olmalı
+ext: trailing comma
+tr: sonda fazladan virgül var
+ext: trailing characters
+tr: sonda fazladan karakterler var
+ext: invalid escape
+tr: geçersiz kaçış dizisi
+ext: control character (\u0000-\u001F) found while parsing a string
+tr: metnin içinde denetim karakteri var
+ext: recursion limit exceeded
+tr: çok derin iç içe geçmiş
+ext: missing field `{1}`
+tr: `{1}` alanı eksik
+ext: unknown field `{1}`, expected {2}
+tr: bilinmeyen alan `{1}`, beklenen: {2}
+ext: duplicate field `{1}`
+tr: `{1}` alanı iki kez var
+ext: unknown variant `{1}`, expected {2}
+tr: bilinmeyen seçenek `{1}`, beklenen: {2}
+ext: one of {1}
+tr: şunlardan biri: {1}
+ext: invalid type: {1}, expected {2}
+tr: yanlış tür: {1w}, beklenen: {2w}
+ext: invalid value: {1}, expected {2}
+tr: yanlış değer: {1w}, beklenen: {2w}
+ext: invalid length {1}, expected {2}
+tr: yanlış uzunluk {1}, beklenen: {2w}
+ext: string {1}
+tr: metin {1}
+ext: integer {1}
+tr: tam sayı {1}
+ext: floating point {1}
+tr: ondalık sayı {1}
+ext: boolean {1}
+tr: mantıksal değer {1}
+ext: a sequence
+tr: dizi
+ext: a map
+tr: nesne
+ext: struct {1}
+tr: {1} nesnesi
+ext: a boolean
+tr: mantıksal değer
+ext: Invalid symbol {1}, offset {2}.
+tr: {2}. konumda geçersiz simge {1}
+ext: Invalid last symbol {1}, offset {2}.
+tr: {2}. konumda geçersiz son simge {1}
+ext: Invalid input length: {1}
+tr: geçersiz uzunluk: {1}
+ext: Invalid padding
+tr: geçersiz dolgu
+
+# Single words, where a translation asks for them ({1w})
+word: resistor
+tr: direnç
+word: capacitor
+tr: kondansatör
+word: inductor
+tr: bobin
+word: voltage_source
+tr: gerilim kaynağı
+word: current_source
+tr: akım kaynağı
+word: ground
+tr: toprak
+word: diode
+tr: diyot
+word: led
+tr: LED
+word: zener
+tr: Zener diyot
+word: npn
+tr: NPN transistör
+word: pnp
+tr: PNP transistör
+word: nmos
+tr: NMOS transistör
+word: pmos
+tr: PMOS transistör
+word: nmos4
+tr: gövde uçlu NMOS transistör
+word: pmos4
+tr: gövde uçlu PMOS transistör
+word: opamp
+tr: ideal op-amp
+word: vcvs
+tr: gerilim kontrollü gerilim kaynağı
+word: vccs
+tr: gerilim kontrollü akım kaynağı
+word: subcircuit
+tr: alt devre bloğu
+word: behavioural_voltage
+tr: davranışsal gerilim kaynağı
+word: behavioural_current
+tr: davranışsal akım kaynağı
+word: power_port
+tr: güç sembolü
+word: net_label
+tr: net etiketi
+word: switch
+tr: anahtar
+word: switch_spdt
+tr: komütatör anahtar
+word: push_button
+tr: buton
+word: vswitch
+tr: gerilim kontrollü anahtar
+word: relay
+tr: röle
+word: fuse
+tr: sigorta
+word: lamp
+tr: lamba
+word: dc_motor
+tr: DC motor
+word: arduino_uno
+tr: Arduino Uno
+word: blue_pill
+tr: Blue Pill
+word: opamp_real
+tr: beslemeli op-amp
+word: sheet
+tr: sayfa bloğu
+word: sheet_port
+tr: sayfa ucu
+word: bus
+tr: veri yolu
+word: bus_entry
+tr: veri yolu girişi
+word: components
+tr: parça
+word: connections
+tr: bağlantı
+word: parts
+tr: parça
+word: traces
+tr: yol
+word: vias
+tr: via
+word: pours
+tr: bakır dolgu
+word: crosses
+tr: herhangi bir yönde
+word: top
+tr: üst
+word: bottom
+tr: alt
+word: resistance
+tr: direnç
+word: capacitance
+tr: kapasite
+word: inductance
+tr: endüktans
+word: temperature
+tr: sıcaklık
+word: bit
+tr: bit
+word: number
+tr: sayı
+word: integer
+tr: tam sayı
+word: string
+tr: metin
+word: boolean
+tr: true ya da false
+word: object
+tr: nesne
+word: array
+tr: dizi
+word: value
+tr: değer
+word: source
+tr: dalga biçimi
+word: footprint
+tr: ayak izi

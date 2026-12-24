@@ -11,7 +11,7 @@
 //! place in the code or by a line in `xtask/not-messages.txt`.
 
 use cc_i18n::Lang;
-use cc_i18n::explain::{Piece, pairs, pieces};
+use cc_i18n::explain::{Origin, Piece, pairs, pieces};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -20,10 +20,9 @@ const CRATES: [&str; 6] = ["math", "spice-core", "mcu-vsm", "pcb-geom", "doc", "
 
 /// Files whose prose is not shown as an explanation: sample circuits and
 /// programs, file writers, disassemblers.
-const OTHER_FILES: [&str; 6] = [
+const OTHER_FILES: [&str; 5] = [
     "engine/src/examples.rs",
     "engine/src/pdf.rs",
-    "engine/src/schema.rs",
     "mcu-vsm/src/avr/instr.rs",
     "mcu-vsm/src/cortex_m/instr.rs",
     "pcb-geom/src/font.rs",
@@ -272,8 +271,11 @@ fn template(text: &str, format: bool) -> String {
 }
 
 /// Whether a template says something: several words, one of them in lower
-/// case.
+/// case, and not a whole program or file.
 fn is_prose(template: &str) -> bool {
+    if template.matches('\n').count() > 2 {
+        return false;
+    }
     let fixed: Vec<String> = pieces(template)
         .into_iter()
         .map(|p| match p {
@@ -362,7 +364,7 @@ pub fn run(root: &Path) -> crate::Result {
         let name = format!("errors.{}.txt", lang.code());
         let (known, bad) = pairs(lang.explanations());
         problems.extend(bad.into_iter().map(|p| format!("{name}: {p}")));
-        for p in known.iter().filter(|p| !p.external) {
+        for p in known.iter().filter(|p| p.origin != Origin::External) {
             if !all.contains(&unmarked(&p.english)) {
                 problems.push(format!(
                     "{name} line {}: no longer in the code: {}",
@@ -458,7 +460,14 @@ mod tests {
         for t in ["value too long", "{1} has no pin", "expected `{1}`: more"] {
             assert!(is_prose(t), "{t}");
         }
-        for t in ["sim.run_op", "{1} {2}", "R1 C2", "word", "{1}: {2}"] {
+        for t in [
+            "sim.run_op",
+            "{1} {2}",
+            "R1 C2",
+            "word",
+            "{1}: {2}",
+            "; a program\nloop:\n nop\n rjmp loop\n",
+        ] {
             assert!(!is_prose(t), "{t}");
         }
     }

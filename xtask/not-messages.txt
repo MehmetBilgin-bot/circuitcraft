@@ -1,0 +1,42 @@
+# String literals of the core crates that hold prose but no explanation for the
+# user interface: sample programs, texts written into files, names in lists of
+# the scripting interface. One per line, as `cargo xtask messages` shows them.
+Connector for a supply or signal
+Fabrication files written by CircuitCraft.\n\n
+Board: {1} x {2} mm, 2 copper layers, 1.6 mm FR-4.
+Gerber X2 (RS-274X), mm; drill file Excellon, mm, plated holes.\n\n
+top copper
+bottom copper
+top solder mask (openings)
+bottom solder mask (openings)
+top silkscreen
+bottom silkscreen
+board outline (profile)
+drill: plated through holes
+\nHoles: {1} in {2} sizes.
+Port names for the {1} side of the sheet's blocks, top to bottom; a bus name (D[0..7]) is one pin for all its lines.
+* Sheets are written expanded: {1}\n
+* Every sheet is a .subckt: part R1 behind block SH1 is r1 in xsh1\n
+read of
+write to
+vector table read of
+exception return: read of
+instruction fetch from
+; CircuitCraft drill file: plated through holes\n
+; millimetres, coordinates with a decimal point\n
+AXIAL-<pitch mm 5.08..40>
+CERAMIC-<pitch mm 2..10>
+RADIAL-<pitch mm 1.5..10>-D<body diameter mm 3..35>
+DIP-<4..64 even>[-WIDE]
+SOIC-<8..28 even>
+fabrication, assembly, netlist and bill of materials
+CircuitCraft project
+<?xml version="1.0" encoding="UTF-8"?>\n
+poly({1}) {2}
+.meas {1} trace MAX {2}
+* {1}: fuse (imin {2} A, I2t {3} A2s{4}), written as its cold resistance
+, blown
+* {1}: adds {2} A/rtHz of noise (1/f corner {3} Hz), which a deck cannot carry
+.options reltol={1}
+ 0 {1} uic
+.options tnom={1}
