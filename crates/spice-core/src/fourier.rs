@@ -35,7 +35,7 @@ pub const MAX_FOURIER_SIGNALS: usize = 64;
 /// Most periods simulated.
 pub const MAX_PERIODS: usize = 10_000;
 /// Periods after which an analysis that waits for the steady state gives up.
-pub const DEFAULT_MAX_PERIODS: usize = 200;
+pub const DEFAULT_MAX_PERIODS: usize = 500;
 /// Fewest output points per period.
 const POINTS_PER_PERIOD: usize = 1_000;
 /// Output points per period of the highest harmonic.
@@ -48,7 +48,7 @@ pub const FOURIER_RELTOL: f64 = 1e-5;
 pub const SETTLED: f64 = 1e-5;
 /// Largest distance from the final waveform (the changes still to come,
 /// from how fast they shrink) of a waveform that repeats.
-const REMAINING: f64 = 1e-4;
+const REMAINING: f64 = 1e-3;
 /// A change this small is the solver's own; it says nothing about how fast
 /// the changes shrink.
 const AT_REST: f64 = 1e-6;

@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "harmonics": { "type": "integer", "minimum": 2, "maximum": MAX_HARMONICS,
                                "description": "Highest harmonic, also in the THD (default 9, as SPICE .four)" },
                 "max_periods": { "type": "integer", "minimum": 1, "maximum": MAX_PERIODS,
-                                 "description": "Give up waiting for the steady state after this many periods (default 200)" },
+                                 "description": "Give up waiting for the steady state after this many periods (default 500)" },
                 "periods": { "type": "integer", "minimum": 1, "maximum": MAX_PERIODS,
                              "description": "Analyse exactly this period (counted from 1) instead of waiting for the steady state" },
                 "tstop": { "type": "number", "exclusiveMinimum": 0,

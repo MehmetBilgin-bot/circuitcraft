@@ -724,7 +724,7 @@ pub fn build(name: &str) -> Result<Document> {
                 .part(K::PowerPort, "PWR4", Some("-12V"), None, (7.0, 12.0), 0)?
                 .part(K::Resistor, "RL1", Some("100"), None, (13.0, 4.0), 0)?
                 .part(K::Ground, "GND3", None, None, (13.0, 9.0), 0)?
-                .part(K::NetLabel, "LBL1", Some("in"), None, (18.0, 0.0), 0)?
+                .part(K::NetLabel, "LBL1", Some("in"), None, (18.0, 0.0), 180)?
                 .part(K::Resistor, "R1", Some("4.7k"), None, (22.0, -10.0), 0)?
                 .part(K::Diode, "D1", None, None, (22.0, -3.0), 0)?
                 .part(K::Diode, "D2", None, None, (22.0, 3.0), 0)?

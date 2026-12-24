@@ -68,6 +68,8 @@ pub enum Icon {
     Sheet,
     OpPoint,
     Sweep,
+    /// Lines of a spectrum, falling with the order.
+    Harmonics,
     /// A noise trace.
     Noise,
     /// A bell of bars.
@@ -565,6 +567,12 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
                 (0.72, 0.2),
                 (0.75, 0.08),
             ]);
+        }
+        Icon::Harmonics => {
+            line(&[(0.06, 0.9), (0.94, 0.9)]);
+            for (x, top) in [(0.2, 0.08), (0.4, 0.5), (0.6, 0.36), (0.8, 0.7)] {
+                line(&[(x, top), (x, 0.9)]);
+            }
         }
         Icon::Noise => {
             line(&[

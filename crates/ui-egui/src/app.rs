@@ -11,6 +11,7 @@ use egui::{Align2, Color32, FontId, Margin, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
 mod buses;
+mod fourier;
 mod ipc2581;
 mod mcu;
 mod mcu_boards;
@@ -27,6 +28,7 @@ enum Tab {
     Bode,
     Dc,
     Noise,
+    Fourier,
     MonteCarlo,
     Pcb,
     Mcu,
@@ -920,6 +922,7 @@ pub struct CircuitCraftApp {
     step_open: bool,
     step_form: StepForm,
     noise_form: stats::NoiseForm,
+    fourier_form: fourier::FourierForm,
     mc_form: stats::McForm,
     subckt_form: SubcktForm,
     /// DC tab shows currents instead of voltages.
@@ -1029,9 +1032,16 @@ impl DcForm {
             return Some("°C");
         }
         // A parameter sweep's operating points plot against a part value.
+        if let Some((part, field)) = wave_target(&doc.schematic, &self.source) {
+            let kind = doc.schematic.component_at(part)?.kind;
+            return Some(if field == "freq" {
+                "Hz"
+            } else {
+                source_kind_unit(kind)
+            });
+        }
         match doc.schematic.component_at(&self.source)?.kind {
-            cc_doc::ComponentKind::CurrentSource => Some("A"),
-            cc_doc::ComponentKind::VoltageSource => Some("V"),
+            kind if kind.is_source() => Some(source_kind_unit(kind)),
             other => Some(step_unit(other)),
         }
     }
@@ -1044,12 +1054,15 @@ enum StepAnalysis {
     Ac,
     Op,
     Dc,
+    /// Total harmonic distortion against the value.
+    Fourier,
 }
 
 /// Settings of the parameter-sweep window.
 #[derive(Debug, Clone)]
 struct StepForm {
-    /// Part reference, or [`cc_engine::TEMP_SWEEP`].
+    /// Part reference, a field of a source's waveform (`V1.amplitude`) or
+    /// [`cc_engine::TEMP_SWEEP`].
     target: String,
     values: String,
     analysis: StepAnalysis,
@@ -1067,6 +1080,34 @@ impl Default for StepForm {
             signal: "v(out)".into(),
             problem: None,
         }
+    }
+}
+
+/// Every field [`stepped_fields`] can give, to tell `V1.amplitude` from a
+/// part on a sheet (`SH1.V1`) in the parameter sweep's list.
+const STEPPED_FIELDS: [&str; 6] = ["amplitude", "freq", "offset", "v1", "v2", "value"];
+
+/// Fields of a source's waveform the parameter sweep offers.
+fn stepped_fields(wave: &cc_doc::SourceWave) -> &'static [&'static str] {
+    match wave {
+        cc_doc::SourceWave::Sine { .. } => &["amplitude", "freq", "offset"],
+        cc_doc::SourceWave::Pulse { .. } => &["v1", "v2"],
+        cc_doc::SourceWave::Dc { .. } => &["value"],
+    }
+}
+
+/// `V1.amplitude` as the source and the field of its waveform.
+fn wave_target<'a>(sch: &cc_doc::Schematic, target: &'a str) -> Option<(&'a str, &'a str)> {
+    let (part, field) = target.rsplit_once('.')?;
+    let source = sch.component_at(part)?;
+    let fields = stepped_fields(source.source.as_ref()?);
+    fields.contains(&field).then_some((part, field))
+}
+
+fn source_kind_unit(kind: cc_doc::ComponentKind) -> &'static str {
+    match kind {
+        cc_doc::ComponentKind::CurrentSource => "A",
+        _ => "V",
     }
 }
 
@@ -1215,6 +1256,7 @@ impl CircuitCraftApp {
             step_open: false,
             step_form: StepForm::default(),
             noise_form: stats::NoiseForm::default(),
+            fourier_form: fourier::FourierForm::default(),
             mc_form: stats::McForm::default(),
             subckt_form: SubcktForm::default(),
             dc_currents: false,
@@ -3811,24 +3853,24 @@ impl CircuitCraftApp {
             );
             return;
         };
-        ui.horizontal(|ui| {
-            ui.label(self.tr.t("dc.show"));
-            ui.radio_value(&mut self.dc_currents, false, self.tr.t("dc.voltages"));
-            ui.radio_value(&mut self.dc_currents, true, self.tr.t("dc.currents"));
-        });
+        // A parameter sweep of the distortion holds nothing else.
+        let distortion = dc.signals.keys().all(|k| k.starts_with("thd("));
+        if !distortion {
+            ui.horizontal(|ui| {
+                ui.label(self.tr.t("dc.show"));
+                ui.radio_value(&mut self.dc_currents, false, self.tr.t("dc.voltages"));
+                ui.radio_value(&mut self.dc_currents, true, self.tr.t("dc.currents"));
+            });
+        }
         let currents = self.dc_currents;
-        let names: Vec<String> = dc
-            .signals
-            .keys()
-            .filter(|k| shows_signal(k, currents))
-            .cloned()
-            .collect();
+        let shows = |k: &str| distortion || shows_signal(k, currents);
+        let names: Vec<String> = dc.signals.keys().filter(|k| shows(k)).cloned().collect();
         let groups = buses::signal_groups(self.flat(), &names);
         signal_toggles(ui, self.theme.palette(), &names, &groups, &mut self.hidden);
         let series: Vec<(String, Vec<f64>)> = dc
             .signals
             .iter()
-            .filter(|(k, _)| shows_signal(k, currents) && !self.hidden.contains(*k))
+            .filter(|(k, _)| shows(k) && !self.hidden.contains(*k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let x_unit = self
@@ -3843,7 +3885,11 @@ impl CircuitCraftApp {
             "",
             &dc.sweep,
             &series,
-            if self.dc_currents { "A" } else { "V" },
+            match (distortion, self.dc_currents) {
+                (true, _) => "%",
+                (_, true) => "A",
+                _ => "V",
+            },
             &|x| {
                 if temperature {
                     // Degrees read better without SI prefixes (no "m°C").
@@ -3955,6 +4001,14 @@ impl CircuitCraftApp {
                 )
             })
             .map(|c| (c.reference.clone(), step_unit(c.kind)))
+            .chain(doc.components.values().flat_map(|c| {
+                let unit = source_kind_unit(c.kind);
+                let fields = c.source.as_ref().map_or(&[][..], stepped_fields);
+                fields.iter().map(move |f| {
+                    let unit = if *f == "freq" { "Hz" } else { unit };
+                    (format!("{}.{f}", c.reference), unit)
+                })
+            }))
             .collect();
         let mut signals = self.voltage_signals();
         signals.extend(
@@ -3988,19 +4042,27 @@ impl CircuitCraftApp {
                 let f = &mut self.step_form;
                 egui::Grid::new("step_form").num_columns(2).show(ui, |ui| {
                     ui.label(self.tr.t("step.target"));
+                    // `V1.amplitude` with the field's name in the UI language.
+                    let named = |r: &str| match r.rsplit_once('.') {
+                        Some((part, field)) if STEPPED_FIELDS.contains(&field) => {
+                            format!("{part}: {}", self.tr.t(&format!("field.{field}")))
+                        }
+                        _ => r.to_owned(),
+                    };
                     let shown = if f.target == temperature {
                         temp_label.clone()
                     } else {
-                        f.target.clone()
+                        named(&f.target)
                     };
                     egui::ComboBox::from_id_salt("step_target")
                         .selected_text(shown)
                         .show_ui(ui, |ui| {
                             for (r, unit) in &parts {
-                                let text = if unit.is_empty() {
-                                    r.clone()
+                                // The frequency's name has its unit.
+                                let text = if unit.is_empty() || *unit == "Hz" {
+                                    named(r)
                                 } else {
-                                    format!("{r} ({unit})")
+                                    format!("{} ({unit})", named(r))
                                 };
                                 ui.selectable_value(&mut f.target, r.clone(), text);
                             }
@@ -4018,6 +4080,7 @@ impl CircuitCraftApp {
                             (StepAnalysis::Ac, "step.ac"),
                             (StepAnalysis::Op, "step.op"),
                             (StepAnalysis::Dc, "step.dc"),
+                            (StepAnalysis::Fourier, "step.fourier"),
                         ] {
                             ui.radio_value(&mut f.analysis, a, self.tr.t(key));
                         }
@@ -4069,18 +4132,21 @@ impl CircuitCraftApp {
             StepAnalysis::Op => json!({}),
             StepAnalysis::Dc => json!({ "source": self.dc_form.source, "start": self.dc_form.start,
                                         "stop": self.dc_form.stop, "step": self.dc_form.step }),
+            // Without a frequency each step takes that of the sources.
+            StepAnalysis::Fourier => json!({ "harmonics": 9 }),
         };
         if !temperature && let Some(map) = params.as_object_mut() {
             map.insert("temp".into(), json!(self.temp_c));
         }
-        let analysis = match f.analysis {
-            StepAnalysis::Tran => "sim.run_tran",
-            StepAnalysis::Ac => "sim.run_ac",
-            StepAnalysis::Op => "sim.run_op",
-            StepAnalysis::Dc => "sim.run_dc",
-        };
-        let call = json!({ "ref": f.target, "values": values, "analysis": analysis,
-                           "params": params, "signals": [f.signal] });
+        let analysis = stats::command_of(f.analysis);
+        let mut call = json!({ "ref": f.target, "values": values, "analysis": analysis,
+                               "params": params, "signals": [f.signal] });
+        if let Some((part, wave)) = wave_target(self.flat(), &f.target)
+            && let Some(map) = call.as_object_mut()
+        {
+            map.insert("ref".into(), json!(part));
+            map.insert("param".into(), json!(wave));
+        }
         if self.exec("sim.step", call).is_none() {
             return;
         }
@@ -4092,7 +4158,7 @@ impl CircuitCraftApp {
                 self.tab = Tab::Scope;
             }
             StepAnalysis::Ac => self.tab = Tab::Bode,
-            StepAnalysis::Op => {
+            StepAnalysis::Op | StepAnalysis::Fourier => {
                 // The x axis is the stepped value.
                 self.dc_form.source = f.target.clone();
                 self.dc_currents = currents;
@@ -4212,6 +4278,7 @@ impl CircuitCraftApp {
                 }
             }
             "sim.run_noise" => self.suggested_noise(params),
+            "sim.run_fourier" => self.suggested_fourier(params),
             "sim.monte_carlo" => self.suggested_monte_carlo(params),
             _ => {
                 if self.exec(&cmd, params).is_some() {
@@ -4284,6 +4351,7 @@ impl eframe::App for CircuitCraftApp {
         self.dc_window(ui.ctx());
         self.step_window(ui.ctx());
         self.noise_window(ui.ctx());
+        self.fourier_window(ui.ctx());
         self.monte_carlo_window(ui.ctx());
         self.subckt_window(ui.ctx());
         self.sheet_window(ui.ctx());
@@ -4345,6 +4413,7 @@ impl eframe::App for CircuitCraftApp {
                     Tab::Bode => self.bode(ui),
                     Tab::Dc => self.dc(ui),
                     Tab::Noise => self.noise(ui),
+                    Tab::Fourier => self.fourier(ui),
                     Tab::MonteCarlo => self.monte_carlo(ui),
                     Tab::Pcb => self.pcb(ui),
                     Tab::Mcu => self.mcu(ui),
@@ -5349,6 +5418,9 @@ impl CircuitCraftApp {
                 if ui.button(self.t("noise.button")).clicked() {
                     self.noise_form.open = true;
                 }
+                if ui.button(self.t("fourier.button")).clicked() {
+                    self.fourier_form.open = true;
+                }
                 if ui.button(self.t("mc.button")).clicked() {
                     self.mc_form.open = true;
                 }
@@ -5697,9 +5769,12 @@ impl CircuitCraftApp {
             (Tab::Dc, Icon::Sweep, self.t("tab.dc")),
             (Tab::Mcu, Icon::Chip, self.t("tab.mcu")),
         ];
-        // These two appear with their first result.
+        // These appear with their first result.
         if self.session.last_noise.is_some() || self.tab == Tab::Noise {
             tabs.push((Tab::Noise, Icon::Noise, self.t("tab.noise")));
+        }
+        if self.session.last_fourier.is_some() || self.tab == Tab::Fourier {
+            tabs.push((Tab::Fourier, Icon::Harmonics, self.t("tab.fourier")));
         }
         if self.session.last_monte_carlo.is_some() || self.tab == Tab::MonteCarlo {
             tabs.push((Tab::MonteCarlo, Icon::Histogram, self.t("tab.mc")));
@@ -5887,6 +5962,12 @@ fn trim_decimal(v: f64) -> String {
 /// `v` in engineering notation with a space before prefix and unit:
 /// `si_unit(0.00316, "V")` → `"3.16 mV"`.
 fn si_unit(v: f64, unit: &str) -> String {
+    if unit == "%" {
+        // Percentages take no prefixes; seven digits are enough.
+        let text = format!("{v:.7}");
+        let text = text.trim_end_matches('0').trim_end_matches('.');
+        return format!("{} %", if text == "-0" { "0" } else { text });
+    }
     let s = format_si(v);
     let split = s
         .char_indices()
@@ -6193,6 +6274,9 @@ mod tests {
         assert_eq!(si_unit(-1e-11, "A"), "-10 pA");
         assert_eq!(si_unit(1590.0, "Hz"), "1.59 kHz");
         assert_eq!(si_unit(0.0, "V"), "0 V");
+        assert_eq!(si_unit(0.25, "%"), "0.25 %");
+        assert_eq!(si_unit(100.0, "%"), "100 %");
+        assert_eq!(si_unit(-1e-9, "%"), "0 %");
         let xs = [0.0, 1.0, 2.0, 4.0];
         assert_eq!(nearest_index(&xs, -3.0), Some(0));
         assert_eq!(nearest_index(&xs, 1.4), Some(1));

@@ -96,18 +96,21 @@ fn measures_of(a: StepAnalysis) -> &'static [&'static str] {
     match a {
         StepAnalysis::Op => &["value"],
         StepAnalysis::Ac => &["bandwidth", "max", "min", "at", "cross"],
+        // Not offered for Monte Carlo.
+        StepAnalysis::Fourier => &[],
         StepAnalysis::Tran | StepAnalysis::Dc => {
             &["final", "max", "min", "pp", "mean", "rms", "at", "cross"]
         }
     }
 }
 
-fn command_of(a: StepAnalysis) -> &'static str {
+pub(super) fn command_of(a: StepAnalysis) -> &'static str {
     match a {
         StepAnalysis::Tran => "sim.run_tran",
         StepAnalysis::Ac => "sim.run_ac",
         StepAnalysis::Op => "sim.run_op",
         StepAnalysis::Dc => "sim.run_dc",
+        StepAnalysis::Fourier => "sim.run_fourier",
     }
 }
 
@@ -117,16 +120,16 @@ fn numbers(v: &Value) -> Vec<f64> {
 }
 
 /// One axis: its range (already in decades if `log`) and how to label it.
-struct Axis<'a> {
-    lo: f64,
-    hi: f64,
-    log: bool,
-    unit: &'a str,
+pub(super) struct Axis<'a> {
+    pub(super) lo: f64,
+    pub(super) hi: f64,
+    pub(super) log: bool,
+    pub(super) unit: &'a str,
 }
 
 impl Axis<'_> {
     /// Range of finite `values` with 5 % headroom.
-    fn fit(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
+    pub(super) fn fit(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
         let (lo, hi) = values
             .filter(|v| v.is_finite())
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
@@ -165,7 +168,7 @@ impl Axis<'_> {
 }
 
 /// A plot area with a grid and labelled axes.
-struct Chart<'a> {
+pub(super) struct Chart<'a> {
     painter: egui::Painter,
     plot: Rect,
     x: Axis<'a>,
@@ -173,7 +176,7 @@ struct Chart<'a> {
 }
 
 impl<'a> Chart<'a> {
-    fn new(ui: &egui::Ui, rect: Rect, pal: &Palette, x: Axis<'a>, y: Axis<'a>) -> Self {
+    pub(super) fn new(ui: &egui::Ui, rect: Rect, pal: &Palette, x: Axis<'a>, y: Axis<'a>) -> Self {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, pal.window);
         let plot = Rect::from_min_max(rect.min + vec2(92.0, 14.0), rect.max - vec2(24.0, 24.0));
@@ -239,7 +242,7 @@ impl<'a> Chart<'a> {
         )
     }
 
-    fn curve(&self, xs: &[f64], ys: &[f64], stroke: Stroke) {
+    pub(super) fn curve(&self, xs: &[f64], ys: &[f64], stroke: Stroke) {
         let points: Vec<Pos2> = xs
             .iter()
             .zip(ys)
@@ -247,6 +250,14 @@ impl<'a> Chart<'a> {
             .map(|(x, y)| self.at(*x, *y))
             .collect();
         self.painter.add(egui::Shape::line(points, stroke));
+    }
+
+    /// A bar from `x0` to `x1` between two values.
+    pub(super) fn bar(&self, x0: f64, x1: f64, from: f64, to: f64, c: Color32) {
+        if [x0, x1, from, to].iter().all(|v| v.is_finite()) {
+            let r = Rect::from_two_pos(self.at(x0, from), self.at(x1, to));
+            self.painter.rect_filled(r, 0.0, c);
+        }
     }
 
     /// Fills between two curves.
@@ -267,7 +278,7 @@ impl<'a> Chart<'a> {
     }
 
     /// Cursor line at the sample nearest the pointer with a value box.
-    fn readout(
+    pub(super) fn readout(
         &self,
         ui: &egui::Ui,
         pal: &Palette,
@@ -337,7 +348,7 @@ impl<'a> Chart<'a> {
 }
 
 /// `v` with four significant digits and its unit.
-fn short(v: f64, unit: &str) -> String {
+pub(super) fn short(v: f64, unit: &str) -> String {
     if v == 0.0 || !v.is_finite() {
         return si_unit(v, unit);
     }
@@ -347,7 +358,7 @@ fn short(v: f64, unit: &str) -> String {
 }
 
 /// A small filled square that names a curve's colour.
-fn swatch(ui: &mut egui::Ui, c: Color32) {
+pub(super) fn swatch(ui: &mut egui::Ui, c: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), egui::Sense::hover());
     ui.painter().rect_filled(r.shrink(1.0), 1.0, c);
 }
@@ -370,7 +381,7 @@ impl CircuitCraftApp {
             .collect()
     }
 
-    fn combo(ui: &mut egui::Ui, id: &str, current: &mut String, choices: &[String]) {
+    pub(super) fn combo(ui: &mut egui::Ui, id: &str, current: &mut String, choices: &[String]) {
         egui::ComboBox::from_id_salt(id)
             .selected_text(current.clone())
             .show_ui(ui, |ui| {
@@ -756,7 +767,7 @@ impl CircuitCraftApp {
                 json!({ "tstop": self.tstop_s, "max_points": 1000, "uic": self.uic })
             }
             StepAnalysis::Ac => json!({ "fstart": f.band[0], "fstop": f.band[1], "points": 40 }),
-            StepAnalysis::Op => json!({}),
+            StepAnalysis::Op | StepAnalysis::Fourier => json!({}),
             StepAnalysis::Dc => json!({ "source": self.dc_form.source, "start": self.dc_form.start,
                                         "stop": self.dc_form.stop, "step": self.dc_form.step }),
         };
@@ -1095,7 +1106,7 @@ mod tests {
             )
             .unwrap();
             let params = match a {
-                A::Op => json!({}),
+                A::Op | A::Fourier => json!({}),
                 A::Tran => json!({ "tstop": 1e-4 }),
                 A::Ac => json!({ "fstart": 10, "fstop": 1e5 }),
                 A::Dc => json!({ "source": "V1", "start": 0, "stop": 1, "step": 0.5 }),
