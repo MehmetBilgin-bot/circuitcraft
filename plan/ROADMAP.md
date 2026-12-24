@@ -284,6 +284,14 @@ else here.
   and parts list; checked against the official schema and the Gerber output.
 * Guide exercise 37.
 
+## Done (round 48)
+* STM32F103C8, the "Blue Pill" board's chip (D55), part 1: the Cortex-M3
+  core with its interrupts and SysTick, the clock tree to 72 MHz, GPIO and
+  external interrupts, an assembler and disassembler.
+* `chip` in `mcu.assemble`, `disassemble`, `run` and `load` (still 93
+  commands); a chip selector on the Microcontroller tab, three examples.
+* Guide exercise 38.
+
 ## Next, by round
 Agreed with the maintainer on 2026-12-22 after a review: the solver is
 ahead of the rest, so the next rounds go to schematic editing, parts,
@@ -311,8 +319,12 @@ round 33 is provisional. Large rounds may be split.
 | 45 | Own values of a sheet block (done) |
 | 46 | SPICE export with nested `.subckt` (done) |
 | 47 | The board as one IPC-2581 file (done) |
+| 48 | STM32F103: Cortex-M3 core, clocks, GPIO, interrupts, assembler (done) |
+| 49 | STM32F103: timers with PWM, USART with the serial monitor, ADC |
+| 50 | Blue Pill part on the schematic, in transient and live simulation |
+| 51 | Distortion (`.four`) |
+| 52 | Measurement scripting |
 
-The numbered list ends here; later (in this order unless the maintainer
-chooses otherwise):
-* Cortex-M; distortion (.four); measurement scripting.
-  All file formats from public specifications.
+Later, unnumbered: STM32 SPI, I2C, DMA, watchdogs, low-power modes, flash
+wait states in the cycle count and fault handlers; Cortex-M4 (STM32F407).
+All file formats from public specifications.

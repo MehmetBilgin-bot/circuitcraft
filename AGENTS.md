@@ -55,7 +55,7 @@ Code, comments, commit messages and technical docs are written in English.
 | 0 | `crates/math` — units, fixed-point `Nm`, linear algebra, 2D geometry | — |
 | 0 | `crates/i18n` — UI message catalogs (`en`, `tr`), no dependencies | — |
 | 1 | `crates/spice-core` — MNA `.op/.dc/.tran/.ac` | math |
-| 1 | `crates/mcu-vsm` — `ClockedDevice`, `PinBus`, analog/digital bridge, AVR → Cortex-M | — |
+| 1 | `crates/mcu-vsm` — `ClockedDevice`, `PinBus`, analog/digital bridge, AVR (ATmega328P), Cortex-M3 (STM32F103) | — |
 | 1 | `crates/pcb-geom` — symbols, footprints, traces, pours, stackup, DRC/ERC, Gerber | math |
 | 2 | `crates/doc` — document model, nets, history (no commands, no UI) | math, pcb-geom |
 | 3 | `crates/engine` — command registry, schemas, undo/redo, headless capture | layers 0–2 |

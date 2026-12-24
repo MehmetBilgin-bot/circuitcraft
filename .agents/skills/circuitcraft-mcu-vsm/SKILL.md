@@ -18,7 +18,12 @@ description: Clock synchronisation and hybrid analog-digital bridge rules for Ci
   from `bridge::DriveModel` (HighZ = no stamp). Never read pixels or meshes.
 - Firmware loaders (`hex`, ELF later) treat input as hostile: checksums,
   bounds, size limits, regression tests for every rejected case.
-- Phase 1: ATmega328P (16 MHz, GPIO, Timer0/1, USART, ADC). Phase 2:
-  Cortex-M3/M4 (STM32F103, STM32F407) peripherals via
-  `cortex_m::MemoryMappedPeripheral`. Register behaviour comes from public
-  datasheets/reference manuals only.
+- Two chips share the `Processor` trait: `avr` (ATmega328P) and `stm32f1`
+  (STM32F103C8) on `cortex_m::Core`. The core knows no chip: everything
+  outside it is a `cortex_m::System` (loads, stores, interrupt lines).
+  Register behaviour comes from public datasheets/reference manuals only.
+- A new STM32 peripheral: names, addresses and reset values in
+  `stm32f1/io.rs`, its clock-enable bit in the bus of `stm32f1/mod.rs`, and
+  a fault that names whatever part of it is not modelled. Never read or run
+  GPL emulators or assemblers (QEMU, Unicorn, Keystone, GNU as); the
+  permissive black boxes are in `scripts/cortexm-crosscheck/README.md`.

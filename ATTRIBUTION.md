@@ -37,6 +37,19 @@ methodology of the SolidCraft project. No SolidCraft code is copied.
   power management chapters (`avr/timer.rs`, `usart.rs`, `adc.rs`,
   `eeprom.rs`, `wdt.rs`). The assembler syntax follows the common Atmel conventions;
   the assembler itself is our own (`avr/asm.rs`).
+* ARMv7-M Architecture Reference Manual (ARM DDI 0403) and Cortex-M3
+  Technical Reference Manual (ARM DDI 0337), both public: instruction
+  encodings and behaviour, exceptions, system registers and cycle counts
+  (`crates/mcu-vsm/src/cortex_m/`). The assembler follows ARM's unified
+  syntax and the documented directives of the GNU assembler; it is our own
+  code, and no assembler's or emulator's source was read.
+* STM32F10x Reference Manual (ST RM0008), Programming Manual (ST PM0056) and
+  STM32F103x8/xB datasheet (ST DS5319), all public: memory map, register
+  names, addresses and reset values, clock tree, GPIO, AFIO and EXTI
+  (`crates/mcu-vsm/src/stm32f1/`).
+* Tools run as black boxes to check the above, none of them part of the
+  program: LLVM (Apache-2.0 with LLVM exception), microsim-arm and armagnac
+  (`scripts/cortexm-crosscheck/README.md`).
 * Gerber X2 / RS-274X (The Gerber Layer Format Specification, Ucamco,
   revision 2023.08, published free of charge) — `crates/pcb-geom/src/export.rs`
 * Excellon drill format (the publicly documented NC drill subset: M48

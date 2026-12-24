@@ -1552,3 +1552,40 @@ are reversible; anything that changes the product's goal goes to the owner.
   manufacturer numbers; no `PhyNet` test points; no reduced files for a
   fabricator alone; no import. Gerber packages still have no paste layers.
 * 93 commands, 31 examples, 112 goldens, 453 tests; exercise 37.
+
+## D55. STM32F103C8 with a Cortex-M3 core (round 48)
+* **This chip first.** The STM32F103C8 of the "Blue Pill" board is the most
+  common Cortex-M in teaching, its manuals are public, and the Cortex-M3 has
+  no floating point. It is split over rounds: core, clocks, GPIO and
+  interrupts now; timers, USART and ADC next; then a part on the schematic.
+* `chip` is a parameter of the existing `mcu.*` commands, not a second set of
+  commands (still 93). Left out, it is the ATmega328P, so older scripts keep
+  working. The state has each chip's own fields.
+* **The core is separate from the chip**: `cortex_m::Core` reaches memory and
+  interrupt lines through the `System` trait only. A test system in the
+  cross-check scripts uses the same door.
+* **An assembler of our own** in ARM's unified syntax with GNU directives,
+  since that is how STM32 material is written. It gives the same bytes as
+  LLVM for the test file; `disassemble` output assembles back to the same
+  program, so an opened HEX file can be stepped by line.
+* **Errors a beginner makes are said, not imitated.** A missing peripheral
+  clock is a note in the state; a clock above the limits, missing wait
+  states, a bad address or an undefined instruction stop the program with the
+  reason. The real chip would fail silently or enter HardFault.
+* An unmodelled peripheral stops the program when it is used and names
+  itself, as on the ATmega328P (rule 3).
+* Checks (`scripts/cortexm-crosscheck/`): every encoding decoded and encoded
+  back; disassembly and `syntax.s` against LLVM; about 40 million random
+  instructions and 920,000 exceptions against microsim-arm, run as a black
+  box; a Rust program built for `thumbv7m-none-eabi` gives the numbers it
+  gives on the host. GPL tools (QEMU, Unicorn, Keystone, GNU as) were neither
+  run nor read.
+* A HEX file selects its chip by its addresses (flash at 0x08000000).
+* Known gaps: cycle counts follow the manual's table for memory without wait
+  states and were not measured on a real chip, so code at 72 MHz runs faster
+  here than on the board; no fault handlers; no timers, USART, ADC, SPI, I2C,
+  DMA, watchdogs, stop/standby, flash writing; the chip is not a part on the
+  schematic yet; no ELF loader.
+* Found on the way: deeply nested parentheses overflowed the stack in the AVR
+  assembler; both assemblers now have a limit and a test.
+* 93 commands, 31 examples, 112 goldens, @@TESTS@@ tests; exercise 38.

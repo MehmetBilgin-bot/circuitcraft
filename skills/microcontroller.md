@@ -1,6 +1,12 @@
-# CircuitCraft: programming the Arduino Uno's chip (ATmega328P)
+# CircuitCraft: programming microcontrollers (ATmega328P, STM32F103C8)
 
-The `mcu.*` commands run an ATmega328P from AVR assembly or Intel HEX.
+The `mcu.*` commands run a chip from assembly or Intel HEX. `"chip"` in
+`mcu.assemble`, `disassemble`, `run` and `load` selects it: `"atmega328p"`
+(the Arduino Uno's, the default) or `"stm32f103c8"` (ARM Cortex-M3, the
+"Blue Pill" board's; see the end). `step`, `set_input`, `state` and `reset`
+work on the chip loaded last.
+
+## ATmega328P
 Alone (`mcu.run`, `mcu.load`) its pins are digital: driven high/low,
 pull-up or input, with levels applied from outside. As a part on the
 schematic (kind `arduino_uno`) it runs together with the circuit.
@@ -70,3 +76,34 @@ schematic (kind `arduino_uno`) it runs together with the circuit.
 * Check timing by counting: `dec` 1, taken branch 2, `rcall` 3, `ret` 4,
   `lds`/`sts`/`ld`/`st`/`push`/`pop` 2, `lpm` 3 cycles; at 16 MHz one
   cycle is 62.5 ns. Compare `changes` times with your count.
+
+## STM32F103C8 (Cortex-M3)
+* Runs alone only: it is not a part on the schematic yet, and `mcu.flash`
+  takes AVR programs. Pins PA0..PA15, PB0..PB15, PC13..PC15; the board's LED
+  is on PC13 and lights when the pin is **low**. Logic is 3.3 V.
+* `mcu.run {"chip": "stm32f103c8", "source": "...", "max_cycles": 1000000}`.
+  Source is ARM unified syntax with GNU directives: comments after `@` or
+  `//`, `ldr r0, =value`, `.word`, `.byte`, `.asciz`, `.space`, `.align`,
+  `.equ`, `.ltorg`, `.bss`, `.thumb_func`, local labels `1:` / `1b` / `1f`.
+  Labels are byte addresses. Register names of the reference manual are built
+  in (`RCC_APB2ENR`, `GPIOC_CRH`, `GPIOA_BASE`, `GPIOx_ODR`, `EXTI_PR`,
+  `STK_CTRL`, `NVIC_ISER0`, bits such as `RCC_APB2ENR_IOPCEN`,
+  `EXTI0_IRQn`), and `_estack` is the end of the SRAM.
+* A program starts with its **vector table**: `.word _estack, main`, then a
+  word per exception (15 = SysTick, 16 + n = interrupt n). Put `.thumb_func`
+  before each label that goes into the table.
+* The chip starts at 8 MHz (HSI); the program itself sets up the crystal, the
+  PLL and the wait states for 72 MHz, and turns on each peripheral's clock
+  in `RCC_APB2ENR` before using it (without it writes are lost, and `notes`
+  says so). `clock_hz` and `clocks` report the present speeds.
+* State: `pc`, `registers` (16), `flags` (`NZCVQ`), `msp`, `psp`, `ports`
+  (`crl`, `crh`, `odr`, `idr`), `clocks`, `interrupts` (`running`, `active`,
+  `pending`, `enabled`), `systick`, `notes`. `memory` reads the flash
+  (0x08000000) and the SRAM (0x20000000). `bkpt` stops a run.
+* Modelled: every Cortex-M3 instruction, exceptions with priorities, SysTick,
+  clocks, GPIO, AFIO and EXTI. Timers, USART, ADC, SPI, I2C, DMA, watchdogs
+  and flash writing stop the program with a message that names them. A fault
+  stops the program instead of entering HardFault. Cycle counts are the
+  manual's for memory without wait states, so at 72 MHz real code from flash
+  is somewhat slower; SysTick periods are exact.
+* Tested programs: guide exercise 38 (`docs/tr/BASLANGIC.md`).
